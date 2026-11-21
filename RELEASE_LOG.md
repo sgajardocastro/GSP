@@ -2,15 +2,16 @@
 
 Este archivo contiene el historial detallado de versiones y mejoras liberadas en los ambientes del Ecosistema GSP (Web, PWA y Backend).
 
-## [Portal Web GSP v1.0.226 & Backend v1.0.231] - SSOT Dinámica en Contratos de Arriendo, Envío Gestionable de Copia EDP a Mandante y Depuración de Anexos
+## [Ecosistema GSP v2.0.1 — Portal Web, PWA & Backend] - SSOT Dinámica en Contratos de Arriendo, Envío Gestionable de Copia EDP a Mandante y Depuración de Anexos
 - **Ambiente:** `prod` & `dev`
-- **Fecha de Despliegue:** 2026-11-20 13:30:00 (-03:00)
-- **Ruta de Despliegue:** `/var/www/html/lg-gsp-prod` y `/home/nodeadmin/proyectos/lean-services-gsp-prod/src`
+- **Fecha de Despliegue:** 2026-11-20 22:38:00 (-03:00)
+- **Ruta de Despliegue:** `/var/www/html/lg-gsp-prod`, `/var/www/html/pwa-gsp-prod` y `/home/nodeadmin/proyectos/lean-services-gsp-prod/src`
 - **Requerimientos Asociados:** `REQ-1187`
-- **Especificación Técnica:** Consolidación de SSOT Relacional para Contratos de Arriendo de Maquinaria y Flexibilización del Flujo FES de Aprobación de EDP:
+- **Especificación Técnica:** Hito Mayor de Arquitectura v2.0.1 — Consolidación de SSOT Relacional para Contratos de Arriendo de Maquinaria, Flexibilización del Flujo FES de Aprobación de EDP y Homologación Integral de Versiones en Todo el Ecosistema:
   - **[SSOT Relacional Dinámica en Contratos de Arriendo (`proyectoModel.js`)]**: Refactorización de `obtenerHtmlContratoArriendo` para resolver en vivo la maquinaria asignada (`tpry_rel_equipo` + `tequ_equipo`) y los operadores designados (`tpry_rel_persona` + `tsec_users`), filtrando estados `CANCELADO` y `REEMPLAZADO`. Los contratos generados o regenerados reflejan con fidelidad las sustituciones de máquinas y cambios de tripulación sin persistir datos obsoletos de preventa.
   - **[Envío de Copia de EDP Gestionable al Mandante (`estadoPagoController.js` & `ModalCaratulaEDP.vue`)]**: Incorporación en la carátula de firma (Paso 1 - Control de Gestión) de un control lateral con checkbox `[x] Enviar copia al Cliente`, campo de texto prellenado con la casilla del cliente y validación reactiva de formato. Al firmar con PIN FES, el backend despacha el correo formal con el PDF oficial adjunto hacia la casilla especificada (o suprime el envío si se desmarca) y audita la acción en `edp_flujo_v1.historial`.
   - **[Depuración de Anexos en Dossier de Facturación EDP (`estadoPagoController.js` & `ModalCaratulaEDP.vue`)]**: Supresión íntegra del anexo de tabla de horómetros a petición de clientes y filtrado estricto del anexo de reportes diarios firmados para excluir jornadas no laboradas (`dias_laborales_override = false`), entregando un expediente documental limpio y certificado.
+  - **[Hito Mayor de Versión Ecosistema 2.0.1 (`package.json`)]**: Homologación sincronizada de la versión canónica `2.0.1` en Portal Web, PWA Móvil y Backend Node.js, erradicando discrepancias numéricas en todo el stack.
 
 
 ## [Portal Web GSP v1.0.225, PWA v1.0.69 & Backend v1.0.230] - Estabilización Integral de Contingencia + Blindaje Sandbox Notificaciones DEV
