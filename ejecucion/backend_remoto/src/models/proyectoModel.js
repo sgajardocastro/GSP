@@ -151,7 +151,78 @@ class ProyectoModel {
 
     try {
       const { rows } = await this.pool.query(query, [id_proyecto]);
-      return rows[0] || null;
+      const prj = rows[0] || null;
+      if (!prj) return null;
+
+      // SPEC-132 / BLINDAJE RELACIONAL DE ASIGNACIÓN (ANTI-RESURRECCIÓN DE EQUIPOS REEMPLAZADOS)
+      if (Number(prj.id_proyecto_estado) >= 4 && prj.json_field) {
+        try {
+          let jf = typeof prj.json_field === 'string' ? JSON.parse(prj.json_field) : prj.json_field;
+          if (jf && typeof jf === 'object') {
+            const { rows: allRelEq } = await this.pool.query(`
+              SELECT re.id_equipo, re.rol_equipo, re.estado_real, e.patente, e.modelo
+              FROM tpry_rel_equipo re
+              JOIN tequ_equipo e ON re.id_equipo = e.id_equipo
+              WHERE re.id_proyecto = $1
+              ORDER BY re.id_rel_equipo ASC;
+            `, [id_proyecto]);
+
+            const eqRows = allRelEq.filter(r => !['CANCELADO', 'REEMPLAZADO'].includes(String(r.estado_real || 'PROGRAMADO').toUpperCase()));
+            const reempSet = new Set(allRelEq.filter(r => String(r.estado_real || '').toUpperCase() === 'REEMPLAZADO').map(r => String(r.id_equipo)));
+
+            const { rows: perRows } = await this.pool.query(`
+              SELECT rp.id_user, rp.rol_asignado
+              FROM tpry_rel_persona rp
+              WHERE rp.id_proyecto = $1
+                AND COALESCE(rp.estado_real, 'PROGRAMADO') NOT IN ('CANCELADO', 'REEMPLAZADO')
+              ORDER BY rp.id_rel_persona ASC;
+            `, [id_proyecto]);
+
+            if (eqRows.length > 0) {
+              const eqPrincipal = eqRows.find(r => (r.rol_equipo || '').toUpperCase().includes('GRUA') || (r.rol_equipo || '').toUpperCase().includes('TELESCOPIC') || (r.rol_equipo || '').toUpperCase().includes('PLUMA')) || eqRows[0];
+              const activosSet = new Set(eqRows.map(r => String(r.id_equipo)));
+              if (eqPrincipal) {
+                const reconciliarListaLineas = (arr) => {
+                  if (!Array.isArray(arr)) return;
+                  arr.forEach((l, idx) => {
+                    if (!l || typeof l !== 'object') return;
+                    const curId = l.equipo_asignado_id ? String(l.equipo_asignado_id) : null;
+                    if (curId && (reempSet.has(curId) || !activosSet.has(curId))) {
+                      l.equipo_asignado_id = eqPrincipal.id_equipo;
+                    } else if (idx === 0 && !curId) {
+                      l.equipo_asignado_id = eqPrincipal.id_equipo;
+                    }
+                  });
+                };
+                reconciliarListaLineas((jf.crm_v1 && jf.crm_v1.lineas_servicio));
+                reconciliarListaLineas((jf.crm_v1 && jf.crm_v1.lineas_operativas_vigentes));
+                // Purgar de jf.ejecucion_v1 cualquier clave operativa relacional zombi
+                if (jf.ejecucion_v1) {
+                  delete jf.ejecucion_v1.operador_id;
+                  delete jf.ejecucion_v1.rigger_id;
+                  delete jf.ejecucion_v1.chofer_id;
+                  delete jf.ejecucion_v1.equipo_id;
+                  delete jf.ejecucion_v1.tripulacion_asignada;
+                }
+              }
+            }
+
+            if (jf.ejecucion_v1) {
+              delete jf.ejecucion_v1.operador_id;
+              delete jf.ejecucion_v1.rigger_id;
+              delete jf.ejecucion_v1.chofer_id;
+              delete jf.ejecucion_v1.equipo_id;
+              delete jf.ejecucion_v1.tripulacion_asignada;
+            }
+
+            prj.json_field = typeof prj.json_field === 'string' ? JSON.stringify(jf) : jf;
+          }
+        } catch (reconcileErr) {
+          console.warn(`[getProyectoById] Advertencia reconciliando asignacion relacional en #${id_proyecto}:`, reconcileErr.message);
+        }
+      }
+
+      return prj;
     } catch (error) {
       throw new Error(`Error al obtener proyecto: ${error.message}`);
     }
@@ -332,7 +403,7 @@ class ProyectoModel {
       json_field = null
     } = data;
 
-    const final_user_creacion = id_usuario_creacion ?? id_user_creacion ?? null;
+    const final_user_creacion = (id_usuario_creacion !== undefined ? id_usuario_creacion : (id_user_creacion !== undefined ? id_user_creacion : null));
 
     // Auto-guardado de contacto si aplica
     let json_field_processed = json_field;
@@ -415,7 +486,7 @@ class ProyectoModel {
     if (!Array.isArray(lineasOperativasPrevias) || lineasOperativasPrevias.length === 0) return lineasNuevas;
 
     const esLineaMaquinaria = (l) => {
-      const t = String(l?.tipo || '').toUpperCase();
+      const t = String((l && l.tipo) || '').toUpperCase();
       return t.includes('GRUA') || t.includes('GRÚA') || t.includes('CAMION') || t.includes('CAMIÓN') || t.includes('TRACTO') || t.includes('CAMA BAJA') || t.includes('MAQUINARIA') || t.includes('ALZA') || t.includes('MANLIFT') || t.includes('HORQUILLA');
     };
 
@@ -434,8 +505,8 @@ class ProyectoModel {
       }
       if (!matchPrev) {
         matchPrev = lineasOperativasPrevias.find(p =>
-          String(p?.tipo || '').toUpperCase() === String(copia.tipo || '').toUpperCase() &&
-          String(p?.subcategoria || '').toUpperCase() === String(copia.subcategoria || '').toUpperCase() &&
+          String((p && p.tipo) || '').toUpperCase() === String(copia.tipo || '').toUpperCase() &&
+          String((p && p.subcategoria) || '').toUpperCase() === String(copia.subcategoria || '').toUpperCase() &&
           (p.equipo_asignado_id || p.operador_asignado_id || p.rigger_asignado_id)
         );
       }
@@ -444,13 +515,14 @@ class ProyectoModel {
       }
 
       if (matchPrev) {
-        if (!copia.equipo_asignado_id && matchPrev.equipo_asignado_id) copia.equipo_asignado_id = matchPrev.equipo_asignado_id;
-        if (!copia.operador_asignado_id && matchPrev.operador_asignado_id) copia.operador_asignado_id = matchPrev.operador_asignado_id;
-        if (!copia.rigger_asignado_id && matchPrev.rigger_asignado_id) copia.rigger_asignado_id = matchPrev.rigger_asignado_id;
         if (!copia.fecha_plan_ini && matchPrev.fecha_plan_ini) copia.fecha_plan_ini = matchPrev.fecha_plan_ini;
         if (!copia.fecha_plan_fin && matchPrev.fecha_plan_fin) copia.fecha_plan_fin = matchPrev.fecha_plan_fin;
         if (!copia.regimen_operacional && matchPrev.regimen_operacional) copia.regimen_operacional = matchPrev.regimen_operacional;
       }
+      delete copia.equipo_asignado_id;
+      delete copia.operador_asignado_id;
+      delete copia.rigger_asignado_id;
+      delete copia.turnos_operadores;
       return copia;
     });
   }
@@ -474,11 +546,11 @@ class ProyectoModel {
       id_usuario_creacion = null,
       id_user_creacion = null
     } = data;
-    const final_user_creacion = id_usuario_creacion ?? id_user_creacion ?? null;
+    const final_user_creacion = (id_usuario_creacion !== undefined ? id_usuario_creacion : (id_user_creacion !== undefined ? id_user_creacion : null));
 
     // Auto-guardado de contacto, escudo anti-regresión de pestaña obsoleta (REQ-1103) y gobernanza de cotizaciones (REQ-1100)
     const currentPry = await this.getProyectoById(id_proyecto);
-    const estadoDB = Number(currentPry?.id_proyecto_estado || 1);
+    const estadoDB = Number((currentPry && currentPry.id_proyecto_estado) || 1);
     const estadoEntrante = (id_proyecto_estado !== null && id_proyecto_estado !== undefined) ? Number(id_proyecto_estado) : null;
     const allowRegression = data.allowStateRegression === true;
     let final_id_proyecto_estado = estadoEntrante;
@@ -496,76 +568,54 @@ class ProyectoModel {
         try { parsed = JSON.parse(json_field_processed); } catch (_) { parsed = null; }
       }
       if (parsed) {
-        let idEmpresa = id_empresa_cliente || currentPry?.id_empresa_cliente;
+        let idEmpresa = id_empresa_cliente || (currentPry && currentPry.id_empresa_cliente);
         parsed = await this.autoGuardarContactoSiAplica(parsed, idEmpresa);
 
-        const prevJson = currentPry?.json_field || {};
+        const prevJson = (currentPry && currentPry.json_field) || {};
         for (const rootKey of ['dossier_documentos', 'control_vivo_overrides', 'dias_laborales_override', 'contrato_arriendo']) {
           if (prevJson[rootKey] && (!parsed[rootKey] || (typeof parsed[rootKey] === 'object' && Object.keys(parsed[rootKey]).length === 0))) {
             parsed[rootKey] = prevJson[rootKey];
           }
         }
 
+        // Sanitización estricta SSOT: crm_v1 jamás debe almacenar residuos operacionales de terreno
+        if (parsed.crm_v1 && Array.isArray(parsed.crm_v1.lineas_servicio)) {
+          parsed.crm_v1.lineas_servicio = parsed.crm_v1.lineas_servicio.map(l => {
+            if (l && typeof l === 'object') {
+              const { equipo_asignado_id, operador_asignado_id, turnos_operadores, rigger_asignado_id, ...cleanLine } = l;
+              return cleanLine;
+            }
+            return l;
+          });
+        }
+        if (parsed.crm_v1 && Array.isArray(parsed.crm_v1.lineas_operativas_vigentes)) {
+          parsed.crm_v1.lineas_operativas_vigentes = parsed.crm_v1.lineas_operativas_vigentes.map(l => {
+            if (l && typeof l === 'object') {
+              const { equipo_asignado_id, operador_asignado_id, turnos_operadores, rigger_asignado_id, ...cleanLine } = l;
+              return cleanLine;
+            }
+            return l;
+          });
+        }
+
         const estadoActual = Number(final_id_proyecto_estado || estadoDB || 1);
 
-        // REQ-1103: Escudo de preservación de ejecucion_v1 cuando el proyecto ya está en Operaciones (Estado >= 3)
+        // REQ-1103: Si el guardado proviene exclusivamente de Preventa Comercial (sin ejecucion_v1 en el payload), preservar ejecucion_v1
         if (estadoDB >= 3 && estadoDB < 90 && prevJson.ejecucion_v1) {
-          const prevEjec = prevJson.ejecucion_v1;
-          const inEjec = parsed.ejecucion_v1 || {};
-          const mergedEjec = { ...prevEjec, ...inEjec };
-
-          if ((!inEjec.equipo_id || inEjec.equipo_id === 'CRN-DEFAULT') && prevEjec.equipo_id && prevEjec.equipo_id !== 'CRN-DEFAULT') {
-            mergedEjec.equipo_id = prevEjec.equipo_id;
-          }
-          if ((!inEjec.operador_id || inEjec.operador_id === 'OP-101') && prevEjec.operador_id && prevEjec.operador_id !== 'OP-101') {
-            mergedEjec.operador_id = prevEjec.operador_id;
-          }
-          const exigeRiggerComercial = Boolean((parsed.crm_v1 || prevJson.crm_v1)?.requiere_rigger);
-          if (!inEjec.rigger_id || inEjec.rigger_id === 'RIG-201') {
-            mergedEjec.rigger_id = (exigeRiggerComercial && prevEjec.rigger_id && prevEjec.rigger_id !== 'RIG-201') ? prevEjec.rigger_id : null;
-          }
-          for (const arrKey of ['ot_versiones', 'ot_despachos_historicos', 'traza_correos', 'plan_diario', 'tripulacion_asignada', 'especialistas_terreno', 'equipos_extra']) {
-            const prevArr = Array.isArray(prevEjec[arrKey]) ? prevEjec[arrKey] : [];
-            const inArr = Array.isArray(inEjec[arrKey]) ? inEjec[arrKey] : [];
-            if (prevArr.length > 0 && inArr.length === 0) {
-              mergedEjec[arrKey] = prevArr;
-            } else if (arrKey === 'ot_versiones' && prevArr.length > inArr.length) {
-              const mapOt = new Map();
-              prevArr.forEach(o => mapOt.set(Number(o.version || o.id_doc), o));
-              inArr.forEach(o => mapOt.set(Number(o.version || o.id_doc), o));
-              mergedEjec.ot_versiones = Array.from(mapOt.values()).sort((a, b) => Number(b.version || 0) - Number(a.version || 0));
+          if (!parsed.ejecucion_v1 || Object.keys(parsed.ejecucion_v1).length === 0) {
+            parsed.ejecucion_v1 = prevJson.ejecucion_v1;
+          } else {
+            // Cuando la petición envía ejecucion_v1 explícito, se respeta la decisión operativa del usuario (incluyendo desasignaciones o arreglos vacíos)
+            // Solo preservamos historial inmutable de traza si no vino en el payload
+            if (!parsed.ejecucion_v1.ot_versiones && Array.isArray(prevJson.ejecucion_v1.ot_versiones)) {
+              parsed.ejecucion_v1.ot_versiones = prevJson.ejecucion_v1.ot_versiones;
             }
           }
-          if (prevEjec.preparacion_salida) {
-            const prevInsp = prevEjec.preparacion_salida.inspecciones_patio || {};
-            const inInsp = inEjec.preparacion_salida?.inspecciones_patio || {};
-            if (Object.keys(prevInsp).length > 0 && Object.keys(inInsp).length === 0) {
-              mergedEjec.preparacion_salida = prevEjec.preparacion_salida;
-            }
-          }
-          if (!allowRegression && prevEjec.regimen_operacional_confirmado && !inEjec.regimen_operacional_confirmado) {
-            mergedEjec.regimen_operacional_confirmado = true;
-            if (!inEjec.regimen_operacional && prevEjec.regimen_operacional) {
-              mergedEjec.regimen_operacional = prevEjec.regimen_operacional;
-            }
-          }
-          if (prevEjec.decision && !inEjec.decision) mergedEjec.decision = prevEjec.decision;
-          if (prevEjec.asignacion_confirmada && !inEjec.asignacion_confirmada) mergedEjec.asignacion_confirmada = prevEjec.asignacion_confirmada;
-          if (!allowRegression && estadoDB >= 4 && (!inEjec.subtab_activa || inEjec.subtab_activa === 'validacion') && prevEjec.subtab_activa && prevEjec.subtab_activa !== 'validacion') {
-            mergedEjec.subtab_activa = prevEjec.subtab_activa;
-            mergedEjec.subtab_actual_view = prevEjec.subtab_actual_view || prevEjec.subtab_activa;
-          }
-          for (const planKey of ['fecha_salida_plan', 'fecha_fin_plan', 'hora_salida_plan', 'hora_llegada_plan', 'hora_fin_plan', 'horas_minimas', 'servicio']) {
-            if ((!inEjec[planKey] || inEjec[planKey] === '') && prevEjec[planKey]) {
-              mergedEjec[planKey] = prevEjec[planKey];
-            }
-          }
-          parsed.ejecucion_v1 = mergedEjec;
         }
 
         // REQ-1100 & REQ-1103: Gobernanza de vigencia de cotizaciones en servicios en operación (Estado >= 3)
         if (parsed.crm_v1) {
-          const prevCrm = currentPry?.json_field?.crm_v1 || {};
+          const prevCrm = ((currentPry && currentPry.json_field && currentPry.json_field.crm_v1) || {}) || {};
           if (!allowRegression && prevCrm.regimen_operacional_confirmado && !parsed.crm_v1.regimen_operacional_confirmado) {
             parsed.crm_v1.regimen_operacional_confirmado = true;
             if (!parsed.crm_v1.regimen_operacional && prevCrm.regimen_operacional) {
@@ -606,16 +656,16 @@ class ProyectoModel {
           });
           const cots = Array.from(cotsMap.values()).sort((a, b) => Number(b.version || 0) - Number(a.version || 0));
           parsed.crm_v1.cotizaciones_historicas = cots;
-          const countEnvios = (arr) => arr.reduce((acc, c) => acc + (Array.isArray(c?.eventos_envio) ? c.eventos_envio.length : (c?.evento_envio ? 1 : 0)), 0);
+          const countEnvios = (arr) => arr.reduce((acc, c) => acc + (Array.isArray((c && c.eventos_envio)) ? c.eventos_envio.length : ((c && c.evento_envio) ? 1 : 0)), 0);
           const enviosAumentaron = countEnvios(cots) > countEnvios(prevCots);
 
           const enviadas = cots
-            .filter(c => (Array.isArray(c?.eventos_envio) && c.eventos_envio.length > 0) || Boolean(c?.evento_envio))
+            .filter(c => (Array.isArray((c && c.eventos_envio)) && c.eventos_envio.length > 0) || Boolean((c && c.evento_envio)))
             .sort((a, b) => Number(b.version || 0) - Number(a.version || 0));
           const ultimaEnviada = enviadas.length > 0 ? enviadas[0] : null;
 
           cots.forEach(c => {
-            const fueEnviada = (Array.isArray(c?.eventos_envio) && c.eventos_envio.length > 0) || Boolean(c?.evento_envio);
+            const fueEnviada = (Array.isArray((c && c.eventos_envio)) && c.eventos_envio.length > 0) || Boolean((c && c.evento_envio));
             if (fueEnviada) {
               c.estado_vigencia = (ultimaEnviada && Number(c.version) === Number(ultimaEnviada.version))
                 ? 'ENVIADA_VIGENTE'
@@ -629,7 +679,7 @@ class ProyectoModel {
           const fueRecienEnviada = Boolean(versionRecienEnviada > 0 || enviosAumentaron);
           delete parsed.crm_v1.cotizacion_recien_enviada_version;
 
-          const requiereRiggerActivo = Boolean(parsed.crm_v1?.requiere_rigger || parsed.crm_v1?.requiereRigger);
+          const requiereRiggerActivo = Boolean((parsed.crm_v1 && parsed.crm_v1.requiere_rigger) || (parsed.crm_v1 && parsed.crm_v1.requiereRigger));
 
           if (Array.isArray(parsed.crm_v1.lineas_servicio) && prevLineasOp.length > 0) {
             parsed.crm_v1.lineas_servicio = this._mergeAsignacionesOperativas(parsed.crm_v1.lineas_servicio, prevLineasOp);
@@ -742,6 +792,47 @@ class ProyectoModel {
               parsed.crm_v1.es_valor_fijo = true;
               nuevoPisoMinimoParaReports = 0;
             }
+          }
+        }
+
+        // SPEC-132: BLINDAJE RELACIONAL DE ASIGNACIÓN (ANTI-RESURRECCIÓN DE EQUIPOS REEMPLAZADOS)
+        if (estadoDB >= 4) {
+          try {
+            const { rows: reempRows } = await this.pool.query(`
+              SELECT id_equipo FROM tpry_rel_equipo 
+              WHERE id_proyecto = $1 AND estado_real = 'REEMPLAZADO'
+            `, [id_proyecto]);
+            const reempSet = new Set(reempRows.map(r => String(r.id_equipo)));
+
+            const { rows: progRows } = await this.pool.query(`
+              SELECT id_equipo, rol_equipo FROM tpry_rel_equipo 
+              WHERE id_proyecto = $1 AND COALESCE(estado_real, 'PROGRAMADO') NOT IN ('CANCELADO', 'REEMPLAZADO')
+              ORDER BY id_rel_equipo ASC
+            `, [id_proyecto]);
+            const matchedProg = progRows.find(r => (r.rol_equipo || '').toUpperCase().includes('GRUA') || (r.rol_equipo || '').toUpperCase().includes('PLUMA'));
+            const progPrincipal = (matchedProg && matchedProg.id_equipo) || (progRows[0] && progRows[0].id_equipo);
+
+            if (reempSet.size > 0 && progPrincipal) {
+              if (Array.isArray((parsed.crm_v1 && parsed.crm_v1.lineas_servicio))) {
+                parsed.crm_v1.lineas_servicio.forEach(l => {
+                  if (l && reempSet.has(String(l.equipo_asignado_id))) {
+                    l.equipo_asignado_id = progPrincipal;
+                  }
+                });
+              }
+              if (Array.isArray((parsed.crm_v1 && parsed.crm_v1.lineas_operativas_vigentes))) {
+                parsed.crm_v1.lineas_operativas_vigentes.forEach(l => {
+                  if (l && reempSet.has(String(l.equipo_asignado_id))) {
+                    l.equipo_asignado_id = progPrincipal;
+                  }
+                });
+              }
+              if (parsed.ejecucion_v1 && reempSet.has(String(parsed.ejecucion_v1.equipo_id))) {
+                parsed.ejecucion_v1.equipo_id = progPrincipal;
+              }
+            }
+          } catch (guardErr) {
+            console.warn(`[updateProyecto] Advertencia protegiendo asignacion en #${id_proyecto}:`, guardErr.message);
           }
         }
 
@@ -879,7 +970,7 @@ class ProyectoModel {
         ? JSON.parse(JSON.stringify(jsonField.crm_v1.lineas_borrador_comercial))
         : JSON.parse(JSON.stringify(jsonField.crm_v1.lineas_servicio || []));
 
-      if (Boolean(jsonField.crm_v1?.requiere_rigger || jsonField.crm_v1?.requiereRigger)) {
+      if (Boolean((jsonField.crm_v1 && jsonField.crm_v1.requiere_rigger) || (jsonField.crm_v1 && jsonField.crm_v1.requiereRigger))) {
         lineasParaSnapshot = lineasParaSnapshot.filter(l => !esLineaRiggerFantasma(l));
       }
 
@@ -980,14 +1071,14 @@ class ProyectoModel {
       let emisorBase = EMISORES[idEmisora] || EMISORES[9];
       
       const emisor = {
-        nombre: emisorObjDB?.razon_social || emisorObjDB?.name_empresa || emisorBase.nombre,
-        rut: emisorObjDB?.rut_empresa || emisorBase.rut,
-        giro: emisorObjDB?.giro || emisorBase.giro,
-        direccion: emisorObjDB?.direccion || emisorBase.direccion,
-        fono: emisorObjDB?.fono_contacto || emisorBase.fono,
+        nombre: (emisorObjDB && emisorObjDB.razon_social) || (emisorObjDB && emisorObjDB.name_empresa) || emisorBase.nombre,
+        rut: (emisorObjDB && emisorObjDB.rut_empresa) || emisorBase.rut,
+        giro: (emisorObjDB && emisorObjDB.giro) || emisorBase.giro,
+        direccion: (emisorObjDB && emisorObjDB.direccion) || emisorBase.direccion,
+        fono: (emisorObjDB && emisorObjDB.fono_contacto) || emisorBase.fono,
         color: emisorBase.color,
         colorLight: emisorBase.colorLight,
-        logoPath: emisorObjDB?.logo_empresa || emisorBase.logoPath
+        logoPath: (emisorObjDB && emisorObjDB.logo_empresa) || emisorBase.logoPath
       };
 
       const crm = jsonField.crm_v1 || {};
@@ -1134,9 +1225,9 @@ class ProyectoModel {
 
       // Formatear saltos de línea de condiciones para HTML y cláusula contractual de régimen
       const esCaso5 = true;
-      const kmEstimado = parseFloat(crm.distancia_km ?? crm.snapshot_comercial?.distancia_km) || (crm.incluye_flete ? 35 : 0);
-      const regimenOpDefinido = String(p.json_field?.ejecucion_v1?.regimen_operacional || crm.regimen_operacional || '').toUpperCase(); const glosaPoliticaOperacional = regimenOpDefinido === 'RURAL' ? 'POLÍTICA RURAL (Cobro inicio a término en obra)' : (regimenOpDefinido === 'URBANO' ? 'POLÍTICA URBANA (Cobro salida de base a término en obra)' : 'Sujeto a Verificación Operacional (Según Condiciones Generales)'); const esUrbano = kmEstimado <= 30;
-      const penCot = crm.pensiones || crm.snapshot_comercial?.pensiones || {};
+      const kmEstimado = parseFloat((crm.distancia_km !== undefined ? crm.distancia_km : (crm.snapshot_comercial && crm.snapshot_comercial.distancia_km))) || (crm.incluye_flete ? 35 : 0);
+      const regimenOpDefinido = String((p.json_field && p.json_field.ejecucion_v1 && p.json_field.ejecucion_v1.regimen_operacional) || crm.regimen_operacional || '').toUpperCase(); const glosaPoliticaOperacional = regimenOpDefinido === 'RURAL' ? 'POLÍTICA RURAL (Cobro inicio a término en obra)' : (regimenOpDefinido === 'URBANO' ? 'POLÍTICA URBANA (Cobro salida de base a término en obra)' : 'Sujeto a Verificación Operacional (Según Condiciones Generales)'); const esUrbano = kmEstimado <= 30;
+      const penCot = crm.pensiones || (crm.snapshot_comercial && crm.snapshot_comercial.pensiones) || {};
       const fmtPenCot = (val) => val === 'CLIENTE' ? 'Costeado por Cliente' : (val === 'SAN_PABLO' ? 'Costeado por San Pablo' : 'Por Definir');
       let clausulaRegimen = `• CÓMPUTO DE HORAS SEGÚN POLÍTICA OPERACIONAL: En servicios bajo Política Urbana, el cobro de horas al cliente se contabiliza desde la salida del equipo de la base Grúas San Pablo hasta el término del servicio en obra. En servicios bajo Política Rural, el cobro de horas al cliente se contabiliza desde el inicio hasta el término del servicio en obra.`;
       if (!esCaso5) {
@@ -1302,7 +1393,7 @@ class ProyectoModel {
               <td class="info-value">
                 • <strong>Dirección:</strong> ${crm.obra_direccion || '—'}<br>
                 • <strong>Comuna/Ciudad:</strong> ${crm.obra_ciudad || '—'}
-                ${crm.coordenadas_mapa?.lat ? `<br>• <strong>Coordenadas GPS:</strong> <span style="font-family: monospace; font-size: 8.5px;">${crm.coordenadas_mapa.lat}, ${crm.coordenadas_mapa.lng}</span>` : ''}
+                ${(crm.coordenadas_mapa && crm.coordenadas_mapa.lat) ? `<br>• <strong>Coordenadas GPS:</strong> <span style="font-family: monospace; font-size: 8.5px;">${crm.coordenadas_mapa.lat}, ${crm.coordenadas_mapa.lng}</span>` : ''}
               </td>
             </tr>
             <tr>
@@ -1602,14 +1693,14 @@ class ProyectoModel {
 
       let emisorBase = EMISORES[p.id_empresa_emisora] || EMISORES[9];
       const emisor = {
-        nombre: emisorObjDB?.razon_social || emisorObjDB?.name_empresa || emisorBase.nombre,
-        rut: emisorObjDB?.rut_empresa || emisorBase.rut,
-        giro: emisorObjDB?.giro || emisorBase.giro,
-        direccion: emisorObjDB?.direccion || emisorBase.direccion,
-        fono: emisorObjDB?.fono_contacto || emisorBase.fono,
+        nombre: (emisorObjDB && emisorObjDB.razon_social) || (emisorObjDB && emisorObjDB.name_empresa) || emisorBase.nombre,
+        rut: (emisorObjDB && emisorObjDB.rut_empresa) || emisorBase.rut,
+        giro: (emisorObjDB && emisorObjDB.giro) || emisorBase.giro,
+        direccion: (emisorObjDB && emisorObjDB.direccion) || emisorBase.direccion,
+        fono: (emisorObjDB && emisorObjDB.fono_contacto) || emisorBase.fono,
         color: emisorBase.color,
         colorLight: emisorBase.colorLight,
-        logoPath: emisorObjDB?.logo_empresa || emisorBase.logoPath
+        logoPath: (emisorObjDB && emisorObjDB.logo_empresa) || emisorBase.logoPath
       };
 
       let finalLogoPath = emisor.logoPath;
@@ -1658,8 +1749,8 @@ class ProyectoModel {
       const horaFin = ejec.hora_fin_plan || '18:00';
 
       // Mandante y Obra
-      const clienteNombre = clienteObj?.razon_social || clienteObj?.name_empresa || p.rut_cliente || 'Cliente General';
-      const clienteRut = clienteObj?.rut_empresa || p.rut_cliente || 'N/A';
+      const clienteNombre = (clienteObj && clienteObj.razon_social) || (clienteObj && clienteObj.name_empresa) || p.rut_cliente || 'Cliente General';
+      const clienteRut = (clienteObj && clienteObj.rut_empresa) || p.rut_cliente || 'N/A';
       const obraNombre = crm.obra_nombre || crm.faena_nombre || p.nombre_proyecto || 'Faena en Terreno';
       const obraDireccion = crm.obra_direccion || crm.direccion_faena || 'Dirección por confirmar';
       const obraCiudad = crm.obra_ciudad || crm.comuna_faena || 'Temuco';
@@ -1667,9 +1758,63 @@ class ProyectoModel {
       const obraTelefono = crm.contacto_terreno_fono || crm.contacto_telefono || emisor.fono;
       const coordenadasGps = (crm.lat && crm.lng) ? `${crm.lat}, ${crm.lng}` : (crm.coordenadas_gps || 'No especificadas');
 
-      // Flota & Convoy Asignado
+      // Flota & Convoy Asignado (Prioridad Relacional: tpry_rel_equipo + tpry_rel_persona + tequ_log_desplazamiento)
       const flotaItems = [];
       const lineasServicio = crm.lineas_servicio || [];
+
+      let equiposAsignadosBD = [];
+      try {
+        const eqRelRes = await client.query(`
+          SELECT re.id_rel_equipo, re.id_equipo, re.rol_equipo, re.fecha_plan_ini, re.fecha_plan_fin,
+                 e.patente, e.modelo, e.marca, COALESCE(e.tipo_equipo, 'Grúa Móvil') AS tipo_equipo,
+                 e.codigo_interno
+          FROM tpry_rel_equipo re
+          INNER JOIN tequ_equipo e ON re.id_equipo = e.id_equipo
+          WHERE re.id_proyecto = $1
+            AND COALESCE(re.estado_real, 'PROGRAMADO') NOT IN ('CANCELADO', 'REEMPLAZADO')
+          ORDER BY re.fecha_plan_ini ASC, re.id_rel_equipo ASC
+        `, [id_proyecto]);
+        equiposAsignadosBD = eqRelRes.rows || [];
+      } catch (errEqRel) {
+        console.warn('[generarOTVersion] Advertencia consultando tpry_rel_equipo:', errEqRel.message);
+      }
+
+      let personasRelOT = [];
+      const eqToPersonaRelMap = new Map();
+      try {
+        const perRelPreRes = await client.query(`
+          SELECT rp.id_rel_persona, rp.id_user, rp.id_equipo, rp.rol_asignado, u.name_frst, u.apellido_pat, u.rut as rut_user, u.email, u.movil as fono
+          FROM tpry_rel_persona rp
+          INNER JOIN tsec_users u ON rp.id_user = u.id_user
+          WHERE rp.id_proyecto = $1 AND COALESCE(rp.estado_real, 'PROGRAMADO') NOT IN ('CANCELADO', 'REEMPLAZADO')
+          ORDER BY rp.fecha_plan_ini ASC, rp.id_rel_persona ASC
+        `, [id_proyecto]);
+        personasRelOT = perRelPreRes.rows || [];
+        personasRelOT.forEach(pr => {
+          const rolU = String(pr.rol_asignado || '').toUpperCase();
+          const esOpOChof = rolU.includes('OPERADOR') || rolU.includes('CHOFER') || rolU.includes('CONDUCTOR');
+          if (pr.id_equipo && esOpOChof && !eqToPersonaRelMap.has(Number(pr.id_equipo))) {
+            eqToPersonaRelMap.set(Number(pr.id_equipo), pr);
+          }
+        });
+      } catch (errPerPre) {
+        console.warn('[generarOTVersion] Advertencia pre-consultando tpry_rel_persona:', errPerPre.message);
+      }
+
+      const eqToUserRelMap = new Map();
+      try {
+        const despRelRes = await client.query(`
+          SELECT id_equipo, id_user_chofer
+          FROM tequ_log_desplazamiento
+          WHERE id_proyecto = $1 AND id_equipo IS NOT NULL AND id_user_chofer IS NOT NULL
+          ORDER BY id_log_desplazamiento DESC
+        `, [id_proyecto]);
+        (despRelRes.rows || []).forEach(d => {
+          const eid = Number(d.id_equipo);
+          const uid = Number(d.id_user_chofer);
+          if (eid && uid && !eqToUserRelMap.has(eid)) eqToUserRelMap.set(eid, uid);
+        });
+      } catch (_) {}
 
       // Horas Mínimas Contractuales (Piso Mínimo)
       // REQ-1105: Clasificación determinista por Categoría/Subcategoría (Excluyendo Personal Certificado y Traslados)
@@ -1714,7 +1859,7 @@ class ProyectoModel {
       };
 
       // Filtrar exclusivamente líneas de Equipos Principales (excluyendo Personal Certificado y Traslados)
-      // Priorizar líneas base comerciales y deduplicar por equipo físico (1 Patente = 1 Política de Cobro)
+      // Priorizar líneas base comerciales y asociar a equipos relacionales activos cuando existan
       const lineasEquiposRaw = lineasServicio.filter(l => !esLineaPersonalOT(l) && !esLineaTrasladoOT(l));
       const lineasEquiposBase = lineasEquiposRaw.filter(l => l.is_linea_base !== false);
       const lineasEquiposCandidatas = [
@@ -1723,17 +1868,48 @@ class ProyectoModel {
       ];
       const lineasEquiposOT = [];
       const patentesEquiposOT = new Set();
-      lineasEquiposCandidatas.forEach((l, idx) => {
-        const eqId = l.equipo_asignado_id || l.equipo_id || (lineasEquiposOT.length === 0 ? ejec.equipo_id : null);
-        const eqObj = eqId ? (getEquipoInfo(eqId) || {}) : {};
-        const pat = (eqObj.patente || eqObj.ppu || (typeof eqId === 'string' ? eqId : '') || '').toUpperCase().trim();
-        const dedupKey = pat ? `PAT_${pat}` : (eqId ? `EQ_${eqId}` : `LINE_${idx}`);
-        if ((pat || eqId) && patentesEquiposOT.has(dedupKey)) return;
-        // Ignorar líneas sintéticas operativas sin tarifa si ya existe al menos una línea base comercial
-        if (l.is_linea_base === false && Number(l.valorUnitario || l.valor_unitario || 0) === 0 && !eqId && lineasEquiposBase.length > 0) return;
-        if (pat || eqId) patentesEquiposOT.add(dedupKey);
-        lineasEquiposOT.push({ ...l, _resolved_eq_id: eqId, _resolved_patente: pat, _resolved_eq_obj: eqObj });
-      });
+
+      if (equiposAsignadosBD.length > 0) {
+        const equiposOperativosRel = equiposAsignadosBD.filter(e => {
+          const rolU = String(e.rol_equipo || '').toUpperCase();
+          const tipU = String(e.tipo_equipo || '').toUpperCase();
+          return !rolU.includes('TRASLADO') && !tipU.includes('TRACTO') && !tipU.includes('RAMPLA') && !tipU.includes('CAMA BAJA');
+        });
+        const baseRelList = equiposOperativosRel.length > 0 ? equiposOperativosRel : equiposAsignadosBD;
+        const lineasValidas = lineasEquiposCandidatas.filter(l => !(l.is_linea_base === false && Number(l.valorUnitario || l.valor_unitario || 0) === 0 && lineasEquiposBase.length > 0));
+
+        baseRelList.forEach((eqRel, idx) => {
+          const pat = String(eqRel.patente || '').toUpperCase().trim();
+          const dedupKey = pat ? `PAT_${pat}` : `EQ_${eqRel.id_equipo}`;
+          if (patentesEquiposOT.has(dedupKey)) return;
+          patentesEquiposOT.add(dedupKey);
+
+          const lineaMatch =
+            lineasValidas.find(l => Number(l.equipo_asignado_id || l.equipo_id || 0) === Number(eqRel.id_equipo)) ||
+            lineasValidas[idx] ||
+            lineasValidas[0] ||
+            {};
+
+          lineasEquiposOT.push({
+            ...lineaMatch,
+            _resolved_eq_id: eqRel.id_equipo,
+            _resolved_patente: pat,
+            _resolved_eq_obj: eqRel
+          });
+        });
+      } else {
+        lineasEquiposCandidatas.forEach((l, idx) => {
+          const eqId = l.equipo_asignado_id || l.equipo_id || (lineasEquiposOT.length === 0 ? ejec.equipo_id : null);
+          const eqObj = eqId ? (getEquipoInfo(eqId) || {}) : {};
+          const pat = (eqObj.patente || eqObj.ppu || (typeof eqId === 'string' ? eqId : '') || '').toUpperCase().trim();
+          const dedupKey = pat ? `PAT_${pat}` : (eqId ? `EQ_${eqId}` : `LINE_${idx}`);
+          if ((pat || eqId) && patentesEquiposOT.has(dedupKey)) return;
+          // Ignorar líneas sintéticas operativas sin tarifa si ya existe al menos una línea base comercial
+          if (l.is_linea_base === false && Number(l.valorUnitario || l.valor_unitario || 0) === 0 && !eqId && lineasEquiposBase.length > 0) return;
+          if (pat || eqId) patentesEquiposOT.add(dedupKey);
+          lineasEquiposOT.push({ ...l, _resolved_eq_id: eqId, _resolved_patente: pat, _resolved_eq_obj: eqObj });
+        });
+      }
 
       let horasMinimas = 8.0;
       let pisoMinimoTexto = '8 hrs diarias mínimas';
@@ -1768,11 +1944,12 @@ class ProyectoModel {
         return esLineaPersonalOT(l) || esLineaTrasladoOT(l);
       };
 
-      // Segmento 1: Flota Principal (Grúas y Equipos de Izaje Primario)
+      // Segmento 1 y 2: Construcción de Flota (Prioridad Relacional tpry_rel_equipo -> fallback json_field)
       const fmtFechaCortaOT = (f) => {
-        if (!f || typeof f !== 'string') return '';
-        const m = f.trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
-        return m ? `${m[3]}-${m[2]}-${m[1]}` : f;
+        if (!f) return '';
+        const str = (f instanceof Date) ? f.toISOString() : String(f);
+        const m = str.trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+        return m ? `${m[3]}-${m[2]}-${m[1]}` : str;
       };
       const fmtRangoTurnoOT = (ini, fin) => {
         const f1 = fmtFechaCortaOT(ini);
@@ -1781,43 +1958,7 @@ class ProyectoModel {
         return f1 || f2 || '';
       };
 
-      const patentesFlotaVistas = new Set(); lineasEquiposOT.forEach((l, idx) => {
-        if (isTrasladoOrLogistica(l)) return; // Excluir traslados/fletes de la flota principal
-
-        const eqId = l._resolved_eq_id || l.equipo_asignado_id || l.equipo_id;
-        if (eqId) {
-          const eqObj = getEquipoInfo(eqId) || {}; const patFlota = String(eqObj.patente || eqObj.ppu || eqId || '').toUpperCase().trim(); if (patFlota && patentesFlotaVistas.has(patFlota)) return; if (patFlota) patentesFlotaVistas.add(patFlota);
-          const turnos = Array.isArray(l.turnos_operadores) && l.turnos_operadores.length > 0
-            ? l.turnos_operadores.filter(t => t && t.operador_id)
-            : [];
-          let choferLabel = 'Sin Operador Asignado';
-          if (turnos.length > 0) {
-            choferLabel = turnos.map(t => {
-              const u = getUserInfo(t.operador_id) || {};
-              const nom = u.nombre_user || u.name_frst || 'Operador';
-              const rng = fmtRangoTurnoOT(t.fecha_ini, t.fecha_fin);
-              return rng ? `<strong>${nom}</strong> <span style="color:#475569;">(${rng})</span>` : `<strong>${nom}</strong>`;
-            }).join('<br>');
-          } else {
-            const opObj = getUserInfo(l.operador_asignado_id || ejec.operador_id) || {};
-            if (opObj.nombre_user || opObj.name_frst) {
-              const rng = fmtRangoTurnoOT(l.fecha_plan_ini, l.fecha_plan_fin);
-              choferLabel = rng
-                ? `<strong>${opObj.nombre_user || opObj.name_frst}</strong> (Operador • ${rng})`
-                : `${opObj.nombre_user || opObj.name_frst} (Operador)`;
-            }
-          }
-          flotaItems.push({
-            segmento: 'Izaje Principal',
-            tipo: l.tipo || eqObj.tipo || 'Grúa Móvil',
-            modelo: l.subcategoria || eqObj.nombre_equipo || eqObj.modelo || 'General',
-            patente: (eqObj.patente || eqObj.ppu || eqId || '').toUpperCase(),
-            chofer: choferLabel
-          });
-        }
-      });
-
-      // Segmento 2: Traslados & Logística
+      const patentesFlotaVistas = new Set();
       const equiposExtra = Array.isArray(ejec.equipos_extra) ? ejec.equipos_extra : [];
       const fmtModalidadTrasladoOT = (mod) => {
         const m = String(mod || '').toUpperCase().trim();
@@ -1826,52 +1967,135 @@ class ProyectoModel {
         if (m === 'IDA_VUELTA') return 'IDA Y VUELTA';
         return '';
       };
-      equiposExtra.forEach((ex, idx) => {
-        const eqId = typeof ex === 'object' ? ex.id_equipo : ex;
-        if (eqId) {
-          const eqObj = getEquipoInfo(eqId) || {}; const patFlota = String(eqObj.patente || eqObj.ppu || eqId || '').toUpperCase().trim(); if (patFlota && patentesFlotaVistas.has(patFlota)) return; if (patFlota) patentesFlotaVistas.add(patFlota);
-          const chObj = getUserInfo(ex.chofer_id || ejec.chofer_id) || {};
-          const modTexto = fmtModalidadTrasladoOT(ex.modalidad_traslado);
-          const rngEx = fmtRangoTurnoOT(ex.fecha_plan_ini, ex.fecha_plan_fin);
-          const chNombre = chObj.nombre_user || chObj.name_frst ? `${chObj.nombre_user || chObj.name_frst} (Chofer)` : 'Sin Chofer Asignado';
-          flotaItems.push({
-            segmento: modTexto ? `Traslado (${modTexto})` : 'Traslado & Logística',
-            tipo: ex.tipo || eqObj.tipo || 'Transporte',
-            modelo: eqObj.nombre_equipo || ex.subcategoria || ex.descripcion || 'Cama Baja',
-            patente: (eqObj.patente || eqObj.ppu || eqId || '').toUpperCase(),
-            chofer: rngEx ? `${chNombre} <span style="color:#475569;">(${rngEx})</span>` : chNombre
-          });
-        }
-      });
 
-      // Si no hay equipos_extra pero lineasServicio tenía una línea de traslado con equipo asignado:
-      if (equiposExtra.length === 0) {
-        lineasServicio.filter(esLineaTrasladoOT).forEach((l) => {
+      if (equiposAsignadosBD.length > 0) {
+        equiposAsignadosBD.forEach((eqRel) => {
+          const patFlota = String(eqRel.patente || eqRel.id_equipo || '').toUpperCase().trim();
+          if (patFlota && patentesFlotaVistas.has(patFlota)) return;
+          if (patFlota) patentesFlotaVistas.add(patFlota);
+
+          const rolUpper = String(eqRel.rol_equipo || '').toUpperCase();
+          const tipUpper = String(eqRel.tipo_equipo || '').toUpperCase();
+          const esTransporte = rolUpper.includes('TRASLADO') || rolUpper.includes('TRANSPORTE') || tipUpper.includes('TRACTO') || tipUpper.includes('CAMA BAJA') || tipUpper.includes('RAMPLA');
+
+          // Cruce de operador/chofer con prioridad relacional estricta:
+          // 1) tpry_rel_persona vinculada directamente al id_equipo
+          // 2) tequ_log_desplazamiento del equipo
+          // 3) línea comercial o extraAsoc
+          const perDirecta = eqToPersonaRelMap.get(Number(eqRel.id_equipo));
+          let userIdMatch = perDirecta ? perDirecta.id_user : (eqToUserRelMap.get(Number(eqRel.id_equipo)) || null);
+          const lineaAsoc = lineasServicio.find(l => Number(l.equipo_asignado_id || l.equipo_id || 0) === Number(eqRel.id_equipo));
+          const extraAsoc = equiposExtra.find(ex => Number(typeof ex === 'object' ? ex.id_equipo : ex) === Number(eqRel.id_equipo));
+
+          let choferLabel = esTransporte ? 'Sin Chofer Asignado' : 'Sin Operador Asignado';
+          const turnos = Array.isArray((lineaAsoc && lineaAsoc.turnos_operadores)) && lineaAsoc.turnos_operadores.length > 0
+            ? lineaAsoc.turnos_operadores.filter(t => t && t.operador_id)
+            : [];
+
+          if (turnos.length > 0) {
+            choferLabel = turnos.map(t => {
+              const u = getUserInfo(t.operador_id) || {};
+              const nom = u.nombre_user || u.name_frst || 'Operador';
+              const rng = fmtRangoTurnoOT(t.fecha_ini, t.fecha_fin);
+              return rng ? `<strong>${nom}</strong> <span style="color:#475569;">(${rng})</span>` : `<strong>${nom}</strong>`;
+            }).join('<br>');
+          } else {
+            if (!userIdMatch) {
+              userIdMatch = (lineaAsoc && lineaAsoc.operador_asignado_id) || (extraAsoc && extraAsoc.chofer_id) || null;
+            }
+
+            const uObj = userIdMatch ? (getUserInfo(userIdMatch) || {}) : {};
+            const rngEq = fmtRangoTurnoOT(eqRel.fecha_plan_ini, eqRel.fecha_plan_fin);
+            if (uObj.nombre_user || uObj.name_frst) {
+              const rolLbl = (perDirecta && perDirecta.rol_asignado) || (esTransporte ? 'Chofer' : 'Operador');
+              const nomStr = uObj.nombre_user || uObj.name_frst;
+              choferLabel = rngEq
+                ? `<strong>${nomStr}</strong> (${rolLbl} • ${rngEq})`
+                : `${nomStr} (${rolLbl})`;
+            }
+          }
+
+          const modTexto = fmtModalidadTrasladoOT((extraAsoc && extraAsoc.modalidad_traslado));
+          flotaItems.push({
+            segmento: esTransporte ? (modTexto ? `Traslado (${modTexto})` : 'Traslado & Logística') : 'Izaje Principal',
+            tipo: eqRel.tipo_equipo || (esTransporte ? 'Transporte' : 'Grúa Móvil'),
+            modelo: eqRel.modelo || eqRel.codigo_interno || (lineaAsoc && lineaAsoc.subcategoria) || 'General',
+            patente: patFlota,
+            chofer: choferLabel
+          });
+        });
+      } else {
+        lineasEquiposOT.forEach((l, idx) => {
+          if (isTrasladoOrLogistica(l)) return; // Excluir traslados/fletes de la flota principal
+
           const eqId = l._resolved_eq_id || l.equipo_asignado_id || l.equipo_id;
           if (eqId) {
             const eqObj = getEquipoInfo(eqId) || {}; const patFlota = String(eqObj.patente || eqObj.ppu || eqId || '').toUpperCase().trim(); if (patFlota && patentesFlotaVistas.has(patFlota)) return; if (patFlota) patentesFlotaVistas.add(patFlota);
-            const chObj = getUserInfo(l.operador_asignado_id || ejec.chofer_id) || {};
+            const turnos = Array.isArray(l.turnos_operadores) && l.turnos_operadores.length > 0
+              ? l.turnos_operadores.filter(t => t && t.operador_id)
+              : [];
+            let choferLabel = 'Sin Operador Asignado';
+            if (turnos.length > 0) {
+              choferLabel = turnos.map(t => {
+                const u = getUserInfo(t.operador_id) || {};
+                const nom = u.nombre_user || u.name_frst || 'Operador';
+                const rng = fmtRangoTurnoOT(t.fecha_ini, t.fecha_fin);
+                return rng ? `<strong>${nom}</strong> <span style="color:#475569;">(${rng})</span>` : `<strong>${nom}</strong>`;
+              }).join('<br>');
+            } else {
+              const opObj = getUserInfo(l.operador_asignado_id) || {};
+              if (opObj.nombre_user || opObj.name_frst) {
+                const rng = fmtRangoTurnoOT(l.fecha_plan_ini, l.fecha_plan_fin);
+                choferLabel = rng
+                  ? `<strong>${opObj.nombre_user || opObj.name_frst}</strong> (Operador • ${rng})`
+                  : `${opObj.nombre_user || opObj.name_frst} (Operador)`;
+              }
+            }
             flotaItems.push({
-              segmento: 'Traslado & Logística',
-              tipo: l.tipo || eqObj.tipo || 'Transporte',
-              modelo: eqObj.nombre_equipo || eqObj.modelo || l.subcategoria || l.descripcion || 'Cama Baja',
+              segmento: 'Izaje Principal',
+              tipo: l.tipo || eqObj.tipo || 'Grúa Móvil',
+              modelo: l.subcategoria || eqObj.nombre_equipo || eqObj.modelo || 'General',
               patente: (eqObj.patente || eqObj.ppu || eqId || '').toUpperCase(),
-              chofer: chObj.nombre_user || chObj.name_frst ? `${chObj.nombre_user || chObj.name_frst} (Chofer)` : 'Sin Chofer Asignado'
+              chofer: choferLabel
             });
           }
         });
-      }
 
-      if (flotaItems.length === 0 && ejec.equipo_id) {
-        const eqObj = getEquipoInfo(ejec.equipo_id) || {};
-        const opObj = getUserInfo(ejec.operador_id) || {};
-        flotaItems.push({
-          segmento: 'Izaje Principal',
-          tipo: eqObj.tipo || 'Grúa',
-          modelo: eqObj.nombre_equipo || 'Equipo Principal',
-          patente: (eqObj.patente || ejec.equipo_id || '').toUpperCase(),
-          chofer: opObj.nombre_user ? `${opObj.nombre_user} (Operador)` : 'Asignado'
+        equiposExtra.forEach((ex, idx) => {
+          const eqId = typeof ex === 'object' ? ex.id_equipo : ex;
+          if (eqId) {
+            const eqObj = getEquipoInfo(eqId) || {}; const patFlota = String(eqObj.patente || eqObj.ppu || eqId || '').toUpperCase().trim(); if (patFlota && patentesFlotaVistas.has(patFlota)) return; if (patFlota) patentesFlotaVistas.add(patFlota);
+            const chObj = getUserInfo(ex.chofer_id) || {};
+            const modTexto = fmtModalidadTrasladoOT(ex.modalidad_traslado);
+            const rngEx = fmtRangoTurnoOT(ex.fecha_plan_ini, ex.fecha_plan_fin);
+            const chNombre = chObj.nombre_user || chObj.name_frst ? `${chObj.nombre_user || chObj.name_frst} (Chofer)` : 'Sin Chofer Asignado';
+            flotaItems.push({
+              segmento: modTexto ? `Traslado (${modTexto})` : 'Traslado & Logística',
+              tipo: ex.tipo || eqObj.tipo || 'Transporte',
+              modelo: eqObj.nombre_equipo || ex.subcategoria || ex.descripcion || 'Cama Baja',
+              patente: (eqObj.patente || eqObj.ppu || eqId || '').toUpperCase(),
+              chofer: rngEx ? `${chNombre} <span style="color:#475569;">(${rngEx})</span>` : chNombre
+            });
+          }
         });
+
+        // Si no hay equipos_extra pero lineasServicio tenía una línea de traslado con equipo asignado:
+        if (equiposExtra.length === 0) {
+          lineasServicio.filter(esLineaTrasladoOT).forEach((l) => {
+            const eqId = l._resolved_eq_id || l.equipo_asignado_id || l.equipo_id;
+            if (eqId) {
+              const eqObj = getEquipoInfo(eqId) || {}; const patFlota = String(eqObj.patente || eqObj.ppu || eqId || '').toUpperCase().trim(); if (patFlota && patentesFlotaVistas.has(patFlota)) return; if (patFlota) patentesFlotaVistas.add(patFlota);
+              const chObj = getUserInfo(l.operador_asignado_id) || {};
+              flotaItems.push({
+                segmento: 'Traslado & Logística',
+                tipo: l.tipo || eqObj.tipo || 'Transporte',
+                modelo: eqObj.nombre_equipo || eqObj.modelo || l.subcategoria || l.descripcion || 'Cama Baja',
+                patente: (eqObj.patente || eqObj.ppu || eqId || '').toUpperCase(),
+                chofer: chObj.nombre_user || chObj.name_frst ? `${chObj.nombre_user || chObj.name_frst} (Chofer)` : 'Sin Chofer Asignado'
+              });
+            }
+          });
+        }
       }
 
       let flotaHtml = '';
@@ -1887,16 +2111,16 @@ class ProyectoModel {
         `;
       });
 
-      // Dotación Humana / Tripulación Oficial
+      // Dotación Humana / Tripulación Oficial (100% Relacional desde tpry_rel_persona)
       const tripulacionItems = [];
       const userIdsSeen = new Set();
       const requiereRigger = Boolean(crm.requiere_rigger || crm.requiereRigger);
 
-      // 1. Prioridad Canónica: Consultar asignaciones reales en tpry_rel_persona
+      // 1. Prioridad Canónica Relacional: Consultar asignaciones reales en tpry_rel_persona
       let personasAsignadasBD = [];
       try {
         const perRes = await client.query(`
-          SELECT rp.id_user, rp.rol_asignado, u.name_frst, u.apellido_pat, u.rut as rut_user, u.email, u.movil as fono
+          SELECT rp.id_rel_persona, rp.id_user, rp.id_equipo, rp.rol_asignado, u.name_frst, u.apellido_pat, u.rut as rut_user, u.email, u.movil as fono
           FROM tpry_rel_persona rp
           INNER JOIN tsec_users u ON rp.id_user = u.id_user
           WHERE rp.id_proyecto = $1 AND COALESCE(rp.estado_real, 'PROGRAMADO') NOT IN ('CANCELADO', 'REEMPLAZADO')
@@ -1907,12 +2131,30 @@ class ProyectoModel {
         console.warn('[generarOTVersion] Advertencia consultando tpry_rel_persona:', errRel.message);
       }
 
+      // Conjunto de IDs de equipos activos en este proyecto
+      const activeEqIds = new Set(equiposAsignadosBD.map(e => Number(e.id_equipo)));
+
       if (personasAsignadasBD.length > 0) {
         personasAsignadasBD.forEach(p => {
           const rol = String(p.rol_asignado || '').trim();
-          if (!requiereRigger && (rol.toUpperCase().includes('RIGGER') || rol.toUpperCase().includes('SENALERO'))) {
-            return; // Supresión de rigger si no está contratado comercialmente
+          const rolUpper = rol.toUpperCase();
+
+          // FILTRO ESTRICTO DE INTEGRIDAD:
+          // Si es rol de máquina/transporte (Operador o Chofer) y tiene id_equipo que NO está en la flota activa, o id_equipo es NULL pero no es especialista de terreno,
+          // se descarta para evitar incluir asignaciones zombies/huérfanas desvinculadas.
+          const esOperadorOChofer = rolUpper.includes('OPERADOR') || rolUpper.includes('CHOFER') || rolUpper.includes('CONDUCTOR');
+          if (esOperadorOChofer) {
+            if (p.id_equipo && !activeEqIds.has(Number(p.id_equipo))) {
+              return; // Asignado a un equipo que ya no está en la flota activa
+            }
+            if (!p.id_equipo && activeEqIds.size > 0) {
+              const tieneEquipoActivo = personasAsignadasBD.some(other => other.id_user === p.id_user && other.id_equipo && activeEqIds.has(Number(other.id_equipo)));
+              if (!tieneEquipoActivo) {
+                return; // Registro huérfano sin equipo activo en esta faena
+              }
+            }
           }
+
           if (!userIdsSeen.has(p.id_user)) {
             userIdsSeen.add(p.id_user);
             tripulacionItems.push({
@@ -1954,22 +2196,6 @@ class ProyectoModel {
             if (u) tripulacionItems.push({ rol: modTexto ? `Chofer Transporte (${modTexto})` : 'Chofer Cama Baja / Transporte', ...u });
           }
         });
-
-        if (ejec.operador_id && !userIdsSeen.has(ejec.operador_id)) {
-          userIdsSeen.add(ejec.operador_id);
-          const u = getUserInfo(ejec.operador_id);
-          if (u) tripulacionItems.push({ rol: 'Operador Grúa Titular', ...u });
-        }
-        if (ejec.rigger_id && requiereRigger && !userIdsSeen.has(ejec.rigger_id)) {
-          userIdsSeen.add(ejec.rigger_id);
-          const u = getUserInfo(ejec.rigger_id);
-          if (u) tripulacionItems.push({ rol: 'Rigger / Señalero Certificado', ...u });
-        }
-        if (ejec.chofer_id && !userIdsSeen.has(ejec.chofer_id)) {
-          userIdsSeen.add(ejec.chofer_id);
-          const u = getUserInfo(ejec.chofer_id);
-          if (u) tripulacionItems.push({ rol: 'Chofer Transporte', ...u });
-        }
       }
 
       let tripulacionHtml = '';
@@ -2028,10 +2254,10 @@ class ProyectoModel {
       const combMandante = crm.cliente_pone_combustible === true;
       const descripcionServicioOT = crm.descripcion || crm.detalle_servicio || p.objetivo_proyecto || p.observacion_proyecto || 'Sin descripción comercial registrada.';
       const observaciones = ejec.observaciones || crm.observaciones_cotizacion || 'Servicio sujeto a protocolo de seguridad y análisis seguro de trabajo (AST) en faena.';
-      const kmEstimadoOT = parseFloat(crm.distancia_km ?? crm.snapshot_comercial?.distancia_km) || (crm.incluye_flete ? 35 : 0);
+      const kmEstimadoOT = parseFloat((crm.distancia_km !== undefined ? crm.distancia_km : (crm.snapshot_comercial && crm.snapshot_comercial.distancia_km))) || (crm.incluye_flete ? 35 : 0);
       const esCaso5OT = Number(crm.tipo_caso) === 5 || crm.tipo_caso_glosa === 'ESPECIAL_MIXTO_LIBRE';
       const regimenOT = esCaso5OT ? 'ESPECIAL / PLATAFORMAS (Partidas Abiertas)' : (kmEstimadoOT <= 30 ? 'URBANO (≤ 30 km)' : 'RURAL (> 30 km)');
-      const penOT = crm.pensiones || crm.snapshot_comercial?.pensiones || {};
+      const penOT = crm.pensiones || (crm.snapshot_comercial && crm.snapshot_comercial.pensiones) || {};
       const fmtPenOT = (val) => val === 'CLIENTE' ? 'Costeado por Cliente' : (val === 'SAN_PABLO' ? 'Costeado por San Pablo' : 'Por Definir');
 
       // Template HTML A4
@@ -2323,7 +2549,7 @@ class ProyectoModel {
         fecha: new Date().toISOString(),
         destinatarios: destinatarios,
         asunto: asunto,
-        id_doc: otObj?.id_doc || null,
+        id_doc: (otObj && otObj.id_doc) || null,
         enviado_por: payload.enviado_por || 'Coordinador Operaciones'
       };
       
@@ -2427,16 +2653,56 @@ class ProyectoModel {
       const mandanteRepCargo = datosExtra.representante_cargo || contratoPrevio.representante_cargo || 'Representante Autorizado';
       const mandanteRepTelefono = datosExtra.representante_telefono || contratoPrevio.representante_telefono || '';
 
-      // 4. Resolver Maquinaria y Condiciones
+      // 4. Resolver Maquinaria y Condiciones (SSOT Relacional Prioritario desde PostgreSQL)
+      let equipoOperativo = null;
+      try {
+        const eqRes = await client.query(`
+          SELECT re.id_equipo, eq.patente, eq.modelo, eq.marca, eq.numero_serie, eq.ano_fabricacion, eq.codigo_interno, eq.json_data
+          FROM tpry_rel_equipo re
+          INNER JOIN tequ_equipo eq ON re.id_equipo = eq.id_equipo
+          WHERE re.id_proyecto = $1 
+            AND re.activo = true 
+            AND COALESCE(re.estado_real, 'PROGRAMADO') NOT IN ('CANCELADO', 'REEMPLAZADO')
+          ORDER BY (re.seccion_asignacion = 'PRINCIPAL') DESC, re.id_rel_equipo ASC
+          LIMIT 1;
+        `, [id_proyecto]);
+        if (eqRes.rows && eqRes.rows.length > 0) {
+          equipoOperativo = eqRes.rows[0];
+        }
+      } catch (errEq) {
+        console.warn('[obtenerHtmlContratoArriendo] Advertencia consultando tpry_rel_equipo:', errEq.message);
+      }
+
+      let operadorOperativo = null;
+      try {
+        const opRes = await client.query(`
+          SELECT rp.id_user, u.name_frst, u.apellido_pat, u.rut, u.email, u.movil, rp.rol_asignado
+          FROM tpry_rel_persona rp
+          INNER JOIN tsec_users u ON rp.id_user = u.id_user
+          WHERE rp.id_proyecto = $1 
+            AND rp.activo = true 
+            AND COALESCE(rp.estado_real, 'PROGRAMADO') NOT IN ('CANCELADO', 'REEMPLAZADO')
+          ORDER BY rp.id_rel_persona ASC
+          LIMIT 1;
+        `, [id_proyecto]);
+        if (opRes.rows && opRes.rows.length > 0) {
+          operadorOperativo = opRes.rows[0];
+        }
+      } catch (errOp) {
+        console.warn('[obtenerHtmlContratoArriendo] Advertencia consultando tpry_rel_persona:', errOp.message);
+      }
+
       const lineas = crm.lineas_servicio || [];
       const eqPrincipal = lineas[0] || {};
       const formatCLP = (v) => new Intl.NumberFormat('es-CL', { style: 'currency', currency: 'CLP', minimumFractionDigits: 0 }).format(v || 0);
 
-      const maquiSerie = datosExtra.serie || eqPrincipal.serie || 'XUG0147ACSRL0132';
-      const maquiMotor = datosExtra.motor || eqPrincipal.motor || '7RE8931';
-      const maquiModelo = datosExtra.modelo || eqPrincipal.subcategoria || eqPrincipal.descripcion || 'XGA16E';
-      const maquiMarca = datosExtra.marca || eqPrincipal.marca || 'XCMG';
-      const maquiAnio = datosExtra.anio || '2026';
+      const eqJson = (equipoOperativo && typeof equipoOperativo.json_data === 'object' && equipoOperativo.json_data !== null) ? equipoOperativo.json_data : {};
+      const maquiSerie = (equipoOperativo && (equipoOperativo.numero_serie || eqJson.numero_serie || eqJson.numero_chasis)) || datosExtra.serie || eqPrincipal.serie || 'S/N';
+      const maquiMotor = (equipoOperativo && (eqJson.numero_motor || eqJson.motor || eqJson.nro_motor)) || datosExtra.motor || eqPrincipal.motor || 'S/M';
+      const maquiModelo = (equipoOperativo && (equipoOperativo.modelo || equipoOperativo.codigo_interno)) || datosExtra.modelo || eqPrincipal.subcategoria || eqPrincipal.descripcion || 'XGA16E';
+      const maquiMarca = (equipoOperativo && equipoOperativo.marca) || datosExtra.marca || eqPrincipal.marca || 'XCMG';
+      const maquiAnio = (equipoOperativo && equipoOperativo.ano_fabricacion) ? String(equipoOperativo.ano_fabricacion) : (datosExtra.anio || '2026');
+      const maquiPatente = (equipoOperativo && equipoOperativo.patente) || datosExtra.patente || eqPrincipal.patente || '';
 
       // REQ-1038: Fecha de Inicio y Fecha de Término Explícita (Erradicación absoluta de 'A CONVENIR')
       const normalizarIsoDate = (val) => {
@@ -2481,7 +2747,7 @@ class ProyectoModel {
       const fechaIni = formatearFechaContrato(rawFechaIni);
       const fechaFin = formatearFechaContrato(rawFechaFin);
       const fechaHeader = formatearFechaContrato(fechaEmision);
-      const tipoArriendo = datosExtra.tipo_arriendo || (eqPrincipal.unidad?.includes('Mes') ? 'MENSUAL' : 'SEMANAL / MENSUAL');
+      const tipoArriendo = datosExtra.tipo_arriendo || ((eqPrincipal.unidad && eqPrincipal.unidad.includes('Mes')) ? 'MENSUAL' : 'SEMANAL / MENSUAL');
       const tarifaTexto = formatCLP(Number(eqPrincipal.valor_unitario || eqPrincipal.valorUnitario || 0));
       const maximoHoras = datosExtra.maximo_horas || contratoPrevio.maximo_horas || '';
       const lugarFaena = datosExtra.lugar_uso || crm.obra_nombre || crm.obra_ciudad || '';
@@ -2489,7 +2755,7 @@ class ProyectoModel {
       const observacionesAnexo = datosExtra.observaciones || contratoPrevio.observaciones || '';
 
       // 5. Firma Digital o Puntos de Firma
-      const firmaClienteDataUri = datosExtra.firma_cliente_base64 || contratoPrevio.firma_digital?.firma_png_base64 || '';
+      const firmaClienteDataUri = datosExtra.firma_cliente_base64 || (contratoPrevio.firma_digital && contratoPrevio.firma_digital.firma_png_base64) || '';
       const bloqueFirmaAnexo = firmaClienteDataUri
         ? `<div style="margin-bottom: 2px;"><img src="${firmaClienteDataUri}" style="max-height: 42px; max-width: 160px; display: block;" /><div style="font-size: 7.5px; color: #15803d; font-weight: bold;">FIRMADO DIGITALMENTE (FES)</div></div>`
         : `<div style="height: 35px;"></div>`;
@@ -2692,7 +2958,7 @@ class ProyectoModel {
                 </td>
                 <td class="sub-box" style="width: 38%;">
                   MARCA: &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; ${maquiMarca}<br>
-                  PROPIETARIO: &nbsp; LUIS OMAR GHISELLINI
+                  ${maquiPatente ? `PATENTE / PPU: &nbsp; <strong>${maquiPatente}</strong>` : 'PROPIETARIO: &nbsp; LUIS OMAR GHISELLINI'}
                 </td>
               </tr>
             </table>
@@ -2934,7 +3200,7 @@ ProyectoModel.prototype.crearRequerimientoInterno = async function(data = {}) {
     const fecha_plan_fin = data.fecha_plan_fin || fecha_plan_ini;
     const motivo = String(data.motivo || data.justificacion || data.objetivo_proyecto || 'Requerimiento Interno de Operaciones').trim();
     const solicitante = String(data.solicitante_nombre || data.nombre_solicita || 'Coordinación Operaciones').trim();
-    const id_usuario_creacion = data.id_usuario_creacion ?? data.id_user_creacion ?? null;
+    const id_usuario_creacion = (data.id_usuario_creacion !== undefined ? data.id_usuario_creacion : (data.id_user_creacion !== undefined ? data.id_user_creacion : null));
 
     const rawJson = (typeof data.json_field === 'object' && data.json_field !== null) ? data.json_field : {};
     const crmPrev = (typeof rawJson.crm_v1 === 'object' && rawJson.crm_v1 !== null) ? rawJson.crm_v1 : {};
@@ -2978,7 +3244,7 @@ ProyectoModel.prototype.crearRequerimientoInterno = async function(data = {}) {
         obra_nombre: `Sucursal ${sucursal_destino}`,
         obra_direccion: `Sucursal GSP ${sucursal_destino}`,
         obra_ciudad: sucursal_destino,
-        distancia_km: Number(data.distancia_km ?? crmPrev.distancia_km ?? 0),
+        distancia_km: Number(data.distancia_km !== undefined ? data.distancia_km : (crmPrev.distancia_km !== undefined ? crmPrev.distancia_km : 0)),
         fecha_hora_salida: data.fecha_hora_salida || fecha_plan_ini,
         motivo_interno: motivo,
         solicitante_nombre: solicitante,
@@ -3080,9 +3346,9 @@ ProyectoModel.prototype.solicitarVbGerencia = async function(id_proyecto, data =
       if (typeof jfPre === 'string') {
         try { jfPre = JSON.parse(jfPre); } catch (_) { jfPre = {}; }
       }
-      const cotsPre = Array.isArray(jfPre?.crm_v1?.cotizaciones_historicas) ? jfPre.crm_v1.cotizaciones_historicas : [];
+      const cotsPre = Array.isArray((jfPre && jfPre.crm_v1 && jfPre.crm_v1.cotizaciones_historicas)) ? jfPre.crm_v1.cotizaciones_historicas : [];
       if (!pPre.es_interno && cotsPre.length === 0) {
-        await this.generarCotizacionVersion(id_proyecto, data.monto_neto || jfPre?.crm_v1?.total_neto || 0);
+        await this.generarCotizacionVersion(id_proyecto, data.monto_neto || (jfPre && jfPre.crm_v1 && jfPre.crm_v1.total_neto) || 0);
       }
       await this.generarOTVersion(id_proyecto);
     }
@@ -3132,6 +3398,7 @@ ProyectoModel.prototype.solicitarVbGerencia = async function(id_proyecto, data =
         FROM tpry_rel_equipo re
         LEFT JOIN tequ_equipo eq ON re.id_equipo = eq.id_equipo
         WHERE re.id_proyecto = $1
+          AND COALESCE(re.estado_real, 'PROGRAMADO') NOT IN ('CANCELADO', 'REEMPLAZADO')
         ORDER BY re.id_rel_equipo ASC
       `, [id_proyecto]);
       if (eqRes.rows.length > 0) {
@@ -3148,6 +3415,7 @@ ProyectoModel.prototype.solicitarVbGerencia = async function(id_proyecto, data =
         FROM tpry_rel_persona rp
         LEFT JOIN tsec_users u ON rp.id_user = u.id_user
         WHERE rp.id_proyecto = $1
+          AND COALESCE(rp.estado_real, 'PROGRAMADO') NOT IN ('CANCELADO', 'REEMPLAZADO')
         ORDER BY rp.id_rel_persona ASC
       `, [id_proyecto]);
       if (perRes.rows.length > 0) {
@@ -3183,18 +3451,18 @@ ProyectoModel.prototype.solicitarVbGerencia = async function(id_proyecto, data =
     const lineaPrincipal = lineas[0] || {};
     const lineaFlete = lineas.find(l => String(l.unidad || '').toLowerCase().includes('traslado') || String(l.tipo || '').toLowerCase().includes('flete')) || null;
 
-    let montoCalculado = Number(data.monto_neto ?? crm.total_neto ?? crm.monto_neto ?? 0);
+    let montoCalculado = Number(data.monto_neto !== undefined ? data.monto_neto : (crm.total_neto !== undefined ? crm.total_neto : (crm.monto_neto !== undefined ? crm.monto_neto : 0)));
     if (!montoCalculado && lineas.length > 0 && !esInterno) {
       montoCalculado = lineas.reduce((acc, l) => {
-        const price = Number(l.valor_unitario ?? l.valorUnitario ?? 0);
+        const price = Number(l.valor_unitario !== undefined ? l.valor_unitario : (l.valorUnitario !== undefined ? l.valorUnitario : 0));
         const u = String(l.unidad || '');
         if (u === 'Horas Diarias Minimas') {
-          return acc + (Number(l.cantidad_dias ?? l.cantidad ?? 1) * Number(l.cantidad_horas ?? l.pisoMinimo ?? 8) * price);
+          return acc + (Number(l.cantidad_dias !== undefined ? l.cantidad_dias : (l.cantidad !== undefined ? l.cantidad : 1)) * Number(l.cantidad_horas !== undefined ? l.cantidad_horas : (l.pisoMinimo !== undefined ? l.pisoMinimo : 8)) * price);
         }
         if (u.includes('Mes')) {
-          return acc + (Number(l.cantidad_meses ?? l.cantidad ?? 1) * Number(l.cantidad_horas ?? l.pisoMinimo ?? 180) * price);
+          return acc + (Number(l.cantidad_meses !== undefined ? l.cantidad_meses : (l.cantidad !== undefined ? l.cantidad : 1)) * Number(l.cantidad_horas !== undefined ? l.cantidad_horas : (l.pisoMinimo !== undefined ? l.pisoMinimo : 180)) * price);
         }
-        return acc + (Number(l.cantidad ?? 1) * price);
+        return acc + (Number(l.cantidad !== undefined ? l.cantidad : 1) * price);
       }, 0);
     }
 
@@ -3203,10 +3471,10 @@ ProyectoModel.prototype.solicitarVbGerencia = async function(id_proyecto, data =
       : (!esInterno && montoCalculado > 0 && !crm.es_no_monetario);
 
     const solicitante = data.nombre_solicita || data.solicitante_nombre || crm.vendedor_nombre || 'Operaciones GSP';
-    const valorHora = Number(data.valor_hora ?? lineaPrincipal.valor_unitario ?? lineaPrincipal.valorUnitario ?? crm.tarifa_hora ?? 0);
+    const valorHora = Number(data.valor_hora !== undefined ? data.valor_hora : (lineaPrincipal.valor_unitario !== undefined ? lineaPrincipal.valor_unitario : (lineaPrincipal.valorUnitario !== undefined ? lineaPrincipal.valorUnitario : (crm.tarifa_hora || 0))));
     const pisoMinimo = data.piso_minimo || (lineaPrincipal.cantidad_horas || lineaPrincipal.pisoMinimo ? `${lineaPrincipal.cantidad_horas || lineaPrincipal.pisoMinimo} hrs mín. (${lineaPrincipal.unidad || 'Diario'})` : '8 hrs mín.');
-    const costoFlete = Number(data.costo_flete ?? (lineaFlete ? (Number(lineaFlete.cantidad || 1) * Number(lineaFlete.valor_unitario || lineaFlete.valorUnitario || 0)) : (crm.costo_flete || 0)));
-    const distanciaKm = Number(data.distancia_km ?? crm.distancia_km ?? 0);
+    const costoFlete = Number(data.costo_flete !== undefined ? data.costo_flete : (lineaFlete ? (Number(lineaFlete.cantidad || 1) * Number(lineaFlete.valor_unitario || lineaFlete.valorUnitario || 0)) : (crm.costo_flete || 0)));
+    const distanciaKm = Number(data.distancia_km !== undefined ? data.distancia_km : (crm.distancia_km !== undefined ? crm.distancia_km : 0));
 
     const resumen_variables = {
       clasificacion_badge: esInterno

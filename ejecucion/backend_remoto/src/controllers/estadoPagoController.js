@@ -2,10 +2,12 @@ const fs = require('fs');
 const path = require('path');
 const estadoPagoModel = require('../models/estadoPagoModel');
 const edpPdfService = require('../services/edpPdfService');
-const { parsearFacturaDtePdf } = require('../services/dtePdfParserService');
+const { parsearFacturaDtePdf, parsearOrdenCompraPdf } = require('../services/dtePdfParserService');
+const { resolveStoragePath, STORAGE_ROOT } = require('../config/storageConfig');
 const db = require('../config/postgresPool');
 const notificacionService = require('../services/notificacionService');
 const { isLineaCobroUnico, calcularSubtotalLinea } = require('../utils/lineaCobroUnico');
+const { conciliarEdpProyectoCanonica } = require('../services/motorValorizacionService');
 
 exports.registrarPingDesplazamiento = async (req, res) => {
   try {
@@ -102,6 +104,7 @@ exports.generarPdfEdp = async (req, res) => {
     let idProyecto = null;
     let reports = [];
     let detalles_adicionales = [];
+    let detallesPersistidos = [];
 
     // 1. Buscar en tedp_estado_pago según corresponda (por id_proyecto o por id_edp)
     try {
@@ -128,6 +131,7 @@ exports.generarPdfEdp = async (req, res) => {
           WHERE id_edp = $1
           ORDER BY id_edp_detalle ASC;
         `, [edp.id_edp]);
+        detallesPersistidos = detRes.rows;
         detalles_adicionales = detRes.rows;
       } else {
         idProyecto = paramId;
@@ -171,21 +175,25 @@ exports.generarPdfEdp = async (req, res) => {
       if (itsRes.rows.length > 0) {
         itsRow = itsRes.rows[0];
         const jRes = await db.query(`
-          SELECT * FROM tits_jornada_detalle
-          WHERE id_its = $1 AND COALESCE(es_oculta, false) = false
-          ORDER BY orden ASC, fecha ASC;
+          SELECT j.*,
+                 COALESCE(eq.tipo_equipo, '') AS tipo_equipo,
+                 COALESCE(eq.modelo, j.tipo_servicio, '') AS equipo_modelo
+          FROM tits_jornada_detalle j
+          LEFT JOIN tequ_equipo eq ON (j.id_equipo IS NOT NULL AND eq.id_equipo = j.id_equipo)
+          WHERE j.id_its = $1 AND COALESCE(j.es_oculta, false) = false
+          ORDER BY j.orden ASC, j.fecha ASC;
         `, [itsRow.id_its]);
         itsJornadas = jRes.rows;
       }
     } catch (_) {}
 
-    // 4. Obtener Reports Diarios del proyecto
+    // 4. Obtener Reports Diarios del proyecto (excluyendo ANULADO) y equipos relacionales
     try {
       const repRes = await db.query(`
         SELECT r.*,
                to_char(r.fecha_inicio_servicio AT TIME ZONE 'America/Santiago', 'HH24:MI') AS hora_inicio,
                to_char(r.fecha_termino_servicio AT TIME ZONE 'America/Santiago', 'HH24:MI') AS hora_termino,
-               e.patente, e.modelo, e.marca,
+               e.patente, e.modelo, e.marca, e.tipo_equipo,
                COALESCE(u_op.name_frst || ' ' || u_op.apellido_pat, 'Operador') AS operador_nombre,
                COALESCE(u_rig.name_frst || ' ' || u_rig.apellido_pat, 'Rigger') AS rigger_nombre
         FROM tedp_reporte_avance r
@@ -193,20 +201,53 @@ exports.generarPdfEdp = async (req, res) => {
         LEFT JOIN tsec_users u_op ON r.id_user_operador = u_op.id_user
         LEFT JOIN tsec_users u_rig ON r.id_user_rigger = u_rig.id_user
         WHERE r.id_proyecto = $1
+          AND COALESCE(r.estado_reporte, '') != 'ANULADO'
         ORDER BY r.fecha_reporte ASC, r.dia_correlativo ASC;
       `, [idProyecto]);
-      reports = repRes.rows;
+      reports = repRes.rows || [];
+      const dlo = (jf && (jf.dias_laborales_override || (jf.ejecucion_v1 && jf.ejecucion_v1.dias_laborales_override))) || {};
+      reports = reports.filter(function(r) {
+        var fStr = r.fecha_reporte ? (typeof r.fecha_reporte === 'string' ? r.fecha_reporte.slice(0, 10) : new Date(r.fecha_reporte).toISOString().slice(0, 10)) : '';
+        if (fStr && dlo[fStr] === false) {
+          return false;
+        }
+        return true;
+      });
     } catch (_) {
       reports = [];
     }
 
+    let equiposRelacionales = [];
+    try {
+      const eqRelRes = await db.query(`
+        SELECT re.id_equipo, re.rol_equipo, re.estado_real, re.seccion_asignacion,
+               to_char(re.fecha_plan_ini AT TIME ZONE 'America/Santiago', 'YYYY-MM-DD') AS fecha_ini_cl,
+               to_char(re.fecha_plan_fin AT TIME ZONE 'America/Santiago', 'YYYY-MM-DD') AS fecha_fin_cl,
+               e.patente, e.tipo_equipo, e.modelo
+        FROM tpry_rel_equipo re
+        LEFT JOIN tequ_equipo e ON re.id_equipo = e.id_equipo
+        WHERE re.id_proyecto = $1
+          AND COALESCE(re.activo, true) = true
+        ORDER BY re.fecha_plan_ini ASC NULLS LAST, re.id_rel_equipo ASC;
+      `, [idProyecto]);
+      equiposRelacionales = eqRelRes.rows || [];
+    } catch (_) {}
+
     // Si no hay reports en tedp_reporte_avance pero sí jornadas en ITS, usarlas como respaldo cronológico
     if (reports.length === 0 && itsJornadas.length > 0) {
-      reports = itsJornadas.map((j, idx) => ({
+      const dloIts = (jf && (jf.dias_laborales_override || (jf.ejecucion_v1 && jf.ejecucion_v1.dias_laborales_override))) || {};
+      const itsJornadasFiltradas = itsJornadas.filter(function(j) {
+        var fStr = j.fecha ? (typeof j.fecha === 'string' ? j.fecha.slice(0, 10) : new Date(j.fecha).toISOString().slice(0, 10)) : '';
+        if (fStr && dloIts[fStr] === false) return false;
+        return true;
+      });
+      reports = itsJornadasFiltradas.map((j, idx) => ({
+        id_equipo: j.id_equipo || null,
         dia_correlativo: j.orden || (idx + 1),
         fecha_reporte: j.fecha,
         patente: j.patente || 'GRÚA',
-        modelo: j.tipo_servicio || 'Servicio Izaje',
+        modelo: j.equipo_modelo || j.tipo_servicio || 'Servicio Izaje',
+        tipo_equipo: j.tipo_equipo || '',
         operador_nombre: 'Operador Asignado',
         rigger_nombre: '',
         hora_inicio: j.hora_llegada || j.hora_salida || '08:00',
@@ -221,136 +262,71 @@ exports.generarPdfEdp = async (req, res) => {
       }));
     }
 
-    // 5. Calcular montos conciliados (priorizando ITS aprobado + Ajustes de Tesorería + Líneas Comerciales)
+    // 5. Motor Único Canónico (Visor Web = Contabilidad = PDF al centavo)
+    // PLAN DE CONTINGENCIA: Desconexión de tabla congelada tpry_linea_servicio para preservar modelo comercial vigente de PROD
     const snapLines = crmV1.lineas_operativas_vigentes || crmV1.lineas_servicio || jf.snapshot_comercial?.lines || jf.lines || [];
     const ajustesTesoreria = jf.edp_ajustes_v1 || null;
-    const descuentoMonto = Number(ajustesTesoreria?.descuento_tesoreria || 0);
     const descuentoMotivo = ajustesTesoreria?.motivo_descuento || '';
 
-    let totalHorasFact = 0;
-    let totalST = 0;
-    reports.forEach(r => {
-      totalHorasFact += Number(r.horas_facturables || 0);
-      totalST += Number(r.horas_sobretiempo || 0);
+    let viajes = [];
+    try {
+      const vjRes = await db.query(`
+        SELECT 
+          ld.id_log_desplazamiento, ld.id_proyecto, ld.id_equipo, ld.tipo_trayecto, ld.estado_trayecto,
+          ld.fecha_salida_patio, ld.fecha_llegada_faena, ld.fecha_salida_faena, ld.fecha_llegada_patio
+        FROM tequ_log_desplazamiento ld
+        WHERE ld.id_proyecto = $1
+        ORDER BY ld.id_log_desplazamiento ASC;
+      `, [idProyecto]);
+      viajes = vjRes.rows || [];
+    } catch (_) {}
+
+    const conciliacion = conciliarEdpProyectoCanonica({
+      lineasRaw: snapLines,
+      reports,
+      itsRow,
+      itsJornadas,
+      equiposRelacionales,
+      ajustesTesoreria,
+      registrosViaje: viajes
     });
-    if (totalHorasFact === 0 && Number(itsRow?.total_horas_report) > 0) {
-      totalHorasFact = Number(itsRow.total_horas_report);
-    }
 
-    let subtotalBase = 0;
-    detalles_adicionales = [];
+    const totalHorasFact = conciliacion.total_horas_facturables;
+    const descuentoMonto = conciliacion.descuento_monto;
+    let subtotalBase = conciliacion.subtotal_base;
+    let totalNetoFinal = conciliacion.monto_neto;
+    let totalIvaFinal = conciliacion.monto_iva;
+    let totalBrutoFinal = conciliacion.monto_total;
 
-    if (snapLines.length > 0) {
-      const tarifasEditadas = ajustesTesoreria?.tarifas_editadas || {};
-      const diasFaena = Math.max(1, reports.length);
+    const tieneFacturaDte = Boolean(
+      (Array.isArray(jf.facturas_dte) && jf.facturas_dte.length > 0) ||
+      jf.liquidacion_v1?.factura_numero ||
+      proyecto.id_proyecto_estado === 7
+    );
+    const edpCerradoFacturado = Boolean(
+      edp && (String(edp.estado_edp || '').toUpperCase() === 'FACTURADO_CONFORME' || tieneFacturaDte)
+    );
+    const sumaDetallesPers = detallesPersistidos.reduce((acc, d) => acc + Number(d.monto_subtotal || 0), 0);
+    const detallesPersCuadranConEdp = edpCerradoFacturado && detallesPersistidos.length > 0 && Number(edp?.monto_neto) > 0 &&
+      Math.round(sumaDetallesPers - descuentoMonto) === Math.round(Number(edp.monto_neto)) &&
+      (conciliacion.monto_neto === 0 || Math.round(Number(edp.monto_neto)) === conciliacion.monto_neto);
 
-      snapLines.forEach((l, idx) => {
-        const valUnit = tarifasEditadas[idx] !== undefined
-          ? Number(tarifasEditadas[idx])
-          : Number(l.valorUnitario || l.precio_unitario || 0);
-        const cant = Number(l.cantidad || 1);
-        let sub = 0;
-        let cantMostrar = cant;
-        let unidadMostrar = l.unidad || 'GL';
-
-        const tipoL = String(l.tipo || '').toUpperCase();
-        const subcatL = String(l.subcategoria || '').toUpperCase();
-        const descL = String(l.descripcion || '').toUpperCase();
-        const esLineaTraslado = tipoL === 'TRASLADOS' || tipoL.includes('TRASLADO') || tipoL.includes('FLETE') || subcatL.includes('FLETE') || descL.includes('FLETE');
-        const esLineaEquipo = tipoL.includes('GRUA') || tipoL.includes('CAMION') || subcatL.includes('GRUA') || subcatL.includes('CAMION') || subcatL.includes('PLUMA') || ['GRUAS TELESCOPICAS', 'GRUA HORQUILLA', 'MANIPULADOR TELESCOPICO', 'CAMION PLUMA'].includes(l.tipo);
-
-        if (isLineaCobroUnico(l)) {
-          // SPEC-128: Cobro único (Valor Fijo / TRASLADOS) -> 1 × valUnit
-          sub = valUnit;
-          cantMostrar = 1;
-          unidadMostrar = l.unidad || (esLineaTraslado ? 'TRASLADO IDA/VUELTA' : 'Valor Fijo');
-        } else if (esLineaEquipo) {
-          if (l.unidad === 'Diario') {
-            sub = valUnit * diasFaena * cant;
-            cantMostrar = `${diasFaena} d`;
-          } else {
-            const hrsAplicar = totalHorasFact > 0 ? totalHorasFact : (cant * 8);
-            sub = valUnit * hrsAplicar;
-            cantMostrar = `${hrsAplicar.toFixed(1)} hrs`;
-            unidadMostrar = 'Horas';
-          }
-        } else {
-          sub = Number(l.subtotal_calculado || l.subtotal || (valUnit * cant));
-        }
-
-        subtotalBase += sub;
-        detalles_adicionales.push({
-          concepto: `${l.tipo || 'Servicio'}${l.subcategoria ? ' — ' + l.subcategoria : ''}`,
-          subtitulo: l.descripcion || '',
-          unidad_cobro: unidadMostrar,
-          cantidad: cantMostrar,
-          precio_unitario: valUnit,
-          monto_subtotal: Math.round(sub)
-        });
-      });
-
-      // Erradicación de tarifa quemada ($65.000) y doble cobro. Las horas facturables consolidadas
-      // (totalHorasFact) ya incluyen las horas de sobretiempo a la tarifa unitaria pactada.
-      // Únicamente se aplica un recargo adicional si existe un override explícito de Tesorería.
-      const montoST = (ajustesTesoreria?.sobretiempo_override !== null && ajustesTesoreria?.sobretiempo_override !== undefined)
-        ? Number(ajustesTesoreria.sobretiempo_override)
-        : 0;
-
-      if (montoST > 0) {
-        subtotalBase += montoST;
-        detalles_adicionales.push({
-          concepto: 'Recargo Horas Sobretiempo / Extensión de Jornada',
-          subtitulo: 'Ajuste de sobretiempo autorizado por Tesorería',
-          unidad_cobro: 'GL',
-          cantidad: 1,
-          precio_unitario: Math.round(montoST),
-          monto_subtotal: Math.round(montoST)
-        });
-      }
-    } else if (itsRow && Number(itsRow.total_ingresos_facturables) > 0) {
-      subtotalBase = Number(itsRow.total_ingresos_facturables);
-      const ingHoras = Number(itsRow.total_ingresos_horas || 0);
-      const ingFlete = Number(itsRow.total_ingresos_fletes || itsRow.valor_flete_pactado || 0);
-
-      if (ingHoras > 0) {
-        detalles_adicionales.push({
-          concepto: 'Servicio de Arriendo Operativo de Grúa en Faena',
-          subtitulo: `Conciliado según Informe de Término de Servicio ${itsRow.folio_its || ''}`,
-          unidad_cobro: 'Horas',
-          cantidad: `${totalHorasFact.toFixed(1)} hrs`,
-          precio_unitario: Number(itsRow.valor_hora_pactado || 0),
-          monto_subtotal: Math.round(ingHoras)
-        });
-      }
-      if (ingFlete > 0) {
-        detalles_adicionales.push({
-          concepto: 'Servicio de Traslado / Movilización y Desmovilización (Flete)',
-          subtitulo: 'Cargo logístico pactado en cotización',
-          unidad_cobro: 'GL',
-          cantidad: 1,
-          precio_unitario: Math.round(ingFlete),
-          monto_subtotal: Math.round(ingFlete)
-        });
-      }
-      if (detalles_adicionales.length === 0) {
-        detalles_adicionales.push({
-          concepto: 'Servicio Integral de Izaje y Maquinaria',
-          subtitulo: `Conciliado según ${itsRow.folio_its || 'ITS'}`,
-          unidad_cobro: 'GL',
-          cantidad: 1,
-          precio_unitario: Math.round(subtotalBase),
-          monto_subtotal: Math.round(subtotalBase)
-        });
-      }
+    if (detallesPersCuadranConEdp) {
+      detalles_adicionales = detallesPersistidos;
+      totalNetoFinal = Math.round(Number(edp.monto_neto));
+      subtotalBase = Math.round(totalNetoFinal + descuentoMonto);
+      totalIvaFinal = Math.round(totalNetoFinal * 0.19);
+      totalBrutoFinal = totalNetoFinal + totalIvaFinal;
+    } else {
+      detalles_adicionales = conciliacion.detalles_pdf;
     }
 
     if (subtotalBase === 0 && edp?.monto_neto) {
       subtotalBase = Number(edp.monto_neto);
+      totalNetoFinal = Math.max(0, Math.round(subtotalBase - descuentoMonto));
+      totalIvaFinal = Math.round(totalNetoFinal * 0.19);
+      totalBrutoFinal = totalNetoFinal + totalIvaFinal;
     }
-
-    const totalNetoFinal = Math.max(0, Math.round(subtotalBase - descuentoMonto));
-    const totalIvaFinal = Math.round(totalNetoFinal * 0.19);
-    const totalBrutoFinal = totalNetoFinal + totalIvaFinal;
 
     const fInicio = reports[0]?.fecha_reporte || crmV1.fecha_inicio || jf.datos_generales?.fecha_inicio || proyecto.fecha_plan_ini || new Date().toISOString().split('T')[0];
     const fFin = reports[reports.length - 1]?.fecha_reporte || crmV1.fecha_termino || jf.datos_generales?.fecha_termino || proyecto.fecha_plan_fin || fInicio;
@@ -388,6 +364,7 @@ exports.generarPdfEdp = async (req, res) => {
         obra_direccion: crmV1.obra_direccion || jf.obra_direccion || crmV1.direccion_faena || 'En Faena',
         obra_comuna: crmV1.obra_comuna || '',
         contacto_nombre: crmV1.contacto_nombre || jf.datos_generales?.contacto_nombre || 'Administración de Obra',
+        forma_pago: edpPdfService.formatearCondicionPagoCrm(crmV1, jf),
         vendedor_nombre: crmV1.vendedor_nombre || jf.vendedor_nombre || jf.cotizaciones_historicas?.[0]?.evento_envio?.usuario_envio || 'Ejecutivo Comercial',
         vendedor_email: crmV1.vendedor_email || '',
         empresa_razon_social: proyecto.empresa_razon_social,
@@ -992,7 +969,9 @@ exports.firmarPasoEdp = async (req, res) => {
       pass_fes,
       es_pago_anticipado,
       observaciones,
-      monto_edp_neto
+      monto_edp_neto,
+      enviar_copia_cliente,
+      email_cliente_copia
     } = req.body;
 
     if (!id_proyecto || !id_user || !paso) {
@@ -1226,14 +1205,28 @@ exports.firmarPasoEdp = async (req, res) => {
       flujoActual.estado_facturacion_inmediata = habilitadoFacturarInmediato ? 'HABILITADO_FACTURAR' : 'ESPERANDO_OC_CLIENTE';
       if (monto_edp_neto !== undefined) flujoActual.monto_edp_neto = Number(monto_edp_neto) || 0;
 
+      // Evaluación de despacho de copia al Cliente Mandante (Requerimiento Yara - Spec 127)
+      const enviarCopiaCli = Boolean(enviar_copia_cliente !== false && enviar_copia_cliente !== 'false');
+      const emailCliDestino = String(email_cliente_copia || proyecto.cliente_email || '').trim().toLowerCase();
+      const copiaClienteValida = enviarCopiaCli && Boolean(emailCliDestino && emailCliDestino.includes('@'));
+
       flujoActual.historial.unshift({
         paso: 1,
         accion: 'FIRMAR_ANALISTA',
         usuario: nombreUsuario,
         codigo_fes: codigoFes,
         fecha: ahoraIso,
-        observaciones: datosFirma.observaciones
+        observaciones: datosFirma.observaciones,
+        copia_cliente_enviada: copiaClienteValida,
+        email_cliente: copiaClienteValida ? emailCliDestino : null
       });
+
+      flujoActual.copia_cliente = {
+        enviado: copiaClienteValida,
+        email: copiaClienteValida ? emailCliDestino : null,
+        motivo: !enviarCopiaCli ? 'OMITIDO_POR_ANALISTA' : (!copiaClienteValida ? 'EMAIL_INVALIDO_O_VACIO' : 'ENVIADO'),
+        fecha: ahoraIso
+      };
 
       jf.edp_flujo_v1 = flujoActual;
       await db.query('UPDATE tpry_proyecto SET json_field = $1 WHERE id_proyecto = $2', [JSON.stringify(jf), id_proyecto]);
@@ -1248,9 +1241,7 @@ exports.firmarPasoEdp = async (req, res) => {
         ? `$${Math.round(Number(flujoActual.monto_edp_neto)).toLocaleString('es-CL')} + IVA`
         : 'Según liquidación en PDF adjunto';
 
-      // Destinatarios oficiales acordados:
-      // Para: Contabilidad (Maritza Seguel), Responsable Comercial del negocio, Gerencia (Omar), Coordinador Operaciones (Jonathan), Operaciones (Jorge)
-      // CC: Yiara Mendoza (firmante Control de Gestión)
+      // 1. Despacho Oficial a Contabilidad e Interesados Internos
       const paraPaso1 = [emailMaritza, emailComercialResp, emailOmar, emailJonathan, emailJorge]
         .filter(em => em && em.includes('@'))
         .map(em => em.trim().toLowerCase())
@@ -1278,6 +1269,7 @@ exports.firmarPasoEdp = async (req, res) => {
           <p style="margin:4px 0;"><strong>Monto Neto EDP:</strong> <span style="color:#fbbf24; font-weight:bold;">${montoEdpFmt}</span></p>
           ${observaciones ? `<p style="margin:4px 0;"><strong>Nota Control de Gestión:</strong> ${String(observaciones).trim()}</p>` : ''}
           <p style="margin:8px 0 4px 0;"><strong>Condición de Orden de Compra:</strong> ${badgeOcHtml}</p>
+          ${copiaClienteValida ? `<p style="margin:4px 0; color:#34d399;"><strong>Copia al Cliente:</strong> Remitido formalmente a ${emailCliDestino}</p>` : '<p style="margin:4px 0; color:#94a3b8;"><strong>Copia al Cliente:</strong> No remitido (Omitido o casilla no especificada)</p>'}
         </div>
         <div style="background:#064e3b; border:1px solid #10b981; border-radius:8px; padding:12px 14px; margin:14px 0; color:#ecfdf5; font-size:13px;">
           <strong>🧾 Gestión Contabilidad (Maritza Seguel):</strong> Use el botón azul principal inferior para abrir directamente este EDP en la plataforma, subir el PDF de la factura emitida en <strong>Laudus</strong> y firmar su carga (o devolverlo con observaciones a Control de Gestión si corresponde).
@@ -1288,6 +1280,31 @@ exports.firmarPasoEdp = async (req, res) => {
         botonTexto: 'ABRIR EDP EN CONTABILIDAD PARA FACTURAR',
         botonUrl: deepLinkContabilidadUrl
       }).catch(e => console.warn('[EDP Mail Paso 1 -> Contabilidad y Áreas]', e.message));
+
+      // 2. Despacho Opcional y Formal al Cliente Mandante (Copia Oficial FES)
+      if (copiaClienteValida) {
+        notificacionService.despacharEmailSmtp({
+          para: emailCliDestino,
+          cc: [emailComercialResp, emailMaritza].filter(em => em && em.includes('@') && em !== emailCliDestino),
+          asunto: `[Grúas San Pablo] Estado de Pago Formal — ${proyecto.codi_proyecto} (${proyecto.cliente_nombre})`,
+          titulo: `Estado de Pago Oficial: ${proyecto.codi_proyecto}`,
+          subtitulo: `Emisión Oficial y Certificación Operativa — Mandante: ${proyecto.cliente_nombre}`,
+          contenido: `<p>Estimado Cliente Mandante (<strong>${proyecto.cliente_nombre}</strong>):</p>
+          <p>Le informamos que el área de <strong>Control de Gestión de Grúas San Pablo</strong> ha finalizado la validación técnica y consolidación de los reports operativos correspondientes a la Orden de Trabajo <strong>${proyecto.codi_proyecto}</strong>.</p>
+          <div style="background:#0f172a; border:1px solid #334155; border-radius:8px; padding:14px; margin:14px 0; color:#e2e8f0;">
+            <p style="margin:4px 0;"><strong>Cliente Mandante:</strong> ${proyecto.cliente_nombre}</p>
+            <p style="margin:4px 0;"><strong>Obra / Faena:</strong> ${crmV1.obra_nombre || proyecto.nombre_proyecto || 'Faena'}</p>
+            <p style="margin:4px 0;"><strong>Monto Neto Liquidado:</strong> <span style="color:#fbbf24; font-weight:bold;">${montoEdpFmt}</span></p>
+            <p style="margin:4px 0;"><strong>Código FES de Certificación:</strong> <code>${codigoFes}</code></p>
+            <p style="margin:4px 0;"><strong>Fecha de Certificación:</strong> ${new Date().toLocaleDateString('es-CL')}</p>
+          </div>
+          <p>Adjuntamos el enlace para revisar y descargar directamente la carátula oficial y el documento PDF del Estado de Pago:</p>`,
+          botonTexto: 'DESCARGAR ESTADO DE PAGO OFICIAL (PDF)',
+          botonUrl: edpPdfUrl
+        }).then(() => {
+          console.log(`[EDP Mail Paso 1 -> Mandante] Copia enviada con éxito a ${emailCliDestino}`);
+        }).catch(e => console.warn('[EDP Mail Paso 1 -> Mandante Error]', e.message));
+      }
 
       return res.status(200).json({
         success: true,
@@ -1373,6 +1390,137 @@ exports.firmarPasoEdp = async (req, res) => {
   }
 };
 
+// 11.0 Visor inline de PDF de Factura DTE almacenado en disco
+exports.verPdfFacturaDte = async (req, res) => {
+  try {
+    const safeName = path.basename(String(req.params.filename || '').trim());
+    if (!safeName || !safeName.toLowerCase().endsWith('.pdf')) {
+      return res.status(400).json({ success: false, message: 'Nombre de archivo PDF inválido.' });
+    }
+    const fullPath = path.join(__dirname, '../../uploads/dte_facturas', safeName);
+    if (!fs.existsSync(fullPath)) {
+      return res.status(404).json({ success: false, message: 'Archivo PDF de factura DTE no encontrado.' });
+    }
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `inline; filename="${safeName}"`);
+    return res.sendFile(path.resolve(fullPath));
+  } catch (error) {
+    console.error('[VER_DTE_PDF] Error:', error);
+    return res.status(500).json({ success: false, message: 'Error al servir PDF de factura DTE', error: error.message });
+  }
+};
+
+// 11.0b Visor inline de PDF de Orden de Compra del cliente almacenado en disco
+exports.verPdfOcCliente = async (req, res) => {
+  try {
+    const safeName = path.basename(String(req.params.filename || '').trim());
+    if (!safeName || !safeName.toLowerCase().endsWith('.pdf')) {
+      return res.status(400).json({ success: false, message: 'Nombre de archivo PDF inválido.' });
+    }
+    const fullPath = path.join(__dirname, '../../uploads/oc_clientes', safeName);
+    if (!fs.existsSync(fullPath)) {
+      return res.status(404).json({ success: false, message: 'Archivo PDF de Orden de Compra no encontrado.' });
+    }
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `inline; filename="${safeName}"`);
+    return res.sendFile(path.resolve(fullPath));
+  } catch (error) {
+    console.error('[VER_OC_PDF] Error:', error);
+    return res.status(500).json({ success: false, message: 'Error al servir PDF de OC', error: error.message });
+  }
+};
+
+// 11.0c Lector automático de PDF de Orden de Compra + Alerta de RUT distinto
+exports.parsearOcPdfEndpoint = async (req, res) => {
+  try {
+    let pdfBuffer = null;
+    let nombreOriginal = req.body?.nombre_archivo || 'orden_compra.pdf';
+    const idProyecto = req.body?.id_proyecto || req.query?.id_proyecto || null;
+
+    if (req.files && (req.files.archivo || req.files.file)) {
+      const f = req.files.archivo || req.files.file;
+      pdfBuffer = f.data;
+      nombreOriginal = f.name || nombreOriginal;
+    } else if (req.body && req.body.pdf_base64) {
+      const rawB64 = String(req.body.pdf_base64).replace(/^data:application\/pdf;base64,/i, '');
+      pdfBuffer = Buffer.from(rawB64, 'base64');
+    }
+
+    if (!pdfBuffer || pdfBuffer.length < 50) {
+      return res.status(400).json({
+        success: false,
+        message: 'No se recibió un archivo PDF válido para analizar.'
+      });
+    }
+
+    let archivoUrl = null;
+    try {
+      const uploadDir = path.join(__dirname, '../../uploads/oc_clientes');
+      if (!fs.existsSync(uploadDir)) {
+        fs.mkdirSync(uploadDir, { recursive: true });
+      }
+      const safeProy = String(idProyecto || 'PRY').replace(/[^a-zA-Z0-9_-]/g, '');
+      const fileName = `OC_${safeProy}_${Date.now()}.pdf`;
+      fs.writeFileSync(path.join(uploadDir, fileName), pdfBuffer);
+      archivoUrl = `/api/operaciones/edp/oc-pdf/${fileName}`;
+    } catch (eStorage) {
+      console.warn('[OC_PDF_STORAGE] No se pudo persistir copia física:', eStorage.message);
+    }
+
+    const parsed = await parsearOrdenCompraPdf(pdfBuffer);
+
+    let rutClienteOt = '';
+    let rutDiscrepante = false;
+    let detalleAlertaRut = null;
+
+    if (idProyecto) {
+      try {
+        const pRes = await db.query(`
+          SELECT COALESCE(c.rut_empresa, p.json_field->'crm_v1'->>'cliente_rut', '') AS cliente_rut,
+                 COALESCE(c.razon_social, c.name_empresa, p.json_field->'crm_v1'->>'cliente_nombre', '') AS cliente_nombre
+          FROM tpry_proyecto p
+          LEFT JOIN tpar_empresas c ON p.id_empresa_cliente = c.id_empresa
+          WHERE p.id_proyecto = $1
+        `, [idProyecto]);
+        if (pRes.rows.length > 0) {
+          rutClienteOt = String(pRes.rows[0].cliente_rut || '').trim();
+          const limpiarRut = r => String(r || '').replace(/[^0-9kK]/g, '').toUpperCase();
+          const rutOtClean = limpiarRut(rutClienteOt);
+          const detectados = Array.isArray(parsed.ruts_cliente_detectados) ? parsed.ruts_cliente_detectados : [];
+          if (detectados.length > 0 && rutOtClean) {
+            const coincide = detectados.some(r => limpiarRut(r) === rutOtClean);
+            if (!coincide) {
+              rutDiscrepante = true;
+              detalleAlertaRut = `El PDF de la OC indica RUT ${parsed.rut_emisor_oc}, distinto al RUT del cliente de la OT (${rutClienteOt}).`;
+            }
+          }
+        }
+      } catch (eDb) {
+        console.warn('[PARSEAR_OC_PDF] Error verificando RUT de OT:', eDb.message);
+      }
+    }
+
+    return res.status(200).json({
+      success: true,
+      data: {
+        ...parsed,
+        rut_cliente_ot: rutClienteOt || null,
+        rut_discrepante: rutDiscrepante,
+        detalle_alerta_rut: detalleAlertaRut,
+        archivo_url: archivoUrl,
+        nombre_archivo: nombreOriginal
+      }
+    });
+  } catch (error) {
+    console.error('[PARSEAR_OC_PDF] Error:', error);
+    return res.status(500).json({
+      success: false,
+      message: 'Error al reconocer PDF de Orden de Compra',
+      error: error.message
+    });
+  }
+};
+
 // 11.A Reconocimiento Automático de Facturas PDF (Laudus ERP / Portal SII) (Spec 101 / REQ-1070)
 exports.parsearFacturaDtePdfEndpoint = async (req, res) => {
   try {
@@ -1408,7 +1556,7 @@ exports.parsearFacturaDtePdfEndpoint = async (req, res) => {
       const safeEmp = (parsed.id_empresa_emisora || 'GSP');
       const fileName = `DTE_${safeEmp}_${safeFolio}_${Date.now()}.pdf`;
       fs.writeFileSync(path.join(uploadDir, fileName), pdfBuffer);
-      archivoUrl = `/uploads/dte_facturas/${fileName}`;
+      archivoUrl = `/api/operaciones/edp/dte-pdf/${fileName}`;
     } catch (eStorage) {
       console.warn('[DTE_PDF_STORAGE] No se pudo persistir copia física:', eStorage.message);
     }
@@ -1441,11 +1589,14 @@ exports.guardarSoporteDocumentalEDP = async (req, res) => {
     }
 
     const pRes = await db.query(`
-      SELECT p.id_proyecto, p.codi_proyecto, p.nombre_proyecto, p.json_field, p.id_proyecto_estado,
+      SELECT p.id_proyecto, p.codi_proyecto, p.nombre_proyecto, p.json_field, p.id_proyecto_estado, p.id_usuario_creacion,
              COALESCE(c.razon_social, c.name_empresa, p.json_field->'crm_v1'->>'cliente_nombre', 'Cliente Mandante') AS cliente_nombre,
-             COALESCE(c.rut_empresa, p.json_field->'crm_v1'->>'cliente_rut', '') AS cliente_rut
+             COALESCE(c.rut_empresa, p.json_field->'crm_v1'->>'cliente_rut', '') AS cliente_rut,
+             COALESCE(u_crea.email, '') AS creador_email,
+             COALESCE(TRIM(COALESCE(u_crea.name_frst, '') || ' ' || COALESCE(u_crea.apellido_pat, '')), '') AS creador_nombre
       FROM tpry_proyecto p
       LEFT JOIN tpar_empresas c ON p.id_empresa_cliente = c.id_empresa
+      LEFT JOIN tsec_users u_crea ON p.id_usuario_creacion = u_crea.id_user
       WHERE p.id_proyecto = $1
     `, [id_proyecto]);
     if (pRes.rows.length === 0) {
@@ -1470,10 +1621,70 @@ exports.guardarSoporteDocumentalEDP = async (req, res) => {
     }
 
     let ocRecienRegistrada = null;
+    let dteRecienRegistrado = null;
 
     // 1. Procesar OC (subida por Comercial, Administración o extraída desde el PDF DTE)
     if (oc && (oc.numero_oc || oc.asumido_sin_oc)) {
       const ahoraIso = new Date().toISOString();
+      const ocArchivoUrl = oc.archivo_url || oc.archivo?.url || (oc.archivo?.id_doc ? `/api/archivo/ver/${oc.archivo.id_doc}` : null);
+      let rutEmisorOc = oc.rut_emisor_oc || null;
+      let rutDiscrepanteOc = Boolean(oc.rut_discrepante);
+      let detalleAlertaRutOc = oc.detalle_alerta_rut || null;
+
+      // Auto-parseo de respaldo si llega un PDF adjunto sin rut_emisor_oc precalculado (ej: subida desde GestorOportunidades / ModalCaratulaEDP)
+      if (!rutEmisorOc && !oc.asumido_sin_oc && (oc.archivo?.id_doc || ocArchivoUrl)) {
+        try {
+          let fullOcPdfPath = null;
+          if (ocArchivoUrl && ocArchivoUrl.includes('/oc-pdf/')) {
+            const candidate = path.join(__dirname, '../../uploads/oc_clientes', path.basename(ocArchivoUrl));
+            if (fs.existsSync(candidate)) fullOcPdfPath = candidate;
+          }
+          let idDocLookup = oc.archivo?.id_doc || null;
+          if (!idDocLookup && ocArchivoUrl && ocArchivoUrl.includes('/api/archivo/ver/')) {
+            idDocLookup = ocArchivoUrl.split('/api/archivo/ver/').pop();
+          }
+          if (!fullOcPdfPath && idDocLookup) {
+            const fRes = await db.query(
+              'SELECT * FROM tfmg_file WHERE id_doc::text = $1 OR name_doc_interno = $1 LIMIT 1',
+              [String(idDocLookup).replace(/\.[^/.]+$/, '')]
+            );
+            const fRow = fRes.rows[0];
+            if (fRow) {
+              const candNames = [fRow.name_doc_interno, fRow.name_doc_orig].filter(Boolean);
+              for (const nm of candNames) {
+                const p1 = resolveStoragePath(fRow.path_doc || '', nm);
+                if (p1 && fs.existsSync(p1) && fs.statSync(p1).isFile()) {
+                  fullOcPdfPath = p1;
+                  break;
+                }
+                const cleanSub = String(fRow.path_doc || '').replace(/^gsp\/?/i, '');
+                const p2 = path.join(STORAGE_ROOT, cleanSub, nm);
+                if (fs.existsSync(p2) && fs.statSync(p2).isFile()) {
+                  fullOcPdfPath = p2;
+                  break;
+                }
+              }
+            }
+          }
+          if (fullOcPdfPath && fs.existsSync(fullOcPdfPath)) {
+            const ocBuf = fs.readFileSync(fullOcPdfPath);
+            if (ocBuf.length >= 50 && ocBuf.slice(0, 4).toString() === '%PDF') {
+              const parsedOc = await parsearOrdenCompraPdf(ocBuf);
+              rutEmisorOc = parsedOc.rut_emisor_oc || null;
+              const limpiarRut = r => String(r || '').replace(/[^0-9kK]/g, '').toUpperCase();
+              const rutOtClean = limpiarRut(proyecto.cliente_rut);
+              const detectados = Array.isArray(parsedOc.ruts_cliente_detectados) ? parsedOc.ruts_cliente_detectados : [];
+              if (detectados.length > 0 && rutOtClean && !detectados.some(r => limpiarRut(r) === rutOtClean)) {
+                rutDiscrepanteOc = true;
+                detalleAlertaRutOc = `El PDF de la OC indica RUT ${parsedOc.rut_emisor_oc}, distinto al RUT del cliente de la OT (${proyecto.cliente_rut}).`;
+              }
+            }
+          }
+        } catch (eAutoOc) {
+          console.warn('[OC_AUTO_PARSE] Aviso en respaldo de lectura OC:', eAutoOc.message);
+        }
+      }
+
       const ocRegistro = {
         id: oc.id || 'oc-' + Date.now(),
         numero_oc: oc.asumido_sin_oc ? 'S/OC - ASUME EDP' : (oc.numero_oc || '').trim(),
@@ -1481,6 +1692,10 @@ exports.guardarSoporteDocumentalEDP = async (req, res) => {
         monto_neto: Number(oc.monto_neto) || 0,
         centro_costo: oc.centro_costo || '',
         archivo: oc.archivo || null,
+        archivo_url: ocArchivoUrl,
+        rut_emisor_oc: rutEmisorOc,
+        rut_discrepante: rutDiscrepanteOc,
+        detalle_alerta_rut: detalleAlertaRutOc,
         observaciones: oc.observaciones || (oc.asumido_sin_oc ? 'Cliente sin OC formal. Se asume monto íntegro del EDP' : ''),
         asumido_sin_oc: Boolean(oc.asumido_sin_oc),
         registrado_por: id_user || null,
@@ -1665,6 +1880,7 @@ exports.guardarSoporteDocumentalEDP = async (req, res) => {
       if (esCierreTotal) {
         nuevoEstado = 7; // Facturado / Cerrado
       }
+      dteRecienRegistrado = nuevoDte;
     }
 
     // Persistir en BD
@@ -1702,6 +1918,10 @@ exports.guardarSoporteDocumentalEDP = async (req, res) => {
           <p style="margin:4px 0;"><strong>Registrado por:</strong> ${nombreRegistrador} (${fechaHoraFmt})</p>
           ${ocRecienRegistrada.observaciones ? `<p style="margin:4px 0;"><strong>Observaciones:</strong> ${ocRecienRegistrada.observaciones}</p>` : ''}
         </div>
+        ${ocRecienRegistrada.rut_discrepante ? `
+        <div style="background:#78350f; border:2px solid #f59e0b; border-radius:8px; padding:12px; margin:12px 0; color:#fef3c7;">
+          <strong>ALERTA DE RUT DIFERENTE EN OC:</strong> ${ocRecienRegistrada.detalle_alerta_rut || ('RUT detectado: ' + (ocRecienRegistrada.rut_emisor_oc || 'N/A'))}
+        </div>` : ''}
         ${edpYaListo ? `
         <div style="background:#064e3b; border:1px solid #10b981; border-radius:8px; padding:12px; margin:12px 0; color:#ecfdf5;">
           🟢 <strong>LISTO PARA FACTURAR INMEDIATAMENTE:</strong> El Estado de Pago de este servicio ya cuenta con validación en sistema y ahora dispone de su Orden de Compra respaldada. Contabilidad puede emitir la Factura DTE de inmediato.
@@ -1712,6 +1932,55 @@ exports.guardarSoporteDocumentalEDP = async (req, res) => {
         botonTexto: 'VER CARÁTULA Y DOSSIER EDP',
         botonUrl: edpPdfUrl
       }).catch(e => console.warn('[EDP Mail Constancia OC]', e.message));
+    }
+
+    // 4. Si se registró una Factura DTE, notificar por correo al Ejecutivo Comercial con PDF adjunto
+    if (dteRecienRegistrado) {
+      const baseUrl = process.env.APP_BASE_URL || 'https://servidor.leanglobal.cl';
+      const envPrefix = (process.env.APP_ENV === 'prod' || process.env.DB_SCHEMA === 'sch_leangsp_prod') ? '/lg-gsp-prod' : '/lg-gsp-dev';
+      const vendedorEmail = String(jsonField.crm_v1?.vendedor_email || jsonField.vendedor_email || proyecto.creador_email || '').trim();
+      const vendedorNombre = jsonField.crm_v1?.vendedor_nombre || jsonField.vendedor_nombre || proyecto.creador_nombre || 'Ejecutivo Comercial';
+
+      let attachments = [];
+      let botonUrl = `${baseUrl}${envPrefix}/api/operaciones/edp/proyecto/${id_proyecto}/pdf`;
+      const rawArchUrl = String(dteRecienRegistrado.archivo_url || '').trim();
+      const pdfFileName = rawArchUrl ? path.basename(rawArchUrl) : '';
+      if (pdfFileName && pdfFileName.toLowerCase().endsWith('.pdf')) {
+        botonUrl = `${baseUrl}${envPrefix}/api/operaciones/edp/dte-pdf/${pdfFileName}`;
+        const fullPdfPath = path.join(__dirname, '../../uploads/dte_facturas', pdfFileName);
+        if (fs.existsSync(fullPdfPath)) {
+          attachments = [{
+            filename: dteRecienRegistrado.nombre_archivo || (`Factura_${dteRecienRegistrado.folio_dte}.pdf`),
+            path: fullPdfPath,
+            contentType: 'application/pdf'
+          }];
+        }
+      }
+
+      if (vendedorEmail && vendedorEmail.includes('@')) {
+        const fechaHoraDteFmt = new Date(dteRecienRegistrado.fecha_registro || Date.now()).toLocaleString('es-CL', { timeZone: 'America/Santiago' });
+        notificacionService.despacharEmailSmtp({
+          para: vendedorEmail,
+          cc: (emailRegistrador && emailRegistrador !== vendedorEmail) ? emailRegistrador : undefined,
+          asunto: `[GSP] Factura DTE #${dteRecienRegistrado.folio_dte} Emitida — ${proyecto.codi_proyecto} (${proyecto.cliente_nombre})`,
+          titulo: `Factura DTE #${dteRecienRegistrado.folio_dte} Emitida: ${proyecto.codi_proyecto}`,
+          subtitulo: `Registrada por ${nombreRegistrador} para ${vendedorNombre} (${fechaHoraDteFmt})`,
+          contenido: `<p>Estimado/a <strong>${vendedorNombre}</strong>, Contabilidad ha emitido y registrado la siguiente <strong>Factura DTE</strong> para el servicio <strong>${proyecto.codi_proyecto}</strong>:</p>
+          <div style="background:#0f172a; border:1px solid #334155; border-radius:8px; padding:14px; margin:14px 0; color:#e2e8f0;">
+            <p style="margin:4px 0;"><strong>Folio DTE:</strong> <span style="color:#38bdf8; font-weight:bold;">#${dteRecienRegistrado.folio_dte}</span></p>
+            <p style="margin:4px 0;"><strong>Empresa Emisora:</strong> ${dteRecienRegistrado.empresa_facturadora || 'Grúas San Pablo'}</p>
+            <p style="margin:4px 0;"><strong>Cliente Mandante:</strong> ${proyecto.cliente_nombre} (${proyecto.cliente_rut || 'S/R'})</p>
+            <p style="margin:4px 0;"><strong>Fecha Emisión:</strong> ${dteRecienRegistrado.fecha_emision || '-'}</p>
+            <p style="margin:4px 0;"><strong>Monto Neto:</strong> $${Number(dteRecienRegistrado.monto_neto || 0).toLocaleString('es-CL')}</p>
+            <p style="margin:4px 0;"><strong>IVA (19%):</strong> $${Number(dteRecienRegistrado.monto_iva || 0).toLocaleString('es-CL')}</p>
+            <p style="margin:4px 0;"><strong>Total Bruto:</strong> <strong style="color:#10b981;">$${Number(dteRecienRegistrado.monto_total || 0).toLocaleString('es-CL')}</strong></p>
+            <p style="margin:4px 0;"><strong>OC Referenciada:</strong> ${dteRecienRegistrado.numero_oc_referenciada || 'S/OC'}</p>
+          </div>`,
+          botonTexto: 'VER FACTURA DTE (PDF)',
+          botonUrl,
+          attachments
+        }).catch(e => console.warn('[EDP Mail Factura DTE]', e.message));
+      }
     }
 
     res.status(200).json({
@@ -1833,22 +2102,33 @@ exports.getPerspectivaContabilidad = async (req, res) => {
       SELECT
         ra.id_reporte_avance,
         ra.id_proyecto,
+        ra.id_log_desplazamiento,
         ra.id_equipo,
         ra.id_user_operador,
         ra.id_user_rigger,
         TO_CHAR(ra.fecha_reporte, 'YYYY-MM-DD') AS fecha_reporte_fmt,
         ra.fecha_reporte,
+        ra.fecha_inicio_servicio,
+        ra.fecha_termino_servicio,
+        ra.fecha_registro,
+        TO_CHAR(ra.fecha_inicio_servicio AT TIME ZONE 'America/Santiago', 'HH24:MI:SS') AS hora_inicio_cl,
+        TO_CHAR(ra.fecha_termino_servicio AT TIME ZONE 'America/Santiago', 'HH24:MI:SS') AS hora_termino_cl,
         COALESCE(ra.horas_operadas, 0) AS horas_operadas,
         COALESCE(ra.horas_facturables, 0) AS horas_facturables,
         COALESCE(ra.horas_sobretiempo, 0) AS horas_sobretiempo,
         COALESCE(ra.horas_minimas, 8) AS horas_minimas,
         COALESCE(ra.horas_colacion, 0) AS horas_colacion,
+        COALESCE(ra.horas_standby, 0) AS horas_standby,
+        ra.unidad_cobro,
+        COALESCE(ra.incluye_flete_independiente, false) AS incluye_flete_independiente,
         ra.estado_reporte,
         ra.ajustes_analista,
         ra.id_doc_pdf,
         ra.dia_correlativo AS folio_correlativo,
         ra.horometro_inicio,
         ra.horometro_termino,
+        ra.odometro_inicio,
+        ra.odometro_termino,
         ra.cliente_nombre AS receptor_faena,
         COALESCE(e.patente, 'S/P') AS equipo_patente,
         COALESCE(NULLIF(TRIM(COALESCE(e.marca, '') || ' ' || COALESCE(e.modelo, '')), ''), e.modelo, 'Equipo Izaje') AS equipo_nombre,
@@ -1870,9 +2150,50 @@ exports.getPerspectivaContabilidad = async (req, res) => {
       LEFT JOIN tsec_users u_op ON ra.id_user_operador = u_op.id_user
       LEFT JOIN tsec_users u_rig ON ra.id_user_rigger = u_rig.id_user
       WHERE ra.estado_reporte != 'JORNADA_EN_CURSO'
+        AND COALESCE(ra.estado_reporte, '') != 'ANULADO'
         AND NOT (ra.fecha_termino_servicio IS NULL AND COALESCE(ra.horas_operadas, 0) <= 0 AND COALESCE(ra.horas_facturables, 0) <= 0)
       ORDER BY ra.fecha_reporte DESC, ra.id_reporte_avance DESC;
     `);
+
+    const equiposRelPorProyecto = new Map();
+    try {
+      const eqRelAllRes = await db.query(`
+        SELECT re.id_proyecto, re.id_equipo, re.rol_equipo, re.estado_real, re.seccion_asignacion,
+               to_char(re.fecha_plan_ini AT TIME ZONE 'America/Santiago', 'YYYY-MM-DD') AS fecha_ini_cl,
+               to_char(re.fecha_plan_fin AT TIME ZONE 'America/Santiago', 'YYYY-MM-DD') AS fecha_fin_cl,
+               e.patente, e.tipo_equipo, e.modelo
+        FROM tpry_rel_equipo re
+        LEFT JOIN tequ_equipo e ON re.id_equipo = e.id_equipo
+        WHERE COALESCE(re.activo, true) = true
+        ORDER BY re.fecha_plan_ini ASC NULLS LAST, re.id_rel_equipo ASC;
+      `);
+      for (const row of eqRelAllRes.rows) {
+        if (!equiposRelPorProyecto.has(row.id_proyecto)) {
+          equiposRelPorProyecto.set(row.id_proyecto, []);
+        }
+        equiposRelPorProyecto.get(row.id_proyecto).push(row);
+      }
+    } catch (_) {}
+
+    const jornadasPorItsMap = new Map();
+    try {
+      const jAllRes = await db.query(`
+        SELECT j.*,
+               COALESCE(eq.tipo_equipo, '') AS tipo_equipo,
+               COALESCE(eq.modelo, j.tipo_servicio, '') AS equipo_modelo
+        FROM tits_jornada_detalle j
+        LEFT JOIN tequ_equipo eq ON (j.id_equipo IS NOT NULL AND eq.id_equipo = j.id_equipo)
+        WHERE COALESCE(j.es_oculta, false) = false
+        ORDER BY j.orden ASC, j.fecha ASC;
+      `);
+      for (const jr of jAllRes.rows) {
+        if (!jornadasPorItsMap.has(jr.id_its)) jornadasPorItsMap.set(jr.id_its, []);
+        jornadasPorItsMap.get(jr.id_its).push(jr);
+      }
+    } catch (_) {}
+
+    // PLAN DE CONTINGENCIA: Desconexión de tabla congelada tpry_linea_servicio para preservar modelo comercial vigente de PROD
+    const lineasBdPorProyecto = new Map();
 
     // 2.b Catálogo de Tarifas Operador (tpar_tarifa_operador) para liquidación de Horas Operadores
     const tarifasOpRes = await db.query(`
@@ -2024,6 +2345,44 @@ exports.getPerspectivaContabilidad = async (req, res) => {
     // Indexar viáticos y combustible por proyecto
     const viaticosPorProyecto = new Map();
     const combustiblePorProyecto = new Map();
+
+    // 5.b Obtener viajes / desplazamientos (tequ_log_desplazamiento) para desglose Horas Flete y Planilla SERVICIOS
+    const despPorProyecto = new Map();
+    const despPorId = new Map();
+    try {
+      const despRes = await db.query(`
+        SELECT
+          d.id_log_desplazamiento,
+          d.id_proyecto,
+          d.id_equipo,
+          d.patente,
+          d.tipo_trayecto,
+          d.fecha_salida_patio,
+          d.fecha_llegada_faena,
+          d.fecha_salida_faena,
+          d.fecha_llegada_patio,
+          TO_CHAR(COALESCE(d.fecha_salida_patio, d.fecha_llegada_faena, d.fecha_programada, d.fecha_registro) AT TIME ZONE 'America/Santiago', 'YYYY-MM-DD') AS fecha_viaje_fmt,
+          d.km_inicial,
+          d.km_final,
+          d.horometro_inicial,
+          d.horometro_final,
+          d.horometro_grua_inicial,
+          d.id_user_chofer,
+          d.estado_trayecto,
+          d.combustible_salida,
+          d.combustible_llegada,
+          d.fecha_registro
+        FROM tequ_log_desplazamiento d
+        ORDER BY d.id_log_desplazamiento ASC;
+      `);
+      for (const d of despRes.rows) {
+        despPorId.set(String(d.id_log_desplazamiento), d);
+        if (d.id_proyecto !== null && d.id_proyecto !== undefined) {
+          if (!despPorProyecto.has(d.id_proyecto)) despPorProyecto.set(d.id_proyecto, []);
+          despPorProyecto.get(d.id_proyecto).push(d);
+        }
+      }
+    } catch (_) {}
     for (const c of costosItsRes.rows) {
       const cat = String(c.categoria_costo || '').toUpperCase();
       if (cat.includes('PENSION') || cat.includes('ALIMENTA') || cat.includes('VIATICO') || cat.includes('ALOJAMIENTO')) {
@@ -2067,9 +2426,11 @@ exports.getPerspectivaContabilidad = async (req, res) => {
     let kpiFacturadoBruto = 0;
     let kpiFacturadoCount = 0;
 
-    // Mapas para Submenú 2 (Horas Operadores/Riggers), Submenú 3 (Ventas por Grúa/Equipo) y Submenú 4 (Combustible)
+    // Mapas para Submenú 2 (Horas Operadores/Riggers), Submenú 3 (Ventas por Grúa/Equipo), Submenú 4 (Combustible) y Planilla SERVICIOS
     const mapaTrabajadores = new Map();
     const detalleJornadasPersonal = [];
+    const hojaViaticos = [];
+    const hojaServicios = [];
     const mapaEquipos = new Map();
     const detalleAsignacionesEquipo = [];
     const mapaCombustibleVehiculos = new Map();
@@ -2093,7 +2454,15 @@ exports.getPerspectivaContabilidad = async (req, res) => {
         continue;
       }
 
-      const repsProyecto = reportsPorProyecto.get(p.id_proyecto) || [];
+      const dloPry = (jf && (jf.dias_laborales_override || (jf.ejecucion_v1 && jf.ejecucion_v1.dias_laborales_override))) || {};
+      const repsProyectoRaw = reportsPorProyecto.get(p.id_proyecto) || [];
+      const repsProyecto = repsProyectoRaw.filter(function(r) {
+        var fStr = r.fecha_reporte ? (typeof r.fecha_reporte === 'string' ? r.fecha_reporte.slice(0, 10) : new Date(r.fecha_reporte).toISOString().slice(0, 10)) : (r.fecha_reporte_fmt || '');
+        if (fStr && dloPry[fStr] === false) {
+          return false;
+        }
+        return true;
+      });
       const fechaRef = p.fecha_plan_ini || p.fecha_creacion;
       const tieneReportsEnRango = repsProyecto.some(r => {
         if (!r.fecha_reporte_fmt) return false;
@@ -2112,7 +2481,10 @@ exports.getPerspectivaContabilidad = async (req, res) => {
       const distanciaKm = Number(crmV1.distancia_km ?? crmV1.snapshot_comercial?.distancia_km ?? 0);
 
       // 1. Calcular Monto Comprometido (Cotización Ganada / Líneas de Servicio)
-      const lineas = crmV1.lineas_servicio || jf.snapshot_comercial?.lines || jf.lines || [];
+      const lineasBdPry = lineasBdPorProyecto.get(p.id_proyecto) || [];
+      const lineas = lineasBdPry.length > 0
+        ? lineasBdPry
+        : (crmV1.lineas_operativas_vigentes || crmV1.lineas_servicio || jf.snapshot_comercial?.lines || jf.lines || []);
       let montoLineasCotizadas = 0;
       let montoEquiposCotizado = 0;
       let montoFleteCotizado = 0;
@@ -2178,64 +2550,21 @@ exports.getPerspectivaContabilidad = async (req, res) => {
         horasSobretiempoPry += Number(r.horas_sobretiempo || 0);
       }
 
+      const jornadasItsPry = p.id_its ? (jornadasPorItsMap.get(p.id_its) || []) : [];
+      const concPry = conciliarEdpProyectoCanonica({
+        lineasRaw: lineas,
+        reports: repsProyecto,
+        itsRow: p.id_its ? { id_its: p.id_its, estado_its: p.estado_its, total_ingresos_facturables: p.its_ingresos_neto } : null,
+        itsJornadas: jornadasItsPry,
+        equiposRelacionales: equiposRelPorProyecto.get(p.id_proyecto) || [],
+        ajustesTesoreria: jf.edp_ajustes_v1 || null
+      });
+
       let montoDevengadoReports = 0;
-      if (totalReports > 0) {
-        if (itsIngresosNeto > 0) {
-          montoDevengadoReports = Math.round(itsIngresosNeto);
-        } else {
-          // Valorizar según líneas tarifarias y horas reales de reports
-          let subDev = 0;
-          if (lineas.length > 0) {
-            const diasFaena = Math.max(1, totalReports);
-            const lineasHorariasCount = Math.max(1, lineas.filter(l => {
-              const u = String(l.unidad || '').trim().toLowerCase();
-              const v = Number(l.valorUnitario || l.precio_unitario || 0);
-              return (u.includes('hora') || u.includes('minima')) && v > 0 && v < 350000;
-            }).length);
-            for (const l of lineas) {
-              const valUnit = Number(l.valorUnitario || l.precio_unitario || 0);
-              const cant = Number(l.cantidad || 1);
-              const hrsOpm = Number(l.cantidad_horas ?? l.pisoMinimo ?? l.horas_minimas ?? 0);
-              const dias = Number(l.cantidad_dias ?? 1);
-              let sub = Number(l.subtotal_calculado || l.subtotal || 0);
-              if (!sub) {
-                const unidadStr = String(l.unidad || '').toLowerCase();
-                if (hrsOpm > 0 && (unidadStr.includes('hora') || unidadStr.includes('minima') || unidadStr.includes('diari'))) {
-                  sub = valUnit * hrsOpm * dias * cant;
-                } else {
-                  sub = valUnit * cant;
-                }
-              }
-
-              const tipoUpper = String(l.tipo || '').toUpperCase();
-              const subcatUpper = String(l.subcategoria || '').toUpperCase();
-              const unidadLower = String(l.unidad || '').trim().toLowerCase();
-
-              if (isLineaCobroUnico(l)) {
-                // SPEC-128: Cobro único (Valor Fijo / TRASLADOS) -> 1 × valUnit
-                subDev += valUnit;
-              } else if (['GRUAS TELESCOPICAS', 'GRUA HORQUILLA', 'MANIPULADOR TELESCOPICO', 'CAMION PLUMA'].includes(tipoUpper)) {
-                if (['diario', 'dia', 'día', 'jornada'].includes(unidadLower)) {
-                  subDev += valUnit * diasFaena * cant;
-                } else if ((unidadLower.includes('hora') || unidadLower.includes('minima')) && valUnit < 350000) {
-                  const hrsAplicar = horasFacturablesPry > 0 ? (horasFacturablesPry / lineasHorariasCount) : (hrsOpm > 0 ? hrsOpm : (cant * 8));
-                  subDev += valUnit * hrsAplicar;
-                } else {
-                  subDev += sub;
-                }
-              } else {
-                subDev += sub;
-              }
-            }
-            const stOverride = (jf.edp_ajustes_v1?.sobretiempo_override !== null && jf.edp_ajustes_v1?.sobretiempo_override !== undefined)
-              ? Number(jf.edp_ajustes_v1.sobretiempo_override)
-              : 0;
-            if (stOverride > 0) {
-              subDev += stOverride;
-            }
-          }
-          montoDevengadoReports = subDev > 0 ? Math.round(subDev) : montoComprometido;
-        }
+      if (totalReports > 0 || jornadasItsPry.length > 0) {
+        montoDevengadoReports = concPry.subtotal_base > 0
+          ? concPry.subtotal_base
+          : (itsIngresosNeto > 0 ? Math.round(itsIngresosNeto) : montoComprometido);
       } else if (p.id_proyecto_estado >= 6 && itsIngresosNeto > 0) {
         montoDevengadoReports = Math.round(itsIngresosNeto);
       }
@@ -2269,7 +2598,17 @@ exports.getPerspectivaContabilidad = async (req, res) => {
       const liqV1 = jf.liquidacion_v1 || jf.liquidacion_guardada || null;
 
       // Construir lista normalizada de facturas DTE (Soporte Multi-Factura: Cuotas, Parciales o Mensuales)
-      let facturasDteLista = Array.isArray(jf.facturas_dte) ? [...jf.facturas_dte] : [];
+      const normalizarUrlDte = (u) => {
+        const s = String(u || '').trim();
+        if (!s) return null;
+        if (s.startsWith('/uploads/dte_facturas/')) {
+          return '/api/operaciones/edp/dte-pdf/' + path.basename(s);
+        }
+        return s;
+      };
+      let facturasDteLista = Array.isArray(jf.facturas_dte)
+        ? jf.facturas_dte.map(f => (f && f.archivo_url ? { ...f, archivo_url: normalizarUrlDte(f.archivo_url) } : f))
+        : [];
       if (facturasDteLista.length === 0 && liqV1?.factura_numero) {
         const netHist = Math.round(Number(liqV1.monto_facturado_neto || 0));
         const bruHist = Math.round(Number(liqV1.monto_facturado_bruto || Math.round(netHist * 1.19)));
@@ -2288,7 +2627,7 @@ exports.getPerspectivaContabilidad = async (req, res) => {
           monto_total: bruHist,
           numero_oc_referenciada: liqV1.hes_oc_numero || numeroOc || null,
           modalidad_facturacion: 'CIERRE_TOTAL',
-          archivo_url: liqV1.archivo_factura?.url || null
+          archivo_url: normalizarUrlDte(liqV1.archivo_factura?.url || liqV1.archivo_factura_url || jf.archivo_factura_url || null)
         });
       }
 
@@ -2303,10 +2642,11 @@ exports.getPerspectivaContabilidad = async (req, res) => {
       const edpEmitido = Boolean(f1Analista || f2Contabilidad || f3Comercial || tieneFacturasEmitidas || p.estado_its === 'CONCLUIDO');
       const edpLiberado = Boolean(totalReports > 0 || edpEmitido || tieneFacturasEmitidas || p.estado_its === 'CONCLUIDO');
 
-      // Monto EDP de referencia (con ajustes de tesorería si existen)
+      // Monto EDP de referencia: cuando el EDP NO está cerrado/facturado con DTE, prevalece el motor canónico vivo
       const descuentoTesoreria = Number(jf.edp_ajustes_v1?.descuento_tesoreria || 0);
       const baseEdpCalculado = Math.max(0, (montoDevengadoReports > 0 ? montoDevengadoReports : montoComprometido) - descuentoTesoreria);
-      const montoEdpReferencia = Number(edpFlujo?.monto_edp_neto || 0) > 0
+      const edpCerradoConDte = Boolean(tieneFacturasEmitidas || p.id_proyecto_estado === 7 || edpFlujo?.estado === 'FACTURADO_CONFORME');
+      const montoEdpReferencia = (edpCerradoConDte && Number(edpFlujo?.monto_edp_neto || 0) > 0)
         ? Math.round(Number(edpFlujo.monto_edp_neto))
         : Math.round(baseEdpCalculado);
       const montoEdpEmitido = edpEmitido ? montoEdpReferencia : 0;
@@ -2404,6 +2744,12 @@ exports.getPerspectivaContabilidad = async (req, res) => {
         kpiFacturadoCount += Math.max(1, facturasDteLista.length);
       }
 
+      const fechasRepsProyecto = repsProyecto.map(r => r.fecha_reporte_fmt).filter(Boolean).sort();
+      const primerReportFecha = fechasRepsProyecto.length > 0 ? fechasRepsProyecto[0] : null;
+
+      const ocPrincipalObj = jf.oc_v1 || ordenesCompra[0] || null;
+      const ocArchivoRaw = jf.oc_v1?.archivo_url || jf.oc_v1?.archivo?.url || ordenesCompra[0]?.archivo_url || ordenesCompra[0]?.archivo?.url || (ordenesCompra[0]?.archivo?.id_doc ? `/api/archivo/ver/${ordenesCompra[0].archivo.id_doc}` : null) || (jf.oc_v1?.archivo?.id_doc ? `/api/archivo/ver/${jf.oc_v1.archivo.id_doc}` : null);
+
       procesos.push({
         id_proyecto: p.id_proyecto,
         codi_proyecto: p.codi_proyecto || `OT-${p.id_proyecto}`,
@@ -2416,7 +2762,8 @@ exports.getPerspectivaContabilidad = async (req, res) => {
         cliente_rut: p.cliente_rut,
         vendedor_nombre: vendedorNombre,
         distancia_km: distanciaKm,
-        fecha_inicio: p.fecha_plan_ini ? new Date(p.fecha_plan_ini).toISOString().split('T')[0] : null,
+        fecha_inicio: p.fecha_plan_ini ? new Date(p.fecha_plan_ini).toISOString().split('T')[0] : (primerReportFecha || (p.fecha_creacion ? new Date(p.fecha_creacion).toISOString().split('T')[0] : null)),
+        fecha_creacion: p.fecha_creacion ? new Date(p.fecha_creacion).toISOString().split('T')[0] : null,
         fecha_termino: p.fecha_plan_fin ? new Date(p.fecha_plan_fin).toISOString().split('T')[0] : null,
         // 1. Comprometido
         monto_comprometido: montoComprometido,
@@ -2425,6 +2772,10 @@ exports.getPerspectivaContabilidad = async (req, res) => {
         numero_oc: numeroOc,
         monto_oc_neto: montoOcNeto,
         ordenes_compra: ordenesCompra,
+        oc_archivo: ocArchivoRaw,
+        oc_rut_emisor: ocPrincipalObj?.rut_emisor_oc || null,
+        oc_rut_discrepante: Boolean(ocPrincipalObj?.rut_discrepante),
+        oc_alerta_rut: ocPrincipalObj?.detalle_alerta_rut || null,
         ocs_proveedor: ocsProvPorProyecto.get(p.id_proyecto) || [],
         // 2. Devengado (Reports)
         total_reports: totalReports,
@@ -2508,37 +2859,200 @@ exports.getPerspectivaContabilidad = async (req, res) => {
       }
 
       const itsValidadoFlag = Boolean(p.estado_its === 'CONCLUIDO' || p.estado_its === 'APROBADO');
+      const despProyecto = despPorProyecto.get(p.id_proyecto) || [];
+      const buscarViajeParaReport = (rep) => {
+        if (rep.id_log_desplazamiento && despPorId.has(String(rep.id_log_desplazamiento))) {
+          return despPorId.get(String(rep.id_log_desplazamiento));
+        }
+        const fRep = rep.fecha_reporte_fmt;
+        const candidatos = despProyecto.filter(d => {
+          const mismoDia = d.fecha_viaje_fmt === fRep;
+          const mismoEquipo = rep.id_equipo && d.id_equipo && Number(d.id_equipo) === Number(rep.id_equipo);
+          const mismoChofer = rep.id_user_operador && d.id_user_chofer && Number(d.id_user_operador) === Number(rep.id_user_chofer);
+          return mismoDia && (mismoEquipo || mismoChofer);
+        });
+        if (candidatos.length > 0) return candidatos[0];
+        return despProyecto.find(d => d.fecha_viaje_fmt === fRep) || null;
+      };
 
-      for (const rep of repsProyecto) {
-        // SPEC-106: Filtrar por fecha del Report Diario ("Desde - Hasta") independiente del cierre del ITS
-        if (fecha_desde && rep.fecha_reporte_fmt && rep.fecha_reporte_fmt < fecha_desde) continue;
-        if (fecha_hasta && rep.fecha_reporte_fmt && rep.fecha_reporte_fmt > fecha_hasta) continue;
+      const calcularHorasFleteViaje = (viaje) => {
+        if (!viaje) return 0;
+        let msFlete = 0;
+        if (viaje.fecha_salida_patio && viaje.fecha_llegada_faena) {
+          const d1 = new Date(viaje.fecha_llegada_faena).getTime() - new Date(viaje.fecha_salida_patio).getTime();
+          if (d1 > 0) msFlete += d1;
+        }
+        if (viaje.fecha_salida_faena && viaje.fecha_llegada_patio) {
+          const d2 = new Date(viaje.fecha_llegada_patio).getTime() - new Date(viaje.fecha_salida_faena).getTime();
+          if (d2 > 0) msFlete += d2;
+        }
+        return msFlete > 0 ? Number((msFlete / 3600000).toFixed(1)) : 0;
+      };
 
+      const formatHhMmSsFromMs = (ms) => {
+        const totalSec = Math.max(0, Math.round(ms / 1000));
+        const hh = Math.floor(totalSec / 3600);
+        const mm = Math.floor((totalSec % 3600) / 60);
+        const ss = totalSec % 60;
+        return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}`;
+      };
+
+      const formatHoraCl = (ts) => {
+        if (!ts) return '';
+        const d = new Date(ts);
+        if (isNaN(d.getTime())) return '';
+        return d.toLocaleTimeString('es-CL', { timeZone: 'America/Santiago', hour: '2-digit', minute: '2-digit', hour12: false });
+      };
+
+      const formatFechaHoraCl = (ts, fallbackDate = '') => {
+        if (ts) {
+          const d = new Date(ts);
+          if (!isNaN(d.getTime())) {
+            const f = d.toLocaleDateString('en-CA', { timeZone: 'America/Santiago' });
+            const h = d.toLocaleTimeString('es-CL', { timeZone: 'America/Santiago', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+            return `${f} ${h}`;
+          }
+        }
+        return fallbackDate ? `${fallbackDate} 00:00:00` : '';
+      };
+
+      const repsFiltradosPry = repsProyecto.filter(rep => {
+        if (fecha_desde && rep.fecha_reporte_fmt && rep.fecha_reporte_fmt < fecha_desde) return false;
+        if (fecha_hasta && rep.fecha_reporte_fmt && rep.fecha_reporte_fmt > fecha_hasta) return false;
+        return true;
+      });
+
+      // Determinar qué único report cronológico recibe el montoFleteCotizado de la OT (sin duplicar entre días)
+      let reportIdFleteComercial = null;
+      if (montoFleteCotizado > 0 && repsFiltradosPry.length > 0) {
+        const repsCrono = [...repsFiltradosPry].reverse();
+        for (const rCand of repsCrono) {
+          const liqCand = rCand.ajustes_analista?.liquidacion_personal_dia || null;
+          const vCand = buscarViajeParaReport(rCand);
+          const regCand = String(crmV1.regimen_operacional || crmV1.tipo_contexto || liqCand?.regimen || '').toUpperCase();
+          const esRuralCand = regCand.includes('RURAL') || montoFleteCotizado > 0 || Boolean(rCand.incluye_flete_independiente);
+          const hrsFCand = (liqCand?.horas_flete_pagar !== undefined && liqCand?.horas_flete_pagar !== null)
+            ? Number(liqCand.horas_flete_pagar)
+            : (esRuralCand ? calcularHorasFleteViaje(vCand) : 0);
+          if (hrsFCand > 0) {
+            reportIdFleteComercial = rCand.id_reporte_avance;
+            break;
+          }
+        }
+      }
+
+      for (const rep of repsFiltradosPry) {
         const liqRep = rep.ajustes_analista?.liquidacion_personal_dia || null;
         const reportValidadoFlag = Boolean(rep.estado_reporte === 'VALIDADO_ANALISTA' || liqRep?.validado_rrhh);
         const reportValidadoLabel = reportValidadoFlag ? 'SÍ' : 'NO';
+        const viajeDia = buscarViajeParaReport(rep);
 
-        const hrsTotal = liqRep?.horas_totales_pagar !== undefined && liqRep?.horas_totales_pagar !== null
-          ? Number(liqRep.horas_totales_pagar)
+        const hrsMaqPagar = (liqRep?.horas_faena_pagar !== undefined && liqRep?.horas_faena_pagar !== null)
+          ? Number(liqRep.horas_faena_pagar)
           : Number(rep.horas_facturables || rep.horas_operadas || 0);
-        const hrsMaq = Number(rep.horas_operadas || hrsTotal || 0);
+
+        const regimenPry = String(crmV1.regimen_operacional || crmV1.tipo_contexto || liqRep?.regimen || '').toUpperCase();
+        const esRuralOTraslado = regimenPry.includes('RURAL') || montoFleteCotizado > 0 || Boolean(rep.incluye_flete_independiente);
+        const hrsFletePagar = (liqRep?.horas_flete_pagar !== undefined && liqRep?.horas_flete_pagar !== null)
+          ? Number(liqRep.horas_flete_pagar)
+          : (esRuralOTraslado ? calcularHorasFleteViaje(viajeDia) : 0);
+
+        const hrsTotal = Number((hrsMaqPagar + hrsFletePagar).toFixed(1));
         const hrsSt = Number(rep.horas_sobretiempo || 0);
-        const hrsNorm = Math.max(0, Number((hrsTotal - hrsSt).toFixed(1)));
+        const hrsNorm = Math.max(0, Number((hrsMaqPagar - hrsSt).toFixed(1)));
         const valorHoraOpDia = liqRep?.precio_unitario !== undefined && Number(liqRep.precio_unitario) > 0
           ? Number(liqRep.precio_unitario)
           : resolverValorHoraOperadorDesdeLineas(lineas, rep.equipo_modelo || rep.equipo_nombre, rep.equipo_tipo);
-        const totalServicioDia = Math.round(hrsTotal * valorHoraServicioOt);
-        const totalOperadorDia = liqRep?.monto_total_hora_operador !== undefined && liqRep?.monto_total_hora_operador !== null
-          ? Math.round(Number(liqRep.monto_total_hora_operador))
-          : Math.round(hrsTotal * valorHoraOpDia);
-        const viaticoOpDia = liqRep?.monto_viatico_operador !== undefined && liqRep?.monto_viatico_operador !== null
+
+        const totalServicioMaqDia = Math.round(hrsMaqPagar * valorHoraServicioOt);
+        const montoFleteDiaCliente = (rep.id_reporte_avance === reportIdFleteComercial && montoFleteCotizado > 0)
+          ? Math.round(montoFleteCotizado)
+          : 0;
+        const totalOperadorMaqDia = (liqRep?.monto_faena_total !== undefined && liqRep?.monto_faena_total !== null)
+          ? Math.round(Number(liqRep.monto_faena_total))
+          : Math.round(hrsMaqPagar * valorHoraOpDia);
+        const totalOperadorFleteDia = (liqRep?.monto_flete_total !== undefined && liqRep?.monto_flete_total !== null)
+          ? Math.round(Number(liqRep.monto_flete_total))
+          : Math.round(hrsFletePagar * valorHoraOpDia);
+
+        const viaticoOpDia = (liqRep?.monto_viatico_operador !== undefined && liqRep?.monto_viatico_operador !== null)
           ? Math.round(Number(liqRep.monto_viatico_operador))
           : (viaticoPorReport > 0
               ? viaticoPorReport
               : (hrsTotal >= 8 ? Math.min(18000, 7000 + Math.floor(hrsTotal - 8) * 1000) : 0));
         const reportFolio = rep.folio_correlativo ? String(rep.folio_correlativo) : String(rep.id_reporte_avance);
 
-        // Registrar Operador
+        // Calcular horas_reales puerta a puerta HH:MM:SS para Planilla SERVICIOS y Viáticos
+        let horasRealesStr = '00:00:00';
+        if (viajeDia?.fecha_salida_patio && viajeDia?.fecha_llegada_patio) {
+          const msPuerta = new Date(viajeDia.fecha_llegada_patio).getTime() - new Date(viajeDia.fecha_salida_patio).getTime();
+          if (msPuerta > 0) horasRealesStr = formatHhMmSsFromMs(msPuerta);
+        }
+        if (horasRealesStr === '00:00:00' && rep.fecha_inicio_servicio && rep.fecha_termino_servicio) {
+          const msRep = new Date(rep.fecha_termino_servicio).getTime() - new Date(rep.fecha_inicio_servicio).getTime();
+          if (msRep > 0) horasRealesStr = formatHhMmSsFromMs(msRep);
+        }
+        if (horasRealesStr === '00:00:00' && Number(liqRep?.horas_efectivas_viatico || 0) > 0) {
+          horasRealesStr = formatHhMmSsFromMs(Number(liqRep.horas_efectivas_viatico) * 3600000);
+        }
+        if (horasRealesStr === '00:00:00' && hrsTotal > 0) {
+          horasRealesStr = formatHhMmSsFromMs(hrsTotal * 3600000);
+        }
+
+        const buildServicioSabanaRow = ({ tipoLineaSabana, valorLinea, valorViaticoSabana = 'N/A', horasLinea, valorHoraLinea, valorTraslLinea = 0, valorHoraOpLinea = 0, valorHoraExtraLinea = 0, horasExtraLinea = 0 }) => {
+          const kmIniVal = Number(viajeDia?.km_inicial ?? rep.odometro_inicio ?? 0);
+          const kmFinVal = Number(viajeDia?.km_final ?? rep.odometro_termino ?? 0);
+          const kmRecorridos = kmFinVal > kmIniVal ? Number((kmFinVal - kmIniVal).toFixed(1)) : distanciaKm;
+          const horoIniVal = Number(rep.horometro_inicio ?? viajeDia?.horometro_inicial ?? 0);
+          const horoFinVal = Number(rep.horometro_termino ?? viajeDia?.horometro_final ?? 0);
+          return {
+            fecha: rep.fecha_reporte_fmt || '',
+            orden: p.codi_proyecto || `OT-${p.id_proyecto}`,
+            nombreclie: p.cliente_nombre || '',
+            chofer: String(rep.operador_nombre || 'OPERADOR').trim().toUpperCase(),
+            horasalida: formatHoraCl(viajeDia?.fecha_salida_patio) || liqRep?.hora_salida || '',
+            kmsalida: kmIniVal,
+            horosalida: Number(viajeDia?.horometro_inicial ?? horoIniVal),
+            nivelcsali: viajeDia?.combustible_salida || '',
+            horallegad: formatHoraCl(viajeDia?.fecha_llegada_faena) || (rep.hora_inicio_cl ? rep.hora_inicio_cl.slice(0, 5) : '') || liqRep?.hora_inicio || '',
+            kmllegad: Number(viajeDia?.km_final ?? kmIniVal),
+            horollegad: Number(viajeDia?.horometro_final ?? horoIniVal),
+            horatermi: formatHoraCl(viajeDia?.fecha_salida_faena) || (rep.hora_termino_cl ? rep.hora_termino_cl.slice(0, 5) : '') || liqRep?.hora_termino || '',
+            kmtermi: Number(rep.odometro_termino ?? viajeDia?.km_final ?? 0),
+            horotermi: horoFinVal,
+            horallegap: formatHoraCl(viajeDia?.fecha_llegada_patio) || liqRep?.hora_retorno || '',
+            kmllegap: kmFinVal,
+            horollegap: Number(viajeDia?.horometro_final ?? horoFinVal),
+            'Horas reales': horasRealesStr,
+            Valor: valorViaticoSabana,
+            usuario: rep.operador_email || vendedorNombre || 'Sistema GSP',
+            fechacrea: formatFechaHoraCl(rep.fecha_registro, rep.fecha_reporte_fmt),
+            tipo: tipoLineaSabana,
+            vehiculo: rep.equipo_tipo || 'GRUA',
+            patente: rep.equipo_patente || 'S/P',
+            valorhorao: valorHoraOpLinea,
+            accesorio: '',
+            daccesorio: '',
+            rigger: rep.rigger_nombre || '',
+            reports: reportFolio,
+            inicial: horoIniVal,
+            final: horoFinVal,
+            horas: horasLinea,
+            valorhora: valorHoraLinea,
+            kminicial: kmIniVal,
+            kmfinal: kmFinVal,
+            kilometros: kmRecorridos,
+            valortrasl: valorTraslLinea,
+            totahxv: valorLinea,
+            facturado: facturaNumero || 'N',
+            vxkm: (distanciaKm > 0 && tipoLineaSabana === 'Flete' && valorTraslLinea > 0) ? Math.round(valorTraslLinea / distanciaKm) : 0,
+            valorhorae: valorHoraExtraLinea,
+            horaextras: horasExtraLinea,
+            esta: facturado ? 'F' : (reportValidadoFlag ? 'V' : 'P')
+          };
+        };
+
+        // Registrar Operador (1ª línea Hora Máquina + 2ª línea independiente Hora Flete si hrsFletePagar > 0)
         if (rep.id_user_operador || rep.operador_nombre) {
           const opKey = `OP-${rep.id_user_operador || rep.operador_nombre}`;
           if (!mapaTrabajadores.has(opKey)) {
@@ -2555,11 +3069,15 @@ exports.getPerspectivaContabilidad = async (req, res) => {
               reports_count: 0,
               horas_normales: 0,
               horas_sobretiempo: 0,
+              horas_maquina: 0,
+              horas_flete: 0,
               horas_totales: 0,
               horas_maq_totales: 0,
               valor_hora_operador_ref: valorHoraOpDia,
               total_servicio_clp: 0,
               total_operador_clp: 0,
+              monto_maquina_operador_clp: 0,
+              monto_flete_operador_clp: 0,
               viaticos_clp: 0,
               reports_validados_count: 0,
               its_validados_count: 0
@@ -2571,19 +3089,26 @@ exports.getPerspectivaContabilidad = async (req, res) => {
           tOp.reports_count += 1;
           tOp.horas_normales = Number((tOp.horas_normales + hrsNorm).toFixed(1));
           tOp.horas_sobretiempo = Number((tOp.horas_sobretiempo + hrsSt).toFixed(1));
-          tOp.horas_totales = Number((tOp.horas_totales + hrsTotal).toFixed(1));
-          tOp.horas_maq_totales = Number((tOp.horas_maq_totales + hrsMaq).toFixed(1));
+          tOp.horas_maquina = Number((tOp.horas_maquina + hrsMaqPagar).toFixed(1));
+          tOp.horas_flete = Number((tOp.horas_flete + hrsFletePagar).toFixed(1));
+          tOp.horas_totales = Number((tOp.horas_maquina + tOp.horas_flete).toFixed(1));
+          tOp.horas_maq_totales = Number((tOp.horas_maq_totales + hrsMaqPagar).toFixed(1));
           if (valorHoraOpDia > 0) tOp.valor_hora_operador_ref = valorHoraOpDia;
-          tOp.total_servicio_clp += totalServicioDia;
-          tOp.total_operador_clp += totalOperadorDia;
+          tOp.total_servicio_clp += (totalServicioMaqDia + montoFleteDiaCliente);
+          tOp.monto_maquina_operador_clp += totalOperadorMaqDia;
+          tOp.monto_flete_operador_clp += totalOperadorFleteDia;
+          tOp.total_operador_clp += (totalOperadorMaqDia + totalOperadorFleteDia);
           tOp.viaticos_clp += viaticoOpDia;
           if (reportValidadoFlag) {
             tOp.reports_validados_count += 1;
             tOp.its_validados_count += 1;
           }
 
+          // 1ª fila: Hora Máquina
           detalleJornadasPersonal.push({
             id_reporte: rep.id_reporte_avance,
+            tipo_linea: 'HORA_MAQUINA',
+            tipo_linea_label: 'Hora Máquina',
             orden: p.codi_proyecto || `OT-${p.id_proyecto}`,
             codi_proyecto: p.codi_proyecto || `OT-${p.id_proyecto}`,
             fecha: rep.fecha_reporte_fmt || '',
@@ -2595,13 +3120,14 @@ exports.getPerspectivaContabilidad = async (req, res) => {
             cliente_nombre: p.cliente_nombre,
             report_nro: reportFolio,
             valor_hora_servicio: valorHoraServicioOt,
-            horas: hrsTotal,
-            horas_maq: hrsMaq,
+            horas: hrsMaqPagar,
+            horas_maq: hrsMaqPagar,
+            horas_flete: 0,
             horas_normales: hrsNorm,
             horas_sobretiempo: hrsSt,
-            horas_totales: hrsTotal,
-            total_servicio: totalServicioDia,
-            total_operador: totalOperadorDia,
+            horas_totales: hrsMaqPagar,
+            total_servicio: totalServicioMaqDia,
+            total_operador: totalOperadorMaqDia,
             factura_nro: facturaNumero || '',
             report_validado: reportValidadoFlag,
             report_validado_label: reportValidadoLabel,
@@ -2615,6 +3141,82 @@ exports.getPerspectivaContabilidad = async (req, res) => {
             estado_reporte: rep.estado_reporte,
             viatico_estimado_clp: viaticoOpDia
           });
+
+          // Hoja Viáticos (SERVICIOS 10-2026.xlsx -> Hoja1)
+          hojaViaticos.push({
+            chofer: String(rep.operador_nombre || 'OPERADOR').trim().toUpperCase(),
+            nombreclie: p.cliente_nombre || '',
+            orden: p.codi_proyecto || `OT-${p.id_proyecto}`,
+            fecha: rep.fecha_reporte_fmt || '',
+            horas_reales: horasRealesStr,
+            valor_viatico: viaticoOpDia > 0 ? viaticoOpDia : 'N/A',
+            rigger: rep.rigger_nombre || '',
+            empresa_emisora: empresaCorto
+          });
+
+          // Hoja Servicios -> Fila 'Hora'
+          hojaServicios.push(buildServicioSabanaRow({
+            tipoLineaSabana: 'Hora',
+            valorLinea: totalServicioMaqDia,
+            valorViaticoSabana: viaticoOpDia > 0 ? viaticoOpDia : 'N/A',
+            horasLinea: hrsMaqPagar,
+            valorHoraLinea: valorHoraServicioOt,
+            valorTraslLinea: 0,
+            valorHoraOpLinea: valorHoraOpDia,
+            valorHoraExtraLinea: valorHoraServicioOt,
+            horasExtraLinea: hrsSt
+          }));
+
+          // 2ª fila separada: Hora Flete (si hay horas de flete > 0)
+          if (hrsFletePagar > 0) {
+            detalleJornadasPersonal.push({
+              id_reporte: rep.id_reporte_avance,
+              tipo_linea: 'HORA_FLETE',
+              tipo_linea_label: 'Hora Flete',
+              orden: p.codi_proyecto || `OT-${p.id_proyecto}`,
+              codi_proyecto: p.codi_proyecto || `OT-${p.id_proyecto}`,
+              fecha: rep.fecha_reporte_fmt || '',
+              vehiculo: rep.equipo_tipo || 'GRUA',
+              patente: rep.equipo_patente || 'S/P',
+              equipo_patente: rep.equipo_patente || 'S/P',
+              equipo_modelo: rep.equipo_modelo || rep.equipo_nombre,
+              valor_hora_operador: valorHoraOpDia,
+              cliente_nombre: p.cliente_nombre,
+              report_nro: reportFolio,
+              valor_hora_servicio: montoFleteDiaCliente,
+              horas: hrsFletePagar,
+              horas_maq: 0,
+              horas_flete: hrsFletePagar,
+              horas_normales: hrsFletePagar,
+              horas_sobretiempo: 0,
+              horas_totales: hrsFletePagar,
+              total_servicio: montoFleteDiaCliente,
+              total_operador: totalOperadorFleteDia,
+              factura_nro: facturaNumero || '',
+              report_validado: reportValidadoFlag,
+              report_validado_label: reportValidadoLabel,
+              its_validado: reportValidadoFlag,
+              its_validado_label: reportValidadoLabel,
+              estado_its: p.estado_its || 'SIN_ITS',
+              trabajador: rep.operador_nombre || 'Operador',
+              rut: rep.operador_rut || 'S/R',
+              rol: 'OPERADOR',
+              empresa_emisora: empresaCorto,
+              estado_reporte: rep.estado_reporte,
+              viatico_estimado_clp: 0
+            });
+
+            hojaServicios.push(buildServicioSabanaRow({
+              tipoLineaSabana: 'Flete',
+              valorLinea: montoFleteDiaCliente,
+              horasLinea: hrsFletePagar,
+              valorHoraLinea: montoFleteDiaCliente,
+              valorTraslLinea: montoFleteDiaCliente,
+              valorHoraOpLinea: valorHoraOpDia,
+              valorHoraExtraLinea: 0,
+              horasExtraLinea: 0
+            }));
+          }
         }
 
         // Registrar Rigger si participó en el report
@@ -2622,7 +3224,7 @@ exports.getPerspectivaContabilidad = async (req, res) => {
           const rigKey = `RIG-${rep.id_user_rigger}`;
           const hrsRiggerDia = liqRep?.horas_totales_rigger !== undefined && liqRep?.horas_totales_rigger !== null
             ? Number(liqRep.horas_totales_rigger)
-            : hrsTotal;
+            : hrsMaqPagar;
           const viaticoRigDia = liqRep?.monto_viatico_rigger !== undefined && liqRep?.monto_viatico_rigger !== null
             ? Math.round(Number(liqRep.monto_viatico_rigger))
             : (hrsRiggerDia >= 8 ? Math.min(18000, 7000 + Math.floor(hrsRiggerDia - 8) * 1000) : 0);
@@ -2641,11 +3243,15 @@ exports.getPerspectivaContabilidad = async (req, res) => {
               reports_count: 0,
               horas_normales: 0,
               horas_sobretiempo: 0,
+              horas_maquina: 0,
+              horas_flete: 0,
               horas_totales: 0,
               horas_maq_totales: 0,
               valor_hora_operador_ref: 0,
               total_servicio_clp: 0,
               total_operador_clp: 0,
+              monto_maquina_operador_clp: 0,
+              monto_flete_operador_clp: 0,
               viaticos_clp: 0,
               reports_validados_count: 0,
               its_validados_count: 0
@@ -2658,8 +3264,7 @@ exports.getPerspectivaContabilidad = async (req, res) => {
           tRig.horas_normales = Number((tRig.horas_normales + hrsNorm).toFixed(1));
           tRig.horas_sobretiempo = Number((tRig.horas_sobretiempo + hrsSt).toFixed(1));
           tRig.horas_totales = Number((tRig.horas_totales + hrsRiggerDia).toFixed(1));
-          tRig.horas_maq_totales = Number((tRig.horas_maq_totales + hrsMaq).toFixed(1));
-          tRig.total_servicio_clp += totalServicioDia;
+          tRig.total_servicio_clp += totalServicioMaqDia;
           tRig.viaticos_clp += viaticoRigDia;
           if (reportValidadoFlag) {
             tRig.reports_validados_count += 1;
@@ -2668,6 +3273,8 @@ exports.getPerspectivaContabilidad = async (req, res) => {
 
           detalleJornadasPersonal.push({
             id_reporte: rep.id_reporte_avance,
+            tipo_linea: 'FIJO_RIGGER',
+            tipo_linea_label: 'Fijo / Rigger',
             orden: p.codi_proyecto || `OT-${p.id_proyecto}`,
             codi_proyecto: p.codi_proyecto || `OT-${p.id_proyecto}`,
             fecha: rep.fecha_reporte_fmt || '',
@@ -2680,11 +3287,12 @@ exports.getPerspectivaContabilidad = async (req, res) => {
             report_nro: reportFolio,
             valor_hora_servicio: valorHoraServicioOt,
             horas: hrsRiggerDia,
-            horas_maq: hrsMaq,
+            horas_maq: 0,
+            horas_flete: 0,
             horas_normales: hrsNorm,
             horas_sobretiempo: hrsSt,
             horas_totales: hrsRiggerDia,
-            total_servicio: totalServicioDia,
+            total_servicio: totalServicioMaqDia,
             total_operador: 0,
             factura_nro: facturaNumero || '',
             report_validado: reportValidadoFlag,
@@ -2699,6 +3307,17 @@ exports.getPerspectivaContabilidad = async (req, res) => {
             estado_reporte: rep.estado_reporte,
             viatico_estimado_clp: viaticoRigDia
           });
+
+          hojaServicios.push(buildServicioSabanaRow({
+            tipoLineaSabana: 'Fijo',
+            valorLinea: 0,
+            horasLinea: hrsRiggerDia,
+            valorHoraLinea: 0,
+            valorTraslLinea: 0,
+            valorHoraOpLinea: 0,
+            valorHoraExtraLinea: 0,
+            horasExtraLinea: 0
+          }));
         }
       }
 
@@ -2933,17 +3552,28 @@ exports.getPerspectivaContabilidad = async (req, res) => {
       reports_count: t.reports_count,
       horas_normales: t.horas_normales,
       horas_sobretiempo: t.horas_sobretiempo,
+      horas_maquina: t.horas_maquina,
+      horas_flete: t.horas_flete,
       horas_totales: t.horas_totales,
       horas_maq_totales: t.horas_maq_totales,
       valor_hora_operador_ref: t.valor_hora_operador_ref,
       total_servicio_clp: t.total_servicio_clp,
       total_operador_clp: t.total_operador_clp,
+      monto_maquina_operador_clp: t.monto_maquina_operador_clp,
+      monto_flete_operador_clp: t.monto_flete_operador_clp,
       viaticos_clp: t.viaticos_clp,
       reports_validados_count: t.reports_validados_count,
       report_validado_label: t.reports_validados_count === t.reports_count && t.reports_count > 0 ? 'SÍ' : (t.reports_validados_count > 0 ? 'PARCIAL' : 'NO'),
       its_validados_count: t.reports_validados_count,
       its_validado_label: t.reports_validados_count === t.reports_count && t.reports_count > 0 ? 'SÍ' : (t.reports_validados_count > 0 ? 'PARCIAL' : 'NO')
     })).sort((a, b) => b.horas_totales - a.horas_totales);
+
+    hojaViaticos.sort((a, b) =>
+      String(a.chofer || '').localeCompare(String(b.chofer || '')) ||
+      String(a.nombreclie || '').localeCompare(String(b.nombreclie || '')) ||
+      String(a.orden || '').localeCompare(String(b.orden || '')) ||
+      String(a.fecha || '').localeCompare(String(b.fecha || ''))
+    );
 
     const resumenEquipos = Array.from(mapaEquipos.values()).map(eq => {
       const ingresoRef = eq.venta_edp_neto > 0
@@ -3147,6 +3777,10 @@ exports.getPerspectivaContabilidad = async (req, res) => {
         rh_anexos: {
           anexos: anexosRhList,
           padron_trabajadores: padronTrabajadoresRh
+        },
+        servicios_sabana: {
+          hoja_viaticos: hojaViaticos,
+          hoja_servicios: hojaServicios
         }
       }
     });
@@ -3172,7 +3806,22 @@ exports.descargarPdfCotizacionProyecto = async (req, res) => {
     const proyecto = pRes.rows[0];
     const jf = typeof proyecto.json_field === 'string' ? JSON.parse(proyecto.json_field || '{}') : (proyecto.json_field || {});
     const crm = jf.crm_v1 || {};
-    const cotizVig = crm.cotizacion_v1 || crm.cotizacion || (Array.isArray(crm.cotizaciones_historicas) && crm.cotizaciones_historicas.length > 0 ? crm.cotizaciones_historicas[crm.cotizaciones_historicas.length - 1] : null);
+    const hist = Array.isArray(crm.cotizaciones_historicas) ? crm.cotizaciones_historicas : [];
+    const vigentes = hist
+      .filter(c => c && (c.estado_vigencia === 'ENVIADA_VIGENTE' || c.estado === 'ENVIADA_VIGENTE'))
+      .sort((a, b) => Number(b.version || 0) - Number(a.version || 0));
+    let cotizVig = null;
+    if (vigentes.length > 0) {
+      cotizVig = vigentes[0];
+    } else if (hist.length > 0) {
+      const enviadas = hist
+        .filter(c => c && (c.estado_vigencia || c.estado || '') !== 'BORRADOR_NO_ENVIADO')
+        .sort((a, b) => Number(b?.version || 0) - Number(a?.version || 0));
+      const ordenadas = [...hist].sort((a, b) => Number(b?.version || 0) - Number(a?.version || 0));
+      cotizVig = enviadas.length > 0 ? enviadas[0] : ordenadas[0];
+    } else {
+      cotizVig = crm.cotizacion || crm.cotizacion_v1 || null;
+    }
 
     let idDoc = cotizVig?.id_doc || cotizVig?.id_doc_pdf;
     if (!idDoc && cotizVig?.url && cotizVig.url.includes('/api/archivo/ver/')) {
@@ -3182,6 +3831,10 @@ exports.descargarPdfCotizacionProyecto = async (req, res) => {
     const archivoController = require('./archivoController');
 
     if (idDoc) {
+      if (cotizVig?.nombre_archivo) {
+        const safeCotName = String(cotizVig.nombre_archivo).replace(/[^a-zA-Z0-9._-]/g, '_');
+        res.setHeader('Content-Disposition', `inline; filename="${safeCotName}"`);
+      }
       req.params.id = String(idDoc);
       return await archivoController.verArchivoById(req, res);
     }

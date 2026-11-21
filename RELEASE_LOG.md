@@ -2,6 +2,29 @@
 
 Este archivo contiene el historial detallado de versiones y mejoras liberadas en los ambientes del Ecosistema GSP (Web, PWA y Backend).
 
+## [Portal Web GSP v1.0.226 & Backend v1.0.231] - SSOT Dinámica en Contratos de Arriendo, Envío Gestionable de Copia EDP a Mandante y Depuración de Anexos
+- **Ambiente:** `prod` & `dev`
+- **Fecha de Despliegue:** 2026-11-20 13:30:00 (-03:00)
+- **Ruta de Despliegue:** `/var/www/html/lg-gsp-prod` y `/home/nodeadmin/proyectos/lean-services-gsp-prod/src`
+- **Requerimientos Asociados:** `REQ-1187`
+- **Especificación Técnica:** Consolidación de SSOT Relacional para Contratos de Arriendo de Maquinaria y Flexibilización del Flujo FES de Aprobación de EDP:
+  - **[SSOT Relacional Dinámica en Contratos de Arriendo (`proyectoModel.js`)]**: Refactorización de `obtenerHtmlContratoArriendo` para resolver en vivo la maquinaria asignada (`tpry_rel_equipo` + `tequ_equipo`) y los operadores designados (`tpry_rel_persona` + `tsec_users`), filtrando estados `CANCELADO` y `REEMPLAZADO`. Los contratos generados o regenerados reflejan con fidelidad las sustituciones de máquinas y cambios de tripulación sin persistir datos obsoletos de preventa.
+  - **[Envío de Copia de EDP Gestionable al Mandante (`estadoPagoController.js` & `ModalCaratulaEDP.vue`)]**: Incorporación en la carátula de firma (Paso 1 - Control de Gestión) de un control lateral con checkbox `[x] Enviar copia al Cliente`, campo de texto prellenado con la casilla del cliente y validación reactiva de formato. Al firmar con PIN FES, el backend despacha el correo formal con el PDF oficial adjunto hacia la casilla especificada (o suprime el envío si se desmarca) y audita la acción en `edp_flujo_v1.historial`.
+  - **[Depuración de Anexos en Dossier de Facturación EDP (`estadoPagoController.js` & `ModalCaratulaEDP.vue`)]**: Supresión íntegra del anexo de tabla de horómetros a petición de clientes y filtrado estricto del anexo de reportes diarios firmados para excluir jornadas no laboradas (`dias_laborales_override = false`), entregando un expediente documental limpio y certificado.
+
+
+## [Portal Web GSP v1.0.225, PWA v1.0.69 & Backend v1.0.230] - Estabilización Integral de Contingencia + Blindaje Sandbox Notificaciones DEV
+- **Ambiente:** `dev` (Estabilización Pre-Certificación Conjunta con Cliente)
+- **Fecha de Despliegue:** 2026-11-17 23:18:00 (-03:00)
+- **Ruta de Despliegue:** `/home/nodeadmin/proyectos/lean-services-gsp/src` (PM2 ID 10), `/var/www/html/lg-gsp-dev`, `/var/www/html/pwa-gsp-dev` y esquema `sch_leangsp`
+- **Requerimientos Asociados:** `REQ-1185` (Actualización SSOT `SPEC-016`, `SPEC-033`, `SPEC-034`, `SPEC-040`, `SPEC-046`, `SPEC-052`, `SPEC-055`)
+- **Especificación Técnica:** Plan Maestro de Contingencia Operacional — Erradicación de Dependencias JSON en los 4 Eslabones, Estabilización de Firma Manual Táctil y Desacople de Candados en PWA, Motor Único de Liquidación `UI = API = PDF` en ITS y EDP, y Candado Duro Sandbox de Notificaciones en `DEV`:
+  - **[Sandbox de Notificaciones Email & WhatsApp en `DEV` (`messageModel.js`, `notificacionService.js`, `proyectos.js`, `cotizacionExpressController.js`)]**: Intercepción en capa de transporte en entorno `DEV` redirigiendo el 100% de correos salientes exclusivamente a `sgajardoc@gmail.com` (suprimiendo `CC`/`BCC` a terceros e informando destinatarios originales en el cuerpo) y el 100% de mensajes WhatsApp exclusivamente a `+56936483259`.
+  - **[Base de Datos `sch_leangsp` (`20261117_contingencia_blindaje_relacional_dev.sql`)]**: Incorporadas columnas `id_doc_*` en `tedp_reporte_avance`, columnas relacionales `id_linea_servicio`/`activo` en `tpry_rel_equipo` y `tpry_rel_persona`, índice único parcial `uq_tedp_proy_dia_eq_activo` y alineación de las 114 secuencias PostgreSQL tras clonado desde producción.
+  - **[Blindaje Relacional en OTs y Asignaciones (`proyectoModel.js`, `asignacionRecursosController.js`)]**: Consulta prioritaria a `tpry_rel_equipo` y `tpry_rel_persona` filtrando `NOT IN ('CANCELADO', 'REEMPLAZADO')` en `generarOTVersion`, `solicitarVbGerencia`, `getProyectoById` y `updateProyecto` (con reestructuración comercial en pausa).
+  - **[Firma Táctil Infalible, Contingencia y Retorno Autónomo en PWA (`SignatureField.vue`, `ReportDiarioIzaje.vue`, `Surveys.vue`, `reportDiarioController.js`)]**: Protección contra reinicio de canvas por decimales en móviles, contrato dual (`cliente_firma_canvas_base64` optimizado + `id_doc_firma_cliente` con resolución desde `tfmg_file` + `contingencia_sin_firma`), retiro de candados secuenciales en Actas 360° BSM/Royal y nuevo endpoint idempotente `POST /api/operaciones/report/retorno-autonomo`.
+  - **[Motor Único Canónico en ITS y EDP (`motorValorizacionService.js`, `itsController.js`, `itsPdfService.js`, `estadoPagoController.js`, `edpPdfService.js`, `ModalCaratulaEDP.vue`, `ModalITS.vue`)]**: Centralización de `conciliarEdpProyectoCanonica` por `id_equipo` real (Horas, Diario, Mensual, Valor Fijo, Traslados), paridad `UI = API = PDF` en `itsPdfService.js` eliminando falsos positivos de Valor Fijo por Rigger y hardcodes de 9 hrs, y corrección de `formatDateCL` sin desfase UTC (`16/11` permanece `16/11`).
+
 ## [Portal Web GSP & Backend] - Versión 1.0.228
 - **Ambiente:** `prod` (Hotfix / Blindaje Canónico)
 - **Fecha de Despliegue:** 2026-11-17 11:15:00 (-03:00)

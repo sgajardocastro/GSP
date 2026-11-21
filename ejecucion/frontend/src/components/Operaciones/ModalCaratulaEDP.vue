@@ -28,14 +28,14 @@
           </div>
         </div>
         <div class="flex items-center gap-2">
+          <!-- BOTÓN PRINCIPAL: PREVISUALIZAR EDP EN GRANDE -->
           <button
-            v-if="!flujoEdp?.firma_2_contabilidad"
             type="button"
-            @click="abrirModalPinFes(pasoSugeridoFirma)"
-            class="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black shadow-lg shadow-emerald-900/40 flex items-center gap-1.5 transition-all cursor-pointer"
+            @click="abrirPrevisualizacionPdfEdp"
+            class="px-4 py-2 rounded-lg bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white text-xs font-black shadow-lg shadow-blue-900/40 flex items-center gap-2 transition-all cursor-pointer transform active:scale-95 border border-blue-400/30"
           >
-            <span>🔏</span>
-            <span>{{ pasoSugeridoFirma === 1 ? 'Firmar Hito 1: Control de Gestión' : 'Firmar Hito 2: Contabilidad (Factura Subida)' }}</span>
+            <span>👁️</span>
+            <span>Previsualizar</span>
           </button>
 
           <button
@@ -506,10 +506,11 @@
                     <input 
                       v-if="modoAjusteTesoreria"
                       v-model.number="l.valorUnitario"
+                      @input="marcarTarifaEditada(l)"
                       type="number"
                       class="w-28 bg-[#080d1a] border border-amber-500/50 rounded px-2 py-1 text-right text-white font-mono outline-none focus:border-amber-400"
                     />
-                    <span v-else>{{ formatMoneda(l.valorUnitario) }}</span>
+                    <span v-else>{{ formatMoneda(l.valorUnitario || l.valor_unitario || l.valor_unitario_aplicado || l.precio_unitario || l.tarifa) }}</span>
                   </td>
                   <td class="py-3 px-3.5 text-right font-mono font-bold text-amber-300">
                     {{ formatMoneda(calcularSubtotalLinea(l)) }}
@@ -737,7 +738,7 @@
                       </a>
                       <button 
                         type="button" 
-                        @click="formOC.archivo = null" 
+                        @click="quitarArchivoOC" 
                         class="text-slate-400 hover:text-red-400 text-xs font-bold ml-1 cursor-pointer"
                         title="Quitar archivo"
                       >
@@ -745,6 +746,20 @@
                       </button>
                     </div>
                   </div>
+                </div>
+
+                <!-- Alerta / Confirmación de RUT en OC -->
+                <div
+                  v-if="formOC.rut_discrepante"
+                  class="bg-amber-500/15 border border-amber-400/50 rounded-lg p-2.5 text-[11px] text-amber-200 font-mono"
+                >
+                  ⚠️ <strong>RUT DIFERENTE EN OC:</strong> El RUT de la OC (<strong class="text-white">{{ formOC.rut_emisor_oc || 'S/R' }}</strong>) es distinto al RUT del cliente de la OT (<strong class="text-white">{{ edpData?.proyecto?.cliente_rut || 'S/R' }}</strong>). {{ formOC.detalle_alerta_rut || 'Puedes guardarla igualmente si corresponde a razón social relacionada; quedará marcada para facturación.' }}
+                </div>
+                <div
+                  v-else-if="formOC.rut_emisor_oc"
+                  class="bg-emerald-500/10 border border-emerald-500/30 rounded-lg p-2 text-[10px] text-emerald-300 font-mono"
+                >
+                  ✔ RUT detectado en la OC coincide con el cliente de la OT ({{ formOC.rut_emisor_oc }})
                 </div>
 
                 <div class="bg-blue-500/10 border border-blue-500/20 rounded-lg p-2 text-[10px] text-blue-300">
@@ -952,74 +967,8 @@
 
     </div>
 
-    <!-- SUBMODAL FIRMA PIN FES (CIRCUITO 3 PASOS EDP) -->
-    <div v-if="modalFesAbierto" class="fixed inset-0 z-[120] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
-      <div class="bg-[#080d1a] border border-blue-500/40 rounded-2xl w-full max-w-md p-6 space-y-5 shadow-2xl text-slate-200">
-        <div class="flex justify-between items-center border-b border-white/10 pb-3">
-          <div class="flex items-center gap-2.5">
-            <span class="text-2xl">🔏</span>
-            <div>
-              <h4 class="text-base font-black text-white font-mono uppercase">Firma Electrónica Simple (FES)</h4>
-              <p class="text-xs text-emerald-400 font-bold">{{ tituloPasoFirmaActual }}</p>
-            </div>
-          </div>
-          <button @click="modalFesAbierto = false" class="text-slate-400 hover:text-white text-xl">✕</button>
-        </div>
-
-        <div class="space-y-2">
-          <label class="text-xs font-mono font-bold uppercase text-slate-300 block">
-            Ingresa tu PIN FES de 4 Dígitos
-          </label>
-          <div class="flex justify-center gap-3">
-            <input
-              v-for="i in 4"
-              :key="i"
-              :ref="el => pinInputs[i - 1] = el"
-              v-model="pinDigits[i - 1]"
-              type="password"
-              maxlength="1"
-              @input="onPinInput(i - 1, $event)"
-              @keydown.backspace="onPinBackspace(i - 1, $event)"
-              class="w-12 h-14 bg-[#050810] border-2 border-white/20 focus:border-blue-400 rounded-xl text-center text-2xl font-black text-white font-mono outline-none"
-            />
-          </div>
-          <span v-if="pinError" class="text-xs text-red-400 font-mono text-center block">
-            {{ pinError }}
-          </span>
-        </div>
-
-        <div class="space-y-1">
-          <label class="text-xs font-mono text-slate-400 block">Observaciones / Notas de Despacho (Opcional)</label>
-          <input
-            v-model="observacionesFirma"
-            type="text"
-            placeholder="ej. Aprobado conforme para emisión de factura..."
-            class="w-full bg-[#050810] border border-white/20 rounded-lg px-3 py-2 text-xs text-white outline-none focus:border-blue-400"
-          />
-        </div>
-
-        <div class="flex justify-end gap-3 pt-2">
-          <button
-            type="button"
-            @click="modalFesAbierto = false"
-            class="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-xs font-bold"
-          >
-            Cancelar
-          </button>
-          <button
-            type="button"
-            @click="procesarFirmaComercial"
-            :disabled="procesandoFirma || pinDigits.join('').length < 4"
-            class="px-5 py-2 bg-blue-600 hover:bg-blue-500 disabled:opacity-40 text-white font-black rounded-lg text-xs uppercase tracking-wider flex items-center gap-2 cursor-pointer shadow-lg shadow-blue-600/30"
-          >
-            <span>{{ procesandoFirma ? 'Certificando...' : 'Confirmar Firma' }}</span>
-          </button>
-        </div>
-      </div>
-    </div>
-
     <!-- SUBMODAL: DEVOLVER / RECHAZAR EDP DE CONTABILIDAD A CONTROL DE GESTIÓN (YIARA MENDOZA) -->
-    <div v-if="modalDevolucionContaAbierto" class="fixed inset-0 z-[125] flex items-center justify-center bg-black/85 backdrop-blur-sm p-4">
+    <div v-if="modalDevolucionContaAbierto" class="fixed inset-0 z-[10000] flex items-center justify-center bg-black/85 backdrop-blur-sm p-4">
       <div class="bg-[#0b1021] border border-red-500/40 rounded-2xl w-full max-w-lg overflow-hidden shadow-2xl p-6 space-y-4 text-slate-200">
         <div class="flex justify-between items-start border-b border-white/10 pb-3">
           <div class="flex items-center gap-2.5">
@@ -1156,12 +1105,248 @@
       </div>
     </div>
 
+    <!-- MODAL DE PREVISUALIZACIÓN DE PDF A PANTALLA COMPLETA CON FIRMA FES INTEGRADA -->
+    <Teleport to="body">
+      <div 
+        v-if="modalPrevisualizacionPdfEdpAbierto" 
+        class="fixed inset-0 z-[9999] w-screen h-screen bg-[#070b16] flex flex-col m-0 p-0 overflow-hidden animate-fadeIn"
+      >
+        <!-- Header Modal Previsualización -->
+        <header class="h-12 bg-slate-900 border-b border-white/10 px-4 flex items-center justify-between shrink-0 z-20">
+          <div class="flex items-center gap-3 min-w-0">
+            <span class="text-lg">📄</span>
+            <div class="flex items-center gap-2 truncate">
+              <h3 class="text-xs sm:text-sm font-bold text-white uppercase tracking-wider font-mono truncate">
+                Previsualización Oficial de Estado de Pago: {{ caratula?.folio_edp || ('EDP-' + (edpData?.proyecto?.id_proyecto || edpData?.id_proyecto || '')) }}
+              </h3>
+              <span class="px-2 py-0.5 rounded text-[10px] bg-blue-500/20 text-blue-300 border border-blue-500/30 font-mono font-bold shrink-0">
+                {{ esFacturado ? 'FACTURADO' : etiquetaEstadoFlujoEdp }}
+              </span>
+            </div>
+          </div>
+
+          <!-- Acciones Header Previsualización -->
+          <div class="flex items-center gap-3 shrink-0">
+            <button 
+              type="button" 
+              @click="descargarDossierPdf"
+              class="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold border border-white/15 flex items-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <span>↗ Abrir en Pestaña</span>
+            </button>
+
+            <button 
+              type="button"
+              @click="modalPrevisualizacionPdfEdpAbierto = false"
+              class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-rose-900/60 text-slate-300 hover:text-white transition-colors text-xs font-bold flex items-center gap-1 cursor-pointer"
+              title="Cerrar Previsualización"
+            >
+              <span>✕</span> <span>Cerrar</span>
+            </button>
+          </div>
+        </header>
+
+        <!-- CUERPO DIVIDIDO: PDF PURO A LA IZQUIERDA (TODO EL ESPACIO) + PANEL DE FIRMA A LA DERECHA -->
+        <div class="flex-1 flex flex-col md:flex-row w-full h-[calc(100vh-48px)] overflow-hidden">
+          
+          <!-- VISOR PDF PURO (OCUPA TODO EL ANCHO DISPONIBLE) -->
+          <main class="flex-1 h-full bg-[#1e293b] relative overflow-hidden flex flex-col">
+            <iframe 
+              v-if="urlPdfPreviewEdpIframe"
+              :src="urlPdfPreviewEdpIframe" 
+              class="w-full h-full border-0 block bg-white"
+              title="Visor PDF EDP"
+            ></iframe>
+            <div v-else class="flex-1 flex items-center justify-center text-slate-400 text-xs font-mono">
+              Cargando documento PDF...
+            </div>
+          </main>
+
+          <!-- PANEL DERECHO DE FIRMA FES CON PIN -->
+          <aside class="w-full md:w-[370px] lg:w-[380px] h-full bg-[#0a0f1d] border-t md:border-t-0 md:border-l border-white/10 flex flex-col justify-between p-5 overflow-y-auto shrink-0 z-10 shadow-2xl">
+            <div class="space-y-4">
+              
+              <!-- Encabezado del Panel -->
+              <div class="border-b border-white/10 pb-3">
+                <div class="flex items-center justify-between">
+                  <span class="text-[11px] font-mono font-bold uppercase tracking-wider text-emerald-400 flex items-center gap-1.5">
+                    <span>🔏</span> Firma Electrónica FES
+                  </span>
+                  <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-bold">
+                    {{ pasoFirmaSeleccionado === 1 ? 'Hito 1 de 2' : 'Hito 2 de 2' }}
+                  </span>
+                </div>
+                <h3 class="text-sm font-extrabold text-white mt-1">
+                  {{ pasoFirmaSeleccionado === 1 ? 'Hito 1: Control de Gestión (Yiara Mendoza)' : 'Hito 2: Contabilidad (Factura Emitida)' }}
+                </h3>
+                <p class="text-[11px] text-slate-400 mt-0.5">
+                  Revise el documento a la izquierda e ingrese su PIN de 4 dígitos para certificar el Estado de Pago.
+                </p>
+              </div>
+
+              <!-- Si no está firmado el paso 2 de contabilidad o se solicitó firma explícita -->
+              <div v-if="!flujoEdp?.firma_2_contabilidad || forzarFirmaEnPreview" class="space-y-4">
+                
+                <!-- GESTIÓN DE COPIA AL CLIENTE MANDANTE (HITO 1 - YARA MENDOZA - SPEC 127) -->
+                <div v-if="pasoFirmaSeleccionado === 1" class="bg-slate-900/80 border border-emerald-500/30 rounded-xl p-3.5 space-y-2.5">
+                  <div class="flex items-center justify-between">
+                    <label class="text-[11px] font-mono font-bold uppercase tracking-wider text-emerald-400 flex items-center gap-2 cursor-pointer select-none">
+                      <input 
+                        type="checkbox" 
+                        v-model="enviarCopiaCliente"
+                        class="w-4 h-4 rounded border-slate-700 text-emerald-600 focus:ring-emerald-500 bg-slate-950 cursor-pointer"
+                      />
+                      <span>Enviar copia al Cliente</span>
+                    </label>
+                    <span 
+                      class="text-[9px] font-mono px-2 py-0.5 rounded font-bold border transition-colors"
+                      :class="enviarCopiaCliente ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30' : 'bg-slate-800 text-slate-400 border-slate-700'"
+                    >
+                      {{ enviarCopiaCliente ? 'COPIA ACTIVA' : 'OMITIDO' }}
+                    </span>
+                  </div>
+
+                  <div v-if="enviarCopiaCliente" class="space-y-1">
+                    <span class="text-[10px] text-slate-400 block font-mono">Casilla de correo del Mandante:</span>
+                    <input 
+                      v-model="emailClienteCopia"
+                      type="email"
+                      placeholder="ej. facturacion@cliente.cl"
+                      class="w-full bg-slate-950 border border-white/15 rounded-lg px-3 py-2 text-xs text-white font-mono outline-none focus:border-emerald-400"
+                    />
+                    <span v-if="errorEmailCliente" class="text-[10px] text-rose-400 font-mono block">
+                      ⚠️ Ingrese una casilla de correo válida para el reenvío
+                    </span>
+                  </div>
+                  <div v-else class="text-[10px] text-slate-500 italic font-mono">
+                    ℹ️ Se omitirá el reenvío al mandante; el EDP solo se remitirá internamente a Contabilidad.
+                  </div>
+                </div>
+
+                <!-- Input de PIN FES -->
+                <div class="bg-slate-900/80 border border-white/10 rounded-xl p-4 space-y-3">
+                  <div class="text-center">
+                    <label class="text-[11px] font-mono font-bold uppercase tracking-wider text-slate-300 block">
+                      Ingrese su PIN FES de 4 Dígitos
+                    </label>
+                    <span class="text-[10px] text-slate-500 block mt-0.5">Clave de 4 dígitos registrada en su cuenta</span>
+                  </div>
+
+                  <!-- PIN DIGITS INPUTS -->
+                  <div class="flex justify-center gap-2.5">
+                    <input
+                      v-for="i in 4"
+                      :key="'edp-pin-'+i"
+                      :ref="el => pinInputs[i - 1] = el"
+                      v-model="pinDigits[i - 1]"
+                      type="password"
+                      inputmode="numeric"
+                      pattern="[0-9]*"
+                      maxlength="1"
+                      @input="onPinInput(i - 1, $event)"
+                      @keydown.backspace="onPinBackspace(i - 1, $event)"
+                      @keyup.enter="pinDigits.join('').length === 4 && procesarFirmaComercial()"
+                      class="w-12 h-14 bg-slate-950 border-2 border-white/20 focus:border-emerald-400 rounded-xl text-center text-2xl font-black text-white font-mono outline-none shadow-inner transition-colors"
+                    />
+                  </div>
+
+                  <span v-if="pinError" class="text-xs text-rose-400 font-mono text-center block bg-rose-950/40 border border-rose-800/40 rounded p-1.5">
+                    {{ pinError }}
+                  </span>
+                </div>
+
+                <!-- Observaciones Opcionales -->
+                <div>
+                  <label class="text-[10px] font-mono text-slate-400 block mb-1 uppercase">Observaciones / Notas (Opcional)</label>
+                  <input 
+                    v-model="observacionesFirma"
+                    type="text"
+                    placeholder="ej. Aprobado conforme para facturación..."
+                    class="w-full bg-slate-900 border border-white/15 rounded-lg px-3 py-2 text-xs text-white outline-none focus:border-emerald-400"
+                  />
+                </div>
+
+                <!-- Botón Principal de Firma -->
+                <button
+                  type="button"
+                  @click="procesarFirmaComercial"
+                  :disabled="procesandoFirma || pinDigits.join('').length < 4 || (pasoFirmaSeleccionado === 1 && errorEmailCliente)"
+                  class="w-full py-3 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-black rounded-xl text-xs sm:text-sm uppercase tracking-wider shadow-lg shadow-emerald-900/40 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-40 transition-all transform active:scale-98"
+                >
+                  <span>🔏</span>
+                  <span>{{ procesandoFirma ? 'Certificando Firma...' : (pasoFirmaSeleccionado === 1 ? 'Firmar Hito 1: Emitir EDP' : 'Firmar Hito 2: Facturar EDP') }}</span>
+                </button>
+
+                <!-- Opción de Devolver para Contabilidad (Hito 2) -->
+                <div v-if="pasoFirmaSeleccionado === 2" class="pt-2 border-t border-white/10">
+                  <button
+                    type="button"
+                    @click="modalPrevisualizacionPdfEdpAbierto = false; abrirModalDevolucionConta()"
+                    class="w-full py-2 bg-rose-950/60 hover:bg-rose-900/80 border border-rose-600/40 text-rose-300 rounded-lg text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                  >
+                    <span>↩️</span> <span>Devolver con Observaciones a Yiara</span>
+                  </button>
+                </div>
+
+              </div>
+
+              <!-- Si ya está firmado Hito 2 -->
+              <div v-else class="bg-slate-900/60 border border-white/10 rounded-xl p-4 text-center space-y-2 font-mono">
+                <span class="text-2xl">✅</span>
+                <h4 class="text-xs font-bold text-white uppercase">Estado de Pago Concluido y Facturado</h4>
+                <p class="text-[11px] text-slate-400">
+                  El EDP cuenta con sus 2 Hitos FES certificados (Control de Gestión y Contabilidad).
+                </p>
+              </div>
+
+            </div>
+
+            <!-- Pie del Panel: Información Legal FES -->
+            <div class="border-t border-white/10 pt-3 text-[10px] text-slate-500 font-mono space-y-1">
+              <div class="flex items-center gap-1.5 text-slate-400">
+                <span>🛡️</span>
+                <span class="font-bold uppercase">Circuito Oficial EDP (Ley 19.799)</span>
+              </div>
+              <p>
+                Sello criptográfico inmutable. La firma genera folio oficial y habilita el cruce con el sistema contable Laudus.
+              </p>
+            </div>
+
+          </aside>
+
+        </div>
+      </div>
+    </Teleport>
+
   </div>
 </template>
 
 <script setup>
-import { computed, ref, watch, onMounted } from 'vue'
+import { computed, ref, watch, onMounted, nextTick } from 'vue'
 import apiAxios from '../../services/api'
+
+// Previsualización de PDF en Grande (Paridad con ITS)
+const modalPrevisualizacionPdfEdpAbierto = ref(false);
+const pdfPreviewTimestampEdp = ref(Date.now());
+
+const urlPdfPreviewEdpIframe = computed(() => {
+  const idProyecto = props.edpData?.proyecto?.id_proyecto || props.edpData?.id_proyecto || (typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('id_proyecto') : null);
+  if (!idProyecto) return null;
+  const baseApi = (apiAxios.defaults.baseURL || '').replace(/\/$/, '');
+  return `${baseApi}/operaciones/edp/proyecto/${idProyecto}/pdf?t=${pdfPreviewTimestampEdp.value}#navpanes=0&view=FitH`;
+});
+
+const abrirPrevisualizacionPdfEdp = async () => {
+  forzarFirmaEnPreview.value = false;
+  pasoFirmaSeleccionado.value = pasoSugeridoFirma.value || 1;
+  pinDigits.value = ['', '', '', ''];
+  pinError.value = '';
+  observacionesFirma.value = '';
+  pdfPreviewTimestampEdp.value = Date.now();
+  modalPrevisualizacionPdfEdpAbierto.value = true;
+  await nextTick();
+  pinInputs.value[0]?.focus();
+};
 
 const props = defineProps({
   visible: {
@@ -1214,7 +1399,10 @@ const formOC = ref({
   fecha_emision: new Date().toISOString().split('T')[0],
   monto_neto: 0,
   archivo: null,
-  observaciones: ''
+  observaciones: '',
+  rut_emisor_oc: null,
+  rut_discrepante: false,
+  detalle_alerta_rut: null
 })
 
 const fileInputFactura = ref(null)
@@ -1239,13 +1427,22 @@ const formFactura = ref({
 })
 
 // FES Circuito 2 Hitos EDP (Control de Gestión -> Contabilidad)
-const modalFesAbierto = ref(false)
+const forzarFirmaEnPreview = ref(false)
 const pasoFirmaSeleccionado = ref(1)
 const pinDigits = ref(['', '', '', ''])
 const pinInputs = ref([])
 const pinError = ref('')
 const observacionesFirma = ref('')
 const procesandoFirma = ref(false)
+
+// Gestión de copia al Cliente Mandante en Hito 1 (Yara Mendoza - Spec 127)
+const enviarCopiaCliente = ref(true)
+const emailClienteCopia = ref('')
+const errorEmailCliente = computed(() => {
+  if (pasoFirmaSeleccionado.value !== 1 || !enviarCopiaCliente.value) return false
+  const em = String(emailClienteCopia.value || '').trim()
+  return !em || !em.includes('@') || !em.includes('.')
+})
 
 // Submodal Devolución Contabilidad -> Control de Gestión (Yiara Mendoza)
 const modalDevolucionContaAbierto = ref(false)
@@ -1304,8 +1501,31 @@ const esFacturado = computed(() => {
   return props.edpData?.proyecto?.id_proyecto_estado === 7 || props.edpData?.liquidacion_guardada !== null
 })
 
+function resolverCondicionPagoModal(edpData) {
+  const proy = edpData?.proyecto
+  const crm = proy?.json_field?.crm_v1
+  const directa =
+    proy?.forma_pago ||
+    proy?.condicion_pago ||
+    crm?.forma_pago ||
+    crm?.condiciones_comerciales?.forma_pago
+  if (directa && String(directa).trim()) {
+    return String(directa).trim()
+  }
+  const tipoPago = String(crm?.tipo_pago || '').trim().toLowerCase()
+  const mapaTiposPago = {
+    transferencia: 'Transferencia (Contado)',
+    efectivo: 'Efectivo (Contado)',
+    credito: 'Crédito 30 Días',
+    debito: 'Débito',
+    cheque: 'Cheque',
+    otros: 'Según Cotización'
+  }
+  return mapaTiposPago[tipoPago] || 'Según Cotización'
+}
+
 const formaPagoTexto = computed(() => {
-  return props.edpData?.proyecto?.forma_pago || props.edpData?.proyecto?.json_field?.crm_v1?.condiciones_comerciales?.forma_pago || 'Crédito 30 Días'
+  return resolverCondicionPagoModal(props.edpData)
 })
 
 const esPagoAnticipado = computed(() => {
@@ -1403,33 +1623,69 @@ const periodoArriendoTexto = computed(() => {
 
 const calcularSubtotalLinea = (linea) => {
   if (!linea) return 0
-  const unidad = String(linea.unidad || '').toUpperCase()
-  const tipo = String(linea.tipo || '').toUpperCase()
-  const valUnit = Number(linea.valorUnitario ?? linea.precio_unitario ?? linea.tarifa ?? 0)
 
-  // SPEC-128: Cobro único (Valor Fijo / TRASLADOS) -> 1 × valUnit
-  if (unidad.includes('FIJO') || unidad.includes('ALZADA') || tipo.includes('FIJO') || tipo === 'TRASLADOS' || unidad.startsWith('TRASLADO')) {
-    return valUnit
-  }
-
-  // Si el backend ya calculó el subtotal canónico y no hay ajuste manual de tesorería, respetarlo
-  if (!modoAjusteTesoreria.value && linea.subtotal_calculado !== undefined && linea.subtotal_calculado !== null) {
+  // Priorizar subtotal_calculado del motor único (/edp-conciliacion) cuando no se está editando ni fue editada manualmente
+  if (!modoAjusteTesoreria.value && !linea._tarifaEditada && linea.subtotal_calculado !== undefined && linea.subtotal_calculado !== null) {
     return Number(linea.subtotal_calculado)
   }
-  const cant = Number(linea.cantidad ?? 1)
-  if (unidad.includes('DIARIO') || unidad.includes('DIA') || unidad.includes('JORNADA')) {
-    const diasFaena = Math.max(1, props.edpData?.reports_validados?.length || 1)
-    return valUnit * diasFaena * cant
-  } else if (unidad.includes('MES') || unidad.includes('MENSUAL')) {
-    return valUnit * cant
-  } else if (unidad.includes('HORA') || tipo.includes('GRUA')) {
-    const hrs = Number(props.edpData?.resumen_financiero?.horas_facturables_totales) || (cant * 8)
-    return valUnit * hrs
+
+  const unidad = String(linea.unidad || '').toUpperCase()
+  const tipo = String(linea.tipo || '').toUpperCase()
+  const desc = String(linea.descripcion || linea.concepto || '').toUpperCase()
+  const subcat = String(linea.subcategoria || '').toUpperCase()
+  const valUnit = Number(linea.valorUnitario ?? linea.valor_unitario ?? linea.valor_unitario_aplicado ?? linea.precio_unitario ?? linea.tarifa ?? 0)
+
+  // Cobro único (Valor Fijo / TRASLADOS / Fletes) -> 1 × valUnit
+  if (
+    unidad.includes('FIJO') ||
+    unidad.includes('ALZADA') ||
+    tipo.includes('FIJO') ||
+    tipo === 'TRASLADOS' ||
+    unidad.startsWith('TRASLADO') ||
+    tipo.includes('TRASLADO') ||
+    tipo.includes('FLETE') ||
+    desc.includes('FLETE') ||
+    desc.includes('TRASLADO') ||
+    subcat.includes('FLETE')
+  ) {
+    return Math.round(valUnit)
   }
-  return valUnit * cant
+
+  const cant = Number(linea.cantidad ?? 1)
+  if (unidad.includes('MES') || unidad.includes('MENSUAL')) {
+    return Math.round(valUnit * cant)
+  } else if (unidad.includes('DIARIO') || unidad.includes('DIA') || unidad.includes('JORNADA')) {
+    const diasFaena = Number(linea.dias_aplicados ?? linea.dias_faena) || Math.max(1, props.edpData?.reports_validados?.length || 1)
+    return Math.round(valUnit * diasFaena * cant)
+  } else if (unidad.includes('HORA') || tipo.includes('GRUA') || tipo.includes('CAMION') || tipo.includes('PLUMA')) {
+    let hrs = Number(linea.horas_aplicadas) || 0
+    if (hrs <= 0 && (linea.id_equipo || linea.patente) && Array.isArray(props.edpData?.reports_validados)) {
+      const repsEq = props.edpData.reports_validados.filter(r =>
+        (linea.id_equipo && Number(r.id_equipo) === Number(linea.id_equipo)) ||
+        (linea.patente && String(r.patente || r.equipo_patente || '').toUpperCase() === String(linea.patente).toUpperCase())
+      )
+      if (repsEq.length > 0) {
+        hrs = repsEq.reduce((acc, r) => acc + (Number(r.horas_facturables) || Number(r.horas_efectivas) || 0), 0)
+      }
+    }
+    if (hrs <= 0) {
+      hrs = Number(props.edpData?.resumen_financiero?.horas_facturables_totales) || (cant * 8)
+    }
+    return Math.round(valUnit * hrs)
+  }
+  return Math.round(valUnit * cant)
+}
+
+const marcarTarifaEditada = (linea) => {
+  if (!linea) return
+  linea._tarifaEditada = true
+  linea.subtotal_calculado = calcularSubtotalLinea(linea)
 }
 
 const totalNetoCalculado = computed(() => {
+  if (!modoAjusteTesoreria.value && props.edpData?.resumen_financiero?.total_neto !== undefined) {
+    return Number(props.edpData.resumen_financiero.total_neto)
+  }
   let sub = 0
   for (const l of (lineasEditables.value || [])) {
     sub += calcularSubtotalLinea(l)
@@ -1440,13 +1696,27 @@ const totalNetoCalculado = computed(() => {
   return Math.max(0, sub)
 })
 
-const ivaCalculado = computed(() => Math.round(totalNetoCalculado.value * 0.19))
-const totalBrutoCalculado = computed(() => totalNetoCalculado.value + ivaCalculado.value)
+const ivaCalculado = computed(() => {
+  if (!modoAjusteTesoreria.value && props.edpData?.resumen_financiero?.iva_19 !== undefined) {
+    return Number(props.edpData.resumen_financiero.iva_19)
+  }
+  return Math.round(totalNetoCalculado.value * 0.19)
+})
+
+const totalBrutoCalculado = computed(() => {
+  if (!modoAjusteTesoreria.value && props.edpData?.resumen_financiero?.total_bruto !== undefined) {
+    return Number(props.edpData.resumen_financiero.total_bruto)
+  }
+  return totalNetoCalculado.value + ivaCalculado.value
+})
 
 // Sincronizar líneas editables, OC y Factura
 watch(() => props.edpData, (nuevo) => {
-  if (nuevo?.lineas_cotizadas) {
-    lineasEditables.value = JSON.parse(JSON.stringify(nuevo.lineas_cotizadas))
+  if (nuevo?.lineas_cotizadas && Array.isArray(nuevo.lineas_cotizadas)) {
+    lineasEditables.value = nuevo.lineas_cotizadas.map(l => ({
+      ...l,
+      valorUnitario: Number(l.valorUnitario ?? l.valor_unitario ?? l.valor_unitario_aplicado ?? l.precio_unitario ?? l.tarifa ?? 0)
+    }))
   }
   const ajustesPrevios = nuevo?.proyecto?.json_field?.edp_ajustes_v1
   if (ajustesPrevios) {
@@ -1465,10 +1735,16 @@ watch(() => props.edpData, (nuevo) => {
       fecha_emision: ocGuardada.fecha_emision ? String(ocGuardada.fecha_emision).split('T')[0] : new Date().toISOString().split('T')[0],
       monto_neto: ocGuardada.monto_neto || 0,
       archivo: ocGuardada.archivo || null,
-      observaciones: ocGuardada.observaciones || ''
+      observaciones: ocGuardada.observaciones || '',
+      rut_emisor_oc: ocGuardada.rut_emisor_oc || null,
+      rut_discrepante: Boolean(ocGuardada.rut_discrepante),
+      detalle_alerta_rut: ocGuardada.detalle_alerta_rut || null
     }
   } else if (!formOC.value.numero_oc) {
     formOC.value.monto_neto = totalNetoCalculado.value || 0
+    formOC.value.rut_emisor_oc = null
+    formOC.value.rut_discrepante = false
+    formOC.value.detalle_alerta_rut = null
   }
 
   // Sincronizar Factura existente
@@ -1620,10 +1896,20 @@ const resolverRfc = async (idSolicitud, accion) => {
 const triggerFileInputOC = () => fileInputOC.value?.click()
 const triggerFileInputFactura = () => fileInputFactura.value?.click()
 
+const quitarArchivoOC = () => {
+  formOC.value.archivo = null
+  formOC.value.rut_emisor_oc = null
+  formOC.value.rut_discrepante = false
+  formOC.value.detalle_alerta_rut = null
+}
+
 const onArchivoOCSeleccionado = async (e) => {
   const file = e.target.files?.[0]
   if (!file) return
   subiendoArchivoOC.value = true
+  const esPdf = file.name.toLowerCase().endsWith('.pdf') || file.type === 'application/pdf'
+  const idProyecto = props.edpData?.proyecto?.id_proyecto || props.edpData?.id_proyecto || null
+
   try {
     const formData = new FormData()
     formData.append('archivo', file)
@@ -1633,21 +1919,78 @@ const onArchivoOCSeleccionado = async (e) => {
     formData.append('name_doc_orig', file.name)
     formData.append('id_user', currentUser.value?.id_user || 1)
 
-    const { data } = await apiAxios.post('/v1/storage/upload', formData, {
+    const uploadPromise = apiAxios.post('/v1/storage/upload', formData, {
       headers: { 'Content-Type': 'multipart/form-data' }
     })
+
+    let parsePromise = Promise.resolve(null)
+    if (esPdf) {
+      parsePromise = new Promise((resolve, reject) => {
+        const reader = new FileReader()
+        reader.onload = () => resolve(reader.result)
+        reader.onerror = reject
+        reader.readAsDataURL(file)
+      })
+        .then((b64) => apiAxios.post('/operaciones/edp/parsear-oc-pdf', {
+          pdf_base64: b64,
+          nombre_archivo: file.name,
+          id_proyecto: idProyecto
+        }))
+        .catch((parseErr) => {
+          console.warn('Aviso parseando PDF de OC:', parseErr)
+          return null
+        })
+    }
+
+    const [uploadRes, parseRes] = await Promise.all([uploadPromise, parsePromise])
+    const data = uploadRes?.data
     const doc = data?.data || data?.documento || {}
     formOC.value.archivo = {
       id_doc: doc.id_doc,
       nombre: doc.name_doc_orig || file.name,
       url: doc.url || `/api/v1/storage/view/${doc.id_doc}`
     }
+
+    const parsed = parseRes?.data?.success ? parseRes.data.data : null
+    if (parsed) {
+      if (!formOC.value.numero_oc && parsed.numero_oc) {
+        formOC.value.numero_oc = parsed.numero_oc
+      }
+      if (parsed.fecha_emision) {
+        formOC.value.fecha_emision = parsed.fecha_emision
+      }
+      if ((!formOC.value.monto_neto || Number(formOC.value.monto_neto) === 0) && Number(parsed.monto_neto) > 0) {
+        formOC.value.monto_neto = Number(parsed.monto_neto)
+      }
+      formOC.value.rut_emisor_oc = parsed.rut_emisor_oc || null
+      formOC.value.rut_discrepante = Boolean(parsed.rut_discrepante)
+      formOC.value.detalle_alerta_rut = parsed.detalle_alerta_rut || null
+      if (!formOC.value.archivo?.url && parsed.archivo_url) {
+        formOC.value.archivo = {
+          nombre: parsed.nombre_archivo || file.name,
+          url: parsed.archivo_url
+        }
+      }
+
+      if (parsed.rut_discrepante === true) {
+        alert(
+          `⚠️ ADVERTENCIA: RUT DIFERENTE EN ORDEN DE COMPRA\n\n` +
+          `El PDF de la OC indica RUT ${parsed.rut_emisor_oc || 'No detectado'}, ` +
+          `distinto al RUT del cliente de la OT (${props.edpData?.proyecto?.cliente_rut || 'Sin RUT'}).\n\n` +
+          `${parsed.detalle_alerta_rut || ''}\n` +
+          `La OC fue cargada y puedes guardarla si corresponde a razón social relacionada o consorcio; quedará marcada con alerta para facturación.`
+        )
+        return
+      }
+    }
+
     alert('✅ Archivo de Orden de Compra cargado exitosamente.')
   } catch (err) {
     console.error('Error al subir archivo de OC:', err)
     alert('Error al subir archivo de OC: ' + (err.response?.data?.message || err.message))
   } finally {
     subiendoArchivoOC.value = false
+    if (e.target) e.target.value = ''
   }
 }
 
@@ -1792,6 +2135,10 @@ const guardarOcDirecta = async () => {
         fecha_emision: formOC.value.fecha_emision,
         monto_neto: formOC.value.monto_neto,
         archivo: formOC.value.archivo,
+        archivo_url: formOC.value.archivo?.url || undefined,
+        rut_emisor_oc: formOC.value.rut_emisor_oc || undefined,
+        rut_discrepante: Boolean(formOC.value.rut_discrepante),
+        detalle_alerta_rut: formOC.value.detalle_alerta_rut || undefined,
         asumido_sin_oc: formOC.value.numero_oc.includes('S/OC')
       }
     })
@@ -1823,7 +2170,11 @@ const persistirFacturaSoporte = async (declararCerrado = false) => {
       numero_oc: formOC.value.numero_oc,
       fecha_emision: formOC.value.fecha_emision,
       monto_neto: formOC.value.monto_neto,
-      archivo: formOC.value.archivo
+      archivo: formOC.value.archivo,
+      archivo_url: formOC.value.archivo?.url || undefined,
+      rut_emisor_oc: formOC.value.rut_emisor_oc || undefined,
+      rut_discrepante: Boolean(formOC.value.rut_discrepante),
+      detalle_alerta_rut: formOC.value.detalle_alerta_rut || undefined
     } : null,
     factura: {
       folio_dte: formFactura.value.factura_numero,
@@ -1909,22 +2260,31 @@ const getUrlArchivoAdjunto = (archivo) => {
   return '#'
 }
 
-// Submodal PIN FES (Circuito 2 Pasos EDP)
-const abrirModalPinFes = (paso = null) => {
+// Previsualización + PIN FES Integrado (Circuito 2 Pasos EDP)
+const abrirModalPinFes = async (paso = null) => {
   const pasoTarget = Number(paso) || pasoSugeridoFirma.value || 1
   if (pasoTarget === 2 && !tieneFacturaSubidaModal.value && !formFactura.value.factura_numero) {
     alert('⚠️ Antes de firmar el Hito 2 de Contabilidad, debes subir el PDF de la Factura generada en Laudus.')
     irABloqueFacturaYSubir()
     return
   }
+  forzarFirmaEnPreview.value = true
   pasoFirmaSeleccionado.value = pasoTarget
   pinDigits.value = ['', '', '', '']
   pinError.value = ''
   observacionesFirma.value = ''
-  modalFesAbierto.value = true
-  setTimeout(() => {
-    if (pinInputs.value[0]) pinInputs.value[0].focus()
-  }, 100)
+  if (pasoTarget === 1) {
+    enviarCopiaCliente.value = true
+    const emailProp = props.edpData?.proyecto?.cliente_email || 
+                      props.edpData?.cliente_email || 
+                      props.edpData?.proyecto?.json_field?.crm_v1?.contacto_email || 
+                      props.edpData?.proyecto?.json_field?.crm_v1?.cliente_email || ''
+    emailClienteCopia.value = emailProp
+  }
+  pdfPreviewTimestampEdp.value = Date.now()
+  modalPrevisualizacionPdfEdpAbierto.value = true
+  await nextTick()
+  pinInputs.value[0]?.focus()
 }
 
 const abrirModalDevolucionConta = () => {
@@ -2017,12 +2377,18 @@ const procesarFirmaComercial = async () => {
       pass_fes: pinHash,
       es_pago_anticipado: esPagoAnticipado.value,
       observaciones: observacionesFirma.value,
-      monto_edp_neto: totalNetoCalculado.value || 0
+      monto_edp_neto: totalNetoCalculado.value || 0,
+      enviar_copia_cliente: enviarCopiaCliente.value,
+      email_cliente_copia: emailClienteCopia.value
     })
 
     const json = res.data
     if (json.success) {
-      modalFesAbierto.value = false
+      modalPrevisualizacionPdfEdpAbierto.value = false
+      forzarFirmaEnPreview.value = false
+      pinDigits.value = ['', '', '', '']
+      pinError.value = ''
+      pdfPreviewTimestampEdp.value = Date.now()
       alert(`✅ ${json.message}\nCódigo FES: ${json.codigo_fes}`)
       emit('edp-actualizado')
     } else {
@@ -2048,7 +2414,13 @@ const formatMoneda = (val) => {
 const formatearFecha = (fStr) => {
   if (!fStr) return '---'
   try {
-    const d = new Date(fStr)
+    const str = String(fStr).trim()
+    const matchDateOnly = str.match(/^(\d{4})-(\d{2})-(\d{2})(?:T00:00:00(?:\.000)?Z?)?$/)
+    if (matchDateOnly) {
+      return `${matchDateOnly[3]}-${matchDateOnly[2]}-${matchDateOnly[1]}`
+    }
+    const d = new Date(str)
+    if (isNaN(d.getTime())) return str
     return d.toLocaleDateString('es-CL', { day: '2-digit', month: '2-digit', year: 'numeric' })
   } catch {
     return fStr
