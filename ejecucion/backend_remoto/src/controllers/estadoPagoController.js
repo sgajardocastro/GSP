@@ -4503,7 +4503,7 @@ exports.generarAnexoContratoRH = async (req, res) => {
       // Actualizar cargo en json_data si estaba vacío
       await db.query(
         `UPDATE tsec_users 
-         SET json_data = COALESCE(json_data, '{}'::jsonb) || jsonb_build_object('cargo', $2::text),
+         SET json_data = (COALESCE(json_data::jsonb, '{}'::jsonb) || jsonb_build_object('cargo', $2::text))::json,
              fecha_actualizacion = NOW()
          WHERE id_user = $1`,
         [targetUserId, String(trabajador_cargo).trim().toUpperCase()]

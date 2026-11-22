@@ -2,6 +2,16 @@
 
 Este archivo contiene el historial detallado de versiones y mejoras liberadas en los ambientes del Ecosistema GSP (Web, PWA y Backend).
 
+## [Portal Web GSP & Backend v2.0.2] - Optimización O(1) de Flota Gantt, Hotfix Anexo de Contrato RH y Modo Estructurador Clásico Exclusivo
+- **Ambiente:** `prod` & `dev`
+- **Fecha de Despliegue:** 2026-11-21 23:59:00 (-03:00)
+- **Ruta de Despliegue:** `/var/www/html/lg-gsp-prod`, `/var/www/html/lg-gsp-dev`, `/home/nodeadmin/proyectos/lean-services-gsp-prod` y `/home/nodeadmin/proyectos/lean-services-gsp`
+- **Requerimientos Asociados:** `REQ-1188`
+- **Especificación Técnica:** Estabilización y rendimiento post-despliegue `v2.0.1`:
+  - **[Optimización de Rendimiento Flota Gantt (`Torre.vue`)]**: Pre-indexación en memoria `indiceGanttOperacional` ($O(P + R)$) con lookup $O(1)$ por celda (`eq.eventosPorDia[dia.fechaStr]`) en lugar de 9 invocaciones a `getEventoEquipoEnDia` por celda, reduciendo millones de evaluaciones de `getFichaOperativa` a un solo pase y desactivando el cómputo fuera de la pestaña Gantt. Corregido `ReferenceError: targetDate is not defined` y ruta 404 `/mantenimiento/flota` → `/mantenimiento/flota/radar`.
+  - **[Hotfix Anexo de Contrato RH (`estadoPagoController.js`)]**: Cast explícito `(COALESCE(json_data::jsonb, '{}'::jsonb) || jsonb_build_object('cargo', $2::text))::json` en `generarAnexoContratoRH`, resolviendo el error PostgreSQL `42846`.
+  - **[Estructurador de Servicios Clásico Exclusivo (`GestorOportunidades.vue`)]**: Ocultamiento del modo experimental Árbol por Servicios (`puedeUsarEstructuradorArbol = false`), forzando `modoEstructurador = 'clasico'`.
+
 ## [Ecosistema GSP v2.0.1 — Portal Web, PWA & Backend] - SSOT Dinámica en Contratos de Arriendo, Envío Gestionable de Copia EDP a Mandante y Depuración de Anexos
 - **Ambiente:** `prod` & `dev`
 - **Fecha de Despliegue:** 2026-11-20 22:38:00 (-03:00)

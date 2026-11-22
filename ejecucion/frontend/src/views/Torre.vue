@@ -1965,7 +1965,7 @@
                     </div>
                   </td>
 
-                  <!-- Celdas de Días del Cronograma -->
+                  <!-- Celdas de Días del Cronograma (Lookup O(1) pre-indexado) -->
                   <td 
                     v-for="dia in diasGantt" 
                     :key="dia.fechaStr" 
@@ -1973,15 +1973,16 @@
                     :class="dia.esHoy ? 'bg-blue-950/20' : (dia.esFDS ? 'bg-white/[0.01]' : '')"
                   >
                     <div 
-                      v-if="getEventoEquipoEnDia(eq, dia.fechaStr)"
-                      @click="onClicEventoGantt(getEventoEquipoEnDia(eq, dia.fechaStr))"
+                      v-for="ev in (eq.eventosPorDia?.[dia.fechaStr] ? [eq.eventosPorDia[dia.fechaStr]] : [])"
+                      :key="dia.fechaStr"
+                      @click="onClicEventoGantt(ev)"
                       class="h-10 w-full rounded flex flex-col items-center justify-center text-[9px] font-bold p-0.5 cursor-pointer hover:scale-105 hover:brightness-110 transition-all select-none"
-                      :class="getEventoEquipoEnDia(eq, dia.fechaStr).classes"
-                      :title="getEventoEquipoEnDia(eq, dia.fechaStr).tooltip"
+                      :class="ev.classes"
+                      :title="ev.tooltip"
                     >
-                      <span class="truncate max-w-[48px]">{{ getEventoEquipoEnDia(eq, dia.fechaStr).label }}</span>
-                      <span v-if="getEventoEquipoEnDia(eq, dia.fechaStr).subLabel" class="text-[7.5px] opacity-85 leading-none truncate max-w-[48px]">{{ getEventoEquipoEnDia(eq, dia.fechaStr).subLabel }}</span>
-                      <span v-if="getEventoEquipoEnDia(eq, dia.fechaStr).esColision" class="text-[7.5px] animate-pulse">⚠️ Colisión</span>
+                      <span class="truncate max-w-[48px]">{{ ev.label }}</span>
+                      <span v-if="ev.subLabel" class="text-[7.5px] opacity-85 leading-none truncate max-w-[48px]">{{ ev.subLabel }}</span>
+                      <span v-if="ev.esColision" class="text-[7.5px] animate-pulse">⚠️ Colisión</span>
                     </div>
                   </td>
                 </tr>
@@ -2427,7 +2428,7 @@ const cargarFlotaMaster = async () => {
   try {
     const [resEqSettled, resMntSettled] = await Promise.allSettled([
       apiAxios.get('/tequ-equipos'),
-      apiAxios.get('/mantenimiento/flota')
+      apiAxios.get('/mantenimiento/flota/radar')
     ])
     const res = resEqSettled.status === 'fulfilled' ? resEqSettled.value?.data : null
     const raw = res?.data || res || []
@@ -3650,7 +3651,213 @@ const resolverGrupoCategoriaEquipo = (eq) => {
   return { id: 'OTROS', nombre: 'Otros Equipos y Maquinaria', orden: 6 }
 }
 
+// Pre-indexación O(P + R) para Flota Gantt: evita O(E * D * P) en cada render
+const resolverEventoCeldaGantt = (proyectosCoincidentes, eqEstado, fechaStr, hoyIso) => {
+  if (proyectosCoincidentes && proyectosCoincidentes.length > 0) {
+    const proyectosActivos = proyectosCoincidentes.filter(p => {
+      const st = Number(p.id_proyecto_estado)
+      return st < 99 && !(st === 6 && p.motivo_desestimacion)
+    })
+
+    if (proyectosActivos.length > 1) {
+      const otsConfig = proyectosActivos.map(p => p.codi_proyecto).join(' y ')
+      return {
+        tipo: 'colision',
+        esColision: true,
+        classes: 'bg-red-600/95 hover:bg-red-500 text-white border border-red-400 shadow-md ring-2 ring-red-400 font-black animate-pulse',
+        label: 'Colisión',
+        subLabel: `${proyectosActivos.length} OTs`,
+        tooltip: `⚠️ COLISIÓN HORARIA: Equipo asignado a múltiples OTs simultáneamente: ${otsConfig}`,
+        proyectoId: proyectosActivos[0].id_proyecto,
+        subtab: 'ejecucion'
+      }
+    }
+
+    const p = proyectosCoincidentes[0]
+    const st = Number(p.id_proyecto_estado)
+    const esCancelado = st >= 99 || (st === 6 && Boolean(p.motivo_desestimacion))
+
+    if (esCancelado) {
+      return {
+        tipo: 'cancelado',
+        esColision: false,
+        classes: 'bg-slate-700/80 hover:bg-slate-600 text-slate-300 border border-slate-500/60 line-through opacity-75 shadow-inner hover:opacity-100',
+        label: p.codi_proyecto || 'Canc',
+        subLabel: 'Cancelado',
+        tooltip: `❌ CANCELADO: ${p.codi_proyecto} - ${p.nombre_cliente || ''} (${p.motivo_desestimacion || 'Desestimado'})`,
+        proyectoId: p.id_proyecto,
+        subtab: 'comercial'
+      }
+    }
+
+    const esEjecutado = st >= 7 ||
+      (st === 6 && !p.motivo_desestimacion) ||
+      p.json_field?.ejecucion_v1?.preparacion_salida?.ejecucion_finalizada ||
+      p.json_field?.ejecucion_v1?.fecha_hora_despacho_termino ||
+      (st >= 5 && fechaStr < hoyIso)
+
+    if (esEjecutado) {
+      return {
+        tipo: 'ejecutado',
+        esColision: false,
+        classes: 'bg-emerald-600/90 hover:bg-emerald-500 text-white border border-emerald-400 shadow-sm',
+        label: p.codi_proyecto || 'OT',
+        subLabel: 'Ejecutado',
+        tooltip: `✅ YA EJECUTADO: ${p.codi_proyecto} - ${p.nombre_cliente || ''} (${p.nombre_proyecto || ''})`,
+        proyectoId: p.id_proyecto,
+        subtab: 'ejecucion'
+      }
+    }
+
+    if (st === 5) {
+      return {
+        tipo: 'faena',
+        esColision: false,
+        classes: 'bg-cyan-600/90 hover:bg-cyan-500 text-white border border-cyan-400 shadow-sm ring-1 ring-cyan-400/60',
+        label: p.codi_proyecto || 'OT',
+        subLabel: 'En Faena',
+        tooltip: `🚀 EN OPERACIÓN / FAENA: ${p.codi_proyecto} - ${p.nombre_cliente || ''}`,
+        proyectoId: p.id_proyecto,
+        subtab: 'ejecucion'
+      }
+    }
+
+    return {
+      tipo: 'reservado',
+      esColision: false,
+      classes: 'bg-blue-600/90 hover:bg-blue-500 text-white border border-blue-400 shadow-sm',
+      label: p.codi_proyecto || 'OT',
+      subLabel: 'Reservado',
+      tooltip: `📅 RESERVADO / PROGRAMADO: ${p.codi_proyecto} - ${p.nombre_cliente || ''} (${p.nombre_estado || 'Programado'})`,
+      proyectoId: p.id_proyecto,
+      subtab: st >= 4 ? 'ejecucion' : 'comercial'
+    }
+  }
+
+  if (eqEstado === 'MANTENCION') {
+    return {
+      tipo: 'mantenimiento',
+      esColision: false,
+      classes: 'bg-amber-600/90 hover:bg-amber-500 text-white border border-amber-400 shadow-sm',
+      label: 'Taller',
+      subLabel: 'Mantención',
+      tooltip: '🔧 EN MANTENIMIENTO: Equipo en taller o mantención técnica programada',
+      proyectoId: null,
+      subtab: null
+    }
+  }
+
+  return null
+}
+
+const indiceGanttOperacional = computed(() => {
+  if (activeView.value !== 'gantt') {
+    return { porIdEq: new Map(), porPat: new Map(), inspPatioPorEq: new Map(), repsPorIdEq: new Map(), repsPorPat: new Map(), proyectosPorId: new Map() }
+  }
+
+  const dias = diasGantt.value
+  const desdeStr = dias[0]?.fechaStr || '0000-01-01'
+  const hastaStr = dias[dias.length - 1]?.fechaStr || '9999-12-31'
+
+  const porIdEq = new Map()
+  const porPat = new Map()
+  const inspPatioPorEq = new Map()
+  const proyectosPorId = new Map()
+
+  const addToMap = (map, key, entry) => {
+    if (!key) return
+    let arr = map.get(key)
+    if (!arr) { arr = []; map.set(key, arr) }
+    arr.push(entry)
+  }
+
+  for (const p of todosLosProyectos.value) {
+    proyectosPorId.set(Number(p.id_proyecto), p)
+    const ej = p.json_field?.ejecucion_v1 || {}
+    const crm = p.json_field?.crm_v1 || {}
+
+    // Conteo inspecciones de patio sin survey (una sola pasada)
+    const insPatio = ej.preparacion_salida?.inspecciones_patio
+    if (insPatio && typeof insPatio === 'object') {
+      for (const [kEq, entry] of Object.entries(insPatio)) {
+        const idNum = Number(kEq)
+        if (idNum && entry && !entry.id_survey) {
+          inspPatioPorEq.set(idNum, (inspPatioPorEq.get(idNum) || 0) + 1)
+        }
+      }
+    }
+
+    const f = getFichaOperativa(p)
+    const iniIso = f.fechaEjecIniIso || toLocalIsoDate(p.fecha_plan_ini || p.fecha_real_ini || p.fecha_creacion)
+    if (!iniIso) continue
+    const finIso = f.fechaEjecFinIso || iniIso
+    if (finIso < desdeStr || iniIso > hastaStr) continue
+
+    const entry = { p, iniIso, finIso }
+    const idsVistos = new Set()
+    const patsVistas = new Set()
+
+    if (Array.isArray(f.equiposIds)) {
+      for (const id of f.equiposIds) { const n = Number(id); if (n) idsVistos.add(n) }
+    }
+    if (Array.isArray(crm.lineas_servicio)) {
+      for (const l of crm.lineas_servicio) {
+        const lid = Number(l.id_equipo || l.equipo_asignado_id)
+        if (lid) idsVistos.add(lid)
+        const lp = (l.patente || '').toUpperCase().trim()
+        if (lp) patsVistas.add(lp)
+      }
+    }
+    if (Array.isArray(ej.recursos_asignados?.equipos)) {
+      for (const re of ej.recursos_asignados.equipos) {
+        const rid = Number(re.id_equipo)
+        if (rid) idsVistos.add(rid)
+        const rp = (re.patente || '').toUpperCase().trim()
+        if (rp) patsVistas.add(rp)
+      }
+    }
+    if (insPatio && typeof insPatio === 'object') {
+      for (const kEq of Object.keys(insPatio)) {
+        const n = Number(kEq)
+        if (n) idsVistos.add(n)
+      }
+    }
+    const pg = (ej.patente_grua || '').toUpperCase().trim()
+    if (pg) patsVistas.add(pg)
+    if (f.equipoNombre) {
+      const m = String(f.equipoNombre).toUpperCase().match(/[A-Z]{2,4}[.\-\s]?\d{2,4}(?:-\w)?/g)
+      if (m) m.forEach(x => patsVistas.add(x.trim()))
+    }
+    if (Array.isArray(f.equiposNombres)) {
+      for (const en of f.equiposNombres) {
+        const m = String(en).toUpperCase().match(/[A-Z]{2,4}[.\-\s]?\d{2,4}(?:-\w)?/g)
+        if (m) m.forEach(x => patsVistas.add(x.trim()))
+      }
+    }
+
+    for (const id of idsVistos) addToMap(porIdEq, id, entry)
+    for (const pat of patsVistas) addToMap(porPat, pat, entry)
+  }
+
+  // Pre-indexar reports en ventana una sola vez
+  const repsPorIdEq = new Map()
+  const repsPorPat = new Map()
+  const todosReps = datosAnalistaPMO.value?.reports || []
+  for (const r of todosReps) {
+    const fRep = String(r.fecha_reporte_fmt || r.fecha_reporte || '').slice(0, 10)
+    if (fRep && (fRep < desdeStr || fRep > hastaStr)) continue
+    const rIdEq = Number(r.id_equipo || 0)
+    const rPat = String(r.equipo_patente || r.patente || '').toUpperCase().trim()
+    if (rIdEq) addToMap(repsPorIdEq, rIdEq, r)
+    if (rPat && rPat !== 'S/P') addToMap(repsPorPat, rPat, r)
+  }
+
+  return { porIdEq, porPat, inspPatioPorEq, repsPorIdEq, repsPorPat, proyectosPorId }
+})
+
 const flotaEnriquecidaGantt = computed(() => {
+  if (activeView.value !== 'gantt') return []
+
   let list = [...flotaEquiposMaster.value]
   const cat = filtroCategoriaGantt.value
   const q = (busquedaGantt.value || '').trim().toLowerCase()
@@ -3669,19 +3876,123 @@ const flotaEnriquecidaGantt = computed(() => {
   }
 
   const dias = diasGantt.value
+  const hoyIso = formatDateIsoLocal(new Date())
+  const { porIdEq, porPat, inspPatioPorEq, repsPorIdEq, repsPorPat, proyectosPorId } = indiceGanttOperacional.value
+
   return list.map(e => {
+    const idEq = Number(e.id_equipo)
+    const patEq = (e.patente || '').toUpperCase().trim()
+    const patClean = patEq.replace(/[^A-Z0-9]/g, '')
+
+    // Candidatos de proyectos para ESTE equipo (típicamente 0..3 en vez de 103)
+    const candMap = new Map()
+    const byId = porIdEq.get(idEq)
+    if (byId) for (const c of byId) candMap.set(c.p.id_proyecto, c)
+    const byPat = patEq && patEq !== 'S/P' ? porPat.get(patEq) : null
+    if (byPat) for (const c of byPat) candMap.set(c.p.id_proyecto, c)
+    const candidatos = Array.from(candMap.values())
+
+    // Construir eventosPorDia + productividad + tieneEventoEnVentana en 1 sola pasada
+    const eventosPorDia = {}
+    let diasOcupados = 0
+    let tieneEventoEnVentana = false
+    for (const d of dias) {
+      const fStr = d.fechaStr
+      let coinc = null
+      if (candidatos.length > 0) {
+        for (const c of candidatos) {
+          if (fStr >= c.iniIso && fStr <= c.finIso) {
+            if (!coinc) coinc = []
+            coinc.push(c.p)
+          }
+        }
+      }
+      const ev = resolverEventoCeldaGantt(coinc, e.estado, fStr, hoyIso)
+      if (ev) {
+        eventosPorDia[fStr] = ev
+        if (ev.tipo !== 'cancelado') {
+          diasOcupados++
+          if (ev.tipo !== 'mantenimiento') tieneEventoEnVentana = true
+        }
+      }
+    }
+
+    const prodPct = dias.length > 0 ? Math.min(100, Math.round((diasOcupados / dias.length) * 100)) : 0
     const mnt = resolverUltimoMantenimientoEquipo(e)
-    const dev = calcularDevengadoReportsEquipo(e, dias)
-    const prodPct = calcularProductividadEquipo(e, dias)
-    const tieneEventoEnVentana = dias.some(d => {
-      const ev = getEventoEquipoEnDia(e, d.fechaStr)
-      return Boolean(ev && ev.tipo !== 'cancelado' && ev.tipo !== 'mantenimiento')
-    })
-    const tieneMovimiento = Boolean(tieneEventoEnVentana || dev.reportsCount > 0 || prodPct > 0)
+
+    // Devengado usando reports ya pre-indexados O(1)
+    const repSet = new Map()
+    const rById = repsPorIdEq.get(idEq)
+    if (rById) for (const r of rById) repSet.set(r.id_reporte_avance || r, r)
+    const rByPat = patEq && patEq !== 'S/P' ? repsPorPat.get(patEq) : null
+    if (rByPat) for (const r of rByPat) repSet.set(r.id_reporte_avance || r, r)
+
+    let totalDevengado = 0
+    let horasTotales = 0
+    const reportsCount = repSet.size
+    if (reportsCount > 0) {
+      const repsPorProyecto = new Map()
+      for (const r of repSet.values()) {
+        const hrs = Number(r.horas_facturables || r.horas_operadas || 0)
+        horasTotales += hrs
+        const idP = Number(r.id_proyecto)
+        let item = repsPorProyecto.get(idP)
+        if (!item) { item = { count: 0, horas: 0 }; repsPorProyecto.set(idP, item) }
+        item.count += 1
+        item.horas += hrs
+      }
+      for (const [idP, infoRep] of repsPorProyecto.entries()) {
+        const proy = proyectosPorId.get(idP)
+        if (!proy) continue
+        const crm = proy.json_field?.crm_v1 || {}
+        const ej = proy.json_field?.ejecucion_v1 || {}
+        const lineas = crm.lineas_servicio || ej.snapshot_comercial?.lines || []
+        let montoComprometidoPry = 0
+        for (const l of lineas) montoComprometidoPry += calcularSubtotalLinea(l)
+        if (montoComprometidoPry <= 0) montoComprometidoPry = Number(crm.totales?.neto || proy.monto_neto || 0)
+
+        let lineaEquipo = lineas.find(l => {
+          const patL = String(l.patente || l.equipo || '').toUpperCase().replace(/[^A-Z0-9]/g, '')
+          return patClean && patL && (patL.includes(patClean) || patClean.includes(patL))
+        })
+        if (!lineaEquipo) {
+          const catEq = String(e.categoria || e.tipo || '').toUpperCase().trim()
+          lineaEquipo = lineas.find(l => {
+            const t = String(l.tipo || l.categoria || '').toUpperCase().trim()
+            return t && catEq && (t.includes(catEq) || catEq.includes(t))
+          })
+        }
+        if (!lineaEquipo && lineas.length === 1) lineaEquipo = lineas[0]
+
+        let devPry = 0
+        if (lineaEquipo) {
+          const valUnit = Number(lineaEquipo.valorUnitario || lineaEquipo.precio_unitario || lineaEquipo.valor_unitario || lineaEquipo.tarifa || 0)
+          const unidadLower = String(lineaEquipo.unidad || '').trim().toLowerCase()
+          if (['diario', 'dia', 'día', 'jornada', 'turno'].includes(unidadLower)) devPry = valUnit * infoRep.count
+          else if (['hora', 'horas', 'hr', 'hrs'].includes(unidadLower) && valUnit > 0) devPry = valUnit * infoRep.horas
+          else if (valUnit > 0 && valUnit <= 350000) devPry = valUnit * infoRep.horas
+          else if (valUnit > 350000 && valUnit <= 3000000 && infoRep.count > 0) devPry = valUnit * infoRep.count
+          else {
+            const cantLin = Number(lineaEquipo.cantidad || 1)
+            const montoBase = valUnit * (cantLin > 0 ? cantLin : 1)
+            const horasBaseContrato = Math.max(cantLin > 1 ? cantLin * 8 : 180, 1)
+            devPry = (montoBase / horasBaseContrato) * infoRep.horas
+          }
+        } else {
+          const tarifaEq = Number(e.tarifa_hora || e.valor_hora || 0)
+          devPry = tarifaEq > 0 ? tarifaEq * infoRep.horas : 0
+        }
+        if (montoComprometidoPry > 0 && devPry > montoComprometidoPry) devPry = montoComprometidoPry
+        totalDevengado += Math.round(devPry)
+      }
+    }
+
+    const tieneMovimiento = Boolean(tieneEventoEnVentana || reportsCount > 0 || prodPct > 0)
     const grupoCat = resolverGrupoCategoriaEquipo(e)
 
     return {
       ...e,
+      eventosPorDia,
       grupoCatId: grupoCat.id,
       grupoCatNombre: grupoCat.nombre,
       grupoCatOrden: grupoCat.orden,
@@ -3689,10 +4000,10 @@ const flotaEnriquecidaGantt = computed(() => {
       ultimoMantenimientoSub: mnt.sub,
       ultimoMantenimientoClass: mnt.classes,
       ultimoMantenimientoTooltip: mnt.tooltip,
-      cantInspecciones: calcularInspeccionesEquipo(e),
-      totalDevengado: dev.totalDevengado,
-      horasReports: dev.horasReports,
-      reportsCount: dev.reportsCount,
+      cantInspecciones: Number(e.cant_inspecciones || 0) + (inspPatioPorEq.get(idEq) || 0),
+      totalDevengado: Math.round(totalDevengado),
+      horasReports: Number(horasTotales.toFixed(1)),
+      reportsCount,
       productividadPct: prodPct,
       tieneMovimiento
     }
@@ -3897,13 +4208,12 @@ const getEventoEquipoEnDia = (eq, fechaStr) => {
       }
     }
 
-    const hoy = new Date()
-    hoy.setHours(0, 0, 0, 0)
+    const hoyIso = toLocalIsoDate(new Date())
     const esEjecutado = st >= 7 || 
       (st === 6 && !p.motivo_desestimacion) || 
       p.json_field?.ejecucion_v1?.preparacion_salida?.ejecucion_finalizada ||
       p.json_field?.ejecucion_v1?.fecha_hora_despacho_termino ||
-      (st >= 5 && targetDate < hoy)
+      (st >= 5 && fechaStr < hoyIso)
 
     // 2. Estado: YA EJECUTADO / COMPLETADO (Verde Esmeralda)
     if (esEjecutado) {

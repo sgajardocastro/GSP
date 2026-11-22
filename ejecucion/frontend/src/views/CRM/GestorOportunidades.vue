@@ -7831,7 +7831,7 @@ const opportunity = ref({
 const lines = ref([])
 const serviciosArbol = ref([])
 const estructuradorArbolRef = ref(null)
-const modoEstructurador = ref(localStorage.getItem('gsp_cotizador_modo') || 'clasico')
+const modoEstructurador = ref('clasico')
 const usuarios = ref([])
 
 const nombreEjecutivoComercial = computed(() => {
@@ -10902,30 +10902,13 @@ const esUsuarioAdministrador = computed(() => {
   )
 })
 
-const puedeUsarEstructuradorArbol = computed(() => {
-  const isDevEnv = Boolean(
-    import.meta.env.DEV || 
-    (typeof window !== 'undefined' && (
-      window.location.pathname.includes('/lg-gsp-dev') || 
-      localStorage.getItem('gsp_enable_tree_cotizador') === 'true'
-    ))
-  )
-  const u = JSON.parse(localStorage.getItem('user') || '{}')
-  const email = String(u.email || u.correo || '').toLowerCase().trim()
-  const isGerenciaOAdmin = ['jponce@arriendosanpablo.cl', 'sgajardoc@gmail.com'].includes(email) || esUsuarioAdministrador.value
-  return Boolean(isDevEnv || isGerenciaOAdmin)
-})
+const puedeUsarEstructuradorArbol = computed(() => false)
 
-const setModoEstructurador = (modo) => {
-  modoEstructurador.value = modo
+const setModoEstructurador = () => {
+  modoEstructurador.value = 'clasico'
   try {
-    localStorage.setItem('gsp_cotizador_modo', modo)
+    localStorage.setItem('gsp_cotizador_modo', 'clasico')
   } catch (_) {}
-  if (modo === 'arbol' && (!serviciosArbol.value || serviciosArbol.value.length === 0) && lines.value.length > 0) {
-    if (estructuradorArbolRef.value?.hidratarArbolDesdeLineasPlanas) {
-      serviciosArbol.value = estructuradorArbolRef.value.hidratarArbolDesdeLineasPlanas(lines.value)
-    }
-  }
 }
 
 const puedeSeleccionarEjecutivoResponsable = computed(() => {
@@ -13404,11 +13387,10 @@ const cargarDatosCotizacion = async () => {
 
           if (Array.isArray(crm.servicios) && crm.servicios.length > 0) {
             serviciosArbol.value = JSON.parse(JSON.stringify(crm.servicios))
-            modoEstructurador.value = 'arbol'
           } else {
             serviciosArbol.value = []
-            modoEstructurador.value = 'clasico'
           }
+          modoEstructurador.value = 'clasico'
           
           if (crm.cotizaciones_historicas) cotizaciones_historicas.value = [...crm.cotizaciones_historicas].sort((a, b) => b.version - a.version)
           ordenesCompra.value = Array.isArray(crm.ordenes_compra) ? [...crm.ordenes_compra] : []
