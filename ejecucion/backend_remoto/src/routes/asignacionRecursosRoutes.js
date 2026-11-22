@@ -4,6 +4,10 @@ const asignacionRecursosController = require('../controllers/asignacionRecursosC
 
 // Los paths a continuación se asumen montados en /api/proyectos/:id/asignaciones
 
+// Endpoint Transaccional Único Operativo (Spec 65 Contingencia)
+router.put('/operativa', asignacionRecursosController.guardarAsignacionOperativa);
+router.post('/operativa', asignacionRecursosController.guardarAsignacionOperativa);
+
 // Personas
 router.get('/personas', asignacionRecursosController.getAsignacionesPersona);
 router.post('/personas', asignacionRecursosController.crearAsignacionPersona);
@@ -14,7 +18,7 @@ router.get('/equipos', asignacionRecursosController.getAsignacionesEquipo);
 router.post('/equipos', asignacionRecursosController.crearAsignacionEquipo);
 router.delete('/equipos/:id_rel_equipo', asignacionRecursosController.eliminarAsignacionEquipo);
 
-// Resumen
+// Resumen Enriquecido Canónico
 router.get('/resumen', asignacionRecursosController.getResumenAsignacionesProyecto);
 
 module.exports = router;

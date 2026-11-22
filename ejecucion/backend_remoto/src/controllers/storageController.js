@@ -4,7 +4,19 @@ const { v4: uuidv4 } = require('uuid');
 const archivoModel = require('../models/archivoModel');
 const archivoM = new archivoModel();
 const pool = require('../config/postgresPool');
+const { config } = require('../config/config');
 const { buildStoragePath, resolveStoragePath, STORAGE_ROOT } = require('../config/storageConfig');
+
+function getStorageOriginAndPrefix() {
+  const isProdEnv =
+    process.env.APP_ENV === 'prod' ||
+    process.env.NODE_ENV === 'production' ||
+    process.env.DB_SCHEMA === 'sch_leangsp_prod' ||
+    (config && config.dbSchema === 'sch_leangsp_prod');
+  const envPrefix = isProdEnv ? '/lg-gsp-prod' : '/lg-gsp-dev';
+  const baseOrigin = (process.env.APP_BASE_URL || 'https://servidor.leanglobal.cl').replace(/\/$/, '');
+  return { isProdEnv, envPrefix, baseOrigin };
+}
 
 module.exports = {
   upload: async (req, res) => {
@@ -13,21 +25,22 @@ module.exports = {
         return res.status(400).json({ status: false, message: 'No se recibió ningún archivo.' });
       }
 
+      const { isProdEnv, envPrefix, baseOrigin } = getStorageOriginAndPrefix();
       const archivo = req.files.archivo || req.files.file;
       const {
         tenant_code = 'global',
         modulo = 'general',
-        app_env = 'dev',
         tipo_doc,
         mimetype,
         name_doc_orig,
         id_user,
         estado = 'A'
       } = req.body;
+      const effectiveEnv = req.body.app_env || (isProdEnv ? 'prod' : 'dev');
 
       const extension = path.extname(archivo.name);
       const filename = `${uuidv4()}${extension}`;
-      const path_relativo = buildStoragePath(tenant_code, modulo, app_env);
+      const path_relativo = buildStoragePath(tenant_code, modulo, effectiveEnv);
       
       const targetDir = path.join(STORAGE_ROOT, path_relativo);
       if (!fs.existsSync(targetDir)) {
@@ -59,8 +72,8 @@ module.exports = {
           name_doc_interno: archivoCreado.name_doc_interno,
           mimetype: archivoCreado.mimetype,
           path_relativo: archivoCreado.path_doc,
-          url_view: `/api/v1/storage/view/${archivoCreado.id_doc}`,
-          url_download: `/api/v1/storage/download/${archivoCreado.id_doc}`
+          url_view: `${baseOrigin}${envPrefix}/api/v1/storage/view/${archivoCreado.id_doc}`,
+          url_download: `${baseOrigin}${envPrefix}/api/v1/storage/download/${archivoCreado.id_doc}`
         }
       });
     } catch (err) {

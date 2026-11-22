@@ -17,9 +17,10 @@ const transporter = nodemailer.createTransport({
   secure: true,
   auth: {
     user: process.env.SMTP_USER || 'notificaciones.gsp@leanglobal.cl',
-    pass: process.env.SMTP_PASS || 'Gsp2026#Global'
+    pass: process.env.SMTP_PASS || 'notificaciones.gsp'
   },
-  tls: { rejectUnauthorized: false }
+  tls: { rejectUnauthorized: false },
+  family: 4
 });
 
 // Función de resolución paramétrica del logo de la empresa emisora desde tpar_empresas a Base64 Data URI
@@ -116,14 +117,30 @@ router.post('/:id/enviar-cotizacion', async (req, res) => {
   }
 
   try {
+    const isProd = process.env.APP_ENV === 'prod' || process.env.NODE_ENV === 'production' || process.env.DB_SCHEMA === 'sch_leangsp_prod';
+    const origTo = destinatarios.join(', ');
+    const origCc = Array.isArray(copia_interna) && copia_interna.length > 0 ? copia_interna.join(', ') : undefined;
+    const devEmail = process.env.DEV_REDIRECT_EMAIL || 'sgajardoc@gmail.com';
+
+    const bannerHtml = !isProd
+      ? `<div style="background:#fef3c7;border:2px solid #f59e0b;color:#92400e;padding:10px 14px;font-family:sans-serif;font-size:12px;margin-bottom:12px;border-radius:8px;"><strong>[SANDBOX DEV — Redirigido exclusivamente a ${devEmail}]</strong><br/><strong>Para original:</strong> ${origTo || 'N/A'} | <strong>CC original:</strong> ${origCc || 'Ninguno'}</div>`
+      : '';
+    const bannerText = !isProd
+      ? `[SANDBOX DEV — Redirigido exclusivamente a ${devEmail}] | Para original: ${origTo || 'N/A'} | CC original: ${origCc || 'Ninguno'}\n\n`
+      : '';
+
     const mailOptions = {
       from: '"Grúas San Pablo S.A." <notificaciones.gsp@leanglobal.cl>',
-      to: destinatarios.join(', '),
-      cc: Array.isArray(copia_interna) && copia_interna.length > 0 ? copia_interna.join(', ') : undefined,
-      subject: asunto,
-      text: cuerpo_texto || '',
-      html: html_content || cuerpo_texto
+      to: isProd ? origTo : devEmail,
+      cc: isProd ? origCc : undefined,
+      subject: !isProd && !String(asunto || '').includes('[DEV') ? `[SANDBOX DEV] ${asunto || ''}` : asunto,
+      text: `${bannerText}${cuerpo_texto || ''}`,
+      html: `${bannerHtml}${html_content || cuerpo_texto || ''}`
     };
+
+    if (!isProd) {
+      console.log(`[SANDBOX-DEV-MAIL] Cotización #${id} redirigida (Original To: ${origTo}, CC: ${origCc || '-'}) -> ${devEmail}`);
+    }
 
     const info = await transporter.sendMail(mailOptions);
     console.log(`[EMAIL SERVICE GSP HTML] Cotización #${id} enviada exitosamente. MessageId: ${info.messageId}`);

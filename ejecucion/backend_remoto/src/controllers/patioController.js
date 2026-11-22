@@ -139,8 +139,9 @@ const patioController = {
         const otEqRes = await pool.query(`
           SELECT p.id_proyecto, p.id_empresa_cliente
           FROM tpry_proyecto p
-          LEFT JOIN tpry_rel_equipo re ON p.id_proyecto = re.id_proyecto
-          WHERE (re.id_equipo = $1 OR (p.json_field->'ejecucion_v1'->>'id_equipo')::text = $1::text)
+          JOIN tpry_rel_equipo re ON p.id_proyecto = re.id_proyecto
+          WHERE re.id_equipo = $1
+            AND COALESCE(re.estado_real, 'PROGRAMADO') NOT IN ('CANCELADO', 'REEMPLAZADO')
             AND p.id_proyecto_estado IN (4, 5)
             AND CURRENT_DATE BETWEEN COALESCE(p.fecha_plan_ini::date, CURRENT_DATE) AND COALESCE(p.fecha_plan_fin::date, CURRENT_DATE + interval '1 day')
           ORDER BY p.id_proyecto DESC LIMIT 1;

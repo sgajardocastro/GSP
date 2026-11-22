@@ -14,6 +14,7 @@ router.get('/transicion/planillas/historial', itsController.obtenerHistorialPlan
 router.post('/transicion/planillas/subir', itsController.subirPlanillaPersistente);
 
 // 1. Obtener contexto completo del ITS (Cabecera, Jornadas y Costos)
+router.get('/proyecto/:id_proyecto', itsController.getITS);
 router.get('/:id_proyecto', itsController.getITS);
 
 // 2. Guardar transaccionalmente el ITS relacional
@@ -24,6 +25,8 @@ router.post('/compilar-pdf', itsController.compilarPdfHtml);
 
 // 3. Previsualizar / Descargar PDF oficial de ITS
 router.get('/preview-pdf/:id_proyecto', itsController.getPreviewPdf);
+router.get('/proyecto/:id_proyecto/pdf', itsController.getPreviewPdf);
+router.get('/pdf/:id_proyecto', itsController.getPreviewPdf);
 
 // 4. Obtener estado del flujo de aprobación FES y catálogo de rechazos
 router.get('/flujo/:id_proyecto', itsController.getFlujoITS);

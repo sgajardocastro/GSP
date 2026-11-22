@@ -14,5 +14,6 @@ router.post("/login-google", AuthController.loginGoogle);
 router.post('/login-email', AuthController.loginPorEmail);
 router.post('/login-email-interno', AuthController.loginPorEmailInterno);
 router.post('/users/email', AuthController.getUserByEmail);
+router.get('/roles', (req, res) => res.json({ success: true, roles: [] }));
 
 module.exports = router;

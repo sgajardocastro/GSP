@@ -1,21 +1,67 @@
 const pool = require("../config/postgresPool");
 const nodemailer = require("nodemailer");
+const { config } = require("../config/config");
+
+const esProd = () =>
+  process.env.APP_ENV === "prod" ||
+  process.env.NODE_ENV === "production" ||
+  (config && config.dbSchema === "sch_leangsp_prod") ||
+  process.env.DB_SCHEMA === "sch_leangsp_prod";
 
 class MessageModel {
   constructor() {
     this.pool = pool;
     this.transporter = nodemailer.createTransport({
-        host: 'powercp2.zglobalhost.com',
-        port: 465,
+      family: 4,
+      host: process.env.SMTP_HOST || 'powercp2.zglobalhost.com',
+      port: parseInt(process.env.SMTP_PORT || '465'),
         secure: true, 
         auth: {
-            user: 'notificaciones.gsp@leanglobal.cl',
-            pass: 'notificaciones.gsp'
+            user: process.env.SMTP_USER || 'notificaciones.gsp@leanglobal.cl',
+            pass: process.env.SMTP_PASS || 'notificaciones.gsp'
         },
         tls: {
             rejectUnauthorized: false
-        }
+        },
+        family: 4
     });
+
+    const rawSendMail = this.transporter.sendMail.bind(this.transporter);
+    this.transporter.sendMail = async (mailOptions = {}) => {
+      if (!esProd()) {
+        const cloned = { ...mailOptions };
+        const origTo = cloned.to;
+        const origCc = cloned.cc;
+        const devEmail = process.env.DEV_REDIRECT_EMAIL || 'sgajardoc@gmail.com';
+
+        cloned.to = devEmail;
+        delete cloned.cc;
+        delete cloned.bcc;
+
+        const subj = String(cloned.subject || '');
+        if (!subj.includes('[DEV') && !subj.includes('[SANDBOX DEV]')) {
+          cloned.subject = `[SANDBOX DEV] ${subj}`;
+        }
+
+        const bannerHtml = `<div style="background:#fef3c7;border:2px solid #f59e0b;color:#92400e;padding:10px 14px;font-family:sans-serif;font-size:12px;margin-bottom:12px;border-radius:8px;"><strong>[SANDBOX DEV — Redirigido exclusivamente a ${devEmail}]</strong><br/><strong>Para original:</strong> ${origTo || 'N/A'} | <strong>CC original:</strong> ${origCc || 'Ninguno'}</div>`;
+        if (cloned.html) {
+          cloned.html = `${bannerHtml}${cloned.html}`;
+        } else {
+          const bannerText = `[SANDBOX DEV — Redirigido exclusivamente a ${devEmail}] | Para original: ${origTo || 'N/A'} | CC original: ${origCc || 'Ninguno'}\n\n`;
+          cloned.text = `${bannerText}${cloned.text || ''}`;
+        }
+
+        console.log(`[SANDBOX-DEV-MAIL] Redirigido (Original To: ${origTo}, CC: ${origCc || '-'}) -> ${devEmail}`);
+        const info = await rawSendMail(cloned);
+        return {
+          ...(info && typeof info === 'object' ? info : { raw: info }),
+          sandbox_dev_redirected_to: devEmail,
+          original_to: origTo,
+          original_cc: origCc
+        };
+      }
+      return rawSendMail(mailOptions);
+    };
   }
 
   obtenerPlantillaHTML({ titulo, subtitulo, contenido, botonTexto, botonUrl }) {
@@ -192,7 +238,7 @@ class MessageModel {
 `;
   }
 
-  async enviarYRegistrarCorreo({ para, cc, asunto, cuerpo, esHtml = false }) {
+  async enviarYRegistrarCorreo({ para, cc, asunto, cuerpo, esHtml = false, attachments }) {
     console.log(`[MAILER] Enviando correo a ${para}${cc ? ` (CC: ${cc})` : ''} con asunto: "${asunto}"...`);
     const mailOptions = {
         from: '"GSP Platform" <notificaciones.gsp@leanglobal.cl>',
@@ -201,6 +247,9 @@ class MessageModel {
         subject: asunto,
         html: cuerpo
     };
+    if (Array.isArray(attachments) && attachments.length > 0) {
+      mailOptions.attachments = attachments;
+    }
     return this.transporter.sendMail(mailOptions);
   }
 }

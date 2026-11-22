@@ -1,5 +1,57 @@
 const db = require('../config/dbConfig');
 const crypto = require('crypto');
+const { config } = require('../config/config');
+
+const CAMPOS_FOTO_VIAJE = [
+  'foto_tablero_salida_path',
+  'foto_tablero_llegada_path',
+  'foto_odometro_salida_path',
+  'foto_horometro_salida_path',
+  'foto_odometro_llegada_path',
+  'foto_horometro_camion_llegada_path',
+  'foto_horometro_grua_llegada_path'
+];
+
+function normalizarRutaFotoViaje(val) {
+  if (!val) return null;
+  let str = String(val).trim();
+  if (!str) return null;
+  if (str.startsWith('data:') || str.startsWith('blob:')) return str;
+  const isProdEnv =
+    process.env.APP_ENV === 'prod' ||
+    process.env.NODE_ENV === 'production' ||
+    process.env.DB_SCHEMA === 'sch_leangsp_prod' ||
+    (config && config.dbSchema === 'sch_leangsp_prod');
+  const envPrefix = isProdEnv ? '/lg-gsp-prod' : '/lg-gsp-dev';
+  const baseOrigin = (process.env.APP_BASE_URL || 'https://servidor.leanglobal.cl').replace(/\/$/, '');
+
+  if (str.startsWith('/api/')) {
+    str = `${baseOrigin}${envPrefix}${str}`;
+  } else if (str.startsWith('https://servidor.leanglobal.cl/api/')) {
+    str = `${baseOrigin}${envPrefix}/api/${str.slice('https://servidor.leanglobal.cl/api/'.length)}`;
+  } else if (str.startsWith('http://servidor.leanglobal.cl/api/')) {
+    str = `${baseOrigin}${envPrefix}/api/${str.slice('http://servidor.leanglobal.cl/api/'.length)}`;
+  }
+  return str.replace(/\/api\/api\//g, '/api/');
+}
+
+function normalizarFotosViajeRow(viaje) {
+  if (!viaje || typeof viaje !== 'object') return viaje;
+  const out = { ...viaje };
+  for (const k of CAMPOS_FOTO_VIAJE) {
+    if (k in out) {
+      out[k] = normalizarRutaFotoViaje(out[k]);
+    }
+  }
+  if (Array.isArray(out.cargas_combustible)) {
+    out.cargas_combustible = out.cargas_combustible.map(c => (c ? {
+      ...c,
+      archivo_comprobante_path: normalizarRutaFotoViaje(c.archivo_comprobante_path),
+      foto_tablero_path: normalizarRutaFotoViaje(c.foto_tablero_path)
+    } : c));
+  }
+  return out;
+}
 
 function inferirTipoTrayectoDesdeLineas(lineas, idEquipo) {
   if (!Array.isArray(lineas)) return 'IDA';
@@ -123,7 +175,7 @@ const viajeModel = {
           p.json_field->'ejecucion_v1'->'cliente'->>'direccion_faena',
           'Faena Operacional GSP'
         ) AS obra_direccion,
-        COALESCE(u.name_frst || ' ' || u.apellido_pat, u_alt.name_frst || ' ' || u_alt.apellido_pat, 'Sergio Gajardo') AS chofer_nombre,
+        COALESCE(u.name_frst || ' ' || u.apellido_pat, u_alt.name_frst || ' ' || u_alt.apellido_pat, 'Conductor Asignado') AS chofer_nombre,
         COALESCE(u.email, u_alt.email) AS chofer_email,
         COALESCE(e.tipo_equipo, 'GRUAS TELESCOPICAS') AS tipo_equipo,
         COALESCE(e.modelo, 'Maquinaria de Izaje') AS modelo,
@@ -135,11 +187,11 @@ const viajeModel = {
       JOIN tpry_proyecto p ON v.id_proyecto = p.id_proyecto
       LEFT JOIN tequ_equipo e ON v.id_equipo = e.id_equipo
       LEFT JOIN tsec_users u ON v.id_user_chofer = u.id_user
-      LEFT JOIN tsec_users u_alt ON u_alt.id_user = COALESCE(
-        (p.json_field->'ejecucion_v1'->'preparacion_salida'->'inspecciones_patio'->v.id_equipo::text->>'operador_id')::int,
-        (p.json_field->'ejecucion_v1'->>'operador_id')::int,
-        55
-      )
+      LEFT JOIN tpry_rel_persona rp ON rp.id_proyecto = v.id_proyecto 
+        AND (rp.id_equipo = v.id_equipo OR v.id_equipo IS NULL)
+        AND COALESCE(rp.estado_real, 'PROGRAMADO') NOT IN ('CANCELADO', 'REEMPLAZADO')
+        AND rp.orden_turno = 1
+      LEFT JOIN tsec_users u_alt ON u_alt.id_user = rp.id_user
       WHERE v.token_viaje = $1;
     `;
     const res = await db.query(sql, [token]);
@@ -187,7 +239,7 @@ const viajeModel = {
         viaje.destino_direccion = viaje.sucursal_destino ? `Base Operativa ${viaje.sucursal_destino}` : viaje.obra_direccion;
       }
 
-      return viaje;
+      return normalizarFotosViajeRow(viaje);
     }
 
     // 1.2 Si no existe aún la fila con ese token exacto, resolver por proyecto/equipo y verificar si existe viaje activo en BD
@@ -236,17 +288,18 @@ const viajeModel = {
           COALESCE(e.odometro_acumulado, 0) AS odometro_acumulado,
           COALESCE(e.horometro_chasis_acumulado, 0) AS horometro_chasis_acumulado,
           COALESCE(e.horometro_grua_acumulado, 0) AS horometro_grua_acumulado,
-          COALESCE(u.id_user, 55) AS id_user_chofer,
-          COALESCE(u.name_frst || ' ' || u.apellido_pat, 'Sergio Gajardo') AS chofer_nombre,
+          u.id_user AS id_user_chofer,
+          COALESCE(u.name_frst || ' ' || u.apellido_pat, 'Conductor Asignado') AS chofer_nombre,
           p.json_field->'crm_v1'->'lineas_servicio' AS lineas_servicio
         FROM tpry_proyecto p
         LEFT JOIN tequ_equipo e ON e.id_equipo = $2
-        LEFT JOIN tsec_users u ON u.id_user = COALESCE(
-          (p.json_field->'ejecucion_v1'->'preparacion_salida'->'inspecciones_patio'->$2::text->>'operador_id')::int,
-          (p.json_field->'ejecucion_v1'->>'operador_id')::int,
-          55
-        )
-        WHERE p.id_proyecto = $1;
+        LEFT JOIN tpry_rel_persona rp ON rp.id_proyecto = p.id_proyecto 
+          AND (rp.id_equipo = $2 OR $2 = 0)
+          AND COALESCE(rp.estado_real, 'PROGRAMADO') NOT IN ('CANCELADO', 'REEMPLAZADO')
+          AND (rp.rol_asignado ILIKE '%OPERADOR%' OR rp.rol_asignado ILIKE '%CHOFER%')
+        LEFT JOIN tsec_users u ON u.id_user = rp.id_user
+        WHERE p.id_proyecto = $1
+        ORDER BY rp.orden_turno ASC LIMIT 1;
       `;
       const infoRes = await db.query(infoSql, [id_proyecto, id_equipo || 0]);
       if (infoRes.rows.length > 0) {
@@ -260,7 +313,7 @@ const viajeModel = {
           id_log_desplazamiento: null,
           id_proyecto: row.id_proyecto,
           id_equipo: row.id_equipo || null,
-          id_user_chofer: row.id_user_chofer || 55,
+          id_user_chofer: row.id_user_chofer || null,
           patente: row.patente || 'S/P',
           tipo_trayecto: inferirTipoTrayectoDesdeLineas(row.lineas_servicio, row.id_equipo),
           fecha_salida_patio: null,
@@ -430,7 +483,7 @@ const viajeModel = {
         }
       }
 
-      return viajeActualizado;
+      return normalizarFotosViajeRow(viajeActualizado);
     } else {
       // NO existía -> INSERT DIRECTO GARANTIZADO
       let idPry = id_proyecto;
@@ -528,7 +581,7 @@ const viajeModel = {
         }
       }
 
-      return viajeNuevo;
+      return normalizarFotosViajeRow(viajeNuevo);
     }
   },
 
@@ -667,7 +720,7 @@ const viajeModel = {
       }
     }
 
-    return viajeTerminado;
+    return normalizarFotosViajeRow(viajeTerminado);
   },
 
   // 5. Registrar Carga de Combustible (Copec)
@@ -713,6 +766,21 @@ const viajeModel = {
 
   // 6. Crear o Asignar Viaje desde CRM
   async crearOObtenerViaje({ id_proyecto, id_equipo, id_user_chofer, patente, tipo_trayecto, token_viaje, fecha_programada }) {
+    let choferFinal = id_user_chofer || null;
+    if (!choferFinal && id_proyecto) {
+      try {
+        const chRes = await db.query(
+          `SELECT id_user FROM tpry_rel_persona 
+           WHERE id_proyecto = $1 AND (id_equipo = $2 OR $2 IS NULL) 
+             AND COALESCE(estado_real, 'PROGRAMADO') NOT IN ('CANCELADO', 'REEMPLAZADO')
+             AND (rol_asignado ILIKE '%OPERADOR%' OR rol_asignado ILIKE '%CHOFER%')
+           ORDER BY orden_turno ASC LIMIT 1`,
+          [id_proyecto, id_equipo || null]
+        );
+        if (chRes.rows.length > 0) choferFinal = chRes.rows[0].id_user;
+      } catch (_) {}
+    }
+
     const token = token_viaje || `vj_${id_proyecto}_${id_equipo}_${crypto.randomBytes(4).toString('hex')}`;
 
     let patenteFinal = patente || null;
@@ -761,7 +829,7 @@ const viajeModel = {
         RETURNING *;
       `;
       const upRes = await db.query(updateSql, [
-        id_user_chofer || null,
+        choferFinal || null,
         patenteFinal,
         fecha_programada || null,
         checkRes.rows[0].id_log_desplazamiento,
@@ -780,7 +848,7 @@ const viajeModel = {
     const res = await db.query(insertSql, [
       id_proyecto,
       id_equipo || null,
-      id_user_chofer || null,
+      choferFinal || null,
       patenteFinal,
       tipoTrayectoFinal,
       token,
@@ -800,11 +868,23 @@ const viajeModel = {
         e.tipo_equipo,
         e.modelo,
         e.marca,
+        COALESCE(rig.rigger_nombre, '') AS rigger_nombre,
         COALESCE(comb.total_litros, 0) AS total_litros,
         COALESCE(comb.total_gasto, 0) AS total_gasto
       FROM tequ_log_desplazamiento v
       LEFT JOIN tsec_users u ON v.id_user_chofer = u.id_user
       LEFT JOIN tequ_equipo e ON v.id_equipo = e.id_equipo
+      LEFT JOIN LATERAL (
+        SELECT u_rig.name_frst || ' ' || u_rig.apellido_pat AS rigger_nombre
+        FROM tpry_rel_persona rp_rig
+        JOIN tsec_users u_rig ON rp_rig.id_user = u_rig.id_user
+        WHERE rp_rig.id_proyecto = v.id_proyecto
+          AND (rp_rig.id_equipo = v.id_equipo OR rp_rig.id_equipo IS NULL)
+          AND rp_rig.rol_asignado ILIKE '%RIGGER%'
+          AND COALESCE(rp_rig.estado_real, 'PROGRAMADO') NOT IN ('CANCELADO', 'REEMPLAZADO')
+        ORDER BY rp_rig.orden_turno ASC
+        LIMIT 1
+      ) rig ON TRUE
       LEFT JOIN (
         SELECT id_log_desplazamiento, SUM(litros_combustible) AS total_litros, SUM(monto_costo) AS total_gasto
         FROM tedp_costos_servicio
@@ -815,7 +895,7 @@ const viajeModel = {
       ORDER BY v.id_log_desplazamiento DESC;
     `;
     const res = await db.query(sql, [id_proyecto]);
-    return res.rows;
+    return res.rows.map(normalizarFotosViajeRow);
   },
 
   // 8. Obtener viaje activo o arribado para un usuario conductor (PWA)
@@ -862,7 +942,7 @@ const viajeModel = {
       LIMIT 1;
     `;
     const res = await db.query(sql, [id_user]);
-    return res.rows[0] || null;
+    return normalizarFotosViajeRow(res.rows[0] || null);
   },
 
   // 9. Crear o Asignar Viaje de Retorno al emitir el último Report Diario (REQ-988)

@@ -11,6 +11,7 @@ const fs = require('fs');
 const os = require('os');
 const { exec } = require('child_process');
 const { v4: uuidv4 } = require('uuid');
+const { resolverFotoComoDataUri } = require('./reportDiarioPdfService');
 
 function formatCLP(val) {
   const num = Math.round(Number(val) || 0);
@@ -22,13 +23,16 @@ function formatDateCL(dateStr) {
   if (!dateStr) return 'N/A';
   try {
     if (typeof dateStr === 'string') {
-      const match = dateStr.match(/^(\d{4})-(\d{2})-(\d{2})/);
+      const match = dateStr.trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
       if (match) {
         return `${match[3]}/${match[2]}/${match[1]}`;
       }
     }
-    const d = new Date(dateStr);
+    const d = dateStr instanceof Date ? dateStr : new Date(dateStr);
     if (isNaN(d.getTime())) return String(dateStr);
+    if (d.getUTCHours() === 0 && d.getUTCMinutes() === 0 && d.getUTCSeconds() === 0) {
+      return `${String(d.getUTCDate()).padStart(2, '0')}/${String(d.getUTCMonth() + 1).padStart(2, '0')}/${d.getUTCFullYear()}`;
+    }
     return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
   } catch (e) {
     return String(dateStr);
@@ -84,6 +88,29 @@ function checkHorasBajoMinimo(reports) {
     const min = Number(r.horas_minimas || 9);
     return op > 0 && op < min;
   });
+}
+
+function formatearCondicionPagoCrm(crmV1 = {}, jf = {}) {
+  const raw = String(
+    crmV1?.forma_pago ||
+    crmV1?.condiciones_comerciales?.forma_pago ||
+    jf?.forma_pago ||
+    ''
+  ).trim();
+  const key = String(raw || crmV1?.tipo_pago || '').trim().toLowerCase();
+  if (!key) return 'Según Cotización';
+  if (key === 'transferencia') return 'Transferencia (Contado)';
+  if (key === 'efectivo') return 'Efectivo (Contado)';
+  if (key === 'credito' || key === 'crédito') {
+    const match = String(crmV1?.condiciones_pdf || '').match(/cancelada a los\s*(\d+)\s*d[ií]as/i);
+    return match ? `Crédito ${match[1]} Días` : 'Crédito 30 Días';
+  }
+  if (key === 'debito' || key === 'débito') return 'Débito';
+  if (key === 'cheque') return 'Cheque';
+  if (key === 'contado') return 'Contado';
+  if (key === 'otros') return 'Según Cotización';
+  const orig = raw || String(crmV1?.tipo_pago || '').trim();
+  return orig ? (orig.charAt(0).toUpperCase() + orig.slice(1)) : 'Según Cotización';
 }
 
 function buildEdpHtml(data) {
@@ -202,12 +229,17 @@ function buildEdpHtml(data) {
     </tr>
   ` : '';
 
-  // Generar fichas de anexos con firmas manuscritas
+  // Generar fichas de anexos con firmas manuscritas o glosa de contingencia
   const anexosReportsHtml = (reports || []).map((rep, idx) => {
     const firmaCanvas = rep.cliente_firma_canvas_base64;
     const tieneFirma = firmaCanvas && (firmaCanvas.startsWith('data:image') || firmaCanvas.startsWith('http'));
+    const ajFull = typeof rep.ajustes_analista === 'string'
+      ? (() => { try { return JSON.parse(rep.ajustes_analista); } catch (_) { return {}; } })()
+      : (rep.ajustes_analista || {});
+    const esContingencia = Boolean(rep.contingencia_sin_firma || ajFull.contingencia_sin_firma);
+    const motivoContingencia = String(rep.motivo_sin_firma_cliente || ajFull.motivo_sin_firma_cliente || '').trim();
 
-    const aj = rep.ajustes_analista?.valores_ajustados || rep.ajustes_analista?.valores_originales || {};
+    const aj = ajFull.valores_ajustados || ajFull.valores_originales || {};
     const horaIni = formatTimeCL(rep.hora_inicio || aj.hora_inicio, rep.fecha_inicio_servicio, '08:00');
     const horaFin = formatTimeCL(rep.hora_termino || aj.hora_termino, rep.fecha_termino_servicio, '18:00');
 
@@ -268,10 +300,12 @@ function buildEdpHtml(data) {
               ${rep.latitud_inicio_servicio ? `<div class="font-mono text-muted" style="font-size: 8.5px;">GPS: ${Number(rep.latitud_inicio_servicio).toFixed(5)}, ${Number(rep.longitud_inicio_servicio).toFixed(5)}</div>` : ''}
             </td>
             <td style="width: 190px; text-align: center; vertical-align: middle;">
-              <div style="background: #ffffff; border: 1px solid #cbd5e1; border-radius: 4px; height: 56px; width: 180px; display: inline-block; text-align: center; padding: 2px;">
+              <div style="background: #ffffff; border: 1px solid #cbd5e1; border-radius: 4px; height: 56px; width: 180px; display: inline-block; text-align: center; padding: 2px; overflow: hidden;">
                 ${tieneFirma
                   ? `<img src="${firmaCanvas}" alt="Firma Mandante" style="max-height: 50px; max-width: 170px; object-fit: contain;" />`
-                  : `<div style="line-height: 50px; color: #94a3b8; font-style: italic; font-size: 9px;">Firma Digital Registrada</div>`
+                  : (esContingencia
+                      ? `<div style="padding: 4px; color: #92400e; background: #fffbeb; font-size: 7.5px; font-weight: 700; line-height: 1.2;">CONTINGENCIA SIN FIRMA<br><span style="font-weight: 400;">${motivoContingencia || 'Autorizado en terreno'}</span></div>`
+                      : `<div style="line-height: 50px; color: #94a3b8; font-style: italic; font-size: 9px;">Firma Digital Registrada</div>`)
                 }
               </div>
               <div style="font-size: 8px; color: #64748b; text-transform: uppercase; font-weight: bold; margin-top: 2px;">Firma Recepción Terreno</div>
@@ -505,6 +539,7 @@ function buildEdpHtml(data) {
         <div class="font-black text-dark" style="font-size: 12px; margin-bottom: 2px;">${clienteNombre}</div>
         <div>RUT: <strong class="font-mono">${clienteRut}</strong></div>
         <div>Contacto: ${proyecto?.contacto_nombre || 'Administración de Obra'}</div>
+        <div>Condición de Pago: <strong class="text-dark">${proyecto?.forma_pago || proyecto?.condicion_pago || 'Según Cotización'}</strong></div>
         ${oc_mandante?.numero_oc ? `<div style="margin-top: 3px;">OC / HES Mandante: <strong class="font-mono text-emerald">${oc_mandante.numero_oc}</strong></div>` : ''}
       </td>
       <td style="width: 2%;"></td>
@@ -615,58 +650,13 @@ function buildEdpHtml(data) {
     </table>
   </div>
 
-  <!-- ==================== PÁGINA 2: CONCILIACIÓN CRONOLÓGICA ==================== -->
+  <!-- ==================== ANEXO: RESPALDOS FIRMADOS ==================== -->
+  ${(reports && reports.length > 0) ? `
   <div class="page-break" style="padding-top: 4px;">
     <table class="w-full" style="border-bottom: 2px solid #cbd5e1; padding-bottom: 6px; margin-bottom: 10px;">
       <tr>
         <td>
-          <div class="font-mono font-black text-dark" style="font-size: 12px; text-transform: uppercase;">ANEXO 1: DETALLE CRONOLÓGICO DE JORNADAS OPERADAS</div>
-          <div class="text-muted" style="font-size: 9.5px;">Conciliación día por día de horas efectivas, sobretiempos y recepción en terreno</div>
-        </td>
-        <td class="text-right">
-          <span class="font-mono font-bold text-amber" style="background: #fffbeb; border: 1px solid #fcd34d; padding: 3px 8px; border-radius: 4px; font-size: 9.5px;">
-            ${numeroEdp} — ${codigoOt}
-          </span>
-        </td>
-      </tr>
-    </table>
-
-    ${checkHorasBajoMinimo(reports) ? `
-    <div style="background: #f8fafc; border: 1px solid #cbd5e1; border-left: 4px solid #f59e0b; padding: 12px 14px; border-radius: 4px; margin-top: 10px;">
-      <div class="font-mono font-bold text-dark" style="font-size: 11px; margin-bottom: 4px;">CONCILIACIÓN DE JORNADAS CONFORME A HORAS MÍNIMAS CONTRACTUALES</div>
-      <div style="font-size: 9.5px; color: #475569; line-height: 1.4;">
-        Las jornadas operadas en terreno han sido liquidadas conforme a la cláusula de <strong>horas mínimas diarias pactadas</strong> en la cotización comercial y orden de servicio (${Math.max((reports || []).length, Number(edp?.dias_totales || 0))} jornadas respaldadas a piso mínimo). Conforme a las directrices de confidencialidad comercial de Grúas San Pablo SpA, el detalle horario interno y horómetros queda archivado en resguardo de la orden de trabajo.
-      </div>
-    </div>
-    ` : `
-    <table class="jornadas-table">
-      <thead>
-        <tr>
-          <th class="text-center">Día</th>
-          <th class="text-center">Fecha</th>
-          <th class="text-left">Equipo / Grúa</th>
-          <th class="text-left">Tripulación</th>
-          <th class="text-center">Horario</th>
-          <th class="text-center">Hrs Fact.</th>
-          <th class="text-center">ST</th>
-          <th class="text-left">Horómetros</th>
-          <th class="text-left">Receptor Cliente</th>
-        </tr>
-      </thead>
-      <tbody>
-        ${rowsJornadasHtml || `<tr><td colspan="9" class="text-center text-muted" style="padding: 16px;">Jornadas consolidadas en Informe de Término de Servicio (${folioIts || codigoOt}).</td></tr>`}
-      </tbody>
-    </table>
-    `}
-  </div>
-
-  ${(!checkHorasBajoMinimo(reports) && reports && reports.length > 0) ? `
-  <!-- ==================== PÁGINA 3+: ANEXO RESPALDOS FIRMADOS ==================== -->
-  <div class="page-break" style="padding-top: 4px;">
-    <table class="w-full" style="border-bottom: 2px solid #cbd5e1; padding-bottom: 6px; margin-bottom: 10px;">
-      <tr>
-        <td>
-          <div class="font-mono font-black text-dark" style="font-size: 12px; text-transform: uppercase;">ANEXO 2: COMPROBANTES DE REPORTS DIARIOS Y FIRMAS DIGITALES</div>
+          <div class="font-mono font-black text-dark" style="font-size: 12px; text-transform: uppercase;">ANEXO: COMPROBANTES DE REPORTS DIARIOS Y FIRMAS DIGITALES</div>
           <div class="text-muted" style="font-size: 9.5px;">Evidencia documental inmutable con firmas manuscritas y coordenadas GPS capturadas en terreno</div>
         </td>
         <td class="text-right">
@@ -726,11 +716,22 @@ async function compileHtmlWithWkhtmltopdf(htmlContent) {
  * Genera el buffer binario del PDF oficial del Estado de Pago mediante wkhtmltopdf
  */
 async function generarPdfEdpBuffer(edpData) {
-  const htmlContent = buildEdpHtml(edpData);
+  let reportsResueltos = Array.isArray(edpData?.reports) ? [...edpData.reports] : [];
+  if (reportsResueltos.some(r => !r.cliente_firma_canvas_base64 && r.id_doc_firma_cliente)) {
+    reportsResueltos = await Promise.all(reportsResueltos.map(async (r) => {
+      if (!r.cliente_firma_canvas_base64 && r.id_doc_firma_cliente) {
+        const uri = await resolverFotoComoDataUri(r.id_doc_firma_cliente);
+        if (uri) return { ...r, cliente_firma_canvas_base64: uri };
+      }
+      return r;
+    }));
+  }
+  const htmlContent = buildEdpHtml({ ...edpData, reports: reportsResueltos });
   return await compileHtmlWithWkhtmltopdf(htmlContent);
 }
 
 module.exports = {
   generarPdfEdpBuffer,
-  buildEdpHtml
+  buildEdpHtml,
+  formatearCondicionPagoCrm
 };

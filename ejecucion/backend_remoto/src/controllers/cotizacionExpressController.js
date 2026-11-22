@@ -300,9 +300,12 @@ module.exports = {
         ? (pdfUrl.startsWith('http') ? pdfUrl : `${baseUrl}${pdfUrl.startsWith('/lg-gsp') ? '' : envPrefix}${pdfUrl}`)
         : '';
 
-      // 8. Construir Enlace Directo de WhatsApp
+      // 8. Construir Enlace Directo de WhatsApp (con candado Sandbox DEV)
+      const isProdEnv = process.env.APP_ENV === 'prod' || process.env.NODE_ENV === 'production' || process.env.DB_SCHEMA === 'sch_leangsp_prod';
       const rawPhone = String(cliente.telefono || '').replace(/\D/g, '');
-      const phoneFinal = rawPhone.startsWith('56') ? rawPhone : `56${rawPhone}`;
+      const phoneCliente = rawPhone.startsWith('56') ? rawPhone : `56${rawPhone}`;
+      const devPhoneRaw = String(process.env.DEV_REDIRECT_PHONE || '56936483259').replace(/\D/g, '');
+      const phoneFinal = isProdEnv ? phoneCliente : (devPhoneRaw.startsWith('56') ? devPhoneRaw : `56${devPhoneRaw}`);
 
       const textoWsp = 
 `Estimado/a ${cliente.contacto_nombre || cliente.nombre},

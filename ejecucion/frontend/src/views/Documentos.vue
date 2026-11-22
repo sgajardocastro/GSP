@@ -884,6 +884,7 @@ import { ref, computed, onMounted } from 'vue'
 import apiAxios from '../services/api'
 import { navStore } from '../stores/navStore'
 import ModalVisorReport from '../components/Operaciones/ModalVisorReport.vue'
+import { resolverFotoUrl } from '@/utils/storage'
 
 // --- ESTADO GENERAL ---
 const activeDimension = ref('todas')
@@ -1591,8 +1592,8 @@ const allTreeRoots = computed(() => {
                 etapa_nombre: '3. Logística, Despacho y Acreditaciones',
                 etapa_icon: '🚛',
                 id_doc: null,
-                url: v.foto_odometro_salida_path,
-                directUrl: v.foto_odometro_salida_path,
+                url: resolverFotoUrl(v.foto_odometro_salida_path),
+                directUrl: resolverFotoUrl(v.foto_odometro_salida_path),
                 name: `Foto-Odometro-Salida-${v.patente || cod}.jpg`,
                 tipo: `Evidencia Checkpoint: Odómetro Salida Base (${v.km_inicial || 'S/I'} km)`,
                 emisor: `Conductor: ${v.chofer_nombre || 'GSP'}`,
@@ -1607,8 +1608,8 @@ const allTreeRoots = computed(() => {
                 etapa_nombre: '3. Logística, Despacho y Acreditaciones',
                 etapa_icon: '🚛',
                 id_doc: null,
-                url: v.foto_tablero_salida_path,
-                directUrl: v.foto_tablero_salida_path,
+                url: resolverFotoUrl(v.foto_tablero_salida_path),
+                directUrl: resolverFotoUrl(v.foto_tablero_salida_path),
                 name: `Foto-Tablero-Salida-${v.patente || cod}.jpg`,
                 tipo: 'Evidencia Checkpoint: Tablero Control Salida',
                 emisor: `Conductor: ${v.chofer_nombre || 'GSP'}`,
@@ -1623,8 +1624,8 @@ const allTreeRoots = computed(() => {
                 etapa_nombre: '3. Logística, Despacho y Acreditaciones',
                 etapa_icon: '🚛',
                 id_doc: null,
-                url: v.foto_odometro_llegada_path,
-                directUrl: v.foto_odometro_llegada_path,
+                url: resolverFotoUrl(v.foto_odometro_llegada_path),
+                directUrl: resolverFotoUrl(v.foto_odometro_llegada_path),
                 name: `Foto-Odometro-Llegada-${v.patente || cod}.jpg`,
                 tipo: `Evidencia Checkpoint: Odómetro Llegada (${v.km_final || 'S/I'} km)`,
                 emisor: `Conductor: ${v.chofer_nombre || 'GSP'}`,
@@ -1639,8 +1640,8 @@ const allTreeRoots = computed(() => {
                 etapa_nombre: '3. Logística, Despacho y Acreditaciones',
                 etapa_icon: '🚛',
                 id_doc: null,
-                url: v.foto_tablero_llegada_path,
-                directUrl: v.foto_tablero_llegada_path,
+                url: resolverFotoUrl(v.foto_tablero_llegada_path),
+                directUrl: resolverFotoUrl(v.foto_tablero_llegada_path),
                 name: `Foto-Tablero-Llegada-${v.patente || cod}.jpg`,
                 tipo: 'Evidencia Checkpoint: Tablero Control Llegada',
                 emisor: `Conductor: ${v.chofer_nombre || 'GSP'}`,

@@ -387,6 +387,15 @@
           <span>📥</span>
           <span>Exportar Excel (.xlsx)</span>
         </button>
+
+        <button
+          @click="exportarPlanillaServicios"
+          class="px-3 py-1.5 bg-indigo-600 hover:bg-indigo-500 text-white font-bold rounded-lg text-xs flex items-center gap-1.5 shadow-sm transition-all cursor-pointer"
+          title="Descargar Planilla SERVICIOS (Hoja1 Viáticos + Sábana completa 43 columnas)"
+        >
+          <span>📥</span>
+          <span>Planilla SERVICIOS (.xlsx)</span>
+        </button>
       </div>
     </div>
 
@@ -432,7 +441,13 @@
                         {{ p.codi_proyecto }} ↗
                       </span>
                       <span class="text-[10px] font-mono px-1.5 py-0.2 rounded bg-white/5 text-slate-400">
-                        {{ obtenerEtiquetaSemana(p.fecha_inicio) }}
+                        {{ obtenerEtiquetaSemana(p.fecha_inicio || p.fecha_creacion) }}
+                      </span>
+                      <span
+                        class="text-[10px] font-semibold px-1.5 py-0.5 rounded"
+                        :class="claseBadgeEmpresa(p.id_empresa)"
+                      >
+                        {{ p.empresa_emisora || 'Grúas San Pablo' }}
                       </span>
                     </div>
                     <div class="font-bold text-white mt-0.5 truncate max-w-xs">{{ p.cliente_nombre }}</div>
@@ -535,18 +550,35 @@
                     >
                       Exenta OC
                     </span>
-                    <button
-                      v-else-if="p.tiene_oc"
-                      @click="abrirPdfOC(p)"
-                      class="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-blue-500/15 hover:bg-blue-600 text-blue-300 hover:text-white border border-blue-500/30 transition-colors cursor-pointer"
-                      title="Ver Orden de Compra del Cliente"
-                    >
-                      📎 {{ p.numero_oc || 'OC Mandante' }} ↗
-                    </button>
+                    <template v-else-if="p.tiene_oc">
+                      <button
+                        @click="abrirPdfOC(p)"
+                        class="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-blue-500/15 hover:bg-blue-600 text-blue-300 hover:text-white border border-blue-500/30 transition-colors cursor-pointer"
+                        title="Ver Orden de Compra del Cliente"
+                      >
+                        📎 {{ p.numero_oc || 'OC Mandante' }} ↗
+                      </button>
+                      <button
+                        @click="abrirModalDoc('OC', p)"
+                        class="px-1.5 py-0.5 rounded text-[9px] font-mono bg-white/5 hover:bg-blue-600/30 text-slate-300 hover:text-white border border-white/10 transition-colors cursor-pointer"
+                        title="Revisar / Actualizar Orden de Compra Cliente"
+                      >
+                        ✏️ OC
+                      </button>
+                      <span
+                        v-if="p.oc_rut_discrepante"
+                        class="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold bg-amber-500/20 text-amber-300 border border-amber-400/50 cursor-pointer"
+                        :title="p.oc_alerta_rut || 'El RUT de la Orden de Compra difiere del RUT del cliente de la OT'"
+                        @click="abrirModalDoc('OC', p)"
+                      >
+                        ⚠️ RUT OC Distinto ({{ p.oc_rut_emisor || 'Ver' }})
+                      </span>
+                    </template>
                     <span
                       v-else
-                      class="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30 select-none"
-                      :title="`Falta OC: El Ejecutivo Comercial (${p.vendedor_nombre || 'Comercial'}) debe cargar la Orden de Compra`"
+                      @click="abrirModalDoc('OC', p)"
+                      class="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 cursor-pointer transition-colors"
+                      :title="`Falta OC: El Ejecutivo Comercial (${p.vendedor_nombre || 'Comercial'}) debe cargar la Orden de Compra. Haz clic para cargar OC.`"
                     >
                       ⚠️ Falta OC
                     </span>
@@ -764,7 +796,7 @@
         </div>
 
         <div class="text-xs font-mono text-slate-400 flex flex-wrap items-center gap-3">
-          <span>Horas: <strong class="text-white">{{ resumenHorasPersonal.totales }} hrs</strong></span>
+          <span>Hrs Máquina: <strong class="text-cyan-300">{{ resumenHorasPersonal.maquina }} h</strong> &middot; Hrs Flete: <strong class="text-amber-300">{{ resumenHorasPersonal.flete }} h</strong> &middot; Total: <strong class="text-white">{{ resumenHorasPersonal.totales }} h</strong></span>
           <span>Total Servicio: <strong class="text-cyan-300">{{ fmtCLP(resumenHorasPersonal.totalServicio) }}</strong></span>
           <span>Total Operador: <strong class="text-emerald-400">{{ fmtCLP(resumenHorasPersonal.totalOperador) }}</strong></span>
         </div>
@@ -778,14 +810,16 @@
               <th class="py-3 px-3">Orden</th>
               <th class="py-3 px-2.5">Fecha</th>
               <th class="py-3 px-3">Trabajador</th>
+              <th class="py-3 px-2.5 text-center">Tipo Línea</th>
               <th class="py-3 px-2.5">Vehículo</th>
               <th class="py-3 px-2.5">Patente</th>
               <th class="py-3 px-2.5 text-right">Valor Hrs Operador</th>
               <th class="py-3 px-3">Nombre Cliente</th>
               <th class="py-3 px-2.5 text-center">Report</th>
               <th class="py-3 px-2.5 text-right">Valor Hora Servicio</th>
-              <th class="py-3 px-2 text-right">Horas</th>
-              <th class="py-3 px-2 text-right">Horas Maq</th>
+              <th class="py-3 px-2 text-right">Hrs Máquina</th>
+              <th class="py-3 px-2 text-right">Hrs Flete</th>
+              <th class="py-3 px-2 text-right">Hrs Línea</th>
               <th class="py-3 px-2.5 text-right">Total Servicio</th>
               <th class="py-3 px-2.5 text-right">Total Operador</th>
               <th class="py-3 px-2.5 text-center">Factura Nro</th>
@@ -794,7 +828,7 @@
           </thead>
           <tbody class="divide-y divide-white/5 text-xs">
             <tr v-if="jornadasPersonalFiltradas.length === 0">
-              <td colspan="15" class="py-8 text-center text-slate-400 font-mono">
+              <td colspan="17" class="py-8 text-center text-slate-400 font-mono">
                 No existen jornadas registradas para el filtro seleccionado.
               </td>
             </tr>
@@ -804,6 +838,14 @@
               <td class="py-2.5 px-3">
                 <div class="font-bold text-white">{{ d.trabajador }}</div>
                 <div class="text-[10px] font-mono text-slate-400">{{ d.rol }}</div>
+              </td>
+              <td class="py-2.5 px-2.5 text-center">
+                <span
+                  :class="infoBadgeTipoLinea(d).clase"
+                  class="px-2 py-0.5 rounded text-[10px] font-mono font-bold border whitespace-nowrap inline-block"
+                >
+                  {{ infoBadgeTipoLinea(d).label }}
+                </span>
               </td>
               <td class="py-2.5 px-2.5 font-mono text-[11px] text-slate-300">{{ d.vehiculo }}</td>
               <td class="py-2.5 px-2.5 font-mono font-bold text-cyan-300">{{ d.patente || d.equipo_patente }}</td>
@@ -819,8 +861,9 @@
                 </button>
               </td>
               <td class="py-2.5 px-2.5 text-right font-mono text-slate-300">{{ fmtCLP(d.valor_hora_servicio) }}</td>
-              <td class="py-2.5 px-2 text-right font-mono font-bold text-white">{{ Number(d.horas || d.horas_totales).toFixed(1) }}</td>
-              <td class="py-2.5 px-2 text-right font-mono text-slate-300">{{ Number(d.horas_maq || d.horas_totales).toFixed(1) }}</td>
+              <td class="py-2.5 px-2 text-right font-mono text-cyan-300">{{ Number(d.horas_maq || 0).toFixed(1) }}</td>
+              <td class="py-2.5 px-2 text-right font-mono text-amber-300">{{ Number(d.horas_flete || 0).toFixed(1) }}</td>
+              <td class="py-2.5 px-2 text-right font-mono font-bold text-white">{{ Number(d.horas || d.horas_totales || 0).toFixed(1) }}</td>
               <td class="py-2.5 px-2.5 text-right font-mono font-semibold text-cyan-300">{{ fmtCLP(d.total_servicio) }}</td>
               <td class="py-2.5 px-2.5 text-right font-mono font-black text-emerald-400">{{ fmtCLP(d.total_operador) }}</td>
               <td class="py-2.5 px-2.5 text-center font-mono text-slate-300">{{ d.factura_nro || '—' }}</td>
@@ -848,6 +891,8 @@
               <th class="py-3 px-3">Empresa Holding</th>
               <th class="py-3 px-3 text-center">OTs / Días</th>
               <th class="py-3 px-3 text-right">Valor Hora Op. Ref</th>
+              <th class="py-3 px-3 text-right">Hrs Máquina</th>
+              <th class="py-3 px-3 text-right">Hrs Flete</th>
               <th class="py-3 px-3 text-right">Hrs Totales</th>
               <th class="py-3 px-3 text-right">Total Servicio ($)</th>
               <th class="py-3 px-3 text-right">Total Operador ($)</th>
@@ -872,7 +917,9 @@
               <td class="py-3 px-3 text-slate-300">{{ t.empresa_holding }}</td>
               <td class="py-3 px-3 text-center font-mono">{{ t.ots_count }} OTs · {{ t.dias_trabajados }} días</td>
               <td class="py-3 px-3 text-right font-mono text-slate-300">{{ fmtCLP(t.valor_hora_operador_ref) }}</td>
-              <td class="py-3 px-3 text-right font-mono font-black text-white">{{ Number(t.horas_totales).toFixed(1) }} h</td>
+              <td class="py-3 px-3 text-right font-mono text-cyan-300">{{ Number(t.horas_maquina ?? t.horas_maq_totales ?? 0).toFixed(1) }} h</td>
+              <td class="py-3 px-3 text-right font-mono text-amber-300">{{ Number(t.horas_flete ?? 0).toFixed(1) }} h</td>
+              <td class="py-3 px-3 text-right font-mono font-black text-white">{{ Number(t.horas_totales || 0).toFixed(1) }} h</td>
               <td class="py-3 px-3 text-right font-mono font-semibold text-cyan-300">{{ fmtCLP(t.total_servicio_clp) }}</td>
               <td class="py-3 px-3 text-right font-mono font-black text-emerald-400">{{ fmtCLP(t.total_operador_clp) }}</td>
               <td class="py-3 px-3 text-right font-mono text-slate-300">{{ fmtCLP(t.viaticos_clp) }}</td>
@@ -1637,15 +1684,60 @@
           <!-- 1. MODAL OC CLIENTE -->
           <template v-if="modalDoc.tipo === 'OC'">
             <div v-if="modalDoc.proceso.tiene_oc" class="bg-[#070b14] border border-blue-500/30 rounded-xl p-4 space-y-2">
-              <div class="flex justify-between"><span class="text-slate-400">N° Orden de Compra / HES:</span><span class="font-mono font-bold text-blue-300">{{ modalDoc.proceso.numero_oc }}</span></div>
+              <div class="flex justify-between items-center gap-2">
+                <span class="text-slate-400">N° Orden de Compra / HES:</span>
+                <div class="flex items-center gap-2">
+                  <span class="font-mono font-bold text-blue-300">{{ modalDoc.proceso.numero_oc }}</span>
+                  <button
+                    v-if="modalDoc.proceso.oc_archivo"
+                    type="button"
+                    @click="abrirPdfOC(modalDoc.proceso)"
+                    class="px-2 py-0.5 rounded bg-blue-500/20 hover:bg-blue-600 text-blue-200 hover:text-white border border-blue-400/40 font-mono text-[10px] font-bold cursor-pointer transition-colors"
+                  >
+                    📄 Ver PDF OC
+                  </button>
+                </div>
+              </div>
               <div class="flex justify-between"><span class="text-slate-400">Monto Comprometido OT:</span><span class="font-mono font-bold text-emerald-400">{{ fmtCLP(modalDoc.proceso.monto_comprometido) }}</span></div>
               <div class="flex justify-between"><span class="text-slate-400">Notificación Automática Contabilidad:</span><span class="font-mono text-emerald-300">✔ mseguel@arriendosanpablo.cl</span></div>
             </div>
 
             <div class="bg-[#070b14] border border-white/10 rounded-xl p-4 space-y-3">
-              <div class="font-bold text-amber-300 uppercase text-[11px] font-mono">
-                {{ modalDoc.proceso.tiene_oc ? 'Actualizar / Agregar Orden de Compra Cliente' : 'Registrar Orden de Compra Cliente (Notifica a Contabilidad)' }}
+              <div class="flex items-center justify-between flex-wrap gap-2">
+                <div class="font-bold text-amber-300 uppercase text-[11px] font-mono">
+                  {{ modalDoc.proceso.tiene_oc ? 'Actualizar / Agregar Orden de Compra Cliente' : 'Registrar Orden de Compra Cliente (Notifica a Contabilidad)' }}
+                </div>
+                <span v-if="reconociendoOcPdf" class="text-[11px] font-mono text-amber-300 animate-pulse">
+                  ⏳ Analizando PDF de OC y validando RUT...
+                </span>
               </div>
+
+              <!-- Dropzone / Selector de PDF de Orden de Compra -->
+              <label class="flex flex-col items-center justify-center border-2 border-dashed border-blue-500/40 hover:border-blue-400/70 bg-slate-900/70 rounded-xl p-3 cursor-pointer transition-all">
+                <div class="text-xs font-bold text-white flex items-center gap-2">
+                  <span>📤</span>
+                  <span>{{ formSoporte.oc_nombre_archivo ? `PDF Cargado: ${formSoporte.oc_nombre_archivo}` : 'Haz clic aquí para subir el PDF de la Orden de Compra' }}</span>
+                </div>
+                <div class="text-[10px] font-mono text-slate-400 mt-0.5">
+                  Detecta automáticamente Folio OC, Fecha, Monto Neto y valida el RUT del mandante respecto a la OT ({{ modalDoc.proceso.cliente_rut || 'S/R' }})
+                </div>
+                <input type="file" accept="application/pdf,.pdf" @change="onSeleccionarPdfOc" class="hidden" />
+              </label>
+
+              <!-- Alerta / Confirmación de RUT en OC -->
+              <div
+                v-if="formSoporte.oc_rut_discrepante || modalDoc.proceso.oc_rut_discrepante"
+                class="bg-amber-500/15 border border-amber-400/50 rounded-lg p-3 text-[11px] text-amber-200 font-mono"
+              >
+                ⚠️ <strong>ATENCIÓN — RUT DIFERENTE EN ORDEN DE COMPRA:</strong> {{ formSoporte.oc_alerta_rut || modalDoc.proceso.oc_alerta_rut }} (Puedes guardarla igualmente si corresponde a razón social relacionada o consorcio; quedará marcada para facturación).
+              </div>
+              <div
+                v-else-if="formSoporte.oc_rut_emisor"
+                class="bg-emerald-950/50 border border-emerald-500/40 rounded-lg p-2.5 text-[11px] font-mono text-emerald-300"
+              >
+                ✔ RUT de la OC coincide con el cliente de la OT ({{ formSoporte.oc_rut_emisor }})
+              </div>
+
               <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
                   <label class="text-[10px] font-mono text-slate-400 uppercase">Folio OC / HES</label>
@@ -1663,8 +1755,8 @@
               <div class="flex justify-end pt-2">
                 <button
                   @click="guardarOcCliente"
-                  :disabled="guardandoSoporte"
-                  class="px-4 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 text-white font-bold cursor-pointer"
+                  :disabled="guardandoSoporte || reconociendoOcPdf"
+                  class="px-4 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-500 disabled:opacity-40 text-white font-bold cursor-pointer"
                 >
                   {{ guardandoSoporte ? 'Guardando...' : '💾 Guardar OC y Enviar Constancia a Contabilidad' }}
                 </button>
@@ -2035,6 +2127,7 @@ const resumenBodegaRaw = ref([]);
 const detalleBodegaRaw = ref([]);
 const anexosRhRaw = ref([]);
 const padronTrabajadoresRhRaw = ref([]);
+const serviciosSabanaRaw = ref({ hoja_viaticos: [], hoja_servicios: [] });
 
 const mesFiltroActivo = ref('ALL_6M');
 const dimensionGrafico = ref('6meses'); // '6meses' | 'semanal'
@@ -2120,10 +2213,16 @@ const modalDoc = ref({
 
 const guardandoSoporte = ref(false);
 const reconociendoPdf = ref(false);
+const reconociendoOcPdf = ref(false);
 const formSoporte = ref({
   numero_oc: '',
   fecha_oc: new Date().toISOString().split('T')[0],
   monto_oc: 0,
+  oc_archivo_url: null,
+  oc_nombre_archivo: null,
+  oc_rut_emisor: null,
+  oc_rut_discrepante: false,
+  oc_alerta_rut: null,
   reconocido_auto: false,
   formato_detectado: 'LAUDUS',
   id_empresa_emisora: 9,
@@ -2162,8 +2261,16 @@ function fmtMillones(val) {
 }
 
 function extraerMesKey(fechaStr) {
-  if (!fechaStr) return '2026-10';
+  if (!fechaStr) return new Date().toISOString().slice(0, 7);
   return String(fechaStr).slice(0, 7);
+}
+
+function claseBadgeEmpresa(idEmpresa) {
+  const id = Number(idEmpresa);
+  if (id === 11) return 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30';
+  if (id === 7) return 'bg-blue-500/15 text-blue-300 border border-blue-500/30';
+  if (id === 8) return 'bg-sky-500/15 text-sky-300 border border-sky-500/30';
+  return 'bg-amber-500/15 text-amber-300 border border-amber-500/30';
 }
 
 function obtenerNumeroSemanaMes(fechaStr) {
@@ -2186,9 +2293,10 @@ const opcionesMesesDisponibles = computed(() => {
   let maxMes = ahora.getMonth() + 1;
 
   for (const p of procesosRaw.value) {
-    if (p.fecha_inicio) {
-      const y = Number(p.fecha_inicio.slice(0, 4));
-      const m = Number(p.fecha_inicio.slice(5, 7));
+    const fechaRef = p.fecha_inicio || p.fecha_creacion;
+    if (fechaRef) {
+      const y = Number(String(fechaRef).slice(0, 4));
+      const m = Number(String(fechaRef).slice(5, 7));
       if (y > maxAnio || (y === maxAnio && m > maxMes)) {
         maxAnio = y;
         maxMes = m;
@@ -2225,7 +2333,7 @@ const procesosFiltradosPeriodo = computed(() => {
   const q = busquedaTexto.value.trim().toLowerCase();
   return procesosRaw.value.filter(p => {
     if (mesFiltroActivo.value !== 'ALL_6M') {
-      const mKey = extraerMesKey(p.fecha_inicio);
+      const mKey = extraerMesKey(p.fecha_inicio || p.fecha_creacion);
       if (mKey !== mesFiltroActivo.value) return false;
     }
     if (q) {
@@ -2382,7 +2490,7 @@ const seriesGraficoActual = computed(() => {
   if (dimensionGrafico.value === '6meses') {
     const mesesCronologicos = [...opcionesMesesDisponibles.value].reverse();
     return mesesCronologicos.map(m => {
-      const otsMes = procesosRaw.value.filter(p => extraerMesKey(p.fecha_inicio) === m.key);
+      const otsMes = procesosRaw.value.filter(p => extraerMesKey(p.fecha_inicio || p.fecha_creacion) === m.key);
       return {
         key: m.key,
         corto: m.corto,
@@ -2399,7 +2507,7 @@ const seriesGraficoActual = computed(() => {
     // Agrupado Semanal (Sem 1 a Sem 5) sobre los procesos del periodo activo
     const baseLista = procesosFiltradosPeriodo.value;
     return [1, 2, 3, 4, 5].map(sem => {
-      const otsSem = baseLista.filter(p => obtenerNumeroSemanaMes(p.fecha_inicio) === sem);
+      const otsSem = baseLista.filter(p => obtenerNumeroSemanaMes(p.fecha_inicio || p.fecha_creacion) === sem);
       return {
         key: `SEM-${sem}`,
         corto: `Semana ${sem}`,
@@ -2474,6 +2582,26 @@ const jornadasPersonalFiltradas = computed(() => {
   });
 });
 
+function infoBadgeTipoLinea(d) {
+  const tipo = String(d?.tipo_linea || '').toUpperCase();
+  if (tipo === 'HORA_FLETE') {
+    return {
+      label: d?.tipo_linea_label || 'Hora Flete',
+      clase: 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+    };
+  }
+  if (tipo === 'FIJO_RIGGER') {
+    return {
+      label: d?.tipo_linea_label || 'Fijo / Rigger',
+      clase: 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30'
+    };
+  }
+  return {
+    label: d?.tipo_linea_label || 'Hora Máquina',
+    clase: 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30'
+  };
+}
+
 const trabajadoresFiltrados = computed(() => {
   const q = busquedaTexto.value.trim().toLowerCase();
   const fDesde = fechaDesdePersonal.value;
@@ -2496,9 +2624,13 @@ const trabajadoresFiltrados = computed(() => {
           empresa_holding: d.empresa_emisora || 'Grúas San Pablo',
           ots_set: new Set(),
           fechas_set: new Set(),
+          reports_set: new Set(),
+          reports_validados_set: new Set(),
           reports_count: 0,
           horas_normales: 0,
           horas_sobretiempo: 0,
+          horas_maquina: 0,
+          horas_flete: 0,
           horas_totales: 0,
           valor_hora_operador_ref: Number(d.valor_hora_operador || 0),
           total_servicio_clp: 0,
@@ -2510,15 +2642,24 @@ const trabajadoresFiltrados = computed(() => {
       const item = mapa.get(key);
       if (d.codi_proyecto) item.ots_set.add(d.codi_proyecto);
       if (d.fecha) item.fechas_set.add(d.fecha);
-      item.reports_count += 1;
+      const repKey = d.id_reporte || `${d.fecha}-${d.report_nro || '0'}`;
+      if (!item.reports_set.has(repKey)) {
+        item.reports_set.add(repKey);
+        item.reports_count = item.reports_set.size;
+        if (d.report_validado ?? d.its_validado) {
+          item.reports_validados_set.add(repKey);
+          item.reports_validados_count = item.reports_validados_set.size;
+        }
+      }
       item.horas_normales = Number((item.horas_normales + Number(d.horas_normales || 0)).toFixed(1));
       item.horas_sobretiempo = Number((item.horas_sobretiempo + Number(d.horas_sobretiempo || 0)).toFixed(1));
+      item.horas_maquina = Number((item.horas_maquina + Number(d.horas_maq || 0)).toFixed(1));
+      item.horas_flete = Number((item.horas_flete + Number(d.horas_flete || 0)).toFixed(1));
       item.horas_totales = Number((item.horas_totales + Number(d.horas || d.horas_totales || 0)).toFixed(1));
       if (Number(d.valor_hora_operador) > 0) item.valor_hora_operador_ref = Number(d.valor_hora_operador);
       item.total_servicio_clp += Number(d.total_servicio || 0);
       item.total_operador_clp += Number(d.total_operador || 0);
       item.viaticos_clp += Number(d.viatico_estimado_clp || 0);
-      if (d.report_validado ?? d.its_validado) item.reports_validados_count += 1;
     }
     baseTrabajadores = Array.from(mapa.values()).map(t => ({
       ...t,
@@ -2547,10 +2688,12 @@ const trabajadoresFiltrados = computed(() => {
 });
 
 const resumenHorasPersonal = computed(() => {
-  let norm = 0, st = 0, tot = 0, totServ = 0, totOp = 0;
+  let norm = 0, st = 0, maq = 0, flete = 0, tot = 0, totServ = 0, totOp = 0;
   for (const d of jornadasPersonalFiltradas.value) {
     norm += Number(d.horas_normales || 0);
     st += Number(d.horas_sobretiempo || 0);
+    maq += Number(d.horas_maq || 0);
+    flete += Number(d.horas_flete || 0);
     tot += Number(d.horas || d.horas_totales || 0);
     totServ += Number(d.total_servicio || 0);
     totOp += Number(d.total_operador || 0);
@@ -2558,6 +2701,8 @@ const resumenHorasPersonal = computed(() => {
   return {
     normales: norm.toFixed(1),
     sobretiempo: st.toFixed(1),
+    maquina: maq.toFixed(1),
+    flete: flete.toFixed(1),
     totales: tot.toFixed(1),
     totalServicio: totServ,
     totalOperador: totOp
@@ -2669,6 +2814,11 @@ function abrirModalDoc(tipo, p) {
     numero_oc: p.numero_oc || '',
     fecha_oc: new Date().toISOString().split('T')[0],
     monto_oc: p.monto_oc_neto || p.monto_comprometido || 0,
+    oc_archivo_url: p.oc_archivo || null,
+    oc_nombre_archivo: null,
+    oc_rut_emisor: p.oc_rut_emisor || null,
+    oc_rut_discrepante: Boolean(p.oc_rut_discrepante),
+    oc_alerta_rut: p.oc_alerta_rut || null,
     reconocido_auto: false,
     formato_detectado: (p.id_empresa === 9 || !p.id_empresa) ? 'LAUDUS' : 'SII_PORTAL',
     id_empresa_emisora: p.id_empresa || 9,
@@ -2693,8 +2843,12 @@ function abrirModalDoc(tipo, p) {
 function resolverUrlArchivo(url) {
   if (!url) return '#';
   if (url.startsWith('http')) return url;
+  let resolvedUrl = url;
+  if (resolvedUrl.startsWith('/uploads/dte_facturas/')) {
+    resolvedUrl = `/api/operaciones/edp/dte-pdf/${resolvedUrl.split('/').pop()}`;
+  }
   const base = (api.defaults.baseURL || '').replace(/\/api\/?$/, '');
-  return `${base}${url}`;
+  return `${base}${resolvedUrl.startsWith('/') ? resolvedUrl : '/' + resolvedUrl}`;
 }
 
 function onCambioEmpresaManual() {
@@ -2834,10 +2988,55 @@ function abrirPdfReportIndividual(idReporte) {
 }
 
 function abrirPdfOC(p) {
-  if (p.oc_archivo) {
-    window.open(resolverUrlArchivo(p.oc_archivo), '_blank');
+  const rawUrl = typeof p.oc_archivo === 'string' ? p.oc_archivo : p.oc_archivo?.url;
+  if (rawUrl) {
+    window.open(resolverUrlArchivo(rawUrl), '_blank');
   } else {
     alert(`La Orden de Compra N° ${p.numero_oc || ''} no cuenta con archivo PDF adjunto registrado.`);
+  }
+}
+
+async function onSeleccionarPdfOc(ev) {
+  const file = ev.target?.files?.[0];
+  if (!file || !modalDoc.value.proceso) return;
+  reconociendoOcPdf.value = true;
+  try {
+    const b64 = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = reject;
+      reader.readAsDataURL(file);
+    });
+
+    const p = modalDoc.value.proceso;
+    const res = await api.post('/operaciones/edp/parsear-oc-pdf', {
+      pdf_base64: b64,
+      nombre_archivo: file.name,
+      id_proyecto: p.id_proyecto
+    });
+
+    if (res.data?.success && res.data.data) {
+      const d = res.data.data;
+      if (!formSoporte.value.numero_oc.trim() && d.numero_oc) {
+        formSoporte.value.numero_oc = d.numero_oc;
+      }
+      if (d.fecha_emision) {
+        formSoporte.value.fecha_oc = d.fecha_emision;
+      }
+      if (Number(d.monto_neto) > 0) {
+        formSoporte.value.monto_oc = Number(d.monto_neto);
+      }
+      formSoporte.value.oc_archivo_url = d.archivo_url || formSoporte.value.oc_archivo_url || null;
+      formSoporte.value.oc_nombre_archivo = d.nombre_archivo || file.name;
+      formSoporte.value.oc_rut_emisor = d.rut_emisor_oc || null;
+      formSoporte.value.oc_rut_discrepante = Boolean(d.rut_discrepante);
+      formSoporte.value.oc_alerta_rut = d.detalle_alerta_rut || null;
+    }
+  } catch (err) {
+    console.error('[PerspectivaContabilidad] Error al analizar PDF de OC:', err);
+  } finally {
+    reconociendoOcPdf.value = false;
+    if (ev.target) ev.target.value = '';
   }
 }
 
@@ -2861,11 +3060,19 @@ async function guardarOcCliente() {
   guardandoSoporte.value = true;
   try {
     const p = modalDoc.value.proceso;
+    const ocUrl = formSoporte.value.oc_archivo_url || undefined;
     await api.post(`/operaciones/edp/proyecto/${p.id_proyecto}/soporte-documental`, {
       oc: {
         numero_oc: formSoporte.value.numero_oc.trim(),
         fecha_emision: formSoporte.value.fecha_oc,
-        monto_neto: Number(formSoporte.value.monto_oc) || p.monto_comprometido
+        monto_neto: Number(formSoporte.value.monto_oc) || p.monto_comprometido,
+        archivo_url: ocUrl,
+        archivo: ocUrl
+          ? { url: ocUrl, nombre: formSoporte.value.oc_nombre_archivo || `OC_${formSoporte.value.numero_oc.trim()}.pdf` }
+          : undefined,
+        rut_emisor_oc: formSoporte.value.oc_rut_emisor || undefined,
+        rut_discrepante: Boolean(formSoporte.value.oc_rut_discrepante),
+        detalle_alerta_rut: formSoporte.value.oc_alerta_rut || undefined
       }
     });
     modalDoc.value.visible = false;
@@ -2993,20 +3200,22 @@ function exportarExcelActivo() {
     XLSX.utils.book_append_sheet(wb, ws, 'Avance_Procesos');
     XLSX.writeFile(wb, `GSP_Contabilidad_Procesos_${fechaStr}.xlsx`);
   } else if (submenuActivo.value === 'operadores') {
-    // Hoja1: Formato exacto Horas Operadores.xlsx + Report Validado [SÍ / NO]
+    // Hoja1: Formato exacto Horas Operadores.xlsx + Tipo Línea + Horas Máquina/Flete + Report Validado [SÍ / NO]
     const rowsHoja1 = jornadasPersonalFiltradas.value.map(d => ({
       'Orden': d.orden || d.codi_proyecto,
       'Fecha': d.fecha,
       'Trabajador': d.trabajador,
       'Rol': d.rol,
+      'Tipo Linea': d.tipo_linea_label || (d.tipo_linea === 'HORA_FLETE' ? 'Hora Flete' : (d.tipo_linea === 'FIJO_RIGGER' ? 'Fijo / Rigger' : 'Hora Máquina')),
       'Vehiculo': d.vehiculo,
       'Patente': d.patente || d.equipo_patente,
       'Valor Hrs Operador': d.valor_hora_operador,
       'Nombre CLiente': d.cliente_nombre,
       'Report': d.report_nro || d.id_reporte,
       'Valor Hora Servcio': d.valor_hora_servicio,
-      'Horas': d.horas || d.horas_totales,
-      'Horas Maq': d.horas_maq || d.horas_totales,
+      'Horas Maquina': Number(d.horas_maq || 0),
+      'Horas Flete': Number(d.horas_flete || 0),
+      'Horas': Number(d.horas || d.horas_totales || 0),
       'Total Servicio': d.total_servicio,
       'Total Operador': d.total_operador,
       'Factura Nro': d.factura_nro || '',
@@ -3022,7 +3231,9 @@ function exportarExcelActivo() {
       'Valor Hora Operador Ref ($)': t.valor_hora_operador_ref,
       'Horas Normales': t.horas_normales,
       'Horas Sobretiempo': t.horas_sobretiempo,
-      'Horas Totales': t.horas_totales,
+      'Horas Maquina': Number(t.horas_maquina ?? t.horas_maq_totales ?? 0),
+      'Horas Flete': Number(t.horas_flete ?? 0),
+      'Horas Totales': Number(t.horas_totales || 0),
       'Total Servicio ($)': t.total_servicio_clp,
       'Total Operador ($)': t.total_operador_clp,
       'Viáticos ($)': t.viaticos_clp,
@@ -3139,6 +3350,76 @@ function exportarExcelActivo() {
     XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(rowsRh), 'Anexos_Contrato_RH');
     XLSX.writeFile(wb, `Anexos_Contrato_RH_${fechaStr}.xlsx`);
   }
+}
+
+function exportarPlanillaServicios() {
+  const wb = XLSX.utils.book_new();
+  const fechaStr = new Date().toISOString().split('T')[0];
+  const fDesde = fechaDesdePersonal.value;
+  const fHasta = fechaHastaPersonal.value;
+  const mesActivo = mesFiltroActivo.value;
+
+  const cumpleFiltroPeriodo = (row) => {
+    const fecha = row?.fecha || '';
+    if (fDesde || fHasta) {
+      if (fDesde && fecha && fecha < fDesde) return false;
+      if (fHasta && fecha && fecha > fHasta) return false;
+      return true;
+    }
+    if (mesActivo && mesActivo !== 'ALL_6M') {
+      if (!fecha) return false;
+      return extraerMesKey(fecha) === mesActivo;
+    }
+    return true;
+  };
+
+  const viaticosRaw = serviciosSabanaRaw.value?.hoja_viaticos || [];
+  const serviciosRaw = serviciosSabanaRaw.value?.hoja_servicios || [];
+
+  const rowsViaticos = viaticosRaw
+    .filter(cumpleFiltroPeriodo)
+    .map(v => ({
+      'chofer': v.chofer,
+      'nombreclie': v.nombreclie,
+      'orden': v.orden,
+      'fecha': v.fecha,
+      'Horas reales': v.horas_reales,
+      'Valor': v.valor_viatico,
+      'rigger': v.rigger || ''
+    }));
+
+  const COLS_SERVICIOS_43 = [
+    'fecha', 'orden', 'nombreclie', 'chofer', 'horasalida', 'kmsalida', 'horosalida', 'nivelcsali',
+    'horallegad', 'kmllegad', 'horollegad', 'horatermi', 'kmtermi', 'horotermi', 'horallegap',
+    'kmllegap', 'horollegap', 'Horas reales', 'Valor', 'usuario', 'fechacrea', 'tipo', 'vehiculo',
+    'patente', 'valorhorao', 'accesorio', 'daccesorio', 'rigger', 'reports', 'inicial', 'final',
+    'horas', 'valorhora', 'kminicial', 'kmfinal', 'kilometros', 'valortrasl', 'totahxv',
+    'facturado', 'vxkm', 'valorhorae', 'horaextras', 'esta'
+  ];
+
+  const rowsServicios = serviciosRaw
+    .filter(cumpleFiltroPeriodo)
+    .map(r => {
+      const obj = {};
+      for (const col of COLS_SERVICIOS_43) {
+        obj[col] = r[col] !== undefined ? r[col] : '';
+      }
+      return obj;
+    });
+
+  XLSX.utils.book_append_sheet(
+    wb,
+    XLSX.utils.json_to_sheet(rowsViaticos, {
+      header: ['chofer', 'nombreclie', 'orden', 'fecha', 'Horas reales', 'Valor', 'rigger']
+    }),
+    'Hoja1'
+  );
+  XLSX.utils.book_append_sheet(
+    wb,
+    XLSX.utils.json_to_sheet(rowsServicios, { header: COLS_SERVICIOS_43 }),
+    'SERVICIOS 102026'
+  );
+  XLSX.writeFile(wb, `SERVICIOS_${fechaStr}.xlsx`);
 }
 
 // =========================================================================
@@ -3339,6 +3620,7 @@ async function cargarDatos() {
       detalleBodegaRaw.value = res.data.data.salidas_bodega?.detalle_salidas || [];
       anexosRhRaw.value = res.data.data.rh_anexos?.anexos || [];
       padronTrabajadoresRhRaw.value = res.data.data.rh_anexos?.padron_trabajadores || [];
+      serviciosSabanaRaw.value = res.data.data.servicios_sabana || { hoja_viaticos: [], hoja_servicios: [] };
     }
   } catch (error) {
     console.error('[PerspectivaContabilidad] Error al cargar datos:', error);

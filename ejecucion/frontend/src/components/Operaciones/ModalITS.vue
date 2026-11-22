@@ -75,11 +75,20 @@
 
           <!-- Si NO es modo ejecutivo ni readonly (Cockpit PMO / Yara Paso 1) -->
           <template v-else-if="!readonly">
+            <span 
+              v-if="alertaGuardadoExito" 
+              class="px-2.5 py-1 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 text-xs font-mono font-bold flex items-center gap-1.5 animate-fadeIn"
+            >
+              <span>✓</span>
+              <span>{{ alertaGuardadoExito }}</span>
+            </span>
+
             <button 
               type="button"
               @click="guardar(false)" 
               :disabled="guardando"
               class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold border border-white/15 flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+              title="Guardar cambios en la web sin compilar PDF"
             >
               <span>💾</span>
               <span>{{ guardando ? 'Guardando...' : 'Guardar Avances' }}</span>
@@ -102,9 +111,10 @@
               @click="guardar(true)" 
               :disabled="guardando"
               class="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-lg shadow-emerald-900/30 flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+              title="Guardar cambios en la web y salir"
             >
               <span>✅</span>
-              <span>Guardar y Salir</span>
+              <span>{{ guardando ? 'Guardando...' : 'Guardar y Salir' }}</span>
             </button>
           </template>
 
@@ -121,25 +131,15 @@
             </button>
           </template>
 
+          <!-- BOTÓN PRINCIPAL: PREVISUALIZAR ITS EN GRANDE -->
           <button 
-            v-if="puedeFirmarPasoActual && !esModoRevisionEjecutiva"
             type="button"
-            @click="abrirModalFes('APRUEBA')"
-            class="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black shadow-lg shadow-emerald-900/40 flex items-center gap-1.5 transition-all cursor-pointer"
+            @click="abrirPrevisualizacionPdf"
+            class="px-4 py-2 rounded-lg bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white text-xs font-black shadow-lg shadow-blue-900/40 flex items-center gap-2 transition-all cursor-pointer transform active:scale-95 border border-blue-400/30"
           >
-            <span>🔏</span>
-            <span>Firmar ITS (Paso {{ pasoPendienteActual?.orden || 1 }})</span>
+            <span>👁️</span>
+            <span>Previsualizar</span>
           </button>
-
-          <a 
-            :href="urlPdfOficial"
-            target="_blank"
-            rel="noopener"
-            class="px-3 py-1.5 rounded-lg bg-red-600/20 hover:bg-red-600 text-red-200 hover:text-white text-xs font-bold border border-red-500/40 flex items-center gap-1.5 transition-colors cursor-pointer no-underline"
-            title="Ver PDF Oficial"
-          >
-            <span>📄 PDF Oficial ↗</span>
-          </a>
 
           <button 
             v-if="!embedded"
@@ -412,7 +412,7 @@
                   type="number" 
                   step="0.5" 
                   v-model.number="its.horas_minimas_pactadas" 
-                  @input="recalcularTotales"
+                  @input="onParametroComercialInput"
                   class="w-full bg-slate-950 border border-white/20 rounded px-2 py-1 font-mono font-bold text-white text-xs"
                 />
                 <span class="text-slate-400 font-mono text-[11px]">hrs</span>
@@ -428,7 +428,7 @@
                   type="number" 
                   step="10000" 
                   v-model.number="its.valor_fijo_pactado" 
-                  @input="recalcularTotales"
+                  @input="onParametroComercialInput"
                   class="w-full bg-slate-950 border border-purple-500/50 rounded px-2 py-1 font-mono font-bold text-purple-300 text-xs mt-0.5"
                 />
               </template>
@@ -438,7 +438,7 @@
                   type="number" 
                   step="1000" 
                   v-model.number="its.valor_hora_pactado" 
-                  @input="recalcularTotales"
+                  @input="onParametroComercialInput"
                   class="w-full bg-slate-950 border border-blue-500/40 rounded px-2 py-1 font-mono font-bold text-blue-300 text-xs mt-0.5"
                 />
               </template>
@@ -450,7 +450,7 @@
                 type="number" 
                 step="5000" 
                 v-model.number="its.valor_flete_pactado" 
-                @input="recalcularTotales"
+                @input="onParametroComercialInput"
                 class="w-full bg-slate-950 border border-cyan-500/40 rounded px-2 py-1 font-mono font-bold text-cyan-300 text-xs mt-0.5"
               />
               <span class="text-[9px] text-cyan-400/80 block mt-0.5 font-mono">{{ etiquetaModalidadFlete }}</span>
@@ -749,7 +749,7 @@
                       type="number" 
                       step="0.5" 
                       v-model.number="j.horas_report" 
-                      @input="recalcularTotales" 
+                      @input="onJornadaCeldaInput(j)" 
                       class="w-16 bg-slate-950 border border-amber-500/50 rounded px-2 py-1 font-mono font-bold text-amber-300 text-xs text-right"
                     />
                   </td>
@@ -759,7 +759,7 @@
                       type="number" 
                       step="1000" 
                       v-model.number="j.tarifa_hora" 
-                      @input="recalcularTotales" 
+                      @input="onJornadaCeldaInput(j)" 
                       class="w-20 bg-slate-950 border border-blue-500/40 rounded px-1.5 py-1 font-mono font-bold text-blue-300 text-xs text-right"
                     />
                   </td>
@@ -1683,199 +1683,6 @@
       </div>
 
     </div>
-
-    <!-- MODAL DE FIRMA FES EN 2 COLUMNAS (SPEC 47) -->
-    <div v-if="mostrarModalFes" class="fixed inset-0 z-[150] flex items-center justify-center bg-black/90 backdrop-blur-md p-3 sm:p-6 animate-fadeIn">
-      <div class="bg-[#0b1021] border border-blue-500/40 rounded-2xl w-full max-w-6xl max-h-[95vh] flex flex-col overflow-hidden shadow-2xl text-slate-200">
-        
-        <!-- Header Modal FES -->
-        <div class="bg-[#050810] px-5 py-3 border-b border-white/10 flex justify-between items-center flex-shrink-0">
-          <div class="flex items-center gap-2">
-            <span class="text-xl">🔏</span>
-            <div>
-              <h3 class="text-sm font-bold font-mono text-white uppercase tracking-wider">
-                Firma Electrónica Simple (FES) — {{ its.folio_its }}
-              </h3>
-              <p class="text-[11px] text-slate-400">
-                Paso Activo: <strong class="text-blue-400">{{ pasoPendienteActual?.nombre_paso || 'Paso de Aprobación' }}</strong>
-              </p>
-            </div>
-          </div>
-          <button type="button" @click="cerrarModalFes" class="text-slate-400 hover:text-white text-xl font-bold p-1 cursor-pointer">
-            ✕
-          </button>
-        </div>
-
-        <!-- Cuerpo 2 Columnas -->
-        <div class="flex-1 grid grid-cols-1 lg:grid-cols-12 overflow-hidden min-h-0">
-          
-          <!-- Columna Izquierda: Panel de Control (5 columnas) -->
-          <div class="lg:col-span-5 p-5 border-r border-white/10 overflow-y-auto flex flex-col justify-between space-y-4">
-            <div class="space-y-4">
-              <!-- Selector Decisión -->
-              <div>
-                <label class="text-[10px] uppercase font-mono font-bold text-slate-400 block mb-1.5">
-                  Decisión de Liquidación:
-                </label>
-                <div class="grid grid-cols-2 gap-2">
-                  <button 
-                    type="button"
-                    @click="formFes.aprueba_rechaza = 'APRUEBA'"
-                    :class="formFes.aprueba_rechaza === 'APRUEBA' ? 'bg-emerald-600 text-white font-black shadow-lg shadow-emerald-950 border-emerald-400' : 'bg-slate-900 text-slate-400 border-white/10 hover:text-slate-200'"
-                    class="py-2 px-3 rounded-lg border text-xs font-mono flex items-center justify-center gap-1.5 cursor-pointer transition-all"
-                  >
-                    <span>✅</span> <span>APROBAR</span>
-                  </button>
-
-                  <button 
-                    type="button"
-                    @click="formFes.aprueba_rechaza = 'RECHAZA'"
-                    :class="formFes.aprueba_rechaza === 'RECHAZA' ? 'bg-rose-600 text-white font-black shadow-lg shadow-rose-950 border-rose-400' : 'bg-slate-900 text-slate-400 border-white/10 hover:text-slate-200'"
-                    class="py-2 px-3 rounded-lg border text-xs font-mono flex items-center justify-center gap-1.5 cursor-pointer transition-all"
-                  >
-                    <span>❌</span> <span>RECHAZAR</span>
-                  </button>
-                </div>
-              </div>
-
-              <!-- Si Rechaza: Causal y Observaciones obligatorias -->
-              <div v-if="formFes.aprueba_rechaza === 'RECHAZA'" class="space-y-3 p-3 bg-rose-950/25 border border-rose-500/30 rounded-xl animate-fadeIn">
-                <div>
-                  <label class="text-[10px] uppercase font-mono font-bold text-rose-300 block mb-1">
-                    Motivo Formal de Rechazo (Obligatorio) *
-                  </label>
-                  <select 
-                    v-model="formFes.id_motivo_rechazo"
-                    class="w-full bg-slate-900 border border-rose-500/40 rounded-lg p-2 text-xs text-white focus:outline-none focus:border-rose-400"
-                  >
-                    <option :value="null" disabled>Seleccione la causal de rechazo...</option>
-                    <option v-for="m in motivosRechazo" :key="m.id_motivo_rechazo" :value="m.id_motivo_rechazo">
-                      {{ m.motivo_rechazo }}
-                    </option>
-                  </select>
-                </div>
-
-                <div>
-                  <label class="text-[10px] uppercase font-mono font-bold text-rose-300 block mb-1">
-                    Observaciones Detalladas para el Analista *
-                  </label>
-                  <textarea 
-                    v-model="formFes.observaciones"
-                    rows="4"
-                    placeholder="Indique exactamente qué jornada, costo o tarifa debe corregir el analista..."
-                    class="w-full bg-slate-900 border border-rose-500/40 rounded-lg p-2 text-xs text-white resize-none focus:outline-none focus:border-rose-400 font-sans"
-                  ></textarea>
-                </div>
-              </div>
-
-              <!-- Si Aprueba: Observaciones voluntarias -->
-              <div v-else class="space-y-1">
-                <label class="text-[10px] uppercase font-mono font-bold text-slate-400 block">
-                  Observaciones de Visto Bueno (Opcional):
-                </label>
-                <textarea 
-                  v-model="formFes.observaciones"
-                  rows="3"
-                  placeholder="Observaciones de visto bueno o auditoría conforme..."
-                  class="w-full bg-slate-950 border border-white/15 rounded-lg p-2 text-xs text-slate-200 resize-none focus:outline-none focus:border-blue-500 font-sans"
-                ></textarea>
-              </div>
-
-              <!-- Input PIN FES 4 dígitos -->
-              <div class="bg-slate-950 border border-blue-500/30 p-3.5 rounded-xl space-y-2">
-                <div class="flex items-center justify-between">
-                  <label class="text-[10px] uppercase font-mono font-bold text-blue-300 block">
-                    PIN FES (4 Dígitos) *
-                  </label>
-                  <span class="text-[9px] text-slate-400 font-mono">Cifrado SHA-256</span>
-                </div>
-                <input 
-                  type="password"
-                  v-model="formFes.pin"
-                  maxlength="4"
-                  placeholder="••••"
-                  class="w-full bg-slate-900 border border-blue-500/40 rounded-lg p-2.5 text-center text-xl font-mono tracking-widest text-white focus:outline-none focus:border-blue-400"
-                  @keyup.enter="confirmarFirmaFes"
-                />
-                <p class="text-[10px] text-slate-500 leading-tight">
-                  Ingresa tu clave de 4 dígitos registrada en el enrolamiento para estampar la firma legal FES.
-                </p>
-              </div>
-
-              <!-- Mensaje de Error -->
-              <div v-if="errorFes" class="p-2.5 bg-rose-950/50 border border-rose-500/50 rounded-lg text-rose-300 text-xs font-mono">
-                ⚠️ {{ errorFes }}
-              </div>
-            </div>
-
-            <!-- Botón de Envío -->
-            <div class="pt-3 border-t border-white/10 flex items-center justify-end gap-2">
-              <button 
-                type="button" 
-                @click="cerrarModalFes" 
-                class="px-3 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold cursor-pointer transition-colors"
-              >
-                Cancelar
-              </button>
-
-              <button 
-                type="button" 
-                @click="confirmarFirmaFes"
-                :disabled="enviandoFes"
-                :class="formFes.aprueba_rechaza === 'RECHAZA' ? 'bg-rose-600 hover:bg-rose-500 shadow-rose-900/30' : 'bg-emerald-600 hover:bg-emerald-500 shadow-emerald-900/30'"
-                class="px-4 py-2 rounded-lg text-white text-xs font-bold font-mono shadow-lg flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition-all"
-              >
-                <span v-if="enviandoFes" class="w-3.5 h-3.5 border-2 border-white/20 border-t-white rounded-full animate-spin"></span>
-                <span>{{ enviandoFes ? 'Transmitiendo...' : (formFes.aprueba_rechaza === 'RECHAZA' ? 'Confirmar Rechazo' : 'Estampar Firma FES') }}</span>
-              </button>
-            </div>
-          </div>
-
-          <!-- Columna Derecha: Visor PDF en Vivo (7 columnas) -->
-          <div class="lg:col-span-7 bg-slate-900 flex flex-col overflow-hidden relative min-h-[400px]">
-            <div class="bg-slate-950 px-3 py-2 border-b border-white/10 flex items-center justify-between text-xs flex-shrink-0">
-              <span class="text-slate-400 font-mono text-[11px] flex items-center gap-1.5">
-                <span>📄</span> <span>Previsualizador en Tiempo Real (A4)</span>
-              </span>
-              <div class="flex items-center gap-3">
-                <a
-                  :href="urlPdfOficial"
-                  target="_blank"
-                  rel="noopener"
-                  class="text-[10px] text-emerald-400 hover:text-emerald-200 font-mono font-bold cursor-pointer flex items-center gap-1 no-underline"
-                >
-                  <span>📄</span> <span>Abrir PDF en pestaña ↗</span>
-                </a>
-                <button 
-                  type="button" 
-                  @click="recargarPreviewPdf" 
-                  class="text-[10px] text-blue-400 hover:text-blue-200 font-mono cursor-pointer flex items-center gap-1"
-                >
-                  <span>🔄</span> <span>Actualizar</span>
-                </button>
-              </div>
-            </div>
-
-            <div v-if="cargandoPdfPreview" class="flex-1 flex flex-col items-center justify-center text-slate-400 p-8">
-              <div class="w-8 h-8 border-3 border-blue-500/20 border-t-blue-500 rounded-full animate-spin mb-2"></div>
-              <span class="text-xs font-mono">Cargando documento oficial...</span>
-            </div>
-
-            <iframe 
-              v-else-if="urlPdfPreviewIframe" 
-              :src="urlPdfPreviewIframe" 
-              class="w-full flex-1 border-0 bg-slate-800"
-              title="Vista Previa PDF ITS"
-            ></iframe>
-
-            <div v-else class="flex-1 flex items-center justify-center text-slate-500 text-xs font-mono p-8 text-center">
-              No se pudo cargar la vista previa del PDF.
-            </div>
-          </div>
-
-        </div>
-      </div>
-    </div>
   </div>
 
   <!-- MODAL LIGHTBOX / VISOR DE COMPROBANTE -->
@@ -1894,10 +1701,262 @@
       </div>
     </div>
   </div>
+
+  <!-- MODAL DE PREVISUALIZACIÓN DE PDF A PANTALLA COMPLETA CON FIRMA FES INTEGRADA -->
+  <Teleport to="body">
+    <div 
+      v-if="modalPrevisualizacionPdfAbierto" 
+      class="fixed inset-0 z-[9999] w-screen h-screen bg-[#070b16] flex flex-col m-0 p-0 overflow-hidden animate-fadeIn"
+    >
+      <!-- Barra Superior Minimalista -->
+      <header class="h-12 bg-slate-900 border-b border-white/10 px-4 flex items-center justify-between shrink-0 z-20">
+        <div class="flex items-center gap-3 min-w-0">
+          <span class="text-lg">📄</span>
+          <div class="flex items-center gap-2 truncate">
+            <h3 class="text-xs sm:text-sm font-bold text-white uppercase tracking-wider font-mono truncate">
+              Previsualización Oficial de ITS: {{ its?.folio_its || ('OT-' + resolvedIdProyecto) }}
+            </h3>
+            <span class="px-2 py-0.5 rounded text-[10px] bg-blue-500/20 text-blue-300 border border-blue-500/30 font-mono font-bold shrink-0">
+              {{ its?.estado_its || 'BORRADOR' }}
+            </span>
+          </div>
+        </div>
+
+        <div class="flex items-center gap-3 shrink-0">
+          <a 
+            :href="urlPdfOficial" 
+            target="_blank" 
+            rel="noopener"
+            class="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold border border-white/15 flex items-center gap-1.5 transition-colors cursor-pointer no-underline"
+          >
+            <span>↗ Abrir en Pestaña</span>
+          </a>
+
+          <button 
+            type="button"
+            @click="modalPrevisualizacionPdfAbierto = false"
+            class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-rose-900/60 text-slate-300 hover:text-white transition-colors text-xs font-bold flex items-center gap-1 cursor-pointer"
+            title="Cerrar Previsualización"
+          >
+            <span>✕</span> <span>Cerrar</span>
+          </button>
+        </div>
+      </header>
+
+      <!-- CUERPO DIVIDIDO: PDF PURO A LA IZQUIERDA (TODO EL ESPACIO) + PANEL DE FIRMA A LA DERECHA -->
+      <div class="flex-1 flex flex-col md:flex-row w-full h-[calc(100vh-48px)] overflow-hidden">
+        
+        <!-- VISOR PDF PURO (OCUPA TODO EL ANCHO DISPONIBLE) -->
+        <main class="flex-1 h-full bg-[#1e293b] relative overflow-hidden flex flex-col">
+          <iframe 
+            v-if="urlPdfPreviewIframe"
+            :src="urlPdfPreviewIframe" 
+            class="w-full h-full border-0 block bg-white"
+            title="Visor PDF ITS"
+          ></iframe>
+          <div v-else class="flex-1 flex items-center justify-center text-slate-400 text-xs font-mono">
+            Cargando documento PDF...
+          </div>
+        </main>
+
+        <!-- PANEL DERECHO DE FIRMA FES CON PIN -->
+        <aside class="w-full md:w-[370px] lg:w-[380px] h-full bg-[#0a0f1d] border-t md:border-t-0 md:border-l border-white/10 flex flex-col justify-between p-5 overflow-y-auto shrink-0 z-10 shadow-2xl">
+          <div class="space-y-4">
+            
+            <!-- Encabezado del Panel -->
+            <div class="border-b border-white/10 pb-3">
+              <div class="flex items-center justify-between">
+                <span class="text-[11px] font-mono font-bold uppercase tracking-wider text-emerald-400 flex items-center gap-1.5">
+                  <span>🔏</span> Firma Electrónica FES
+                </span>
+                <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-bold">
+                  Paso {{ pasoPendienteActual?.orden || 1 }} de {{ flujoData?.pasos?.length || 3 }}
+                </span>
+              </div>
+              <h3 class="text-sm font-extrabold text-white mt-1">
+                {{ pasoPendienteActual?.nombre_paso || 'Paso 1: Elaboración (Control de Gestión)' }}
+              </h3>
+              <p class="text-[11px] text-slate-400 mt-0.5">
+                Revise el documento a la izquierda y aplique su resolución ingresando su PIN digital FES.
+              </p>
+            </div>
+
+            <div v-if="exitoFes" class="p-3 bg-emerald-950/60 border border-emerald-500/50 rounded-xl text-emerald-200 text-xs font-mono">
+              ✅ {{ exitoFes }}
+            </div>
+
+            <!-- Si puede firmar el paso actual -->
+            <div v-if="puedeFirmarPasoActual" class="space-y-4">
+              <!-- Selector Decisión (Solo en pasos de jefatura > 1) -->
+              <div v-if="pasoPendienteActual?.orden > 1" class="grid grid-cols-2 gap-2">
+                <button 
+                  type="button" 
+                  @click="formFes.aprueba_rechaza = 'APRUEBA'; errorFes = null" 
+                  class="py-2 px-3 rounded-lg text-xs font-bold border transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                  :class="formFes.aprueba_rechaza === 'APRUEBA' ? 'bg-emerald-600/30 border-emerald-500 text-emerald-300' : 'bg-slate-900 border-white/10 text-slate-400 hover:text-white'"
+                >
+                  <span>✅</span> <span>Aprobar</span>
+                </button>
+                <button 
+                  type="button" 
+                  @click="formFes.aprueba_rechaza = 'RECHAZA'; errorFes = null" 
+                  class="py-2 px-3 rounded-lg text-xs font-bold border transition-colors flex items-center justify-center gap-1.5 cursor-pointer"
+                  :class="formFes.aprueba_rechaza === 'RECHAZA' ? 'bg-rose-600/30 border-rose-500 text-rose-300' : 'bg-slate-900 border-white/10 text-slate-400 hover:text-white'"
+                >
+                  <span>❌</span> <span>Devolver</span>
+                </button>
+              </div>
+
+              <!-- Bloque APRUEBA / FIRMA CON PIN -->
+              <div v-if="formFes.aprueba_rechaza === 'APRUEBA'" class="space-y-4">
+                <div class="bg-slate-900/80 border border-white/10 rounded-xl p-4 space-y-3">
+                  <div class="text-center">
+                    <label class="text-[11px] font-mono font-bold uppercase tracking-wider text-slate-300 block">
+                      Ingrese su PIN FES de 4 Dígitos
+                    </label>
+                    <span class="text-[10px] text-slate-500 block mt-0.5">Clave de 4 dígitos registrada en su cuenta</span>
+                  </div>
+
+                  <!-- PIN DIGITS INPUTS -->
+                  <div class="flex justify-center gap-2.5">
+                    <input
+                      v-for="i in 4"
+                      :key="i"
+                      :ref="el => pinInputsFes[i - 1] = el"
+                      v-model="pinDigitsFes[i - 1]"
+                      type="password"
+                      inputmode="numeric"
+                      pattern="[0-9]*"
+                      maxlength="1"
+                      @input="onPinFesInput(i - 1, $event)"
+                      @keydown.backspace="onPinFesBackspace(i - 1, $event)"
+                      @keyup.enter="pinDigitsFes.join('').length === 4 && confirmarFirmaFesDesdePreview()"
+                      class="w-12 h-14 bg-slate-950 border-2 border-white/20 focus:border-emerald-400 rounded-xl text-center text-2xl font-black text-white font-mono outline-none shadow-inner transition-colors"
+                    />
+                  </div>
+
+                  <span v-if="errorFes" class="text-xs text-rose-400 font-mono text-center block bg-rose-950/40 border border-rose-800/40 rounded p-1.5">
+                    {{ errorFes }}
+                  </span>
+                </div>
+
+                <!-- Observaciones Opcionales -->
+                <div>
+                  <label class="text-[10px] font-mono text-slate-400 block mb-1 uppercase">Observaciones de Firma (Opcional)</label>
+                  <input 
+                    v-model="formFes.observaciones"
+                    type="text"
+                    placeholder="ej. Validado conforme para emisión de EDP..."
+                    class="w-full bg-slate-900 border border-white/15 rounded-lg px-3 py-2 text-xs text-white outline-none focus:border-emerald-400"
+                  />
+                </div>
+
+                <!-- Botón Principal de Firma -->
+                <button
+                  type="button"
+                  @click="confirmarFirmaFesDesdePreview"
+                  :disabled="enviandoFes || pinDigitsFes.join('').length < 4"
+                  class="w-full py-3 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-black rounded-xl text-xs sm:text-sm uppercase tracking-wider shadow-lg shadow-emerald-900/40 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-40 transition-all transform active:scale-98"
+                >
+                  <span>🔏</span>
+                  <span>{{ enviandoFes ? 'Firmando y Sellando...' : 'Estampar Firma FES' }}</span>
+                </button>
+              </div>
+
+              <!-- Bloque RECHAZA / DEVOLUCIÓN -->
+              <div v-else class="space-y-3">
+                <div class="bg-rose-950/20 border border-rose-500/30 rounded-xl p-3.5 space-y-3">
+                  <div>
+                    <label class="text-[10px] font-mono font-bold uppercase text-rose-300 block mb-1">Motivo de Rechazo *</label>
+                    <select 
+                      v-model="formFes.id_motivo_rechazo"
+                      class="w-full bg-slate-900 border border-white/20 rounded-lg px-2.5 py-1.5 text-xs text-white outline-none focus:border-rose-400"
+                    >
+                      <option :value="null">-- Seleccionar Motivo --</option>
+                      <option v-for="m in motivosRechazo" :key="m.id_motivo_rechazo ?? m.id_motivo" :value="m.id_motivo_rechazo ?? m.id_motivo">
+                        {{ m.motivo_rechazo || m.descripcion }}
+                      </option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label class="text-[10px] font-mono font-bold uppercase text-rose-300 block mb-1">Observaciones / Causal *</label>
+                    <textarea 
+                      v-model="formFes.observaciones"
+                      rows="3"
+                      placeholder="Explique las correcciones necesarias..."
+                      class="w-full bg-slate-900 border border-white/20 rounded-lg p-2 text-xs text-white outline-none focus:border-rose-400"
+                    ></textarea>
+                  </div>
+
+                  <!-- PIN para confirmar rechazo -->
+                  <div>
+                    <label class="text-[10px] font-mono font-bold uppercase text-rose-300 block mb-1">PIN FES para Devolver *</label>
+                    <div class="flex justify-center gap-2">
+                      <input
+                        v-for="i in 4"
+                        :key="'rechazo-'+i"
+                        :ref="el => pinInputsFes[i - 1] = el"
+                        v-model="pinDigitsFes[i - 1]"
+                        type="password"
+                        inputmode="numeric"
+                        maxlength="1"
+                        @input="onPinFesInput(i - 1, $event)"
+                        @keydown.backspace="onPinFesBackspace(i - 1, $event)"
+                        @keyup.enter="pinDigitsFes.join('').length === 4 && formFes.id_motivo_rechazo && confirmarFirmaFesDesdePreview()"
+                        class="w-10 h-12 bg-slate-950 border border-rose-500/40 focus:border-rose-400 rounded-lg text-center text-xl font-black text-white font-mono outline-none"
+                      />
+                    </div>
+                  </div>
+
+                  <span v-if="errorFes" class="text-xs text-rose-400 font-mono text-center block">
+                    {{ errorFes }}
+                  </span>
+                </div>
+
+                <button
+                  type="button"
+                  @click="confirmarFirmaFesDesdePreview"
+                  :disabled="enviandoFes || pinDigitsFes.join('').length < 4 || !formFes.id_motivo_rechazo"
+                  class="w-full py-2.5 bg-rose-600 hover:bg-rose-500 text-white font-black rounded-xl text-xs uppercase tracking-wider shadow-lg shadow-rose-900/40 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-40 transition-all"
+                >
+                  <span>↩️</span>
+                  <span>{{ enviandoFes ? 'Devolviendo...' : 'Confirmar Devolución' }}</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Si NO puede firmar (ya firmado o sin rol) -->
+            <div v-else class="bg-slate-900/60 border border-white/10 rounded-xl p-4 text-center space-y-2 font-mono">
+              <span class="text-2xl">🔒</span>
+              <h4 class="text-xs font-bold text-white uppercase">Paso Actual no Disponible para Firma</h4>
+              <p class="text-[11px] text-slate-400">
+                {{ pasoPendienteActual ? `Pendiente de firma por ${pasoPendienteActual.rol_autorizado || 'el rol asignado'}.` : 'El ITS se encuentra formalizado o en un estado no editable.' }}
+              </p>
+            </div>
+
+          </div>
+
+          <!-- Pie del Panel: Información de Seguridad FES -->
+          <div class="border-t border-white/10 pt-3 text-[10px] text-slate-500 font-mono space-y-1">
+            <div class="flex items-center gap-1.5 text-slate-400">
+              <span>🛡️</span>
+              <span class="font-bold uppercase">Firma Electrónica Simple</span>
+            </div>
+            <p>
+              Conforme a Ley 19.799. El documento sella criptográficamente el cálculo de horas, tarifas y costos operacionales.
+            </p>
+          </div>
+
+        </aside>
+
+      </div>
+    </div>
+  </Teleport>
 </template>
 
 <script setup>
-import { ref, computed, watch } from 'vue';
+import { ref, computed, watch, nextTick } from 'vue';
 import api from '@/services/api';
 
 const props = defineProps({
@@ -1924,6 +1983,7 @@ const emit = defineEmits(['close', 'actualizado', 'avanzar-edp']);
 // Estados reactivos
 const cargando = ref(false);
 const guardando = ref(false);
+const alertaGuardadoExito = ref('');
 
 // Estados reactivos de Flujo FES (Spec 47)
 const flujoData = ref({
@@ -1933,11 +1993,9 @@ const flujoData = ref({
   id_flow_step_pendiente: null,
   puede_firmar: false
 });
-const mostrarModalFes = ref(false);
-const cargandoPdfPreview = ref(false);
-const pdfPreviewBase64 = ref(null);
 const enviandoFes = ref(false);
 const errorFes = ref(null);
+const exitoFes = ref(null);
 const formFes = ref({
   aprueba_rechaza: 'APRUEBA',
   id_motivo_rechazo: null,
@@ -1974,13 +2032,52 @@ const its = ref({
 
 const jornadas = ref([]);
 const asignaciones = ref({ equipos: [], personal: [] });
+const resumenFinancieroCanonica = ref(null);
+const edicionManualIngresos = ref(false);
 
-// Detección reactiva de Servicio Valor Fijo (REQ-1104)
+// Helpers de fechas seguras sin desfase UTC para strings YYYY-MM-DD
+const fechaLocalYYYYMMDD = (d = new Date()) => {
+  const dt = d instanceof Date ? d : new Date(d);
+  if (isNaN(dt.getTime())) return '';
+  const y = dt.getFullYear();
+  const m = String(dt.getMonth() + 1).padStart(2, '0');
+  const day = String(dt.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+};
+
+const normalizarFechaYYYYMMDD = (f) => {
+  if (!f) return '';
+  if (typeof f === 'string') {
+    const trimmed = f.trim();
+    const matchYmd = trimmed.match(/^(\d{4}-\d{2}-\d{2})/);
+    if (matchYmd) return matchYmd[1];
+    const dt = new Date(trimmed);
+    return isNaN(dt.getTime()) ? trimmed : fechaLocalYYYYMMDD(dt);
+  }
+  if (f instanceof Date) {
+    return fechaLocalYYYYMMDD(f);
+  }
+  return '';
+};
+
+// Detección reactiva de Servicio Valor Fijo (REQ-1104) sin degradar grúas por hora ante fila secundaria Rigger a Valor Fijo
 const esServicioValorFijo = computed(() => {
+  const jList = jornadas.value || [];
+  const tieneJornadaHoraOMensual = jList.some(j => {
+    const t = String(j.tipo_servicio || '').trim().toUpperCase();
+    return t === 'HORA' || t === 'MENSUAL';
+  });
+  if (tieneJornadaHoraOMensual) return false;
+  const tieneFijo = jList.some(j => String(j.tipo_servicio || '').trim().toUpperCase().includes('FIJO'));
+  const todasOperativasFijas = tieneFijo && jList.length > 0 && jList.every(j => {
+    const t = String(j.tipo_servicio || '').trim().toUpperCase();
+    const esViajeOFlete = t.includes('VIAJE') || t.includes('TRASLADO') || t.includes('FLETE');
+    return esViajeOFlete || t.includes('FIJO');
+  });
   return Boolean(
     its.value?.es_valor_fijo ||
     Number(its.value?.valor_fijo_pactado || 0) > 0 ||
-    (jornadas.value || []).some(j => String(j.tipo_servicio || '').toUpperCase().includes('FIJO'))
+    todasOperativasFijas
   );
 });
 
@@ -2242,7 +2339,7 @@ const urlPdfOficial = computed(() => {
 const urlPdfPreviewIframe = computed(() => {
   const id = resolvedIdProyecto.value;
   if (!id) return null;
-  return `${urlPdfOficial.value}?t=${pdfPreviewTimestamp.value}`;
+  return `${urlPdfOficial.value}?t=${pdfPreviewTimestamp.value}#navpanes=0&view=FitH`;
 });
 
 // Modo de Revisión Ejecutiva (SPEC-116 / REQ-1127 / SPEC-122 / REQ-1136): Jefaturas y Contabilidad
@@ -2250,17 +2347,11 @@ const vistaRevisionActiva = ref('PDF');
 const obsRevisionDirecta = ref('');
 
 const ejecutarAprobacionDirecta = () => {
-  if (obsRevisionDirecta.value) {
-    formFes.value.observaciones = obsRevisionDirecta.value;
-  }
-  abrirModalFes('APRUEBA');
+  abrirModalFes('APRUEBA', obsRevisionDirecta.value || '');
 };
 
 const ejecutarDevolucionDirecta = () => {
-  if (obsRevisionDirecta.value) {
-    formFes.value.observaciones = obsRevisionDirecta.value;
-  }
-  abrirModalFes('RECHAZA');
+  abrirModalFes('RECHAZA', obsRevisionDirecta.value || '');
 };
 
 const esModoRevisionEjecutiva = computed(() => {
@@ -2348,7 +2439,16 @@ const pasoEstado = (orden) => {
 const pasoDetalleFirma = (orden) => {
   const p = flujoData.value.pasos?.find(x => x.orden === orden);
   if (!p || p.estado !== 'APROBADO') return 'A la espera de firma digital FES';
-  const fecha = p.fecha_accion ? new Date(p.fecha_accion).toLocaleDateString('es-CL', { hour: '2-digit', minute: '2-digit' }) : '';
+  let fecha = '';
+  if (p.fecha_accion) {
+    const rawStr = String(p.fecha_accion).trim();
+    const matchYmd = rawStr.match(/^(\d{4})-(\d{2})-(\d{2})(?:T00:00:00(?:\.000)?Z?)?$/);
+    if (matchYmd) {
+      fecha = `${matchYmd[3]}-${matchYmd[2]}-${matchYmd[1]}`;
+    } else {
+      fecha = new Date(rawStr).toLocaleDateString('es-CL', { hour: '2-digit', minute: '2-digit' });
+    }
+  }
   return `Firmado FES: ${fecha}`;
 };
 
@@ -2368,13 +2468,28 @@ const cargarITS = async () => {
     if (res.data && res.data.success) {
       proyecto.value = res.data.data.proyecto || {};
       its.value = { ...its.value, ...res.data.data.its };
-      // REQ-1104: Normalización y detección de servicio Valor Fijo
-      const esFijoDetectado = Boolean(
+      resumenFinancieroCanonica.value = res.data.data.resumen_financiero || null;
+      edicionManualIngresos.value = false;
+      // REQ-1104: Normalización y detección de servicio Valor Fijo sin degradar grúas por hora ante fila secundaria Rigger
+      const rawJornadas = res.data.data.jornadas || [];
+      const tieneJornadaHoraLoad = rawJornadas.some(j => {
+        const t = String(j.tipo_servicio || '').trim().toUpperCase();
+        return t === 'HORA' || t === 'MENSUAL';
+      });
+      const tieneFijoLoad = rawJornadas.some(j => String(j.tipo_servicio || '').trim().toUpperCase().includes('FIJO'));
+      const todasOperativasFijasLoad = tieneFijoLoad && rawJornadas.length > 0 && rawJornadas.every(j => {
+        const t = String(j.tipo_servicio || '').trim().toUpperCase();
+        const esViajeFlete = t.includes('VIAJE') || t.includes('TRASLADO') || t.includes('FLETE');
+        return esViajeFlete || t.includes('FIJO');
+      });
+      const esFijoDetectado = !tieneJornadaHoraLoad && Boolean(
         its.value.es_valor_fijo ||
         Number(its.value.valor_fijo_pactado || 0) > 0 ||
-        (res.data.data.jornadas || []).some(j => String(j.tipo_servicio || '').toUpperCase().includes('FIJO'))
+        todasOperativasFijasLoad
       );
-      if (esFijoDetectado) {
+      if (tieneJornadaHoraLoad) {
+        its.value.es_valor_fijo = false;
+      } else if (esFijoDetectado) {
         its.value.es_valor_fijo = true;
         if ((!its.value.valor_fijo_pactado || Number(its.value.valor_fijo_pactado) === 0) && Number(its.value.horas_minimas_pactadas) === 1) {
           its.value.valor_fijo_pactado = Number(its.value.valor_hora_pactado || 0);
@@ -2387,15 +2502,8 @@ const cargarITS = async () => {
       categoriasSinCosto.value = res.data.data.its?.categorias_sin_costo || {};
       tarifaOperadorComercial.value = res.data.data.tarifa_operador_comercial || null;
       let valorFijoAsignadoLoad = false;
-      jornadas.value = (res.data.data.jornadas || []).map(j => {
-        let f = j.fecha;
-        if (f) {
-          if (typeof f === 'string') {
-            f = f.split('T')[0];
-          } else if (f instanceof Date) {
-            f = f.toISOString().split('T')[0];
-          }
-        }
+      jornadas.value = rawJornadas.map(j => {
+        const f = normalizarFechaYYYYMMDD(j.fecha);
         const tarifa = parseFloat(j.tarifa_hora !== undefined && j.tarifa_hora !== null ? j.tarifa_hora : (res.data.data.its?.valor_hora_pactado || 0));
         const hrs = parseFloat(j.horas_report || 0);
         const hSal = j.hora_salida ? String(j.hora_salida).slice(0, 5) : '';
@@ -2422,13 +2530,14 @@ const cargarITS = async () => {
         }
         let tipoServicioNorm = j.tipo_servicio;
         const esViajeOTraslado = tipoServicioNorm === 'Registro de Viaje' || tipoServicioNorm === 'Traslado' || String(tipoServicioNorm || '').toUpperCase().includes('REGISTRO DE VIAJE');
-        if (esFijoDetectado && !esViajeOTraslado) {
+        if (!esViajeOTraslado) {
           const tUp = String(j.tipo_servicio || '').trim().toUpperCase();
           if (tUp.includes('FIJO')) {
             tipoServicioNorm = 'Valor Fijo';
           }
         }
-        const esJornadaFija = !esViajeOTraslado && (esFijoDetectado || String(tipoServicioNorm || '').toUpperCase().includes('FIJO'));
+        const esJornadaFijaGlobal = !esViajeOTraslado && !esFlete && esFijoDetectado;
+        const esFilaFijaSecundaria = !esViajeOTraslado && !esFlete && !esFijoDetectado && String(tipoServicioNorm || '').toUpperCase().includes('FIJO');
         const vFijo = Number(its.value.valor_fijo_pactado || its.value.valor_hora_pactado || 0);
         let subtotalCalc = 0;
         let tarifaCalc = tarifa;
@@ -2436,7 +2545,10 @@ const cargarITS = async () => {
         if (esViajeOTraslado) {
           subtotalCalc = 0;
           tarifaCalc = 0;
-        } else if (esJornadaFija) {
+        } else if (esFlete) {
+          tarifaCalc = (j.tarifa_hora !== undefined && j.tarifa_hora !== null) ? parseFloat(j.tarifa_hora) : tarifa;
+          subtotalCalc = (j.subtotal !== undefined && j.subtotal !== null) ? parseFloat(j.subtotal) : tarifaCalc;
+        } else if (esJornadaFijaGlobal) {
           tarifaCalc = vFijo > 0 ? vFijo : tarifa;
           if (!valorFijoAsignadoLoad) {
             subtotalCalc = vFijo > 0 ? vFijo : (parseFloat(j.subtotal) || tarifa);
@@ -2444,6 +2556,9 @@ const cargarITS = async () => {
           } else {
             subtotalCalc = 0;
           }
+        } else if (esFilaFijaSecundaria) {
+          tarifaCalc = tarifa;
+          subtotalCalc = (j.subtotal !== undefined && j.subtotal !== null) ? parseFloat(j.subtotal) : tarifaCalc;
         } else {
           subtotalCalc = parseFloat(j.subtotal !== undefined && j.subtotal !== null ? j.subtotal : (hrs * tarifa));
         }
@@ -2469,26 +2584,12 @@ const cargarITS = async () => {
       asignaciones.value = res.data.data.asignaciones || { equipos: [], personal: [] };
       const rawCostos = res.data.data.costos || {};
       const formatearItems = (lista) => (lista || []).map(it => {
-        let f = it.fecha;
-        if (f) {
-          if (typeof f === 'string') {
-            f = f.split('T')[0];
-          } else if (f instanceof Date) {
-            f = f.toISOString().split('T')[0];
-          }
-        }
+        const f = normalizarFechaYYYYMMDD(it.fecha);
         return { ...it, fecha: f || '' };
       });
 
       const formatearItemsMovilizacion = (lista) => (lista || []).map(it => {
-        let f = it.fecha;
-        if (f) {
-          if (typeof f === 'string') {
-            f = f.split('T')[0];
-          } else if (f instanceof Date) {
-            f = f.toISOString().split('T')[0];
-          }
-        }
+        const f = normalizarFechaYYYYMMDD(it.fecha);
         let tipo = it.tipo_movilizacion;
         let ruta = it.ruta_detalle;
         const conc = String(it.concepto_detalle || '').trim();
@@ -2523,14 +2624,7 @@ const cargarITS = async () => {
       });
 
       const formatearItemsAlimentacion = (lista) => (lista || []).map(it => {
-        let f = it.fecha;
-        if (f) {
-          if (typeof f === 'string') {
-            f = f.split('T')[0];
-          } else if (f instanceof Date) {
-            f = f.toISOString().split('T')[0];
-          }
-        }
+        const f = normalizarFechaYYYYMMDD(it.fecha);
         return {
           ...it,
           fecha: f || '',
@@ -2540,14 +2634,7 @@ const cargarITS = async () => {
       });
 
       const formatearItemsOperador = (lista) => (lista || []).map(it => {
-        let f = it.fecha;
-        if (f) {
-          if (typeof f === 'string') {
-            f = f.split('T')[0];
-          } else if (f instanceof Date) {
-            f = f.toISOString().split('T')[0];
-          }
-        }
+        const f = normalizarFechaYYYYMMDD(it.fecha);
         let rol = it.rol_personal;
         if (!rol) {
           rol = resolverRolTripulante(it.nombre_personal || it.id_user);
@@ -2602,9 +2689,39 @@ const cargarITS = async () => {
   }
 };
 
+const onParametroComercialInput = () => {
+  edicionManualIngresos.value = true;
+  const vHora = parseFloat(its.value.valor_hora_pactado || 0);
+  if (vHora > 0 && Array.isArray(jornadas.value)) {
+    jornadas.value.forEach(j => {
+      const t = String(j.tipo_servicio || '').trim().toLowerCase();
+      if ((t === 'hora' || t === 'mensual') && !j.es_oculta && !j.tarifa_manual_fijada) {
+        j.tarifa_hora = vHora;
+        j.subtotal = Math.round(parseFloat(j.horas_report || 0) * vHora);
+      }
+    });
+  }
+  recalcularTotales();
+};
+
+const onJornadaCeldaInput = (j) => {
+  edicionManualIngresos.value = true;
+  j.tarifa_manual_fijada = true;
+  const h = parseFloat(j.horas_report || 0);
+  const t = parseFloat(j.tarifa_hora || 0);
+  const esFlete = j.tipo_servicio && String(j.tipo_servicio).toLowerCase().includes('flete');
+  if (esFlete) {
+    j.subtotal = Math.round(t * (h > 0 ? h : 1));
+  } else {
+    j.subtotal = Math.round(h * t);
+  }
+  recalcularTotales();
+};
+
 const guardar = async (cerrarModal = false) => {
   try {
     guardando.value = true;
+    alertaGuardadoExito.value = '';
     // Sincronizar movilización
     if (Array.isArray(costos.value?.movilizacion)) {
       costos.value.movilizacion.forEach(it => sincronizarGlosaMovilizacion(it));
@@ -2641,9 +2758,22 @@ const guardar = async (cerrarModal = false) => {
     const res = await api.post('/operaciones/its/guardar', payload);
     if (res.data && res.data.success) {
       if (res.data.id_its) its.value.id_its = res.data.id_its;
-      await cargarFlujo();
+      try {
+        await cargarFlujo();
+      } catch (eFlujo) {
+        console.warn('[ModalITS] Error no bloqueante al cargar flujo tras guardar:', eFlujo.message);
+      }
       emit('actualizado');
-      if (cerrarModal) cerrar();
+      if (cerrarModal) {
+        cerrar();
+      } else {
+        alertaGuardadoExito.value = 'Cambios guardados en la web';
+        setTimeout(() => {
+          alertaGuardadoExito.value = '';
+        }, 4000);
+      }
+    } else {
+      throw new Error(res.data?.message || 'Error al guardar ITS');
     }
   } catch (error) {
     console.error('Error al guardar ITS:', error);
@@ -2737,22 +2867,73 @@ const hashPinSha256 = async (pin) => {
   return hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
 };
 
-const abrirModalFes = async (decision = 'APRUEBA') => {
+const abrirModalFes = async (decision = 'APRUEBA', obsInicial = '') => {
+  const debeRefrescarPdf = !esModoRevisionEjecutiva.value || vistaRevisionActiva.value !== 'PDF';
+  await abrirPrevisualizacionPdf(decision, obsInicial, debeRefrescarPdf);
+};
+
+const modalPrevisualizacionPdfAbierto = ref(false);
+const pinDigitsFes = ref(['', '', '', '']);
+const pinInputsFes = ref([]);
+
+const onPinFesInput = (index, event) => {
+  const val = event.target.value;
+  if (!/^\d*$/.test(val)) {
+    pinDigitsFes.value[index] = '';
+    return;
+  }
+  if (val.length > 1) {
+    pinDigitsFes.value[index] = val.slice(-1);
+  }
+  formFes.value.pin = pinDigitsFes.value.join('');
+  if (val && index < 3) {
+    pinInputsFes.value[index + 1]?.focus();
+  }
+};
+
+const onPinFesBackspace = (index, event) => {
+  if (!pinDigitsFes.value[index] && index > 0) {
+    pinInputsFes.value[index - 1]?.focus();
+  }
+  setTimeout(() => {
+    formFes.value.pin = pinDigitsFes.value.join('');
+  }, 10);
+};
+
+const abrirPrevisualizacionPdf = async (decision = 'APRUEBA', obsInicial = '', refrescarPdf = true) => {
+  const decisionNormalizada = typeof decision === 'string' && (decision === 'APRUEBA' || decision === 'RECHAZA')
+    ? decision
+    : 'APRUEBA';
+  try {
+    if (!props.readonly && !esModoRevisionEjecutiva.value && refrescarPdf) {
+      await guardar(false);
+    }
+  } catch (e) {
+    console.warn('[ModalITS] Error al autoguardar antes de previsualizar:', e);
+  }
+  pinDigitsFes.value = ['', '', '', ''];
   formFes.value = {
-    aprueba_rechaza: decision,
+    aprueba_rechaza: decisionNormalizada,
     id_motivo_rechazo: null,
-    observaciones: '',
+    observaciones: typeof obsInicial === 'string' ? obsInicial : '',
     pin: ''
   };
   errorFes.value = null;
-  mostrarModalFes.value = true;
-  await recargarPreviewPdf();
+  exitoFes.value = null;
+  if (refrescarPdf || !pdfPreviewTimestamp.value) {
+    pdfPreviewTimestamp.value = Date.now();
+  }
+  modalPrevisualizacionPdfAbierto.value = true;
+  await nextTick();
+  pinInputsFes.value[0]?.focus();
 };
 
-const cerrarModalFes = () => {
-  mostrarModalFes.value = false;
-  errorFes.value = null;
-  formFes.value.pin = '';
+const confirmarFirmaFesDesdePreview = async () => {
+  formFes.value.pin = pinDigitsFes.value.join('');
+  await confirmarFirmaFes();
+  if (!errorFes.value) {
+    pinDigitsFes.value = ['', '', '', ''];
+  }
 };
 
 const recargarPreviewPdf = async () => {
@@ -2814,10 +2995,14 @@ const confirmarFirmaFes = async () => {
 
     const res = await api.post('/operaciones/its/firmar-fes', payload);
     if (res.data && res.data.success) {
-      cerrarModalFes();
+      pinDigitsFes.value = ['', '', '', ''];
+      formFes.value.pin = '';
+      errorFes.value = null;
+      exitoFes.value = res.data.message || 'Firma FES estampada correctamente.';
       await cargarITS();
       await cargarFlujo();
       emit('actualizado');
+      pdfPreviewTimestamp.value = Date.now();
     }
   } catch (error) {
     console.error('Error al firmar FES:', error);
@@ -2877,30 +3062,37 @@ const recalcularTotales = () => {
     }
 
     const esFlete = tipo && tipo.toLowerCase().includes('flete');
-    const esJornadaFija = esFijo || String(tipo).toUpperCase().includes('FIJO');
+    const esFilaFija = String(tipo).toUpperCase().includes('FIJO');
 
     if (j.tarifa_hora === undefined || j.tarifa_hora === null || isNaN(j.tarifa_hora)) {
       if (esFlete) {
         j.tarifa_hora = Math.round(parseFloat(its.value.valor_flete_pactado || 400000) / 2);
-      } else if (esJornadaFija && vFijo > 0) {
+      } else if (esFijo && vFijo > 0) {
         j.tarifa_hora = vFijo;
-      } else {
+      } else if (!esFilaFija) {
         j.tarifa_hora = vHoraDefault;
+      } else {
+        j.tarifa_hora = 0;
       }
     }
     const hrs = parseFloat(j.horas_report || 0);
     const tarifa = parseFloat(j.tarifa_hora || 0);
 
     if (esFlete) {
-      j.subtotal = hrs * tarifa;
-    } else if (esJornadaFija) {
-      // REQ-1104: En servicio valor fijo, el subtotal comercial es el valor fijo pactado, NO hrs * tarifa
+      j.subtotal = (j.subtotal !== undefined && j.subtotal !== null && !isNaN(Number(j.subtotal)) && Number(j.subtotal) > 0)
+        ? Number(j.subtotal)
+        : ((Number(j.tarifa_hora) || 0) * (hrs > 0 ? hrs : 1));
+    } else if (esFijo) {
+      // REQ-1104: En servicio valor fijo global, el subtotal comercial es el valor fijo pactado, NO hrs * tarifa
       if (!fijoAsignado && !j.es_oculta) {
         j.subtotal = vFijo > 0 ? vFijo : tarifa;
         fijoAsignado = true;
       } else {
         j.subtotal = 0;
       }
+    } else if (esFilaFija) {
+      // Fila secundaria a Valor Fijo (ej. Rigger) cuando la grúa principal opera por Hora: no degrada ni suma 0 a las grúas
+      j.subtotal = tarifa > 0 ? tarifa : (parseFloat(j.subtotal) || 0);
     } else {
       j.subtotal = hrs * tarifa;
     }
@@ -2915,20 +3107,38 @@ const recalcularTotales = () => {
     }
   });
 
-  its.value.total_horas_report = totalHrs;
-  // SPEC-128: En servicio de Valor Fijo, si no hay jornadas cargadas o subtotal acumuló 0, el ingreso facturable de horas es el valor_fijo_pactado
-  if (esFijo && totalIngHoras === 0 && Number(its.value.valor_fijo_pactado || 0) > 0) {
-    totalIngHoras = Number(its.value.valor_fijo_pactado);
-  }
-  its.value.total_ingresos_horas = totalIngHoras;
-
-  // 2. Ingresos
-  if (totalIngFletes > 0) {
+  // SPEC-129 / SSOT: Si la API entregó resumen_financiero canónico y el ITS no ha sido persistido ni editado por el usuario, mantener paridad 1:1 con EDP
+  const esItsPersistidoOEditado = Boolean(its.value.id_its || edicionManualIngresos.value);
+  if (resumenFinancieroCanonica.value && !esItsPersistidoOEditado) {
+    if (resumenFinancieroCanonica.value.total_horas_facturables !== undefined) {
+      totalHrs = Number(resumenFinancieroCanonica.value.total_horas_facturables);
+    }
+    if (resumenFinancieroCanonica.value.subtotal_equipos_neto !== undefined) {
+      totalIngHoras = Number(resumenFinancieroCanonica.value.subtotal_equipos_neto);
+    }
+    if (resumenFinancieroCanonica.value.subtotal_fletes_neto !== undefined) {
+      totalIngFletes = Number(resumenFinancieroCanonica.value.subtotal_fletes_neto);
+    }
+    its.value.total_horas_report = totalHrs;
+    its.value.total_ingresos_horas = totalIngHoras;
     its.value.total_ingresos_fletes = totalIngFletes;
+    its.value.total_ingresos_facturables = Number(resumenFinancieroCanonica.value.total_neto || (totalIngHoras + totalIngFletes));
   } else {
-    its.value.total_ingresos_fletes = parseFloat(its.value.valor_flete_pactado || 0);
+    its.value.total_horas_report = totalHrs;
+    // SPEC-128: En servicio de Valor Fijo, si no hay jornadas cargadas o subtotal acumuló 0, el ingreso facturable de horas es el valor_fijo_pactado
+    if (esFijo && totalIngHoras === 0 && Number(its.value.valor_fijo_pactado || 0) > 0) {
+      totalIngHoras = Number(its.value.valor_fijo_pactado);
+    }
+    its.value.total_ingresos_horas = totalIngHoras;
+
+    // 2. Ingresos
+    if (totalIngFletes > 0) {
+      its.value.total_ingresos_fletes = totalIngFletes;
+    } else {
+      its.value.total_ingresos_fletes = parseFloat(its.value.valor_flete_pactado || 0);
+    }
+    its.value.total_ingresos_facturables = its.value.total_ingresos_horas + its.value.total_ingresos_fletes;
   }
-  its.value.total_ingresos_facturables = its.value.total_ingresos_horas + its.value.total_ingresos_fletes;
 
   // 3. Costos (suma de las 9 categorías)
   let totalCostos = 0;
@@ -2982,8 +3192,11 @@ const calcularHorasReales = (j) => {
     if (!j.horas_report || j.horas_report === 0) {
       j.horas_report = 1.0;
     }
-    if (!j.tarifa_hora || j.tarifa_hora === parseFloat(its.value.valor_hora_pactado || 0)) {
+    if (!j.tarifa_hora || (!j.tarifa_manual_fijada && j.tarifa_hora === parseFloat(its.value.valor_hora_pactado || 0))) {
       j.tarifa_hora = Math.round(parseFloat(its.value.valor_flete_pactado || 400000) / 2) || 200000;
+    }
+    if (!j.numero_report || j.numero_report === 'FLE-RET') {
+      j.numero_report = 'FLE-IDA';
     }
   } else if (tipo === 'Flete Solo Retorno') {
     // Tramo de carretera de regreso: Término de Faena a Retorno a Patio
@@ -2994,8 +3207,11 @@ const calcularHorasReales = (j) => {
     if (!j.horas_report || j.horas_report === 0) {
       j.horas_report = 1.0;
     }
-    if (!j.tarifa_hora || j.tarifa_hora === parseFloat(its.value.valor_hora_pactado || 0)) {
+    if (!j.tarifa_hora || (!j.tarifa_manual_fijada && j.tarifa_hora === parseFloat(its.value.valor_hora_pactado || 0))) {
       j.tarifa_hora = Math.round(parseFloat(its.value.valor_flete_pactado || 400000) / 2) || 200000;
+    }
+    if (!j.numero_report || j.numero_report === 'FLE-IDA') {
+      j.numero_report = 'FLE-RET';
     }
   } else if (tipo === 'Flete Ida y Retorno') {
     // Ambos tramos carreteros
@@ -3008,7 +3224,7 @@ const calcularHorasReales = (j) => {
     if (!j.horas_report || j.horas_report === 0) {
       j.horas_report = 1.0;
     }
-    if (!j.tarifa_hora || j.tarifa_hora === parseFloat(its.value.valor_hora_pactado || 0)) {
+    if (!j.tarifa_hora || (!j.tarifa_manual_fijada && j.tarifa_hora === parseFloat(its.value.valor_hora_pactado || 0))) {
       j.tarifa_hora = parseFloat(its.value.valor_flete_pactado || 400000);
     }
   } else {
@@ -3021,13 +3237,16 @@ const calcularHorasReales = (j) => {
       j.horas_reales = parseFloat((minTotales / 60).toFixed(2));
     }
 
-    const esFijo = esServicioValorFijo.value || String(j.tipo_servicio || '').toUpperCase().includes('FIJO');
-    if (esFijo) {
+    const esFijoGlobal = esServicioValorFijo.value;
+    const esFilaFija = String(j.tipo_servicio || '').toUpperCase().includes('FIJO');
+    if (esFijoGlobal || esFilaFija) {
       // REQ-1104: En valor fijo, j.horas_report refleja las horas reales de terreno sin forzar piso mínimo
       j.horas_report = j.horas_reales > 0 ? j.horas_reales : (parseFloat(j.horas_report || 0) || 0);
-      const vFijo = Number(its.value.valor_fijo_pactado || its.value.valor_hora_pactado || 0);
-      if (!j.tarifa_hora || j.tarifa_hora === 0) {
-        j.tarifa_hora = vFijo;
+      if (esFijoGlobal) {
+        const vFijo = Number(its.value.valor_fijo_pactado || its.value.valor_hora_pactado || 0);
+        if (!j.tarifa_hora || j.tarifa_hora === 0) {
+          j.tarifa_hora = vFijo;
+        }
       }
     } else {
       const pisoMin = parseFloat(its.value.horas_minimas_pactadas || 4.0);
@@ -3038,7 +3257,7 @@ const calcularHorasReales = (j) => {
         // Fila de Report validado: nunca reducir por debajo del mínimo/horas validadas en el Report, solo subir si horas_reales lo supera
         j.horas_report = Math.max(parseFloat(j.horas_report || 0), j.horas_reales, pisoMin);
       }
-      if (!j.tarifa_hora || j.tarifa_hora > 150000) {
+      if (!j.tarifa_hora && !j.tarifa_manual_fijada) {
         j.tarifa_hora = parseFloat(its.value.valor_hora_pactado || 85000);
       }
     }
@@ -3065,7 +3284,7 @@ const toggleOcultarFila = (j) => {
 };
 
 const agregarJornada = () => {
-  const hoy = new Date().toISOString().split('T')[0];
+  const hoy = fechaLocalYYYYMMDD();
   const tarifa = parseFloat(its.value.valor_hora_pactado || 0);
   const hrs = parseFloat(its.value.horas_minimas_pactadas || 8.0);
   jornadas.value.push({
@@ -3094,7 +3313,7 @@ const agregarJornada = () => {
 };
 
 const agregarJornadaDocFisico = () => {
-  const hoy = new Date().toISOString().split('T')[0];
+  const hoy = fechaLocalYYYYMMDD();
   const tarifa = parseFloat(its.value.valor_hora_pactado || 0);
   const hrs = parseFloat(its.value.horas_minimas_pactadas || 8.0);
   jornadas.value.push({
@@ -3124,7 +3343,7 @@ const agregarJornadaDocFisico = () => {
 };
 
 const agregarJornadaPisoMinimo = () => {
-  const hoy = new Date().toISOString().split('T')[0];
+  const hoy = fechaLocalYYYYMMDD();
   const tarifa = parseFloat(its.value.valor_hora_pactado || 0);
   const hrs = parseFloat(its.value.horas_minimas_pactadas || 8.0);
   jornadas.value.push({
@@ -3154,7 +3373,7 @@ const agregarJornadaPisoMinimo = () => {
 };
 
 const agregarFlete = (tipo = 'Flete Solo Ida') => {
-  const hoy = new Date().toISOString().split('T')[0];
+  const hoy = fechaLocalYYYYMMDD();
   const montoFlete = Math.round(parseFloat(its.value.valor_flete_pactado || 400000) / 2) || 200000;
   jornadas.value.push({
     id_jornada: null,
@@ -3247,7 +3466,7 @@ const subirComprobante = async (event, item) => {
 
 const agregarItemCosto = (cat) => {
   const catKey = normalizarCatKey(cat);
-  const hoy = new Date().toISOString().split('T')[0];
+  const hoy = fechaLocalYYYYMMDD();
   if (!costos.value[catKey]) costos.value[catKey] = [];
   
   if (catKey === 'combustible') {
@@ -3604,6 +3823,7 @@ const necesitaColumnaOC = (cat) => {
 
 // Plantillas y Contexto (Recalcula Hora Operador según Régimen URBANO vs RURAL)
 const cambiarContexto = (ctx) => {
+  edicionManualIngresos.value = true;
   its.value.tipo_contexto = ctx;
   (jornadas.value || []).forEach(j => calcularHorasReales(j));
   const hrsMin = parseFloat(its.value.horas_minimas_pactadas || 8);

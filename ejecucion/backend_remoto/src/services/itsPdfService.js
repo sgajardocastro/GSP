@@ -12,6 +12,7 @@ const fs = require('fs');
 const os = require('os');
 const { exec } = require('child_process');
 const { v4: uuidv4 } = require('uuid');
+const { esCompatibleFamiliaEquipo } = require('./motorValorizacionService');
 
 const LOGO_GSP_BASE64 = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAaQAAACSCAYAAAAKGL4xAAARR0lEQVR42u2d3ZGsOBJGxwRiDejABEzABEzgZd8xAQP2ARMwARMwAQ8GE/CgtnuD2qmpQSIlpYSoPg8n4kbf7oISqfyUPxJ/PB6PPwAAAK6GQQAAAAQJAAAAQQIAAAQJAAAAQQIAAAQJAGR8/es/1TfNNy3jAQgSAKQUnv6b6Zvxm2H/WcEYAYIEANrCU3xT78LzIzrLN49v5v1nNQIECBKDAKAtPuVL1PMjONsuPo9diIiAABAkgCiRj0l8flj3iAgBAkCQAFQF6Ce11u31nvVNfB67IE3775SMGQCCBBAj+nkYeKbhasYNAEEC0Kr9tLu4LBYBehAFASBIADEEaDSk395TcdSCABAkANUUnCQCejYk/PxuxfgBIEgAGhtPe6EAvdaDECEABAlAJQ03HbRg20SIehAAggSgEgUNDlHQMx2HCAEgSAAqtaDRIQqiJgSAIAGoidAzFfdw4NkdhwgBIEgAQfWgzjEV9+R/LdqMIwCCBHCFCC17FMU+IQAECSC5CD3rQjQnACBIAMlF6Hl0Dyk5AAQJIGljwnurNik5AAQJwEuImgARejYo1IwlAIIE4LtZ1XWf0Hs01BMNASBIACF1oTUgGpqpDQEgSABXpeQ2OuUAgEGAkGhoCEjJPdNy7Bs6H+v2RMw5hQIQJPi1znEOECHScnpihCgBggREQwHdcjhOXTFClABBAqIhB0fZUx/y6lJ0HmvGDhAk+LRoqA/slGMTq84mYudUKGMHCBJ8ggOs95TaQ0GIWsZU5Zm4LgpGxg0QJLh7Wm5RECIaFfSfjWu6tGfcAEGCO6aDeoUmhacQ1YxrlOfUOz4LngMgSHCr+pBGWg4hSrfh2OWZUK8DBAluUR+aEaKP7rSjww4QJPgV9SGE6LpnSIcdIEhw6/pQq9C2jRDl8TwXGhoAQYLf3KiAEOXzXKU1P1rtAUEChAiiN6LUAmhoAAQJPqJjjg2tAIAgAUIE4j1J8wFEs4Agwe2FaOMV4bfrmGTvESBI8FFC9NhfJYEju1+tkLPrAEGCjxGiiddA3Nom3l8Tz9mBgCDB7YRoodbwkWm7hUgXECS4Q/v2s05Ew8Jn70tClABBgqyF6EHDwu8SJcYFECQIdSxdBCGiTvR57d7twc/fn3vFeAGCBL61gFVZiFbqRB8dDbUngkRqFhAkcHIuteLp23/bT8T4fqzNDC/Puns5KoiX8wGCBN6dc7OyEJGe+90bYtkgCwgSODcsjBGEiPTc77Kjs6h6YJwAQYLUnXO89+b32pNJlDitARAkSNqw8HwtBOk5bGvcbWEgSgYECUzOoopUJ2JzKwAgSHBpneixfy7FagBAkOCSja00LQAAggRO+4nWSFERr4YAAAQJRPuJpkhCxIncAIAgwaXpOVq5AQAQJHF6bokYFXEoJgAAgnTaPTdEEiKiIgAABEm8ATFWem4lKgIAQJAkTQtzxKiIDjoAAATpVIz6yFERHXQAAAiSVYiqiE0Lz1dEEBUBACBI1qaFPqIQcQYdAACCdOlJC8927hIDAwBAkK5q5aadGwAAQbo8KqJxAQAAQbo8KqJxAQAAQbo0Kvqhw5AAABCks31Fj8gpOk5cAABAkC7bV0SKDgAAQbo8KiJFBwCAIFmFKPYZdKToAAAQpFMxaiKeQUeKDgAAQRK1c08JUnRsdAUAQJCsjQux27k3NroCACBIVzcucBYdAACCZE3RzQnEaKReBACAIF3ZuEBLNwAAgmQVoyGBEFEvAgBAkKx7ixbqRQAACNJvSNGxvwgAAEG6NEX3w4ABAAAgSKYuuiWRGLUe+566vQNvvoBBYXzLgOtXCtf3Gbsu8nX6C2x8vohxt+Hywu9QKy1YrxzD/mwMd3+RdH55jGO9f5fYYzbtdlfcRpD2wdkSNS9Ujk58TCSS1tSiwhiHiP2ocH3fa1cRr9NfYOePDOgCvsN8sR1tmYxhb7nHzvGzysQ2uF4wXiLfm4MYdYkGxKl5YV/lZG/8idKgW0itbR/LkENti0jXaT7U1qPYlNKm9CIwyn/kPoaO8237wHKId3bqN5xF99hXdYXjva0ZGX4TMM7NFWlO5XsYhddpc12ZvqQTc7GpzXFO1BlEZ3VmgnQ4ho5R5JzI9to72N2VZ9GlqheNN11JBDvOfUWpFeUtFx/31Gpf5wK7nzOzq9ZhgaZlR2vmx4a5UgemFYcEdtfcIbK8RJAStnR7r8YyStUFOc4Iol9d6Ig3QTE5u5WpUh3t0rRdBCGtPyDCPPwuu3hnczqM8mLiEXtx+4kHowalmDJcTcwZ5YtHz3tZU0RpjtcZE9t+eUdBijRnxw+JMP+xSPNIK9a/qG55usj+xHrR9hXQRukxAZfIbZN9RqLq1dyQqJBcxIgOPjhtcrpoi1yziW1Hq+d820Ica25p40xFfLtMkBLXi4LEaL/fKaf8b4K60RYz8ozk1GqF69SZZwdqRzqPSLRSTPVsMVNVHh2UbYLGiSUwrbgmsLvNw4cOu71KGD2uMV8iSAn3Fz0jlULhnhfHa7YezsNKwvvfPNrblwy6e/7RCu6RmigSC9IUa4x9x1p5Ze360sw1coRZe4r6ErIgzamO6ZEmXj0jV9dnMyQXpMS5y0XLwWTUGtknqBu1nsXiKoOOxekOez88FwpTgihsUYzmOs9nXUeMMMsEc7TIeWO2R9agCciCqUTHn7DfQvWFepnlWoeIq5QxwKDGSDns1dewP6zDrveo0baOke6k5MSmgBX5GDPCjFwqaHLfmJ2qnqWZLr/beXSL9hlvN2jNLSPUjY5SXmvo6lAhhz04Rtb/rxnmtvcj1FElWNT1SnWjInCrQRErwoyUpVlMGQKPRWEV2e6S1LM0hU970oW2974eYNjsyltmnOvPon3dwwlUCinWVrhA8Un9zI4OovxKUPBOuEu+StCVVynUjWqF79rFijAjpe2Mp75k2GG3pMgaaArflc0L84vwlDfuUrt0r4hH3n5565KpPCfvEiuU91ipL7FqF1emTiIeX7UobXd4taPacxGyxkwJRcrYzFc1ruR40LBmujzl6m95NdzMX5teZBQp9ZH3towB0WGl3NhSpNi3k/mRQXOChpAmQmv+FFBDrmOdURixuaoIjEjGzNLEfYCvVLtO7NNjp92YbvtWVuWW7sbDyTQJIrnCc+KPMUP5SA55vcCGVs8FQoyU0xjxaJkytMFGOxW2fz/J3Bwcx6HOvMNOrRVbOUPTqAvS/pDHTxWhzPYGlAnOqWs9mxCszQ2hoXykJplbddgpf/9BoW4k7XpcQyOO1B2UjvdcB0aZnfb+xdeMheeRT6PDtVpP26lUBcngJNYvwZsUbyAWfWRG14maaG/PErqXKVYO+0v/vVS5v5SvjrCfbzas6PuIdtR/KTU3OD7/cXeWLvNyCBXQTF7vMGZ+ZNBpujz0GKD5K/FLzn7ZacxTwjPRSs/c86IUCbaJNlnn/lK+wjPl5HTqR8Rz6nybZFatTs0Ehzhvmb4ao89ckCY1QXpbqY5fF7wH/pe8XtropCN3APbKbeSqezIUm0yqxHaV3QkSkV9JMCi3kTtHmAlOaRgzPcS0vtOrOrwF6euvdxiNd0/L3eCNirbVcsxNx2vAqn6MvSdDy4nepcPuxidAbwFzatSKMCN/xybiK1ZUNtFnuMAWdRVKHfX0qUKU8dsoO4X9Rq5H75eeaZKjHfvqezIUJtlygV3l9vZQVzv3eY1DFbCIKDQizIgLzEUhrZgqjZhL2k680JKsSutf0v0257qa8Eh/BR8265Eia1McJhrY0JH7S/nazNLSq4IdjYELMd89XDHSkqYDVescnX7ity2o+CJasfN6bfl2MCF96kaVwng0ISvHyIeJ+qYub9Vhl0HdqL5CBBVb5jXrKJNlC0YOb2UdIh7pluyNBYjR31diV3LYNr//3OVz2gvHpHwRUZe/qx3vq/Ic4+qCuqT4/hKk6lzGqlO89hSQOnb5u6MTKELn5SA8SeJq/9GeLEa6RPcx7dfyiqwRIwAAyAIGAQAAECQAAAAECQAA7iFIOZ6DBAAA9wZBAgCA+woSAAAANSQAAECQAAAAECQAAECQ4C/+/HfZfjMf0Fr+ZnZk+qZ7+fvC4zPG13v6/ndluuf9d10/v7V8t+5gDLqD3ysN9yX5bo3h2QzCz+h/xtXx2Qff6/6dZw8qh/s0jUFt+P3e5ZqW7zCd3Fft+Hyqk3lXCefbYBqXk+faSMbWw1d0lr+ZfHzF05YNvmLwsJXK8jfFfs0plg0jSHKH9DCwWh7ew5PxZSL7fkb74nTe/6/Z/8/rc0/Goz5wEn/7nf3nTcB3698msuvfby6ipHGvAc+ydLhPqz05fCeTw1+kz/3lb0bP51Oa7Ofo2RnGdzDd94twiOzj4HcWLV8RMBfPfEVvuFbnYisvi5HN8x4RJEUx+hGW9WTAa+EEkTJbxMTVER45hDLg/mrLRH7sY1WcTeTA77YqfEbtYAOX3avDPZY2B39g05vLNfcV9cNR9FoF+11t3+XkWp3BBiXzaz4Z29HTVzSRfEVnWpQ6CKZxsSZ4/sE2jCDJJvokXaUIViHjPglemS1GdiQmw8FnrJYJ7bI6nA4++28InetkmciTZVyPwv3V5GAN/7cefEaoIGncq/RZvtIqRnGV0KbngAixEIzb0fPZLPZ7en8Wm6wNDni0RF9H99BIog+hr5gi+YpBkK2QCKZJyJYD4eoFdAiSnhh1BieyCibjaEh31W/0lokwGybZO6NDWs62OlwMjnY4S8NZvquTUApTn7Phu60Oq3sXQdK411koarOLEDlEcYMwahkFqZrVMKbd299utuj55N47xzTUYWrvJHKSpKAqk9gJRWU9S8OaxlLoKwZbalwgmJ0kHWkYm0VQDywRpHh1o2U38l4wGWeDgYrrGwYHtgg+Y7F8h9FBVA6dwFEa5eDzNsMEaBxXvrVhUWCsGUidVUBtxulePWoEtVIkv779W1IH6AV1o9oQ/a4naS7X6EaUhjLY5Hry2YVhfm+GiM4oKie+ohOM8WywcZdam1VUTIJpuX51srjw8h0IUpy6UXW2OjcYaCV4gINNTIR5+fYs1SAM3Q+dgEEopUXP0lFMWsOqrhWmUQqTsxLagsa9Vn9GamQ4EY7hwAZfnZk1cjxxiq0pgrcV2Q1dl4shuhFFtjbxs0ROpvurXeoiSr7iSARdfEVpSw2efNZisNvxIG27/OlZ40KQ4taNziajrXaySozdJCbC7r3ZY3W4CvLB5UkarhF+t9Yh/HdJo2zCus7k2O4feq+NQcRP63UhUdyJI2oMdl4In6XVkVmeT+fQCDILa1Cra1OELfoSRCezg6/oTjIFhcVXLML5ZJuTkrrR0WJye2sprwV00q49BCmsbuQ6GWuH1btLF1otLDjbGgeKgK6e6iyNcpKWnE9qBqk67NrA2kyKe10D08uDZQE0nThrabRbGX6vsHznVZC67j3SyocpJ8eGoUrY4j4o+IpJwVesgq0dkkaLwVTzTjnXECTZxF4t3WYuk7EWGplNTEphSslndfgQrsbO0jy2Fdl4kkZZBTnzKrBVdnS0CY17nWKmOk4K94OpscDirBdhR2BlcGTdSRv6cOLAi8C28V4wN6xNABaxtaVhN0dfUdrERFrLtGzt6ISRuWlv4RKwl8zYxIIgySf2KN3lbtnp3hh+XgpPAGhddobbdrJbdq63PicPSO/LsgPedELEJLiv4aA7qXY4bWLy7F6bQu/V4ZQCr067ExuojuzZ8Iy63X7/0S11UmMz2VlleD6TpQ2+OMgASE8GGN8WR43pFAaTfQtPXKg8fEVn8BWikyhcfYXllJfC8bSI0tN+Bw0xooYEAKkahzbtegNwlh0AgI8oNSGNHIAgAQAAIEgAAIAgAQAAIEgAAIAgAQAAIEgAAPC7+S+yU7Dw0LlytAAAAABJRU5ErkJggg==';
 
@@ -51,8 +52,15 @@ function formatCLP(val) {
 function formatDateCL(dateStr) {
   if (!dateStr) return '—';
   try {
-    const d = new Date(dateStr);
+    if (typeof dateStr === 'string') {
+      const m = dateStr.trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+      if (m) return `${m[3]}/${m[2]}/${m[1]}`;
+    }
+    const d = dateStr instanceof Date ? dateStr : new Date(dateStr);
     if (isNaN(d.getTime())) return String(dateStr);
+    if (d.getUTCHours() === 0 && d.getUTCMinutes() === 0 && d.getUTCSeconds() === 0) {
+      return `${String(d.getUTCDate()).padStart(2, '0')}/${String(d.getUTCMonth() + 1).padStart(2, '0')}/${d.getUTCFullYear()}`;
+    }
     return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
   } catch (e) {
     return String(dateStr);
@@ -143,18 +151,34 @@ function buildItsHtml(data) {
   const fFin = formatDateCL(its?.fecha_termino || proyecto?.fecha_termino || (jornadas && jornadas[jornadas.length - 1]?.fecha));
   const fechas = `${fIni} AL ${fFin}`;
 
-  const esValorFijo = Boolean(
-    its?.es_valor_fijo || 
-    Number(its?.valor_fijo_pactado || its?.valor_fijo || crmV1?.valor_fijo || 0) > 0 || 
-    lineasCrm.some(l => String(l.unidad || '').toUpperCase().includes('FIJO'))
-  );
+  const esValorFijo = Boolean(its?.es_valor_fijo);
+  const fijosAdicionalesCrm = lineasCrm
+    .filter(l => {
+      const t = String(l.tipo || l.categoria || '').toUpperCase();
+      const s = String(l.subcategoria || '').toUpperCase();
+      const d = String(l.descripcion || l.concepto || '').toUpperCase();
+      const u = String(l.unidad || '').toUpperCase();
+      const esF = u.includes('FIJO') || u.includes('SUMA ALZADA') || t.includes('FIJO') || d.includes('VALOR FIJO');
+      const esTr = t.includes('TRASLADO') || t.includes('FLETE') || u.includes('FLETE') || u.includes('TRASLADO') || d.includes('FLETE') || d.includes('TRASLADO');
+      const esSec = Boolean(l.id_linea_servicio_padre || t.includes('PERSONAL') || s.includes('RIGGER') || d.includes('RIGGER') || ['OTROS', 'ACCESORIO', 'HIJO_COMERCIAL', 'PERSONAL'].includes(String(l.rol_nodo || '').toUpperCase()));
+      return esF && !esTr && esSec;
+    })
+    .reduce((acc, l) => acc + Number(l.valorUnitario || l.valor_unitario || l.precio_unitario || l.subtotal || 0), 0);
+
   const valorFijo = Number(
-    its?.valor_fijo_pactado || 
-    its?.valor_fijo || 
-    crmV1?.valor_fijo || 
-    (esValorFijo ? (its?.total_ingresos_horas || its?.valor_hora_pactado || 0) : 0)
+    its?.valor_fijo_pactado ||
+    its?.valor_fijo ||
+    (esValorFijo ? (crmV1?.valor_fijo || its?.total_ingresos_horas || its?.valor_hora_pactado || 0) : fijosAdicionalesCrm)
   );
-  const valorFlete = Number(its?.valor_flete_pactado || crmV1?.valor_flete || crmV1?.flete || 0);
+  const valorFleteCrm = lineasCrm
+    .filter(l => {
+      const t = String(l.tipo || l.categoria || '').toUpperCase();
+      const u = String(l.unidad || '').toUpperCase();
+      const d = String(l.descripcion || l.concepto || '').toUpperCase();
+      return t.includes('TRASLADO') || t.includes('FLETE') || u.includes('FLETE') || u.includes('TRASLADO') || d.includes('FLETE') || d.includes('TRASLADO');
+    })
+    .reduce((acc, l) => acc + Number(l.subtotal || l.valorUnitario || l.valor_unitario || l.precio_unitario || 0), 0);
+  const valorFlete = Number(its?.valor_flete_pactado || its?.total_ingresos_fletes || crmV1?.valor_flete || crmV1?.flete || valorFleteCrm || 0);
   const valorHora = esValorFijo ? 0 : Number(its?.valor_hora_pactado || 0);
 
   const regimen = its?.tipo_contexto === 'RURAL' ? 'RÉGIMEN RURAL' : (esModalidadMensual ? 'MODALIDAD MENSUAL' : 'RÉGIMEN URBANO');
@@ -164,14 +188,20 @@ function buildItsHtml(data) {
 
   // Tripulación deduplicada con nombres reales y cargos
   const tripMap = new Map();
-  const tripArr = Array.isArray(jfProy?.ejecucion_v1?.tripulacion_asignada) ? jfProy.ejecucion_v1.tripulacion_asignada : [];
-  tripArr.forEach(t => {
-    const nom = (t.nombre_trabajador || t.nombre_completo || t.nombre || t.name_frst || t.personal || t.usuario || '').trim();
-    const cargo = (t.cargo || t.rol || t.tipo || '').trim();
-    if (nom && !tripMap.has(nom.toUpperCase())) {
-      tripMap.set(nom.toUpperCase(), cargo ? `${nom} (${cargo})` : nom);
-    }
-  });
+  // PLAN DE CONTINGENCIA: Tripulacion obtenida desde asignaciones relacionales o costos (desconectado de jfProy)
+  if (Array.isArray(asignaciones)) {
+    asignaciones.forEach(a => {
+      if (a.operador_nombre && !tripMap.has(a.operador_nombre.toUpperCase())) {
+        tripMap.set(a.operador_nombre.toUpperCase(), `${a.operador_nombre} (Operador)`);
+      }
+      if (a.rigger_nombre && !tripMap.has(a.rigger_nombre.toUpperCase())) {
+        tripMap.set(a.rigger_nombre.toUpperCase(), `${a.rigger_nombre} (Rigger)`);
+      }
+      if (a.conductor_nombre && !tripMap.has(a.conductor_nombre.toUpperCase())) {
+        tripMap.set(a.conductor_nombre.toUpperCase(), `${a.conductor_nombre} (Chofer)`);
+      }
+    });
+  }
   (costos?.costo_hora_operador || []).forEach(c => {
     const nom = (c.nombre_personal || c.personal || '').trim();
     const rol = (c.rol_personal || c.categoria || 'Operador').trim();
@@ -193,83 +223,163 @@ function buildItsHtml(data) {
   const patenteGruaReal = jorGruaReal?.patente || costoGruaReal?.patente;
   const modeloGruaReal = jorGruaReal?.equipo_modelo || costoGruaReal?.subcategoria;
 
-  // Filtrar líneas CRM: excluir riggers fantasma y fletes para equipos
+  // Filtrar líneas CRM: excluir riggers/personal y fletes para equipos
   const lineasEquiposCrm = lineasCrm.filter(l => {
     const tipo = String(l.tipo || l.categoria || '').toUpperCase();
+    const subcat = String(l.subcategoria || '').toUpperCase();
     const desc = String(l.descripcion || l.concepto || '').toUpperCase();
     const unid = String(l.unidad || '').toUpperCase();
     const esFlete = tipo.includes('TRASLADO') || tipo.includes('FLETE') || unid.includes('FLETE') || unid.includes('TRASLADO') || desc.includes('FLETE') || desc.includes('TRASLADO');
-    return !esFlete;
+    const esPers = tipo.includes('PERSONAL') || subcat.includes('RIGGER') || desc.includes('RIGGER');
+    return !esFlete && !esPers;
   });
 
-  // 1. Grúa Principal
-  const eqGruaPrincipal = (asignaciones?.equipos || []).find(e => {
-    const tipo = String(e.tipo_equipo || '').toUpperCase();
-    return tipo.includes('GRÚA') || tipo.includes('GRUA');
-  }) || asignaciones?.equipos?.[0];
-
-  const descComercialGrua = (lineasEquiposCrm[0] && lineasEquiposCrm[0].descripcion) || proyecto?.glosa_servicio || proyecto?.nombre_proyecto || 'Servicio de Grúa e Izaje';
-  const tripGruaStr = eqGruaPrincipal?.tripulacion_str || (() => {
-    const partes = [];
-    const op = (asignaciones?.personal || []).find(p => String(p.rol_personal || '').toUpperCase().includes('OPERADOR'));
-    const rig = (asignaciones?.personal || []).find(p => String(p.rol_personal || '').toUpperCase().includes('RIGGER'));
-    if (op) partes.push(`${op.name_frst} ${op.apellido_pat || ''}`.trim() + ' (OPERADOR GRÚA)');
-    if (rig) partes.push(`${rig.name_frst} ${rig.apellido_pat || ''}`.trim() + ' (RIGGER)');
-    return partes.join(', ') || 'Personal Operacional Asignado';
-  })();
-
-  const grúaPrincipalObj = {
-    patente: patenteGruaReal || eqGruaPrincipal?.patente || 'S/P',
-    subcategoria: modeloGruaReal ? `GRÚA / ${modeloGruaReal}` : (eqGruaPrincipal?.modelo ? `GRÚA / ${eqGruaPrincipal.modelo}` : 'GRÚA PRINCIPAL'),
-    glosa_comercial: descComercialGrua,
-    horas_minimas: esValorFijo ? 'NO APLICA (VALOR FIJO)' : '9 HORAS DIARIAS',
-    valor_hora_display: esValorFijo ? '— (VALOR FIJO)' : `$${formatCLP(valorHora)}`,
-    ots_asociadas: codigoOt,
-    personal_tripulacion: tripGruaStr
+  const resolverLineaCrmParaEquipo = (eqObj, usedLineIdx) => {
+    if (eqObj?.id_equipo) {
+      const idxById = lineasEquiposCrm.findIndex((l, i) =>
+        !usedLineIdx.has(i) &&
+        Number(l.equipo_asignado_id || l.id_equipo || l.id_equipo_sugerido || 0) === Number(eqObj.id_equipo) &&
+        esCompatibleFamiliaEquipo(l, eqObj)
+      );
+      if (idxById >= 0) { usedLineIdx.add(idxById); return lineasEquiposCrm[idxById]; }
+    }
+    const idxComp = lineasEquiposCrm.findIndex((l, i) => !usedLineIdx.has(i) && esCompatibleFamiliaEquipo(l, eqObj));
+    if (idxComp >= 0) { usedLineIdx.add(idxComp); return lineasEquiposCrm[idxComp]; }
+    const idxRem = lineasEquiposCrm.findIndex((_, i) => !usedLineIdx.has(i));
+    if (idxRem >= 0) { usedLineIdx.add(idxRem); return lineasEquiposCrm[idxRem]; }
+    return null;
   };
 
-  const equipos = [grúaPrincipalObj];
-  const patentesYaMostradas = new Set([(grúaPrincipalObj.patente || '').replace(/[^A-Z0-9]/gi, '').toUpperCase()]);
+  const formatearHrsMinEquipo = (eqObj, lMatch) => {
+    if (eqObj?.horas_minimas) return eqObj.horas_minimas;
+    if (esValorFijo) return 'NO APLICA (VALOR FIJO)';
+    const unid = String(lMatch?.unidad || lMatch?.unidad_cobro || '').toUpperCase();
+    if (unid.includes('MES') || esModalidadMensual) return 'MODALIDAD MENSUAL';
+    if (unid.includes('FIJO') || unid.includes('SUMA ALZADA')) return 'NO APLICA (VALOR FIJO)';
+    const hrs = Number(lMatch?.pisoMinimo || lMatch?.piso_minimo || lMatch?.horas_minimas || lMatch?.cantidad_horas || (Number(its?.horas_minimas_pactadas) > 0 ? its.horas_minimas_pactadas : 8));
+    return `${hrs} HORAS DIARIAS`;
+  };
 
-  // 2. Incorporar equipos adicionales de asignaciones?.equipos o jornadas (ej. Tracto Camión)
-  const poolEquiposExtra = [
+  const formatearValorHoraEquipo = (eqObj, lMatch, jMatch) => {
+    if (esValorFijo) return '— (VALOR FIJO)';
+    const unid = String(lMatch?.unidad || lMatch?.unidad_cobro || '').toUpperCase();
+    if (unid.includes('FIJO') || unid.includes('SUMA ALZADA')) return '— (VALOR FIJO)';
+    const lCompatible = lMatch && esCompatibleFamiliaEquipo(lMatch, eqObj);
+    const val = Number(
+      (eqObj?.valor_hora !== undefined && eqObj?.valor_hora !== null && Number(eqObj.valor_hora) > 0)
+        ? eqObj.valor_hora
+        : ((lCompatible ? (lMatch.valorUnitario || lMatch.precio_unitario || lMatch.valor_unitario) : 0) || jMatch?.tarifa_hora || (lMatch?.valorUnitario || lMatch?.precio_unitario || lMatch?.valor_unitario) || valorHora || 0)
+    );
+    if (unid.includes('MES') || esModalidadMensual) return `$${formatCLP(val)} / MES`;
+    return `$${formatCLP(val)}`;
+  };
+
+  const esEquipoOperativoCheck = (eqObj, lMatch) => {
+    if (eqObj?.es_equipo_operativo !== undefined) return Boolean(eqObj.es_equipo_operativo);
+    if (lMatch) return true;
+    const txt = `${eqObj?.tipo_equipo || ''} ${eqObj?.modelo || ''} ${eqObj?.subcategoria || ''}`.toUpperCase();
+    return ['GRÚA', 'GRUA', 'HORQUILLA', 'MANIPULADOR', 'PLUMA', 'ALZAHOMBRE', 'PLATAFORMA', 'TIJERA'].some(k => txt.includes(k));
+  };
+
+  const equipos = [];
+  const patentesYaMostradas = new Set();
+  const usedLineIdx = new Set();
+
+  const poolCandidatosEquipos = [
     ...(asignaciones?.equipos || []),
-    ...(jornadas || []).map(j => ({ patente: j.patente, modelo: j.equipo_modelo, tipo_equipo: j.tipo_servicio, conductor_nombre: j.conductor_nombre, tripulacion_str: j.conductor_nombre ? `${j.conductor_nombre} (CONDUCTOR)` : '' }))
+    ...(jornadas || [])
+      .filter(j => j.tipo_servicio !== 'Registro de Viaje' && !String(j.tipo_servicio || '').toLowerCase().includes('flete') && !String(j.tipo_servicio || '').toLowerCase().includes('traslado'))
+      .map(j => ({
+        id_equipo: j.id_equipo || null,
+        patente: j.patente,
+        modelo: j.equipo_modelo,
+        tipo_equipo: j.tipo_servicio,
+        conductor_nombre: j.conductor_nombre,
+        tripulacion_str: (j.operador_nombre || j.conductor_nombre) ? `${j.operador_nombre || j.conductor_nombre}` : ''
+      })),
+    ...(jornadas || [])
+      .filter(j => j.tipo_servicio === 'Registro de Viaje')
+      .map(j => ({
+        id_equipo: j.id_equipo || null,
+        patente: j.patente,
+        modelo: j.equipo_modelo,
+        tipo_equipo: j.tipo_servicio,
+        conductor_nombre: j.conductor_nombre,
+        tripulacion_str: j.conductor_nombre ? `${j.conductor_nombre} (CONDUCTOR)` : ''
+      }))
   ];
 
-  poolEquiposExtra.forEach(eq => {
+  // Si no hay asignaciones ni jornadas, usar líneas CRM de equipos para no quedar vacío
+  if (poolCandidatosEquipos.length === 0 && lineasEquiposCrm.length > 0) {
+    lineasEquiposCrm.forEach(l => {
+      poolCandidatosEquipos.push({
+        id_equipo: l.equipo_asignado_id || l.id_equipo || null,
+        patente: patenteGruaReal || 'S/P',
+        modelo: l.subcategoria || l.tipo || 'Grúa Principal',
+        tipo_equipo: l.tipo || 'Grúa',
+        es_equipo_operativo: true
+      });
+    });
+  }
+
+  poolCandidatosEquipos.forEach(eq => {
     const rawPat = eq.patente || '';
     const normP = rawPat.replace(/[^A-Z0-9]/gi, '').toUpperCase();
-    if (!normP || normP === 'PERSONAL' || normP === 'SP' || patentesYaMostradas.has(normP)) return;
+    const dedupKey = normP || (eq.id_equipo ? `ID_${eq.id_equipo}` : '');
+    if (!dedupKey || normP === 'PERSONAL' || patentesYaMostradas.has(dedupKey)) return;
 
-    // Descartar semirremolques, ramplas accesorios y camionetas livianas de supervisión/escolta
     const esAccesorio = String(eq.modelo || eq.tipo_equipo || '').toUpperCase().includes('SR 3M') || String(eq.tipo_equipo || '').toUpperCase().includes('RAMPLA') || String(eq.tipo_equipo || '').toUpperCase().includes('SEMI-REMOLQUE') || String(eq.tipo_equipo || '').toUpperCase().includes('SEMIRREMOLQUE');
     if (esAccesorio) return;
 
     const esVehiculoLiviano = normP.startsWith('RK') || normP.startsWith('CL') || String(eq.modelo || '').toUpperCase().includes('CAMIONETA') || String(eq.modelo || '').toUpperCase().includes('DX');
     if (esVehiculoLiviano) return;
 
-    // Si ya mostramos un tracto camión y viene otro, evitar duplicar
-    const esTracto = String(eq.tipo_equipo || eq.modelo || '').toUpperCase().includes('TRACTO') || String(eq.tipo_equipo || eq.modelo || '').toUpperCase().includes('CAMION') || String(eq.tipo_equipo || eq.modelo || '').toUpperCase().includes('TRANSPORTE');
-    if (esTracto) {
+    const jMatch = (jornadas || []).find(j => (eq.id_equipo && j.id_equipo && Number(j.id_equipo) === Number(eq.id_equipo)) || (normP && (j.patente || '').replace(/[^A-Z0-9]/gi, '').toUpperCase() === normP));
+    const lMatch = resolverLineaCrmParaEquipo(eq, usedLineIdx);
+    const esOperativo = esEquipoOperativoCheck(eq, lMatch);
+    const esTracto = !esOperativo && (String(eq.tipo_equipo || eq.modelo || '').toUpperCase().includes('TRACTO') || String(eq.tipo_equipo || eq.modelo || '').toUpperCase().includes('CAMION') || String(eq.tipo_equipo || eq.modelo || '').toUpperCase().includes('TRANSPORTE'));
+
+    if (esOperativo) {
+      patentesYaMostradas.add(dedupKey);
+      const tipoLabel = String(eq.tipo_equipo || lMatch?.tipo || 'GRÚA').toUpperCase();
+      const modeloLabel = eq.modelo || eq.subcategoria || lMatch?.subcategoria || 'PRINCIPAL';
+      const tripFallback = (() => {
+        const partes = [];
+        const op = (asignaciones?.personal || []).find(p => String(p.rol_personal || '').toUpperCase().includes('OPERADOR'));
+        const rig = (asignaciones?.personal || []).find(p => String(p.rol_personal || '').toUpperCase().includes('RIGGER'));
+        if (op) partes.push(`${op.name_frst} ${op.apellido_pat || ''}`.trim() + ' (OPERADOR GRÚA)');
+        if (rig) partes.push(`${rig.name_frst} ${rig.apellido_pat || ''}`.trim() + ' (RIGGER)');
+        return partes.join(', ') || 'Personal Operacional Asignado';
+      })();
+
+      equipos.push({
+        patente: rawPat || 'S/P',
+        subcategoria: `${tipoLabel} / ${modeloLabel}`,
+        glosa_comercial: eq.glosa_comercial || lMatch?.descripcion || (equipos.length === 0 ? (proyecto?.glosa_servicio || proyecto?.nombre_proyecto || '') : ''),
+        horas_minimas: formatearHrsMinEquipo(eq, lMatch),
+        valor_hora_display: formatearValorHoraEquipo(eq, lMatch, jMatch),
+        ots_asociadas: codigoOt,
+        personal_tripulacion: eq.tripulacion_str || tripFallback
+      });
+    } else if (esTracto) {
       if (patentesYaMostradas.has('TRACTO_INCLUIDO')) return;
       patentesYaMostradas.add('TRACTO_INCLUIDO');
-      patentesYaMostradas.add(normP);
+      patentesYaMostradas.add(dedupKey);
       equipos.push({
         patente: rawPat,
         subcategoria: `TRACTO CAMIÓN / ${eq.modelo || 'TRANSPORTE Y APOYO'} (TRANSPORTE Y APOYO)`,
-        glosa_comercial: 'TRANSPORTE Y APOYO OPERACIONAL',
+        glosa_comercial: eq.glosa_comercial || 'TRANSPORTE Y APOYO OPERACIONAL',
         horas_minimas: esValorFijo ? 'INCLUIDO EN SERVICIO' : 'NO APLICA',
         valor_hora_display: esValorFijo ? '— (INCLUIDO)' : '—',
         ots_asociadas: codigoOt,
         personal_tripulacion: eq.tripulacion_str || (asignaciones?.personal?.find(p => String(p.rol_personal || '').toUpperCase().includes('CONDUCTOR') || String(p.rol_personal || '').toUpperCase().includes('CHOFER'))?.name_frst ? `${asignaciones.personal.find(p => String(p.rol_personal || '').toUpperCase().includes('CONDUCTOR') || String(p.rol_personal || '').toUpperCase().includes('CHOFER')).name_frst} (CONDUCTOR)` : 'Personal Asignado')
       });
     } else {
-      patentesYaMostradas.add(normP);
+      patentesYaMostradas.add(dedupKey);
       equipos.push({
         patente: rawPat,
         subcategoria: eq.modelo || eq.subcategoria || 'EQUIPO DE APOYO',
-        glosa_comercial: '',
+        glosa_comercial: eq.glosa_comercial || '',
         horas_minimas: esValorFijo ? 'INCLUIDO EN SERVICIO' : 'NO APLICA',
         valor_hora_display: esValorFijo ? '— (INCLUIDO)' : '—',
         ots_asociadas: codigoOt,
@@ -364,7 +474,15 @@ function buildItsHtml(data) {
   }).join('');
 
   // Costos operacionales directos: SUPRESIÓN ESTRICTA DE FILAS Y CATEGORÍAS CON MONTO $0
-  const filterCostRows = (arr) => (arr || []).filter(r => (Number(r.monto_total !== undefined ? r.monto_total : r.monto) || 0) > 0);
+  const getRowAmount = (r) => {
+    if (!r) return 0;
+    if (r.monto_total !== undefined && r.monto_total !== null && r.monto_total !== '') return Number(r.monto_total) || 0;
+    if (r.monto !== undefined && r.monto !== null && r.monto !== '') return Number(r.monto) || 0;
+    const fineSum = (Number(r.desayuno) || 0) + (Number(r.almuerzo) || 0) + (Number(r.cena) || 0) + (Number(r.alojamiento) || 0) + (Number(r.traslado) || 0);
+    return fineSum;
+  };
+
+  const filterCostRows = (arr) => (arr || []).filter(r => getRowAmount(r) > 0);
 
   const alimRows = filterCostRows(costos?.alimentacion);
   const peajesRows = filterCostRows(costos?.peajes);
@@ -375,9 +493,9 @@ function buildItsHtml(data) {
   const subcontRows = filterCostRows(costos?.subcontratacion_flete);
   const extraRows = filterCostRows(costos?.gastos_extraordinarios);
   const combRows = filterCostRows(costos?.combustible);
-  const operadorRows = (costos?.costo_hora_operador || []).filter(r => (Number(r.monto_total !== undefined ? r.monto_total : r.monto) || 0) > 0 && r.tarifa_no_aplica !== true);
+  const operadorRows = (costos?.costo_hora_operador || []).filter(r => getRowAmount(r) > 0 && r.tarifa_no_aplica !== true);
 
-  const sumMonto = (arr) => arr.reduce((acc, r) => acc + (Number(r.monto_total !== undefined ? r.monto_total : r.monto) || 0), 0);
+  const sumMonto = (arr) => (arr || []).reduce((acc, r) => acc + getRowAmount(r), 0);
 
   const totAlim = sumMonto(alimRows) || totViaticosMonto;
   const totPeajes = sumMonto(peajesRows);
@@ -457,30 +575,65 @@ function buildItsHtml(data) {
   }
 
   if (pensionRows.length > 0) {
+    const hasPensionBreakdown = pensionRows.some(r =>
+      r.desayuno !== undefined || r.almuerzo !== undefined || r.cena !== undefined || r.alojamiento !== undefined
+    );
+
+    const pensionHeaderHtml = hasPensionBreakdown ? `
+      <thead>
+        <tr style="background-color: #f8fafc; font-weight: 800; border-bottom: 1px solid #e2e8f0;">
+          <th style="padding: 3px 4px; text-align: center; width: 13%; border-right: 1px solid #e2e8f0;">Fecha</th>
+          <th style="padding: 3px 4px; text-align: left; width: 27%; border-right: 1px solid #e2e8f0;">Personal</th>
+          <th style="padding: 3px 4px; text-align: right; width: 11%; border-right: 1px solid #e2e8f0;">Desayuno</th>
+          <th style="padding: 3px 4px; text-align: right; width: 11%; border-right: 1px solid #e2e8f0;">Almuerzo</th>
+          <th style="padding: 3px 4px; text-align: right; width: 11%; border-right: 1px solid #e2e8f0;">Cena</th>
+          <th style="padding: 3px 4px; text-align: right; width: 13%; border-right: 1px solid #e2e8f0;">Alojamiento</th>
+          <th style="padding: 3px 4px; text-align: right; width: 14%;">Total ($)</th>
+        </tr>
+      </thead>
+    ` : `
+      <thead>
+        <tr style="background-color: #f8fafc; font-weight: 800; border-bottom: 1px solid #e2e8f0;">
+          <th style="padding: 3px 4px; text-align: center; width: 14%; border-right: 1px solid #e2e8f0;">Fecha</th>
+          <th style="padding: 3px 4px; text-align: left; width: 28%; border-right: 1px solid #e2e8f0;">Personal</th>
+          <th style="padding: 3px 4px; text-align: left; border-right: 1px solid #e2e8f0;">Detalle / Alojamiento</th>
+          <th style="padding: 3px 4px; text-align: right; width: 18%;">Monto ($)</th>
+        </tr>
+      </thead>
+    `;
+
+    const pensionBodyHtml = hasPensionBreakdown ? pensionRows.map(r => `
+      <tr style="border-bottom: 1px solid #f1f5f9;">
+        <td style="padding: 2px 4px; text-align: center; border-right: 1px solid #e2e8f0;">${formatDateCL(r.fecha)}</td>
+        <td style="padding: 2px 4px; font-weight: bold; border-right: 1px solid #e2e8f0;">${r.personal || r.nombre_personal || '—'}</td>
+        <td style="padding: 2px 4px; text-align: right; border-right: 1px solid #e2e8f0;">$${formatCLP(r.desayuno || 0)}</td>
+        <td style="padding: 2px 4px; text-align: right; border-right: 1px solid #e2e8f0;">$${formatCLP(r.almuerzo || 0)}</td>
+        <td style="padding: 2px 4px; text-align: right; border-right: 1px solid #e2e8f0;">$${formatCLP(r.cena || 0)}</td>
+        <td style="padding: 2px 4px; text-align: right; border-right: 1px solid #e2e8f0;">$${formatCLP(r.alojamiento || 0)}</td>
+        <td style="padding: 2px 4px; text-align: right; font-weight: 800;">$${formatCLP(getRowAmount(r))}</td>
+      </tr>
+    `).join('') : pensionRows.map(r => `
+      <tr style="border-bottom: 1px solid #f1f5f9;">
+        <td style="padding: 2px 4px; text-align: center; border-right: 1px solid #e2e8f0;">${formatDateCL(r.fecha)}</td>
+        <td style="padding: 2px 4px; font-weight: bold; border-right: 1px solid #e2e8f0;">${r.personal || r.nombre_personal || '—'}</td>
+        <td style="padding: 2px 4px; border-right: 1px solid #e2e8f0;">${r.concepto_detalle || r.detalle || r.concepto || r.glosa || 'Pensión / Hospedaje'}</td>
+        <td style="padding: 2px 4px; text-align: right; font-weight: 800;">$${formatCLP(getRowAmount(r))}</td>
+      </tr>
+    `).join('');
+
     bloquesCostosHtml += `
       <div style="border: 1px solid #cbd5e1; margin-bottom: 5px; page-break-inside: avoid; break-inside: avoid;">
         <div style="background-color: #f1f5f9; padding: 4px 8px; font-size: 9.5px; font-weight: 800; color: #0f172a; border-bottom: 1px solid #cbd5e1; display: flex; justify-content: space-between; align-items: center;">
           <span>⬢ PENSIONES Y ALOJAMIENTO FAENA</span>
-          <span style="font-weight: 800; font-size: 9.5px; color: #0f172a;">Total: $${formatCLP(totPension)}</span>
+          <div style="display: flex; gap: 8px; align-items: center;">
+            ${(costos?.pensiones_oc || costos?.pension_oc) ? `<span style="font-weight: 800; color: #0f172a; background-color: #e2e8f0; padding: 1px 5px; border-radius: 2px; font-size: 8.5px;">N° OC: ${costos.pensiones_oc || costos.pension_oc}</span>` : ''}
+            <span style="font-weight: 800; font-size: 9.5px; color: #0f172a;">Total: $${formatCLP(totPension)}</span>
+          </div>
         </div>
         <table style="width: 100%; border-collapse: collapse; font-size: 9px;">
-          <thead>
-            <tr style="background-color: #f8fafc; font-weight: 800; border-bottom: 1px solid #e2e8f0;">
-              <th style="padding: 3px 4px; text-align: center; width: 14%; border-right: 1px solid #e2e8f0;">Fecha</th>
-              <th style="padding: 3px 4px; text-align: left; width: 28%; border-right: 1px solid #e2e8f0;">Personal</th>
-              <th style="padding: 3px 4px; text-align: left; border-right: 1px solid #e2e8f0;">Detalle / Alojamiento</th>
-              <th style="padding: 3px 4px; text-align: right; width: 18%;">Monto ($)</th>
-            </tr>
-          </thead>
+          ${pensionHeaderHtml}
           <tbody>
-            ${pensionRows.map(r => `
-              <tr style="border-bottom: 1px solid #f1f5f9;">
-                <td style="padding: 2px 4px; text-align: center; border-right: 1px solid #e2e8f0;">${formatDateCL(r.fecha)}</td>
-                <td style="padding: 2px 4px; font-weight: bold; border-right: 1px solid #e2e8f0;">${r.personal || r.nombre_personal || '—'}</td>
-                <td style="padding: 2px 4px; border-right: 1px solid #e2e8f0;">${r.concepto_detalle || r.detalle || r.concepto || r.glosa || 'Pensión / Hospedaje'}</td>
-                <td style="padding: 2px 4px; text-align: right; font-weight: 800;">$${formatCLP(r.monto_total || r.monto || 0)}</td>
-              </tr>
-            `).join('')}
+            ${pensionBodyHtml}
           </tbody>
         </table>
       </div>
@@ -694,13 +847,27 @@ function buildItsHtml(data) {
     `;
   }
 
-  // Cálculos financieros y resultado del servicio
+  // Cálculos financieros y resultado del servicio (Paridad Matemática 1:1 con itsController)
   const totalHoras = Number(its?.total_horas_report) || totalHorasReportNum;
-  const totalVenta = esValorFijo 
-    ? (valorFijo + valorFlete)
-    : (Number(its?.total_ingresos_facturables) || (totalHoras * valorHora + valorFlete));
+  const totalIngresosHorasDirect = (jornadas || [])
+    .filter(j => !j.es_oculta && j.tipo_servicio !== 'Registro de Viaje' && !String(j.tipo_servicio || '').toLowerCase().includes('flete') && !String(j.tipo_servicio || '').toLowerCase().includes('traslado') && String(j.numero_report || '').toUpperCase() !== 'TRASLADO')
+    .reduce((acc, j) => acc + (Number(j.subtotal) || (Number(j.horas_report || 0) * Number(j.tarifa_hora || valorHora || 0))), 0);
+  const totalVenta = (its?.total_ingresos_facturables !== undefined && its?.total_ingresos_facturables !== null && Number(its.total_ingresos_facturables) > 0)
+    ? Number(its.total_ingresos_facturables)
+    : (esValorFijo ? (valorFijo + valorFlete) : ((totalIngresosHorasDirect > 0 ? totalIngresosHorasDirect : (totalHoras * valorHora)) + valorFijo + valorFlete));
+  const ingresoHoras = (its?.total_ingresos_horas !== undefined && its?.total_ingresos_horas !== null)
+    ? Number(its.total_ingresos_horas)
+    : Math.max(0, totalVenta - valorFijo - valorFlete);
+  const ingresoFijo = (its?.valor_fijo_pactado !== undefined && its?.valor_fijo_pactado !== null && its.es_valor_fijo)
+    ? Number(its.valor_fijo_pactado)
+    : valorFijo;
+  const ingresoFletes = (its?.total_ingresos_fletes !== undefined && its?.total_ingresos_fletes !== null)
+    ? Number(its.total_ingresos_fletes)
+    : valorFlete;
   const totalCostos = Number(its?.total_costos_operacionales) || (totAlim + totPeajes + totPension + totMovil + totPext + totFeriados + totSubcont + totExtra + totComb + totCostoOperadores);
-  const utilidad = Number(its?.utilidad_bruta) || (totalVenta - totalCostos);
+  const utilidad = (its?.utilidad_bruta !== undefined && its?.utilidad_bruta !== null && Number(its?.total_ingresos_facturables) === totalVenta)
+    ? Number(its.utilidad_bruta)
+    : (totalVenta - totalCostos);
   const margen = totalVenta > 0 ? Number(((utilidad / totalVenta) * 100).toFixed(1)) : 0;
   const getPct = (val) => totalVenta > 0 ? ((Number(val || 0) / totalVenta) * 100).toFixed(1) : '0.0';
 
@@ -915,7 +1082,7 @@ function buildItsHtml(data) {
                                             ${eq.glosa_comercial ? `<div style="font-size: 8px; color: #64748b; font-style: italic; margin-top: 1px;">${eq.glosa_comercial}</div>` : ''}
                                         </td>
                                         <td style="padding: 4px 6px; text-align: center; border-right: 1px solid #cbd5e1; font-weight: 800; color: #92400e;">
-                                            ${eq.horas_minimas || '9 HORAS DIARIAS'}
+                                            ${eq.horas_minimas || '8 HORAS DIARIAS'}
                                         </td>
                                         <td style="padding: 4px 6px; text-align: right; border-right: 1px solid #cbd5e1; font-weight: 800; color: #047857; font-family: monospace;">
                                             ${eq.valor_hora_display || `$${formatCLP(eq.valor_hora || 0)}`}
@@ -1010,20 +1177,20 @@ function buildItsHtml(data) {
                                     </tr>
                                     <tr style="border-bottom: 1px solid #f1f5f9;">
                                         <td style="padding: 3px 5px; font-weight: bold;">3. Ingreso por Fletes / Traslados</td>
-                                        <td style="padding: 3px 5px; text-align: right; font-weight: 800;">$${formatCLP(valorFlete)} (${getPct(valorFlete)}%)</td>
+                                        <td style="padding: 3px 5px; text-align: right; font-weight: 800;">$${formatCLP(ingresoFletes)} (${getPct(ingresoFletes)}%)</td>
                                     </tr>
                                 ` : `
                                     <tr style="border-bottom: 1px solid #f1f5f9;">
                                         <td style="padding: 3px 5px; font-weight: bold;">1. Ingresos Horas Trabajadas</td>
-                                        <td style="padding: 3px 5px; text-align: right; font-weight: 800;">$${formatCLP(Math.max(0, totalVenta - valorFijo - valorFlete))} (${getPct(totalVenta - valorFijo - valorFlete)}%)</td>
+                                        <td style="padding: 3px 5px; text-align: right; font-weight: 800;">$${formatCLP(ingresoHoras)} (${getPct(ingresoHoras)}%)</td>
                                     </tr>
                                     <tr style="border-bottom: 1px solid #f1f5f9;">
                                         <td style="padding: 3px 5px; font-weight: bold;">2. Ingreso por Servicio Fijo</td>
-                                        <td style="padding: 3px 5px; text-align: right; font-weight: 800;">$${formatCLP(valorFijo)} (${getPct(valorFijo)}%)</td>
+                                        <td style="padding: 3px 5px; text-align: right; font-weight: 800;">$${formatCLP(ingresoFijo)} (${getPct(ingresoFijo)}%)</td>
                                     </tr>
                                     <tr style="border-bottom: 1px solid #f1f5f9;">
                                         <td style="padding: 3px 5px; font-weight: bold;">3. Ingreso por Fletes / Traslados</td>
-                                        <td style="padding: 3px 5px; text-align: right; font-weight: 800;">$${formatCLP(valorFlete)} (${getPct(valorFlete)}%)</td>
+                                        <td style="padding: 3px 5px; text-align: right; font-weight: 800;">$${formatCLP(ingresoFletes)} (${getPct(ingresoFletes)}%)</td>
                                     </tr>
                                 `}
                                     <tr style="background-color: #d1fae5; font-weight: bold;">

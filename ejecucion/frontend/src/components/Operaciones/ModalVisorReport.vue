@@ -910,7 +910,7 @@
                 <span class="text-[10px] font-bold text-emerald-400 uppercase block">🟢 Inicio (Mañana)</span>
                 <div class="h-20 overflow-hidden rounded bg-black flex items-center justify-center border border-white/10">
                   <img 
-                    :src="reportLocal?.foto_tablero_inicio || reportLocal?.foto_horometro" 
+                    :src="resolverFotoUrl(reportLocal?.foto_tablero_inicio || reportLocal?.foto_horometro)" 
                     alt="Foto Inicio" 
                     class="w-full h-20 object-contain hover:scale-105 transition-transform cursor-pointer"
                     @click="abrirFotoGrande(reportLocal?.foto_tablero_inicio || reportLocal?.foto_horometro)"
@@ -938,7 +938,7 @@
                 <span class="text-[10px] font-bold text-rose-400 uppercase block">🔴 Término (Tarde)</span>
                 <div class="h-20 overflow-hidden rounded bg-black flex items-center justify-center border border-white/10">
                   <img 
-                    :src="reportLocal?.foto_tablero_termino" 
+                    :src="resolverFotoUrl(reportLocal?.foto_tablero_termino)" 
                     alt="Foto Término" 
                     class="w-full h-20 object-contain hover:scale-105 transition-transform cursor-pointer"
                     @click="abrirFotoGrande(reportLocal?.foto_tablero_termino)"
@@ -1401,6 +1401,7 @@ import { ref, reactive, computed, watch, nextTick, onBeforeUnmount } from 'vue'
 import apiAxios from '../../services/api'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
+import { resolverFotoUrl } from '@/utils/storage'
 
 const props = defineProps({
   visible: {
@@ -1997,7 +1998,7 @@ const nombreRiggerMostrado = computed(() => {
 
 const abrirFotoGrande = (url) => {
   if (url) {
-    fotoGrandeUrl.value = url
+    fotoGrandeUrl.value = resolverFotoUrl(url)
   }
 }
 
@@ -2387,19 +2388,24 @@ const setPinInputRef = (el, idx) => {
 const pinCompleto = computed(() => pinDigits.value.join(''))
 
 const currentUserAnalista = computed(() => {
-  let user = { id_user: 55, nombre: 'Sergio Gajardo', rut: '9.161.957-1', email: 'sgajardoc@gmail.com' }
+  let user = { id_user: null, nombre: 'Analista de Operaciones', rut: '', email: '' }
   try {
     const uStr = localStorage.getItem('user') || localStorage.getItem('usuario') || localStorage.getItem('perfil')
     if (uStr) {
       const u = JSON.parse(uStr)
-      if (u.id_user) {
-        user.id_user = Number(u.id_user)
-        user.nombre = [u.name_frst, u.name_sec, u.apellido_pat].filter(Boolean).join(' ').trim() || u.nombre || user.nombre
-        user.rut = u.rut || user.rut
-        user.email = u.email || user.email
+      const resolvedId = Number(u.id_user || u.id || 0)
+      if (resolvedId > 0) {
+        user.id_user = resolvedId
+        user.nombre = [u.name_frst, u.name_sec, u.apellido_pat].filter(Boolean).join(' ').trim() || u.nombre || u.nombre_completo || u.email || 'Analista'
+        user.rut = u.rut || ''
+        user.email = u.email || ''
       }
     }
   } catch (e) {}
+  if (!user.id_user) {
+    user.id_user = 10 // Default de contingencia: Alfonso Porperrello
+    user.nombre = user.nombre || 'Alfonso Porperrello'
+  }
   return user
 })
 
@@ -2480,7 +2486,7 @@ const ejecutarValidacionConPin = async () => {
     validando.value = true
     errorPin.value = ''
 
-    const idUser = currentUserAnalista.value.id_user || 55
+    const idUser = currentUserAnalista.value.id_user || 10
 
     const justificacionFinal = obsValidacion.value.trim() || 
       (hayModificaciones.value ? 'Ajustes de horario, tripulación y telemetría por Control de Gestión' : 'Report validado conforme por Analista de Operaciones')

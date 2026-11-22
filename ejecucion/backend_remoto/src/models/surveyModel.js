@@ -128,7 +128,14 @@ class surveyModel {
   async updateSurveyFields(id_survey, data) {
     const { estado_srv, body_exec, fecha_real_ini, latitud, longitud } = data;
 
-    console.log('updateSurveyFields:======================================>', data);
+    let finalBodyExec = body_exec;
+    if (typeof body_exec === 'string') {
+      try {
+        finalBodyExec = JSON.parse(body_exec);
+      } catch (e) {
+        console.warn(`[updateSurveyFields] Survey ${id_survey}: body_exec no es JSON parseable, se preserva como string:`, e.message);
+      }
+    }
 
     const query = `
       UPDATE tsrv_survey
@@ -142,7 +149,7 @@ class surveyModel {
       RETURNING *;
     `;
 
-    const values = [estado_srv, body_exec, fecha_real_ini, latitud, longitud, id_survey];
+    const values = [estado_srv, finalBodyExec, fecha_real_ini, latitud, longitud, id_survey];
 
     try {
       const result = await this.pool.query(query, values);
@@ -155,7 +162,14 @@ class surveyModel {
   async updateSurveyFieldsFechaEjecFin(id_survey, data) {
     const { estado_srv, body_exec, fecha_real_ini, fecha_ejec_fin, latitud, longitud } = data;
 
-    console.log('updateSurveyFieldsFechaEjecFin:======================================>', data);
+    let finalBodyExec = body_exec;
+    if (typeof body_exec === 'string') {
+      try {
+        finalBodyExec = JSON.parse(body_exec);
+      } catch (e) {
+        console.warn(`[updateSurveyFieldsFechaEjecFin] Survey ${id_survey}: body_exec no es JSON parseable, se preserva como string:`, e.message);
+      }
+    }
 
     const query = `
       UPDATE tsrv_survey
@@ -170,9 +184,7 @@ class surveyModel {
       RETURNING *;
     `;
 
-    console.log('fecha_ejec_fin:======================================>', data);
-
-    const values = [estado_srv, body_exec, fecha_real_ini, fecha_ejec_fin, latitud, longitud, id_survey];
+    const values = [estado_srv, finalBodyExec, fecha_real_ini, fecha_ejec_fin, latitud, longitud, id_survey];
 
     const surveyQuery = `
       SELECT fs.id_user
@@ -560,13 +572,22 @@ async updateSurveyPlanFields(id_survey, data) {
     return rows?.[0]?.body_exec ?? null;
   }
   async updateSurveyBodyExecOnly(id_survey, body_exec) {
+    let finalBodyExec = body_exec;
+    if (typeof body_exec === 'string') {
+      try {
+        finalBodyExec = JSON.parse(body_exec);
+      } catch (e) {
+        console.warn(`[updateSurveyBodyExecOnly] Survey ${id_survey}: body_exec no es JSON parseable:`, e.message);
+      }
+    }
+
     const q = `
       UPDATE tsrv_survey
         SET body_exec = $1
       WHERE id_survey = $2
       RETURNING id_survey, body_exec;
     `;
-    const { rows, rowCount } = await this.pool.query(q, [body_exec, id_survey]);
+    const { rows, rowCount } = await this.pool.query(q, [finalBodyExec, id_survey]);
 
     if (!rowCount) throw new Error(`No se encontró el survey con id ${id_survey}`);
     return rows[0];

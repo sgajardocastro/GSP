@@ -21,6 +21,9 @@ router.post('/inicio-jornada', reportDiarioController.guardarInicioJornada);
 router.post('/', reportDiarioController.guardarReportDiario);
 router.post('/guardar', reportDiarioController.guardarReportDiario);
 
+// 4.0 Retorno autónomo idempotente desde PWA (sin exigir report cerrado/firmado)
+router.post('/retorno-autonomo', reportDiarioController.iniciarRetornoAutonomo);
+
 // 4. Validar report diario por el analista
 router.post('/:id/validar', reportDiarioController.validarReportDiario);
 router.put('/:id/validar', reportDiarioController.validarReportDiario);

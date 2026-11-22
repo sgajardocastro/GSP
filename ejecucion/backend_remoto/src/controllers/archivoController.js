@@ -422,7 +422,8 @@ module.exports = {
                   cliente_nombre: rep.cliente_nombre_empresa || 'Cliente Mandante',
                   cliente_rut: rep.cliente_rut_empresa || '',
                   obra_nombre: rep.obra_nombre || '',
-                  obra_direccion: rep.obra_direccion || ''
+                  obra_direccion: rep.obra_direccion || '',
+                  json_field: rep.json_field
                 },
                 validador: validadorUser || { name_frst: 'Analista', apellido_pat: 'Operaciones', rut: 'S/R' },
                 codigoFes: rep.codigo_validacion_fes || 'FES-VERIFICADO',

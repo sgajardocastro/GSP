@@ -311,10 +311,27 @@ const controlVivoController = {
         pool.query(`SELECT id_user, name_frst, apellido_pat, movil, email FROM ${SCHEMA}.tsec_users`),
         pool.query(`SELECT id_equipo, patente, modelo, marca, tipo_equipo FROM ${SCHEMA}.tequ_equipo`),
         pIds.length > 0
-          ? pool.query(`SELECT id_proyecto, id_equipo, rol_equipo FROM ${SCHEMA}.tpry_rel_equipo WHERE id_proyecto = ANY($1)`, [pIds])
+          ? pool.query(`
+              SELECT id_proyecto, id_equipo, rol_equipo, estado_real, activo, seccion_asignacion, genera_report_diario,
+                     to_char(fecha_plan_ini AT TIME ZONE 'America/Santiago', 'YYYY-MM-DD') AS fecha_ini_cl,
+                     to_char(fecha_plan_fin AT TIME ZONE 'America/Santiago', 'YYYY-MM-DD') AS fecha_fin_cl
+              FROM ${SCHEMA}.tpry_rel_equipo
+              WHERE id_proyecto = ANY($1)
+                AND COALESCE(activo, true) = true
+                AND COALESCE(estado_real, 'PROGRAMADO') != 'CANCELADO'
+              ORDER BY fecha_plan_ini ASC NULLS LAST, id_rel_equipo ASC
+            `, [pIds])
           : { rows: [] },
         pIds.length > 0
-          ? pool.query(`SELECT id_proyecto, id_user, rol_asignado FROM ${SCHEMA}.tpry_rel_persona WHERE id_proyecto = ANY($1) ORDER BY id_rel_persona DESC`, [pIds])
+          ? pool.query(`
+              SELECT id_proyecto, id_user, id_equipo, rol_asignado, orden_turno, estado_real,
+                     to_char(fecha_plan_ini AT TIME ZONE 'America/Santiago', 'YYYY-MM-DD') AS fecha_ini_cl,
+                     to_char(fecha_plan_fin AT TIME ZONE 'America/Santiago', 'YYYY-MM-DD') AS fecha_fin_cl
+              FROM ${SCHEMA}.tpry_rel_persona
+              WHERE id_proyecto = ANY($1)
+                AND COALESCE(estado_real, 'PROGRAMADO') != 'CANCELADO'
+              ORDER BY orden_turno ASC NULLS LAST, id_rel_persona DESC
+            `, [pIds])
           : { rows: [] },
         pIds.length > 0
           ? pool.query(`SELECT id_proyecto, id_its, folio_its, estado_its, fecha_creacion, fecha_elaborado, total_ingresos_facturables FROM ${SCHEMA}.tits_informe_termino WHERE id_proyecto = ANY($1)`, [pIds])
@@ -385,6 +402,7 @@ const controlVivoController = {
           FROM ${SCHEMA}.tedp_reporte_avance r
           LEFT JOIN ${SCHEMA}.tsec_users u_val ON r.id_user_validador = u_val.id_user
           WHERE r.id_proyecto = $1
+            AND COALESCE(r.estado_reporte, '') != 'ANULADO'
             AND (r.token_report IS NULL OR r.token_report NOT LIKE 'FLT-%')
           ORDER BY r.fecha_reporte ASC, r.dia_correlativo ASC;
         `;
@@ -403,15 +421,64 @@ const controlVivoController = {
         const inspPatioMap = ejec.preparacion_salida?.inspecciones_patio || {};
         const relPersOT = relPersMap.get(Number(p.id_proyecto)) || [];
 
+        const filtrarRelEquiposVigentesEnFecha = (relList, fechaIso) => {
+          if (!Array.isArray(relList) || relList.length === 0) return [];
+          if (!fechaIso || !/^\d{4}-\d{2}-\d{2}$/.test(String(fechaIso))) return relList;
+          const directos = relList.filter(re =>
+            (!re.fecha_ini_cl || fechaIso >= re.fecha_ini_cl) &&
+            (!re.fecha_fin_cl || fechaIso <= re.fecha_fin_cl)
+          );
+          if (directos.length > 0) return directos;
+
+          const conFin = relList.map(re => re.fecha_fin_cl).filter(Boolean).sort();
+          const conIni = relList.map(re => re.fecha_ini_cl).filter(Boolean).sort();
+          if (conFin.length > 0 && fechaIso > conFin[conFin.length - 1]) {
+            const maxFin = conFin[conFin.length - 1];
+            return relList.filter(re => re.fecha_fin_cl === maxFin);
+          }
+          if (conIni.length > 0 && fechaIso < conIni[0]) {
+            const minIni = conIni[0];
+            return relList.filter(re => re.fecha_ini_cl === minIni);
+          }
+          return [relList[relList.length - 1]];
+        };
+
+        const lineasNoTraslado = lines.filter(l => !String(l?.tipo || '').toUpperCase().includes('TRASLADO'));
+
         const resolverOperadorDeEquipo = (idEqNum, fechaRef = fechaConsulta) => {
           if (!idEqNum) return null;
           const esIsoRef = typeof fechaRef === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(fechaRef);
 
-          // 0. Prioridad REQ-1118: Turnos de operadores por rango de fecha (turnos_operadores y tripulacion_asignada)
+          // 0.A Prioridad Canónica Relacional (tpry_rel_persona por equipo y ventana de fechas)
+          const persOperadores = relPersOT.filter(rp => {
+            const rolU = String(rp.rol_asignado || '').toUpperCase();
+            return rolU.includes('OPERADOR') || rolU.includes('CHOFER') || rolU.includes('CONDUCTOR');
+          });
+          if (persOperadores.length > 0) {
+            if (esIsoRef) {
+              const matchExactoFechaEq = persOperadores.find(rp =>
+                Number(rp.id_equipo) === idEqNum &&
+                (!rp.fecha_ini_cl || fechaRef >= rp.fecha_ini_cl) &&
+                (!rp.fecha_fin_cl || fechaRef <= rp.fecha_fin_cl)
+              );
+              if (matchExactoFechaEq && userMap.get(Number(matchExactoFechaEq.id_user))) {
+                return userMap.get(Number(matchExactoFechaEq.id_user));
+              }
+            }
+            const matchEqTitular = persOperadores.find(rp =>
+              Number(rp.id_equipo) === idEqNum &&
+              String(rp.estado_real || 'PROGRAMADO').toUpperCase() !== 'REEMPLAZADO'
+            ) || persOperadores.find(rp => Number(rp.id_equipo) === idEqNum);
+            if (matchEqTitular && userMap.get(Number(matchEqTitular.id_user))) {
+              return userMap.get(Number(matchEqTitular.id_user));
+            }
+          }
+
+          // 0.B Prioridad REQ-1118: Turnos de operadores por rango de fecha (turnos_operadores y tripulacion_asignada)
           if (esIsoRef) {
             for (const l of lines) {
               const lEq = Number(l.equipo_asignado_id || l.id_equipo);
-              if (lEq === idEqNum && Array.isArray(l.turnos_operadores) && l.turnos_operadores.length > 0) {
+              if ((lEq === idEqNum || (lineasNoTraslado.length === 1 && l === lineasNoTraslado[0])) && Array.isArray(l.turnos_operadores) && l.turnos_operadores.length > 0) {
                 const turnoMatch = l.turnos_operadores.find(t => {
                   const fI = String(t.fecha_ini || t.fecha_inicio || '').slice(0, 10);
                   const fF = String(t.fecha_fin || t.fecha_termino || fI || '').slice(0, 10);
@@ -482,55 +549,59 @@ const controlVivoController = {
           return null;
         };
 
-        lines.forEach(l => {
-          const idEq = Number(l.equipo_asignado_id || l.id_equipo);
-          if (idEq && !seenEq.has(idEq)) {
-            // Si ya existe asignación formal en tpry_rel_equipo y este idEq de lines fue reemplazado (no está en tpry_rel_equipo, ni tiene viajes ni reports), omitir equipo fantasma
-            const estaEnRelEquipos = relEquipos.some(re => Number(re.id_equipo) === idEq);
-            const tieneActividadReal = viajesOT.some(v => Number(v.id_equipo) === idEq) || histReports.some(r => Number(r.id_equipo) === idEq);
-            if (relEquipos.length > 0 && !estaEnRelEquipos && !tieneActividadReal) {
-              return;
+        if (relEquipos.length > 0) {
+          const relEquiposVigentes = filtrarRelEquiposVigentesEnFecha(relEquipos, fechaConsulta);
+          relEquiposVigentes.forEach(re => {
+            const idEq = Number(re.id_equipo);
+            if (idEq && !seenEq.has(idEq)) {
+              seenEq.add(idEq);
+              const eqObj = eqMap.get(idEq);
+              const uObj = resolverOperadorDeEquipo(idEq, fechaConsulta);
+              const lineExact = lineasNoTraslado.find(x => Number(x.equipo_asignado_id || x.id_equipo) === idEq);
+              const lineCompat = !lineExact && (lineasNoTraslado.length === 1 || String(re.seccion_asignacion || 'PRINCIPAL').toUpperCase() === 'PRINCIPAL')
+                ? (lineasNoTraslado.find(x => String(x.tipo || '').toUpperCase() === String(re.rol_equipo || '').toUpperCase()) || lineasNoTraslado[0] || null)
+                : null;
+              const lineRef = lineExact || lineCompat || null;
+              eqList.push({
+                id_equipo: idEq,
+                patente: eqObj?.patente || lineRef?.patente || 'S/P',
+                modelo: eqObj?.modelo || lineRef?.modelo || '',
+                tipo_equipo: eqObj?.tipo_equipo || lineRef?.tipo || 'EQUIPO',
+                rol_equipo: lineRef?.subcategoria || lineRef?.tipo || re.rol_equipo || 'Equipo Asignado',
+                genera_report_diario: re.genera_report_diario !== false,
+                operador: uObj?.nombre || '',
+                telefono_operador: uObj?.telefono || ''
+              });
             }
-            seenEq.add(idEq);
-            const eqObj = eqMap.get(idEq);
-            const uObj = resolverOperadorDeEquipo(idEq, fechaConsulta);
-            const lineWithRole = lines.find(x => Number(x.equipo_asignado_id || x.id_equipo) === idEq && !String(x.tipo || '').toUpperCase().includes('TRASLADO')) || l;
-            eqList.push({
-              id_equipo: idEq,
-              patente: eqObj?.patente || l.patente || 'S/P',
-              modelo: eqObj?.modelo || l.modelo || '',
-              tipo_equipo: eqObj?.tipo_equipo || lineWithRole.tipo || l.tipo || 'EQUIPO',
-              rol_equipo: lineWithRole.subcategoria || lineWithRole.tipo || l.subcategoria || l.tipo || 'Equipo Asignado',
-              operador: uObj?.nombre || '',
-              telefono_operador: uObj?.telefono || ''
-            });
-          }
-        });
-
-        relEquipos.forEach(re => {
-          const idEq = Number(re.id_equipo);
-          if (idEq && !seenEq.has(idEq)) {
-            seenEq.add(idEq);
-            const eqObj = eqMap.get(idEq);
-            const uObj = resolverOperadorDeEquipo(idEq);
-            eqList.push({
-              id_equipo: idEq,
-              patente: eqObj?.patente || 'S/P',
-              modelo: eqObj?.modelo || '',
-              tipo_equipo: eqObj?.tipo_equipo || 'EQUIPO',
-              rol_equipo: re.rol_equipo || 'Equipo Asignado',
-              operador: uObj?.nombre || '',
-              telefono_operador: uObj?.telefono || ''
-            });
-          }
-        });
+          });
+        } else {
+          lines.forEach(l => {
+            const idEq = Number(l.equipo_asignado_id || l.id_equipo);
+            if (idEq && !seenEq.has(idEq)) {
+              seenEq.add(idEq);
+              const eqObj = eqMap.get(idEq);
+              const uObj = resolverOperadorDeEquipo(idEq, fechaConsulta);
+              const lineWithRole = lines.find(x => Number(x.equipo_asignado_id || x.id_equipo) === idEq && !String(x.tipo || '').toUpperCase().includes('TRASLADO')) || l;
+              eqList.push({
+                id_equipo: idEq,
+                patente: eqObj?.patente || l.patente || 'S/P',
+                modelo: eqObj?.modelo || l.modelo || '',
+                tipo_equipo: eqObj?.tipo_equipo || lineWithRole.tipo || l.tipo || 'EQUIPO',
+                rol_equipo: lineWithRole.subcategoria || lineWithRole.tipo || l.subcategoria || l.tipo || 'Equipo Asignado',
+                operador: uObj?.nombre || '',
+                telefono_operador: uObj?.telefono || ''
+              });
+            }
+          });
+        }
 
         eqExtras.forEach(ex => {
           const idEq = Number(ex.id_equipo || ex.equipo_asignado_id);
-          if (idEq && !seenEq.has(idEq)) {
+          const estaEnRelHistorico = relEquipos.length > 0 && relEquipos.some(re => Number(re.id_equipo) === idEq);
+          if (idEq && !seenEq.has(idEq) && !estaEnRelHistorico) {
             seenEq.add(idEq);
             const eqObj = eqMap.get(idEq);
-            const uObj = resolverOperadorDeEquipo(idEq);
+            const uObj = resolverOperadorDeEquipo(idEq, fechaConsulta);
             eqList.push({
               id_equipo: idEq,
               patente: eqObj?.patente || ex.patente || 'S/P',
@@ -687,13 +758,16 @@ const controlVivoController = {
           else if (diaActualEq === totalDiasOTEq) tipoDiaEq = 'TERMINO';
           else tipoDiaEq = 'INTERMEDIO';
 
-          // Todos los viajes del equipo en la OT (orden cronológico)
+          // Todos los viajes del equipo en la OT (orden cronológico; en relevo secuencial de 1 equipo incluye tramos históricos)
+          const eqIdsViaje = (eqList.length === 1 && relEquipos.length > 1)
+            ? [...new Set([eq.id_equipo, ...relEquipos.map(r => Number(r.id_equipo)).filter(Boolean)])]
+            : [eq.id_equipo];
           const viajeSql = `
             SELECT * FROM ${SCHEMA}.tequ_log_desplazamiento
-            WHERE id_proyecto = $1 AND (id_equipo = $2 OR $2 = 0 OR id_equipo IS NULL)
+            WHERE id_proyecto = $1 AND (id_equipo = ANY($2::int[]) OR $3 = 0 OR id_equipo IS NULL)
             ORDER BY id_log_desplazamiento ASC;
           `;
-          const vRes = await pool.query(viajeSql, [p.id_proyecto, eq.id_equipo]);
+          const vRes = await pool.query(viajeSql, [p.id_proyecto, eqIdsViaje, eq.id_equipo]);
           const viajesEq = vRes.rows;
 
           if ((!eq.operador || eq.operador === 'Sin operador asignado') && viajesEq.length > 0) {
@@ -717,15 +791,28 @@ const controlVivoController = {
           const ptRes = await pool.query(patioSql, [p.id_proyecto, eq.id_equipo]);
           const patioSurveysEq = ptRes.rows;
 
-          const esEquipoFaena = ['GRUAS', 'GRUA', 'PLUMA', 'PLATAFORMA', 'ALZAHOMBRE', 'MANLIFT', 'ELEVADORA'].some(kw => 
+          const esEquipoFaena = Boolean(eq.genera_report_diario) || ['GRUAS', 'GRUA', 'PLUMA', 'PLATAFORMA', 'ALZAHOMBRE', 'MANLIFT', 'ELEVADORA'].some(kw => 
             (eq.tipo_equipo || '').toUpperCase().includes(kw) || (eq.rol_equipo || '').toUpperCase().includes(kw)
           );
 
+          const obtenerOverrideDiaEquipo = (fDia, clave) => {
+            let ov = p.json_field?.control_vivo_overrides?.[fDia]?.[String(eq.id_equipo)]?.[clave]
+                  || p.json_field?.control_vivo_overrides?.[fDia]?.[eq.id_equipo]?.[clave]
+                  || p.json_field?.control_vivo_overrides?.[fDia]?.['TODOS']?.[clave];
+            if (!ov && eqList.length === 1 && relEquipos.length > 1) {
+              const vigDia = filtrarRelEquiposVigentesEnFecha(relEquipos, fDia);
+              if (vigDia.length === 1 && Number(vigDia[0].id_equipo) > 0) {
+                const altId = Number(vigDia[0].id_equipo);
+                ov = p.json_field?.control_vivo_overrides?.[fDia]?.[String(altId)]?.[clave]
+                  || p.json_field?.control_vivo_overrides?.[fDia]?.[altId]?.[clave];
+              }
+            }
+            return ov;
+          };
+
           // Helper de evaluación de actividad para una fecha y clave dada (con soporte de override administrativo)
           const evalActividadParaFecha = (fDia, clave, nombre, planHoraStr, realHoraStr, ejecutado) => {
-            const ovr = p.json_field?.control_vivo_overrides?.[fDia]?.[String(eq.id_equipo)]?.[clave]
-                     || p.json_field?.control_vivo_overrides?.[fDia]?.[eq.id_equipo]?.[clave]
-                     || p.json_field?.control_vivo_overrides?.[fDia]?.['TODOS']?.[clave];
+            const ovr = obtenerOverrideDiaEquipo(fDia, clave);
             let esOverride = false;
             let modificadoPor = null;
             if (ovr && ovr.hora_real && ovr.hora_real !== '--:--') {
@@ -1416,8 +1503,8 @@ const controlVivoController = {
       const nowChile = getChileTime();
       const fechaOperativa = fecha || nowChile.toISOString().split('T')[0];
       const modificadoPor = req.user?.name_frst ? `${req.user.name_frst} ${req.user.apellido_pat || ''}`.trim() : (req.user?.email || 'YIARA (Control Gestión)');
-      const eqIdKey = id_equipo ? String(id_equipo) : 'TODOS';
-      const eqIdNum = parseInt(id_equipo, 10) || 0;
+      let eqIdKey = id_equipo ? String(id_equipo) : 'TODOS';
+      let eqIdNum = parseInt(id_equipo, 10) || 0;
 
       // 1. Obtener y actualizar json_field en tpry_proyecto
       const proyRes = await pool.query(
@@ -1448,6 +1535,47 @@ const controlVivoController = {
           message: `Día ${fechaOperativa} actualizado a ${es_laboral ? 'LABORAL' : 'NO LABORAL'} por ${modificadoPor}`,
           data: { id_proyecto, fecha: fechaOperativa, es_laboral: Boolean(es_laboral) }
         });
+      }
+
+      // Vigencia temporal por fecha en tpry_rel_equipo: impedir que una UI cacheada contamine con patente fuera de vigencia
+      const relVigRes = await pool.query(
+        `SELECT id_equipo, seccion_asignacion,
+                to_char(fecha_plan_ini AT TIME ZONE 'America/Santiago', 'YYYY-MM-DD') AS fecha_ini_cl,
+                to_char(fecha_plan_fin AT TIME ZONE 'America/Santiago', 'YYYY-MM-DD') AS fecha_fin_cl
+         FROM ${SCHEMA}.tpry_rel_equipo
+         WHERE id_proyecto = $1
+           AND COALESCE(activo, true) = true
+           AND COALESCE(estado_real, 'PROGRAMADO') != 'CANCELADO'
+         ORDER BY fecha_plan_ini ASC NULLS LAST, id_rel_equipo ASC`,
+        [id_proyecto]
+      ).catch(() => ({ rows: [] }));
+
+      if (relVigRes.rows.length > 0 && /^\d{4}-\d{2}-\d{2}$/.test(String(fechaOperativa))) {
+        let candidatosVig = relVigRes.rows.filter(re =>
+          (!re.fecha_ini_cl || fechaOperativa >= re.fecha_ini_cl) &&
+          (!re.fecha_fin_cl || fechaOperativa <= re.fecha_fin_cl)
+        );
+        if (candidatosVig.length === 0) {
+          const conFin = relVigRes.rows.map(r => r.fecha_fin_cl).filter(Boolean).sort();
+          const conIni = relVigRes.rows.map(r => r.fecha_ini_cl).filter(Boolean).sort();
+          if (conFin.length > 0 && fechaOperativa > conFin[conFin.length - 1]) {
+            const maxFin = conFin[conFin.length - 1];
+            candidatosVig = relVigRes.rows.filter(r => r.fecha_fin_cl === maxFin);
+          } else if (conIni.length > 0 && fechaOperativa < conIni[0]) {
+            const minIni = conIni[0];
+            candidatosVig = relVigRes.rows.filter(r => r.fecha_ini_cl === minIni);
+          }
+        }
+        const eqRecibidoVigente = eqIdNum > 0 && candidatosVig.some(r => Number(r.id_equipo) === eqIdNum);
+        if (!eqRecibidoVigente && candidatosVig.length > 0) {
+          const principalesVig = candidatosVig.filter(r => String(r.seccion_asignacion || 'PRINCIPAL').toUpperCase() === 'PRINCIPAL');
+          const unicosIds = [...new Set((principalesVig.length > 0 ? principalesVig : candidatosVig).map(r => Number(r.id_equipo)).filter(Boolean))];
+          if (unicosIds.length === 1) {
+            console.warn(`[ControlVivo][Vigencia] Redirigiendo hito ${clave_actividad} en OT ${id_proyecto} (${fechaOperativa}) de eq=${eqIdNum} a eq vigente=${unicosIds[0]}`);
+            eqIdNum = unicosIds[0];
+            eqIdKey = String(eqIdNum);
+          }
+        }
       }
 
       // REQ-1120: Guardar o actualizar Observaciones de Validación del Report Diario (obs_validador) desde Report o Torre PMO

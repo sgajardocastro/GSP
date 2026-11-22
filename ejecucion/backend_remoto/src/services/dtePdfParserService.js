@@ -1,4 +1,8 @@
 const zlib = require('zlib');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { execFile } = require('child_process');
 
 const EMPRESAS_POR_RUT = {
   '52004162-1': {
@@ -79,7 +83,7 @@ function parseMontoChileno(str) {
   return Number.isNaN(n) ? 0 : n;
 }
 
-function extraerTokensDeBufferPdf(pdfBuffer) {
+function extraerTokensDeBufferPdf(pdfBuffer, skipCut = false) {
   const buf = Buffer.isBuffer(pdfBuffer) ? pdfBuffer : Buffer.from(pdfBuffer);
   let pos = 0;
   const tokens = [];
@@ -106,7 +110,7 @@ function extraerTokensDeBufferPdf(pdfBuffer) {
           if (decoded) tokens.push(decoded);
         }
         // Si ya tenemos todos los tokens de la página 1 (original), podemos cortar antes de la copia CEDIBLE para no duplicar
-        if (tokens.some(t => /Timbre Electr/i.test(t)) && tokens.some(t => /TOTAL/i.test(t))) {
+        if (!skipCut && tokens.some(t => /Timbre Electr/i.test(t)) && tokens.some(t => /TOTAL/i.test(t))) {
           break;
         }
       }
@@ -354,7 +358,125 @@ function parsearFacturaDtePdf(pdfBuffer) {
   };
 }
 
+const HOLDING_RUTS_EXCLUIR = new Set([
+  '52004162-1',
+  '76209534-3',
+  '76218576-8',
+  '78254535-3',
+  '76143620-1',
+  '76849230-1'
+]);
+
+function esRutChilenoValido(rutKey) {
+  if (!rutKey || !rutKey.includes('-')) return false;
+  const [cuerpo, dv] = rutKey.split('-');
+  if (!/^\d{7,8}$/.test(cuerpo) || !/^[0-9K]$/.test(dv)) return false;
+  let suma = 0;
+  let mult = 2;
+  for (let i = cuerpo.length - 1; i >= 0; i--) {
+    suma += parseInt(cuerpo[i], 10) * mult;
+    mult = mult === 7 ? 2 : mult + 1;
+  }
+  const res = 11 - (suma % 11);
+  const dvCalc = res === 11 ? '0' : (res === 10 ? 'K' : String(res));
+  return dv === dvCalc;
+}
+
+function extraerTextoConPdftotext(pdfBuffer) {
+  return new Promise((resolve) => {
+    const tmpFile = path.join(os.tmpdir(), `oc_parse_${Date.now()}_${Math.random().toString(36).slice(2)}.pdf`);
+    try {
+      fs.writeFileSync(tmpFile, pdfBuffer);
+      execFile('pdftotext', ['-layout', tmpFile, '-'], { maxBuffer: 5 * 1024 * 1024, timeout: 10000 }, (err, stdout) => {
+        try { if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile); } catch (_) {}
+        if (err || !stdout) return resolve('');
+        return resolve(String(stdout));
+      });
+    } catch (_) {
+      try { if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile); } catch (_) {}
+      resolve('');
+    }
+  });
+}
+
+async function parsearOrdenCompraPdf(pdfBuffer) {
+  const buf = Buffer.isBuffer(pdfBuffer) ? pdfBuffer : Buffer.from(pdfBuffer);
+  let textPdfParse = '';
+  try {
+    const pdfParse = require('pdf-parse');
+    if (typeof pdfParse === 'function') {
+      const parsedObj = await pdfParse(buf);
+      textPdfParse = parsedObj?.text || '';
+    }
+  } catch (_) {}
+
+  const textPdftotext = await extraerTextoConPdftotext(buf);
+  const tokens = extraerTokensDeBufferPdf(buf, true);
+  const combinedText = [textPdfParse, textPdftotext, tokens.join(' | ')].filter(Boolean).join('\n');
+
+  // 1. Extraer todos los RUTs chilenos válidos (con puntos y sin puntos)
+  const rutsSet = new Set();
+  const matchesPuntos = [...combinedText.matchAll(/\b\d{1,2}\.\d{3}\.\d{3}\s*-\s*[\dkK]\b/g)];
+  for (const m of matchesPuntos) {
+    const key = normalizarRutKey(m[0]);
+    if (key) rutsSet.add(key);
+  }
+  const matchesSinPuntos = [...combinedText.matchAll(/\b\d{7,8}\s*-\s*[\dkK]\b/g)];
+  for (const m of matchesSinPuntos) {
+    const key = normalizarRutKey(m[0]);
+    if (key && esRutChilenoValido(key)) rutsSet.add(key);
+  }
+
+  const rutsClienteDetectados = Array.from(rutsSet)
+    .filter(k => !HOLDING_RUTS_EXCLUIR.has(k))
+    .map(k => formatearRutChileno(k));
+
+  const rutEmisorOc = rutsClienteDetectados[0] || null;
+
+  // 2. Extraer número de OC sugerido
+  let numeroOc = null;
+  const mOc1 = combinedText.match(/orden\s+de\s+compra\s*(?:n[uú]mero|nro\.?|n[°ºo]\.?|n\.|#)?\s*[:\-]?\s*([A-Z0-9\-_/]{2,25})/i);
+  if (mOc1 && /\d/.test(mOc1[1])) {
+    numeroOc = mOc1[1].trim();
+  } else {
+    const mOc2 = combinedText.match(/\bOC\s*(?:n[uú]mero|nro\.?|n[°ºo]\.?|#)?\s*[:\-]?\s*([0-9A-Z\-]{3,20})/i);
+    if (mOc2 && /\d/.test(mOc2[1])) {
+      numeroOc = mOc2[1].trim();
+    }
+  }
+
+  // 3. Extraer fecha de emisión sugerida (DD/MM/YYYY, DD-MM-YYYY o DD de <mes> de YYYY)
+  let fechaEmision = null;
+  const mFechaCorta = combinedText.match(/\b(\d{2})[\/\-](\d{2})[\/\-](\d{4})\b/);
+  if (mFechaCorta) {
+    fechaEmision = `${mFechaCorta[3]}-${mFechaCorta[2]}-${mFechaCorta[1]}`;
+  } else {
+    const mFechaLarga = combinedText.match(/(\d{1,2})\s+de\s+([A-Za-zÁÉÍÓÚáéíóú]+)\s+del?\s+(\d{4})/i);
+    if (mFechaLarga) {
+      const dia = String(mFechaLarga[1]).padStart(2, '0');
+      const mes = MESES_ES[mFechaLarga[2].toLowerCase()] || '01';
+      fechaEmision = `${mFechaLarga[3]}-${mes}-${dia}`;
+    }
+  }
+
+  // 4. Extraer monto neto sugerido junto a NETO / SUBTOTAL / AFECTO
+  let montoNeto = 0;
+  const mMonto = combinedText.match(/(?:MONTO\s+NETO|SUBTOTAL|NETO|AFECTO)\s*[:\-]?\s*\$?\s*([\d.]{3,15})/i);
+  if (mMonto) {
+    montoNeto = parseMontoChileno(mMonto[1]);
+  }
+
+  return {
+    numero_oc: numeroOc,
+    fecha_emision: fechaEmision,
+    monto_neto: montoNeto,
+    rut_emisor_oc: rutEmisorOc,
+    ruts_cliente_detectados: rutsClienteDetectados
+  };
+}
+
 module.exports = {
   parsearFacturaDtePdf,
+  parsearOrdenCompraPdf,
   EMPRESAS_POR_RUT
 };

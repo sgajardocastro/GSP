@@ -1,6 +1,7 @@
 const pool = require('../config/postgresPool');
 const itsPdfService = require('../services/itsPdfService');
 const { isLineaCobroUnico, normalizarLineaCobroUnico } = require('../utils/lineaCobroUnico');
+const { esCompatibleFamiliaEquipo, calcularLiquidacionProyecto } = require('../services/motorValorizacionService');
 const {
   resolverTarifaOperador,
   resolverTarifaTraslado,
@@ -359,7 +360,7 @@ const itsController = {
       }
       const proyecto = proyRes.rows[0];
 
-      // 1.2 Parámetros comerciales de CRM
+      // 1.2 Parámetros comerciales de CRM (PLAN DE CONTINGENCIA: Desconexión de tabla congelada tpry_linea_servicio)
       const crmV1 = proyecto.json_field?.crm_v1 || {};
       const lineasRaw = crmV1.lineas_operativas_vigentes || crmV1.lineas_servicio || crmV1.snapshot_comercial?.lines || proyecto.json_field?.comercial_v1?.servicios || proyecto.json_field?.cotizacion_v1?.servicios || [];
       const lineas = (lineasRaw || []).filter(l => !esLineaRiggerFantasma(l));
@@ -453,6 +454,31 @@ const itsController = {
         horasMinimas = 0;
       }
 
+      // Helper por equipo para resolver su línea comercial exacta en faenas multimáquina (sin aplastar tarifas)
+      const lineasEquiposComerciales = lineas.filter(l => {
+        const t = String(l.tipo || l.categoria || '').toUpperCase();
+        const s = String(l.subcategoria || '').toUpperCase();
+        const d = String(l.descripcion || l.concepto || '').toUpperCase();
+        const u = String(l.unidad || l.unidad_cobro || '').toUpperCase();
+        const esTr = t === 'TRASLADOS' || t.includes('TRASLADO') || t.includes('FLETE') || u.includes('TRASLADO') || u.includes('FLETE') || s.includes('FLETE');
+        const esPer = t.includes('PERSONAL') || s.includes('RIGGER') || d.includes('RIGGER');
+        return !esTr && !esPer;
+      });
+      const resolverLineaEquipoComercial = (idEquipo, tipoEquipo = '', modeloEquipo = '') => {
+        const eqIdNum = Number(idEquipo || 0);
+        const eqInfo = { id_equipo: eqIdNum, tipo_equipo: tipoEquipo, modelo: modeloEquipo };
+        if (eqIdNum > 0) {
+          const porId = lineasEquiposComerciales.find(l =>
+            Number(l.equipo_asignado_id || l.id_equipo || l.id_equipo_sugerido || 0) === eqIdNum &&
+            esCompatibleFamiliaEquipo(l, eqInfo)
+          );
+          if (porId) return porId;
+        }
+        const matchCompatible = lineasEquiposComerciales.find(l => esCompatibleFamiliaEquipo(l, eqInfo));
+        if (matchCompatible) return matchCompatible;
+        return lineasEquiposComerciales[0] || null;
+      };
+
       const esFleteSoloIdaComercial = (unidadFletePactado === 'TRASLADO IDA');
       const esFleteSoloRetornoComercial = (unidadFletePactado === 'TRASLADO RETORNO');
 
@@ -514,6 +540,7 @@ const itsController = {
         LEFT JOIN tsec_users uop ON ra.id_user_operador = uop.id_user
         LEFT JOIN tsec_users urig ON ra.id_user_rigger = urig.id_user
         WHERE ra.id_proyecto = $1
+          AND COALESCE(ra.estado_reporte, '') != 'ANULADO'
         ORDER BY ra.fecha_reporte ASC, ra.id_reporte_avance ASC;
       `, [id_proyecto]);
 
@@ -542,6 +569,7 @@ const itsController = {
         LEFT JOIN tequ_equipo e ON ld.id_equipo = e.id_equipo
         LEFT JOIN tsec_users uch ON ld.id_user_chofer = uch.id_user
         WHERE ld.id_proyecto = $1
+          AND (ld.fecha_salida_patio IS NOT NULL OR (ld.km_inicial IS NOT NULL AND ld.km_inicial > 0) OR ld.fecha_salida_faena IS NOT NULL)
         ORDER BY COALESCE(ld.fecha_salida_patio, ld.fecha_programada) ASC, ld.id_log_desplazamiento ASC;
       `, [id_proyecto]);
 
@@ -563,7 +591,8 @@ const itsController = {
           re.rol_equipo
         FROM tpry_rel_equipo re
         JOIN tequ_equipo e ON re.id_equipo = e.id_equipo
-        WHERE re.id_proyecto = $1;
+        WHERE re.id_proyecto = $1
+          AND COALESCE(re.estado_real, 'PROGRAMADO') NOT IN ('CANCELADO', 'REEMPLAZADO');
       `, [id_proyecto]);
 
       const perAsigRes = await pool.query(`
@@ -576,18 +605,14 @@ const itsController = {
         FROM tpry_rel_persona rp
         JOIN tsec_users u ON rp.id_user = u.id_user
         WHERE rp.id_proyecto = $1
+          AND COALESCE(rp.estado_real, 'PROGRAMADO') NOT IN ('CANCELADO', 'REEMPLAZADO')
         ORDER BY rp.id_user, rp.id_rel_persona DESC;
       `, [id_proyecto]);
 
-      const ejTrip = Array.isArray(proyecto.json_field?.ejecucion_v1?.tripulacion_asignada)
-        ? proyecto.json_field.ejecucion_v1.tripulacion_asignada
-        : [];
+      // SPEC-136: Personal activo proviene de la tabla relacional, de viajes reales y de reportes.
+      // Erradicación de ejTrip desde json_field (tripulacion_asignada) para evitar resurrección de dotaciones obsoletas.
       const allPersonalIds = new Set();
       (perAsigRes.rows || []).forEach(p => allPersonalIds.add(Number(p.id_user)));
-      ejTrip.forEach(t => {
-        const uid = Number(t.id_user || t.id_usuario);
-        if (uid) allPersonalIds.add(uid);
-      });
       (viajesRows || []).forEach(v => {
         if (v.id_user_chofer) allPersonalIds.add(Number(v.id_user_chofer));
       });
@@ -617,20 +642,6 @@ const itsController = {
           rol_personal: p.rol_personal || 'Personal Operacional'
         });
       });
-      ejTrip.forEach(t => {
-        const uid = Number(t.id_user || t.id_usuario);
-        if (uid) {
-          const uDb = usersDbMap.get(uid);
-          const existing = personalMap.get(uid) || {};
-          personalMap.set(uid, {
-            id_user: uid,
-            name_frst: existing.name_frst || uDb?.name_frst || t.nombre_trabajador || t.nombre || '',
-            apellido_pat: existing.apellido_pat || uDb?.apellido_pat || '',
-            email: existing.email || uDb?.email || '',
-            rol_personal: t.cargo || existing.rol_personal || 'Operacional'
-          });
-        }
-      });
       (viajesRows || []).forEach(v => {
         const uid = Number(v.id_user_chofer);
         if (uid) {
@@ -652,10 +663,10 @@ const itsController = {
           const existing = personalMap.get(uid) || {};
           personalMap.set(uid, {
             id_user: uid,
-            name_frst: existing.name_frst || uDb?.name_frst || r.op_nombre || '',
-            apellido_pat: existing.apellido_pat || uDb?.apellido_pat || r.op_apellido || '',
-            email: existing.email || uDb?.email || '',
-            rol_personal: existing.rol_personal || 'Operador Grúa'
+            name_frst: uDb?.name_frst || existing.name_frst || r.op_nombre || '',
+            apellido_pat: uDb?.apellido_pat || existing.apellido_pat || r.op_apellido || '',
+            email: uDb?.email || existing.email || '',
+            rol_personal: 'Operador Grúa'
           });
         }
         if (r.id_user_rigger) {
@@ -664,10 +675,10 @@ const itsController = {
           const existing = personalMap.get(uid) || {};
           personalMap.set(uid, {
             id_user: uid,
-            name_frst: existing.name_frst || uDb?.name_frst || r.rig_nombre || '',
-            apellido_pat: existing.apellido_pat || uDb?.apellido_pat || r.rig_apellido || '',
-            email: existing.email || uDb?.email || '',
-            rol_personal: existing.rol_personal || 'Rigger'
+            name_frst: uDb?.name_frst || existing.name_frst || r.rig_nombre || '',
+            apellido_pat: uDb?.apellido_pat || existing.apellido_pat || r.rig_apellido || '',
+            email: uDb?.email || existing.email || '',
+            rol_personal: 'Rigger'
           });
         }
       });
@@ -773,27 +784,18 @@ const itsController = {
           condicion_dia: condicionDia,
           id_user_operador: esMismoRiggerComoOp ? null : (r.id_user_operador || ida?.id_user_chofer || null),
           nombre_operador: esMismoRiggerComoOp ? '' : (`${r.op_nombre || ''} ${r.op_apellido || ''}`.trim().toUpperCase() || `${ida?.chofer_nombre || ''} ${ida?.chofer_apellido || ''}`.trim().toUpperCase() || ''),
-          // RESOLUCIÓN DE FONDO (REQ-1128 / SPEC-117): Fallback resiliente a tripulación de la OT si r.id_user_rigger es nulo
+          // PLAN DE CONTINGENCIA: Resolución de Rigger desde tedp_reporte_avance o tabla relacional tpry_rel_persona (cero JSON)
           id_user_rigger: (() => {
             if (r.id_user_rigger) return r.id_user_rigger;
-            const trip = Array.isArray(ejecV1.tripulacion_asignada) ? ejecV1.tripulacion_asignada : [];
-            const rRig = trip.find(m => {
-              const c = String(m.cargo || m.rol || '').toUpperCase();
-              const req = String(m.requerimiento || '').toUpperCase();
-              return c.includes('RIGGER') || c.includes('RER') || req.includes('RIGGER') || req.includes('RER');
-            });
-            return rRig?.id_user ? (isNaN(Number(rRig.id_user)) ? rRig.id_user : Number(rRig.id_user)) : null;
+            const rRig = (perAsigRes.rows || []).find(m => String(m.rol_asignado || '').toUpperCase().includes('RIGGER'));
+            return rRig?.id_user ? Number(rRig.id_user) : null;
           })(),
           nombre_rigger: (() => {
             const nomDirecto = `${r.rig_nombre || ''} ${r.rig_apellido || ''}`.trim().toUpperCase();
             if (nomDirecto) return nomDirecto;
-            const trip = Array.isArray(ejecV1.tripulacion_asignada) ? ejecV1.tripulacion_asignada : [];
-            const rRig = trip.find(m => {
-              const c = String(m.cargo || m.rol || '').toUpperCase();
-              const req = String(m.requerimiento || '').toUpperCase();
-              return c.includes('RIGGER') || c.includes('RER') || req.includes('RIGGER') || req.includes('RER');
-            });
-            return String(rRig?.nombre || rRig?.usuario || '').toUpperCase();
+            const rRig = (perAsigRes.rows || []).find(m => String(m.rol_asignado || '').toUpperCase().includes('RIGGER'));
+            const uInfo = rRig ? usersDbMap.get(Number(rRig.id_user)) : null;
+            return uInfo ? `${uInfo.name_frst || ''} ${uInfo.apellido_pat || ''}`.trim().toUpperCase() : '';
           })(),
           estado_reporte: r.estado_reporte || null,
           liquidacion_report: r.ajustes_analista?.liquidacion_personal_dia || null
@@ -879,12 +881,14 @@ const itsController = {
         movilizacion: []
       };
 
+      let jorRes = null;
+      let cosRes = null;
       if (itsRes.rows.length > 0) {
         // ITS YA EXISTE EN BASE DE DATOS
         its = itsRes.rows[0];
 
         // Cargar jornadas relacionales con respaldos de firma de terreno y GPS
-        const jorRes = await pool.query(`
+        jorRes = await pool.query(`
           SELECT 
             jd.id_jornada,
             jd.id_its,
@@ -997,7 +1001,7 @@ const itsController = {
         });
 
         // Cargar costos relacionales con fechas formateadas en YYYY-MM-DD
-        const cosRes = await pool.query(`
+        cosRes = await pool.query(`
           SELECT 
             id_costo_item,
             id_its,
@@ -1089,22 +1093,25 @@ const itsController = {
 
         // Conciliación reactiva para ITS editable (BORRADOR o BORRADOR_INCREMENTAL)
         if (its.estado_its === 'BORRADOR' || its.estado_its === 'BORRADOR_INCREMENTAL') {
-          // 1. Asegurar flete pactado desde propuesta comercial CRM ($400.000 para OT 014 con ida y regreso)
-          if (valorFletePactado > 0 && (parseFloat(its.valor_flete_pactado || 0) < valorFletePactado || parseFloat(its.valor_flete_pactado || 0) === 200000)) {
+          const yaGuardadoEnBD = Boolean(its.fecha_actualizacion || (jorRes && jorRes.rows && jorRes.rows.length > 0));
+          // 1. Asegurar flete pactado desde propuesta comercial CRM solo si no fue establecido o guardado previamente
+          if (!yaGuardadoEnBD && valorFletePactado > 0 && (!its.valor_flete_pactado || parseFloat(its.valor_flete_pactado) === 0)) {
             its.valor_flete_pactado = valorFletePactado;
             its.total_ingresos_fletes = valorFletePactado;
           }
-          if (valorHoraPactado > 0 && (!its.valor_hora_pactado || parseFloat(its.valor_hora_pactado) === 0)) {
+          if (!yaGuardadoEnBD && valorHoraPactado > 0 && (!its.valor_hora_pactado || parseFloat(its.valor_hora_pactado) === 0)) {
             its.valor_hora_pactado = valorHoraPactado;
           }
 
-          // 2. Conciliar reportes diarios de terreno con tiempos reales de viaje y report
-          jornadas = jornadas.filter(j => {
-            if (j.id_reporte_avance && idsReportsIncompletos.has(Number(j.id_reporte_avance))) return false;
-            const esFlete = j.tipo_servicio && j.tipo_servicio.toLowerCase().includes('flete');
-            if (!esFlete && !j.hora_termino && parseFloat(j.horas_reales || 0) <= 0 && parseFloat(j.horas_report || 0) <= 0) return false;
-            return true;
-          });
+          // 2. Conciliar reportes diarios de terreno con tiempos reales de viaje y report (solo si el ITS no ha sido guardado por el analista)
+          if (!yaGuardadoEnBD) {
+            jornadas = jornadas.filter(j => {
+              if (j.id_reporte_avance && idsReportsIncompletos.has(Number(j.id_reporte_avance))) return false;
+              const esFlete = j.tipo_servicio && j.tipo_servicio.toLowerCase().includes('flete');
+              if (!esFlete && !j.hora_termino && parseFloat(j.horas_reales || 0) <= 0 && parseFloat(j.horas_report || 0) <= 0) return false;
+              return true;
+            });
+          }
 
           reportsRows.forEach((r, idx) => {
             const existing = jornadas.find(j => j.id_reporte_avance && parseInt(j.id_reporte_avance) === parseInt(r.id_reporte_avance));
@@ -1123,9 +1130,9 @@ const itsController = {
               if (r.estado_reporte === 'VALIDADO_ANALISTA') {
                 existing.vb_conciliado = true;
                 const hrs = esMensualOT ? parseFloat(r.horas_operadas || 0) : parseFloat(r.horas_facturables || r.horas_operadas || 0);
-                if (hrs > 0) existing.horas_report = hrs;
+                if (!yaGuardadoEnBD && hrs > 0) existing.horas_report = hrs;
               }
-              // Reemplazar tiempos legacy fijos ('08:30', '19:00') o tiempos crudos del chofer cuando Operaciones validó nuevos horarios
+              // Preservar tiempos guardados por analista en la web; solo hidratar si están vacíos
               if (movMatch) {
                 const origIni = r.ajustes_analista?.valores_originales?.hora_inicio;
                 const origFin = r.ajustes_analista?.valores_originales?.hora_termino;
@@ -1137,15 +1144,21 @@ const itsController = {
                   existing.hora_termino = movMatch.hora_termino;
                 }
                 if (!existing.hora_retorno || existing.hora_retorno === '19:00') existing.hora_retorno = movMatch.hora_retorno;
-                if (movMatch.horas_reales_report > 0) {
-                  existing.horas_reales = movMatch.horas_reales_report;
+                if (!existing.horas_reales || parseFloat(existing.horas_reales) === 0) {
+                  if (movMatch.horas_reales_report > 0) existing.horas_reales = movMatch.horas_reales_report;
                 }
-                existing.colacion_minutos = movMatch.colacion_minutos;
-                existing.horas_standby_gsp = movMatch.horas_standby_gsp;
-                existing.horas_standby_cliente = movMatch.horas_standby_cliente;
+                if (existing.colacion_minutos === null || existing.colacion_minutos === undefined) existing.colacion_minutos = movMatch.colacion_minutos;
+                if (!existing.horas_standby_gsp) existing.horas_standby_gsp = movMatch.horas_standby_gsp;
+                if (!existing.horas_standby_cliente) existing.horas_standby_cliente = movMatch.horas_standby_cliente;
               }
-              if (!existing.tarifa_hora) existing.tarifa_hora = parseFloat(its.valor_hora_pactado || valorHoraPactado || 0);
-              existing.subtotal = parseFloat(existing.horas_report || 0) * parseFloat(existing.tarifa_hora || 0);
+              const lEqExist = resolverLineaEquipoComercial(r.id_equipo, r.tipo_equipo, r.equipo_modelo);
+              const tarEqExist = Number(lEqExist?.valorUnitario || lEqExist?.precio_unitario || lEqExist?.valor_unitario || 0);
+              if (!existing.tarifa_hora || parseFloat(existing.tarifa_hora) === 0) {
+                existing.tarifa_hora = tarEqExist > 0 ? tarEqExist : parseFloat(its.valor_hora_pactado || valorHoraPactado || 0);
+              }
+              if (existing.subtotal === null || existing.subtotal === undefined || !yaGuardadoEnBD) {
+                existing.subtotal = parseFloat(existing.horas_report || 0) * parseFloat(existing.tarifa_hora || 0);
+              }
               if (!existing.cliente_firma_canvas_base64 && r.cliente_firma_canvas_base64) existing.cliente_firma_canvas_base64 = r.cliente_firma_canvas_base64;
               if (r.codigo_validacion_fes) existing.codigo_validacion_fes = r.codigo_validacion_fes;
               if (r.cliente_nombre) existing.cliente_nombre = r.cliente_nombre;
@@ -1160,10 +1173,12 @@ const itsController = {
                 existing.url_comprobante = `/api/v1/storage/view/${r.id_doc_pdf}`;
               }
               if (tipoResp) existing.tipo_respaldo = tipoResp;
-            } else {
-              // Incorporar reporte que ingresó a terreno o regularizado posteriormente
+            } else if (!its || !its.id_its || (jorRes && jorRes.rows && jorRes.rows.length === 0)) {
+              // Incorporar reporte que ingresó a terreno solo en creación inicial del ITS (evita resucitar filas eliminadas por el usuario)
               let tipoServicioFila = 'Hora';
-              let tarifa = parseFloat(its.valor_hora_pactado || valorHoraPactado || 0);
+              const lEqNew = resolverLineaEquipoComercial(r.id_equipo, r.tipo_equipo, r.equipo_modelo);
+              const tarEqNew = Number(lEqNew?.valorUnitario || lEqNew?.precio_unitario || lEqNew?.valor_unitario || 0);
+              let tarifa = tarEqNew > 0 ? tarEqNew : parseFloat(its.valor_hora_pactado || valorHoraPactado || 0);
               let subtotalJornada = 0;
               let hrsFact = parseFloat(r.horas_facturables || r.horas_operadas || ((its.horas_minimas_pactadas !== null && its.horas_minimas_pactadas !== undefined) ? Number(its.horas_minimas_pactadas) : horasMinimas));
 
@@ -1226,7 +1241,12 @@ const itsController = {
             }
           });
 
-          if (tieneLineaPorHora) { its.es_valor_fijo = false; } else if (esValorFijoComercial || its.es_valor_fijo || valorFijoPactado > 0) {
+          if (tieneLineaPorHora) {
+            its.es_valor_fijo = false;
+            if (valorAdicionalesFijosPactados > 0) {
+              its.valor_fijo_pactado = valorAdicionalesFijosPactados;
+            }
+          } else if (esValorFijoComercial || its.es_valor_fijo || valorFijoPactado > 0) {
             its.es_valor_fijo = true;
             its.valor_fijo_pactado = valorFijoPactado > 0 ? valorFijoPactado : parseFloat(its.valor_fijo_pactado || its.valor_fijo || 0);
             if (parseFloat(its.horas_minimas_pactadas || 0) === 1 && Math.abs(parseFloat(its.valor_hora_pactado || 0) - its.valor_fijo_pactado) < 1) {
@@ -1252,75 +1272,77 @@ const itsController = {
             });
           }
 
-          // Incorporar registros de viaje (Control de Flota) que no tengan fila en jornadas
-          const patentesEnJornadas = new Set(jornadas.map(j => (j.patente || '').replace(/[^A-Z0-9]/gi, '').toUpperCase()));
-          viajesRows.forEach(v => {
-            if (esAccesorioSinMotor(v)) return; // Excluir semirremolques/ramplas accesorios sin motor
-            const normP = (v.patente || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
-            if (!normP || patentesEnJornadas.has(normP)) return;
+          // Incorporar registros de viaje (Control de Flota) solo en creación inicial del ITS (evita resucitar eliminados)
+          if (!its || !its.id_its || (jorRes && jorRes.rows && jorRes.rows.length === 0)) {
+            const patentesEnJornadas = new Set(jornadas.map(j => (j.patente || '').replace(/[^A-Z0-9]/gi, '').toUpperCase()));
+            viajesRows.forEach(v => {
+              if (esAccesorioSinMotor(v)) return; // Excluir semirremolques/ramplas accesorios sin motor
+              const normP = (v.patente || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
+              if (!normP || patentesEnJornadas.has(normP)) return;
 
-            // Evitar duplicar tracto camión si ya está un tracto camión en jornadas
-            const esTracto = String(v.equipo_modelo || '').toUpperCase().includes('TRACTO') || String(v.tipo_equipo || '').toUpperCase().includes('TRACTO') || String(v.tipo_equipo || '').toUpperCase().includes('CAMION');
-            const yaTieneTracto = Array.from(patentesEnJornadas).some(p => {
-              const jMatch = jornadas.find(j => (j.patente || '').replace(/[^A-Z0-9]/gi, '').toUpperCase() === p);
-              return jMatch && (String(jMatch.equipo_modelo || '').toUpperCase().includes('TRACTO') || String(jMatch.tipo_servicio || '').toUpperCase().includes('VIAJE'));
-            });
-            if (esTracto && yaTieneTracto) return;
-
-            patentesEnJornadas.add(normP);
-            const [hSalH, hSalM] = (v.hora_salida_patio || '13:00').split(':').map(Number);
-            const [hTerH, hTerM] = (v.hora_salida_faena || v.hora_llegada_faena || '16:03').split(':').map(Number);
-            let diffMin = (hTerH * 60 + hTerM) - (hSalH * 60 + hSalM);
-            if (diffMin < 0) diffMin += 24 * 60;
-            const hrsCalc = Number((diffMin / 60).toFixed(2)) || 2.63;
-
-            let choferNom = [v.chofer_nombre, v.chofer_apellido].filter(Boolean).join(' ').trim();
-            if (!choferNom && v.id_user_chofer && usersDbMap.has(Number(v.id_user_chofer))) {
-              const u = usersDbMap.get(Number(v.id_user_chofer));
-              choferNom = [u.name_frst, u.apellido_pat].filter(Boolean).join(' ').trim();
-            }
-            if (!choferNom && Array.isArray(personalAsignado)) {
-              const pCh = personalAsignado.find(p => {
-                const rol = String(p.rol_personal || '').toUpperCase();
-                return rol.includes('CONDUCTOR') || rol.includes('CHOFER') || rol.includes('CAMA BAJA') || rol.includes('TRACTO');
+              // Evitar duplicar tracto camión si ya está un tracto camión en jornadas
+              const esTracto = String(v.equipo_modelo || '').toUpperCase().includes('TRACTO') || String(v.tipo_equipo || '').toUpperCase().includes('TRACTO') || String(v.tipo_equipo || '').toUpperCase().includes('CAMION');
+              const yaTieneTracto = Array.from(patentesEnJornadas).some(p => {
+                const jMatch = jornadas.find(j => (j.patente || '').replace(/[^A-Z0-9]/gi, '').toUpperCase() === p);
+                return jMatch && (String(jMatch.equipo_modelo || '').toUpperCase().includes('TRACTO') || String(jMatch.tipo_servicio || '').toUpperCase().includes('VIAJE'));
               });
-              if (pCh) choferNom = [pCh.name_frst, pCh.apellido_pat].filter(Boolean).join(' ').trim();
-            }
-            const nombreChoferCompleto = (choferNom || 'CONDUCTOR GSP').toUpperCase();
+              if (esTracto && yaTieneTracto) return;
 
-            jornadas.push({
-              id_jornada: null,
-              id_its: its.id_its,
-              id_reporte_avance: null,
-              fecha: v.fecha_viaje_fmt || (jornadas[0] && jornadas[0].fecha) || '2026-11-04',
-              numero_ot: proyecto.codi_proyecto || `OT-${proyecto.id_proyecto}`,
-              id_equipo: v.id_equipo || null,
-              patente: v.patente || '',
-              equipo_modelo: v.equipo_modelo || 'Tracto Camión de Apoyo',
-              conductor_nombre: nombreChoferCompleto,
-              tipo_servicio: 'Registro de Viaje',
-              tipo_viaje: v.tipo_trayecto || 'IDA_Y_RETORNO',
-              comentario_viaje: v.comentario_viaje || v.obs_termino || '',
-              hora_salida: v.hora_salida_patio || '13:00',
-              hora_llegada: v.hora_llegada_faena || '13:42',
-              hora_termino: v.hora_salida_faena || '16:03',
-              hora_retorno: v.hora_llegada_patio || '16:41',
-              colacion_minutos: 0,
-              horas_standby_gsp: 0,
-              horas_standby_cliente: 0,
-              horas_reales: hrsCalc,
-              horas_report: hrsCalc,
-              tarifa_hora: 0,
-              subtotal: 0,
-              numero_report: `VIAJE-${id_proyecto}-${v.id_log_desplazamiento || (jornadas.length + 1)}`,
-              tipo_respaldo: 'REGISTRO_VIAJE',
-              id_doc_pdf: null,
-              url_comprobante: null,
-              es_oculta: false,
-              vb_conciliado: true,
-              orden: jornadas.length + 1
+              patentesEnJornadas.add(normP);
+              const [hSalH, hSalM] = (v.hora_salida_patio || '13:00').split(':').map(Number);
+              const [hTerH, hTerM] = (v.hora_salida_faena || v.hora_llegada_faena || '16:03').split(':').map(Number);
+              let diffMin = (hTerH * 60 + hTerM) - (hSalH * 60 + hSalM);
+              if (diffMin < 0) diffMin += 24 * 60;
+              const hrsCalc = Number((diffMin / 60).toFixed(2)) || 2.63;
+
+              let choferNom = [v.chofer_nombre, v.chofer_apellido].filter(Boolean).join(' ').trim();
+              if (!choferNom && v.id_user_chofer && usersDbMap.has(Number(v.id_user_chofer))) {
+                const u = usersDbMap.get(Number(v.id_user_chofer));
+                choferNom = [u.name_frst, u.apellido_pat].filter(Boolean).join(' ').trim();
+              }
+              if (!choferNom && Array.isArray(personalAsignado)) {
+                const pCh = personalAsignado.find(p => {
+                  const rol = String(p.rol_personal || '').toUpperCase();
+                  return rol.includes('CONDUCTOR') || rol.includes('CHOFER') || rol.includes('CAMA BAJA') || rol.includes('TRACTO');
+                });
+                if (pCh) choferNom = [pCh.name_frst, pCh.apellido_pat].filter(Boolean).join(' ').trim();
+              }
+              const nombreChoferCompleto = (choferNom || 'CONDUCTOR GSP').toUpperCase();
+
+              jornadas.push({
+                id_jornada: null,
+                id_its: its.id_its,
+                id_reporte_avance: null,
+                fecha: v.fecha_viaje_fmt || (jornadas[0] && jornadas[0].fecha) || '2026-11-04',
+                numero_ot: proyecto.codi_proyecto || `OT-${proyecto.id_proyecto}`,
+                id_equipo: v.id_equipo || null,
+                patente: v.patente || '',
+                equipo_modelo: v.equipo_modelo || 'Tracto Camión de Apoyo',
+                conductor_nombre: nombreChoferCompleto,
+                tipo_servicio: 'Registro de Viaje',
+                tipo_viaje: v.tipo_trayecto || 'IDA_Y_RETORNO',
+                comentario_viaje: v.comentario_viaje || v.obs_termino || '',
+                hora_salida: v.hora_salida_patio || '13:00',
+                hora_llegada: v.hora_llegada_faena || '13:42',
+                hora_termino: v.hora_salida_faena || '16:03',
+                hora_retorno: v.hora_llegada_patio || '16:41',
+                colacion_minutos: 0,
+                horas_standby_gsp: 0,
+                horas_standby_cliente: 0,
+                horas_reales: hrsCalc,
+                horas_report: hrsCalc,
+                tarifa_hora: 0,
+                subtotal: 0,
+                numero_report: `VIAJE-${id_proyecto}-${v.id_log_desplazamiento || (jornadas.length + 1)}`,
+                tipo_respaldo: 'REGISTRO_VIAJE',
+                id_doc_pdf: null,
+                url_comprobante: null,
+                es_oculta: false,
+                vb_conciliado: true,
+                orden: jornadas.length + 1
+              });
             });
-          });
+          }
 
           jornadas.forEach((j, idx) => {
             const normP = (j.patente || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
@@ -1353,11 +1375,11 @@ const itsController = {
           // 3. Incorporar filas de traslado físico en la tabla solo cuando el tramo exista realmente
           const tieneViajeIdaReal = viajesRows.some(v => v.tipo_trayecto === 'IDA' || v.tipo_trayecto === 'IDA_Y_VUELTA' || Boolean(v.hora_salida_patio || v.hora_llegada_faena)) || movimientosDiarios.length > 0;
           const tieneViajeRetornoReal = viajesRows.some(v => v.tipo_trayecto === 'RETORNO' || v.tipo_trayecto === 'IDA_Y_VUELTA' || Boolean(v.hora_salida_faena || v.hora_llegada_patio)) || movimientosDiarios.some(m => Boolean(m.hora_retorno));
-          // Filtrar cualquier Flete Solo Retorno autogenerado si el viaje de retorno aún no se ha ejecutado
-          if (!tieneViajeRetornoReal) {
+          // Filtrar cualquier Flete Solo Retorno autogenerado si el viaje de retorno aún no se ha ejecutado (NUNCA en ITS ya guardado por analista)
+          if (!yaGuardadoEnBD && !tieneViajeRetornoReal) {
             jornadas = jornadas.filter(j => !(j.numero_report === 'FLE-RET' || (j.tipo_servicio && j.tipo_servicio.toLowerCase().includes('retorno') && !j.id_reporte_avance)));
           }
-          if (esFleteSoloIdaComercial && valorFletePactado > 0) {
+          if (!yaGuardadoEnBD && esFleteSoloIdaComercial && valorFletePactado > 0) {
             jornadas.forEach(j => {
               if ((j.numero_report === 'FLE-IDA' || (j.tipo_servicio && j.tipo_servicio.toLowerCase().includes('ida'))) && Math.round(parseFloat(j.subtotal || 0)) === Math.round(valorFletePactado / 2)) {
                 j.tarifa_hora = Math.round(valorFletePactado);
@@ -1368,7 +1390,7 @@ const itsController = {
           // SPEC-128: El traslado comercial no se divide en mitades sintéticas. Se presenta como fila única de traslado pactado
           const tieneFleteIda = jornadas.some(j => j.tipo_servicio && (j.tipo_servicio.toLowerCase().includes('traslado') || j.tipo_servicio.toLowerCase().includes('flete')));
 
-          if (!tieneFleteIda && valorFletePactado > 0 && tieneViajeIdaReal) {
+          if (!yaGuardadoEnBD && !tieneFleteIda && valorFletePactado > 0 && tieneViajeIdaReal && (!its || !its.id_its || (jorRes && jorRes.rows && jorRes.rows.length === 0))) {
             const montoTraslado = Math.round(valorFletePactado);
             const movIda = movimientosDiarios[0];
             const fechaIda = movIda?.fecha || repRes.rows[0]?.fecha_reporte_fmt || new Date().toISOString().slice(0, 10);
@@ -1451,10 +1473,24 @@ const itsController = {
           its.total_horas_report = sumHrsGrua;
           its.total_ingresos_horas = sumIngresosHoras;
           its.total_ingresos_fletes = sumIngresosFletes > 0 ? sumIngresosFletes : parseFloat(its.valor_flete_pactado || valorFletePactado || 0);
-          its.valor_flete_pactado = valorFletePactado > 0 ? valorFletePactado : parseFloat(its.valor_flete_pactado || 0);
+          its.valor_flete_pactado = (its.valor_flete_pactado !== null && its.valor_flete_pactado !== undefined && !isNaN(parseFloat(its.valor_flete_pactado)) && parseFloat(its.valor_flete_pactado) > 0)
+            ? parseFloat(its.valor_flete_pactado)
+            : (valorFletePactado > 0 ? valorFletePactado : 0);
           its.unidad_flete_pactado = unidadFletePactado;
           its.venta_neta_proyectada_comercial = ventaNetaProyectadaComercial;
-          its.total_ingresos_facturables = its.total_ingresos_horas + its.total_ingresos_fletes;
+          const adicionalesYaEnJornadas = jornadas
+            .filter(j => !j.es_oculta && !esJornadaTraslado(j) && j.tipo_servicio !== 'Registro de Viaje' && (
+              String(j.patente || '').toUpperCase() === 'PERSONAL' ||
+              String(j.tipo_servicio || '').toUpperCase().includes('FIJO') ||
+              String(j.tipo_servicio || '').toUpperCase().includes('PERSONAL') ||
+              String(j.tipo_servicio || '').toUpperCase().includes('RIGGER') ||
+              String(j.equipo_modelo || '').toUpperCase().includes('RIGGER')
+            ))
+            .reduce((acc, j) => acc + (parseFloat(j.subtotal) || 0), 0);
+          const adicionalesFijosIts = its.es_valor_fijo
+            ? 0
+            : Math.max(0, Number(its.valor_fijo_pactado || valorAdicionalesFijosPactados || 0) - adicionalesYaEnJornadas);
+          its.total_ingresos_facturables = its.total_ingresos_horas + adicionalesFijosIts + its.total_ingresos_fletes;
 
           // Costos totales de las categorías
           let sumCostos = 0;
@@ -1481,7 +1517,7 @@ const itsController = {
           tipo_contexto: tipoContexto,
           horas_minimas_pactadas: (esValorFijoComercial || esSoloTraslado) ? 0 : horasMinimas,
           valor_hora_pactado: (esValorFijoComercial || esSoloTraslado) ? 0 : valorHoraPactado,
-          valor_fijo_pactado: valorFijoPactado,
+          valor_fijo_pactado: esValorFijoComercial ? valorFijoPactado : valorAdicionalesFijosPactados,
           es_valor_fijo: esValorFijoComercial,
           valor_flete_pactado: valorFletePactado,
           unidad_flete_pactado: unidadFletePactado,
@@ -1489,10 +1525,10 @@ const itsController = {
           total_horas_report: 0,
           total_ingresos_horas: esValorFijoComercial ? valorFijoPactado : 0,
           total_ingresos_fletes: valorFletePactado,
-          total_ingresos_facturables: (esValorFijoComercial ? valorFijoPactado : 0) + valorFletePactado,
+          total_ingresos_facturables: (esValorFijoComercial ? valorFijoPactado : valorAdicionalesFijosPactados) + valorFletePactado,
           total_costos_operacionales: 0,
-          utilidad_bruta: (esValorFijoComercial ? valorFijoPactado : 0) + valorFletePactado,
-          margen_porcentaje: ((esValorFijoComercial ? valorFijoPactado : 0) + valorFletePactado) > 0 ? 100 : 0,
+          utilidad_bruta: (esValorFijoComercial ? valorFijoPactado : valorAdicionalesFijosPactados) + valorFletePactado,
+          margen_porcentaje: ((esValorFijoComercial ? valorFijoPactado : valorAdicionalesFijosPactados) + valorFletePactado) > 0 ? 100 : 0,
           plantilla_tipo: tipoContexto,
           observaciones: '',
           categorias_sin_costo: {},
@@ -1505,8 +1541,10 @@ const itsController = {
         reportsRows.forEach((r, idx) => {
           const movMatch = movimientosDiarios.find(m => m.id_reporte_avance && Number(m.id_reporte_avance) === Number(r.id_reporte_avance)) || movimientosDiarios[idx];
           const hReal = movMatch && movMatch.horas_reales_report > 0 ? movMatch.horas_reales_report : parseFloat(r.horas_operadas || 0);
+          const lEqInit = resolverLineaEquipoComercial(r.id_equipo, r.tipo_equipo, r.equipo_modelo);
+          const tarEqInit = Number(lEqInit?.valorUnitario || lEqInit?.precio_unitario || lEqInit?.valor_unitario || 0);
           let tipoServicioJor = 'Hora';
-          let tarifaJor = valorHoraPactado;
+          let tarifaJor = tarEqInit > 0 ? tarEqInit : valorHoraPactado;
           let subtotalFila = 0;
           let hrsFact = parseFloat(r.horas_facturables || r.horas_operadas || horasMinimas);
 
@@ -1522,8 +1560,7 @@ const itsController = {
             subtotalFila = (idx === 0 ? valorFijoPactado : 0);
             hrsFact = (hReal > 0 ? hReal : 1.0);
           } else {
-            tarifaJor = valorHoraPactado;
-            subtotalFila = hrsFact * valorHoraPactado;
+            subtotalFila = hrsFact * tarifaJor;
           }
 
           if (!esValorFijoComercial && !esSoloTraslado) sumHrs += hrsFact;
@@ -1721,12 +1758,24 @@ const itsController = {
         const sumCostoOp = costos.costo_hora_operador.reduce((acc, c) => acc + (parseFloat(c.monto_total) || 0), 0);
         const sumCostoAlim = costos.alimentacion.reduce((acc, c) => acc + (parseFloat(c.monto_total) || 0), 0);
         const sumFletesJor = jornadas
-          .filter(j => !j.es_oculta && j.tipo_servicio && j.tipo_servicio.toLowerCase().includes('flete'))
+          .filter(j => !j.es_oculta && esJornadaTraslado(j))
           .reduce((acc, j) => acc + (parseFloat(j.subtotal) || 0), 0);
         its.total_horas_report = sumHrs;
         its.total_ingresos_horas = sumIngresos;
-        its.total_ingresos_fletes = sumFletesJor;
-        its.total_ingresos_facturables = its.total_ingresos_horas + its.total_ingresos_fletes;
+        its.total_ingresos_fletes = sumFletesJor > 0 ? sumFletesJor : valorFletePactado;
+        const adicionalesYaEnJornadasInit = jornadas
+          .filter(j => !j.es_oculta && !esJornadaTraslado(j) && j.tipo_servicio !== 'Registro de Viaje' && (
+            String(j.patente || '').toUpperCase() === 'PERSONAL' ||
+            String(j.tipo_servicio || '').toUpperCase().includes('FIJO') ||
+            String(j.tipo_servicio || '').toUpperCase().includes('PERSONAL') ||
+            String(j.tipo_servicio || '').toUpperCase().includes('RIGGER') ||
+            String(j.equipo_modelo || '').toUpperCase().includes('RIGGER')
+          ))
+          .reduce((acc, j) => acc + (parseFloat(j.subtotal) || 0), 0);
+        const adicionalesFijosInit = its.es_valor_fijo
+          ? 0
+          : Math.max(0, Number(its.valor_fijo_pactado || valorAdicionalesFijosPactados || 0) - adicionalesYaEnJornadasInit);
+        its.total_ingresos_facturables = its.total_ingresos_horas + adicionalesFijosInit + its.total_ingresos_fletes;
         its.total_costos_operacionales = sumCostoOp + sumCostoAlim;
         its.utilidad_bruta = its.total_ingresos_facturables - its.total_costos_operacionales;
         its.margen_porcentaje = its.total_ingresos_facturables > 0 ? (its.utilidad_bruta / its.total_ingresos_facturables) * 100 : 0;
@@ -1768,7 +1817,12 @@ const itsController = {
           (voucherUrl && c.archivo_comprobante_url && c.archivo_comprobante_url.trim() === voucherUrl.trim())
         );
 
-        if (!yaExiste) {
+        const yaGuardoCostosUsuario = Boolean(
+          its?.categorias_sin_costo?.costos_guardados_usuario ||
+          (cosRes && cosRes.rows && cosRes.rows.length > 0)
+        );
+
+        if (!yaExiste && !yaGuardoCostosUsuario) {
           costos.combustible.push({
             id_costo_item: null,
             id_its: its ? its.id_its : null,
@@ -1816,9 +1870,13 @@ const itsController = {
         }
       });
 
-      // 2. Equipos con Registro de Viaje motorizado (Tracto Camiones / Camiones de Apoyo)
+      // 2. Equipos con Registro de Viaje motorizado efectivo (Tracto Camiones / Camiones de Apoyo / Fletes reales)
       (viajesRows || []).forEach(v => {
         if (esAccesorioSinMotor(v)) return;
+        // Solo considerar si el viaje efectivamente ocurrió (salida de patio o kilometraje real)
+        const viajeEfectivo = Boolean(v.fecha_salida_patio || (v.km_inicial && Number(v.km_inicial) > 0) || v.fecha_salida_faena);
+        if (!viajeEfectivo) return;
+
         const idKey = String(v.id_equipo || v.patente);
         if (!equiposMap.has(idKey)) {
           equiposMap.set(idKey, {
@@ -1842,18 +1900,7 @@ const itsController = {
         });
       }
 
-      const opV1 = proyecto.json_field?.operaciones_v1;
-      if (equiposMap.size === 0 && opV1) {
-        if (opV1.equipo_id && opV1.equipo_id !== 'CRN-DEFAULT') {
-          equiposMap.set(String(opV1.equipo_id), {
-            id_equipo: null,
-            patente: opV1.equipo_id,
-            modelo: 'Grúa Principal',
-            tipo_equipo: 'Grúa Telescópica',
-            rol_equipo: 'Principal'
-          });
-        }
-      }
+      // SPEC-136: Eliminado fallback a proyecto.json_field.operaciones_v1 para evitar resurrección de equipos obsoletos.
 
       equiposAsignados = Array.from(equiposMap.values()).map(eq => {
         const normP = (eq.patente || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
@@ -1903,15 +1950,51 @@ const itsController = {
 
         const tripPartes = [];
         if (operadorNombre) tripPartes.push(`${operadorNombre} (Operador Grúa)`);
-        if (conductorNombre) tripPartes.push(`${conductorNombre} (Conductor Tracto Camión)`);
+        if (conductorNombre && conductorNombre !== operadorNombre && !esGrua) tripPartes.push(`${conductorNombre} (Conductor Tracto Camión)`);
         if (riggerNombre) tripPartes.push(`${riggerNombre} (Rigger)`);
+
+        const lineaComercialEq = resolverLineaEquipoComercial(eq.id_equipo, eq.tipo_equipo, eq.modelo);
+        const jorEqMatch = (jornadas || []).find(j => !esJornadaTraslado(j) && j.tipo_servicio !== 'Registro de Viaje' && (
+          (eq.id_equipo && j.id_equipo && Number(j.id_equipo) === Number(eq.id_equipo)) ||
+          (normP && (j.patente || '').replace(/[^A-Z0-9]/gi, '').toUpperCase() === normP)
+        ));
+        const esOperativoReal = Boolean(
+          (reportsRows || []).some(r => (eq.id_equipo && r.id_equipo && Number(r.id_equipo) === Number(eq.id_equipo)) || (normP && (r.patente || '').replace(/[^A-Z0-9]/gi, '').toUpperCase() === normP)) ||
+          (lineaComercialEq && Number(lineaComercialEq.equipo_asignado_id || lineaComercialEq.id_equipo || 0) === Number(eq.id_equipo)) ||
+          esGrua ||
+          String(eq.tipo_equipo || '').toUpperCase().includes('HORQUILLA') ||
+          String(eq.tipo_equipo || '').toUpperCase().includes('MANIPULADOR') ||
+          String(eq.tipo_equipo || '').toUpperCase().includes('PLUMA')
+        );
+        const unidEqUpper = String(lineaComercialEq?.unidad || lineaComercialEq?.unidad_cobro || '').toUpperCase();
+        const esMensualEq = unidEqUpper.includes('MES') || tipoContexto === 'MENSUAL';
+        const esFijoEq = Boolean(its?.es_valor_fijo) || (!esMensualEq && unidEqUpper.includes('FIJO'));
+        const hrsMinEq = Number(
+          lineaComercialEq?.pisoMinimo ??
+          lineaComercialEq?.piso_minimo ??
+          lineaComercialEq?.horas_minimas ??
+          lineaComercialEq?.cantidad_horas ??
+          (its?.horas_minimas_pactadas > 0 ? its.horas_minimas_pactadas : horasMinimas) ??
+          8
+        );
+        const horasMinimasStr = esOperativoReal
+          ? (esFijoEq ? 'NO APLICA (VALOR FIJO)' : (esMensualEq ? 'MODALIDAD MENSUAL' : `${hrsMinEq} HORAS DIARIAS`))
+          : 'NO APLICA';
+        const valorHoraEq = esOperativoReal
+          ? Number(lineaComercialEq?.valorUnitario || lineaComercialEq?.precio_unitario || lineaComercialEq?.valor_unitario || jorEqMatch?.tarifa_hora || its?.valor_hora_pactado || valorHoraPactado || 0)
+          : 0;
+        const glosaComercialEq = lineaComercialEq?.descripcion || lineaComercialEq?.subcategoria || (esOperativoReal ? (proyecto?.glosa_servicio || proyecto?.nombre_proyecto || '') : 'TRANSPORTE Y APOYO OPERACIONAL');
 
         return {
           ...eq,
           operador_nombre: operadorNombre,
           conductor_nombre: conductorNombre,
           rigger_nombre: riggerNombre,
-          tripulacion_str: tripPartes.join(', ') || 'Personal GSP Asignado'
+          tripulacion_str: tripPartes.join(', ') || 'Personal GSP Asignado',
+          horas_minimas: horasMinimasStr,
+          valor_hora: valorHoraEq,
+          glosa_comercial: glosaComercialEq,
+          es_equipo_operativo: esOperativoReal
         };
       });
 
@@ -1952,6 +2035,28 @@ const itsController = {
         }
       });
 
+      // 1.4 Motor Canónico SSOT (Sincronización Matemática 1:1 con EDP y Motor Central)
+      let liquidacion = null;
+      try {
+        liquidacion = await calcularLiquidacionProyecto(id_proyecto, pool);
+        if (liquidacion && liquidacion.resumen_financiero) {
+          its.modalidad = liquidacion.modalidad;
+          const esItsGuardadoEnBD = Boolean(its.fecha_actualizacion || (Array.isArray(jornadas) && jornadas.length > 0));
+          if (!esItsGuardadoEnBD) {
+            its.total_horas_report = liquidacion.resumen_financiero.total_horas_facturables;
+            its.total_ingresos_horas = liquidacion.resumen_financiero.subtotal_equipos_neto;
+            its.total_ingresos_fletes = liquidacion.resumen_financiero.subtotal_fletes_neto;
+            its.total_ingresos_facturables = liquidacion.resumen_financiero.total_neto;
+            its.utilidad_bruta = its.total_ingresos_facturables - (its.total_costos_operacionales || 0);
+            its.margen_porcentaje = its.total_ingresos_facturables > 0
+              ? Number(((its.utilidad_bruta / its.total_ingresos_facturables) * 100).toFixed(1))
+              : 0;
+          }
+        }
+      } catch (errLiq) {
+        console.warn('[ITS] Advertencia al calcular liquidación canónica:', errLiq.message);
+      }
+
       return res.status(200).json({
         success: true,
         data: {
@@ -1963,7 +2068,11 @@ const itsController = {
           asignaciones: {
             equipos: equiposAsignados,
             personal: personalAsignado
-          }
+          },
+          modalidad: liquidacion?.modalidad || its.modalidad,
+          resumen_financiero: liquidacion?.resumen_financiero || null,
+          detalle_jornadas: liquidacion?.detalle_jornadas || [],
+          detalle_traslados: liquidacion?.detalle_traslados || []
         }
       });
     } catch (error) {
@@ -1987,6 +2096,16 @@ const itsController = {
 
       // 2.1 Upsert en tits_informe_termino
       let idIts = cabecera.id_its;
+      if (!idIts) {
+        const existCheck = await client.query(`
+          SELECT id_its FROM tits_informe_termino 
+          WHERE id_proyecto = $1 OR (folio_its = $2 AND folio_its IS NOT NULL AND folio_its != '')
+          ORDER BY id_its DESC LIMIT 1
+        `, [id_proyecto, cabecera.folio_its || '']);
+        if (existCheck.rows.length > 0) {
+          idIts = existCheck.rows[0].id_its;
+        }
+      }
       const categoriasSinCostoObj = {
         ...(cabecera.categorias_sin_costo || {}),
         costos_guardados_usuario: true
@@ -2073,9 +2192,30 @@ const itsController = {
         for (const j of jornadas) {
           const tarifa = parseFloat(j.tarifa_hora !== undefined && j.tarifa_hora !== null ? j.tarifa_hora : (cabecera.valor_hora_pactado || 0));
           const subtotal = parseFloat(j.subtotal !== undefined && j.subtotal !== null ? j.subtotal : ((j.horas_report || 0) * tarifa));
-          let tipoServicioFila = j.tipo_servicio || 'Hora';
-          if (tipoServicioFila.includes('Fijo') && !tipoServicioFila.includes('Flete')) {
+          let tipoServicioFila = String(j.tipo_servicio || 'Hora').trim();
+          const tsUpper = tipoServicioFila.toUpperCase();
+          if (tsUpper.includes('FIJO') && !tsUpper.includes('FLETE')) {
             tipoServicioFila = 'Valor Fijo';
+          } else if (tsUpper.includes('VIAJE') || tsUpper.includes('PING')) {
+            tipoServicioFila = 'Registro de Viaje';
+          } else if (tsUpper.includes('VISITA')) {
+            tipoServicioFila = 'Visita Terreno';
+          } else if (tsUpper.includes('MENSUAL')) {
+            tipoServicioFila = 'Mensual';
+          } else if (tsUpper.includes('INTERNO')) {
+            tipoServicioFila = 'Interno';
+          } else if (tsUpper.includes('FLETE') || tsUpper.includes('TRASLADO')) {
+            if (tsUpper.includes('SOLO IDA') || tsUpper.includes('SOLO_IDA')) {
+              tipoServicioFila = 'Flete Solo Ida';
+            } else if (tsUpper.includes('SOLO RETORNO') || tsUpper.includes('SOLO_RETORNO') || tsUpper.includes('SOLO VUELTA')) {
+              tipoServicioFila = 'Flete Solo Retorno';
+            } else if (tsUpper.includes('RETORNO') || tsUpper.includes('VUELTA') || tsUpper.includes('IDA/VUELTA') || tsUpper.includes('IDA Y VUELTA')) {
+              tipoServicioFila = 'Flete Ida y Retorno';
+            } else {
+              tipoServicioFila = 'Traslado';
+            }
+          } else if (!['Hora', 'Mensual', 'Fijo', 'Valor Fijo', 'Valor Fijo / Jornada', 'Registro de Viaje', 'Traslado', 'Flete Ida y Retorno', 'Flete Solo Ida', 'Flete Solo Retorno', 'Visita Terreno', 'Interno'].includes(tipoServicioFila)) {
+            tipoServicioFila = 'Hora';
           }
           await client.query(`
             INSERT INTO tits_jornada_detalle (
@@ -2687,8 +2827,11 @@ const itsController = {
       const usuario = userRes.rows[0];
 
       if (pinFes) {
+        if (!usuario.pass_hash_fes) {
+          return res.status(400).json({ success: false, message: 'El usuario no tiene un PIN de firma FES enrolado en su cuenta.' });
+        }
         const pinHash = String(pinFes).length === 64 ? pinFes : crypto.createHash('sha256').update(String(pinFes)).digest('hex');
-        if (usuario.pass_hash_fes && usuario.pass_hash_fes !== pinHash) {
+        if (usuario.pass_hash_fes.toLowerCase() !== pinHash.toLowerCase()) {
           return res.status(401).json({ success: false, message: 'PIN FES incorrecto' });
         }
       }
@@ -2969,8 +3112,11 @@ const itsController = {
       const usuario = userRes.rows[0];
 
       if (pinFes) {
+        if (!usuario.pass_hash_fes) {
+          return res.status(400).json({ success: false, message: 'El usuario no tiene un PIN de firma FES enrolado en su cuenta.' });
+        }
         const pinHash = String(pinFes).length === 64 ? pinFes : crypto.createHash('sha256').update(String(pinFes)).digest('hex');
-        if (usuario.pass_hash_fes && usuario.pass_hash_fes !== pinHash) {
+        if (usuario.pass_hash_fes.toLowerCase() !== pinHash.toLowerCase()) {
           return res.status(401).json({ success: false, message: 'PIN FES de Administrador incorrecto' });
         }
       }
@@ -3139,8 +3285,11 @@ const itsController = {
       const usuario = userRes.rows[0];
 
       if (pin_fes) {
+        if (!usuario.pass_hash_fes) {
+          return res.status(400).json({ success: false, message: 'El usuario no tiene un PIN de firma FES enrolado en su cuenta.' });
+        }
         const pinHash = String(pin_fes).length === 64 ? pin_fes : crypto.createHash('sha256').update(String(pin_fes)).digest('hex');
-        if (usuario.pass_hash_fes && usuario.pass_hash_fes !== pinHash) {
+        if (usuario.pass_hash_fes.toLowerCase() !== pinHash.toLowerCase()) {
           return res.status(401).json({ success: false, message: 'PIN FES de Contabilidad incorrecto' });
         }
       }

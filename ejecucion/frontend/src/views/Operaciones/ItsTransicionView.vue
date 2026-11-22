@@ -3107,11 +3107,12 @@ const subtotalPeajesDirectoEmpresa = computed(() => {
 
 const subtotalPensiones = computed(() => {
   return costos.pensiones.reduce((s, c) => {
-    const totFila = (parseFloat(c.desayuno) || 0) +
+    const totFine = (parseFloat(c.desayuno) || 0) +
                     (parseFloat(c.almuerzo) || 0) +
                     (parseFloat(c.cena) || 0) +
                     (parseFloat(c.alojamiento) || 0) +
                     (parseFloat(c.traslado) || 0)
+    const totFila = totFine > 0 ? totFine : (parseFloat(c.monto_total || c.monto) || 0)
     return s + totFila
   }, 0)
 })
@@ -3812,11 +3813,14 @@ const ejecutarFirmaFes = async () => {
 const ejecutarFirmaFesContabilidad = ejecutarFirmaFes
 
 const verPdfDocumento = (inf) => {
-  if (inf?.id_doc) {
+  if (!inf) return
+  // Si el informe está formalmente APROBADO y tiene id_doc oficial sellado, abrir el PDF depositado
+  if ((inf.estado === 'APROBADO' || inf.estado === 'APROBADO_CONTABILIDAD') && inf.id_doc) {
     const apiBase = apiAxios.defaults.baseURL || ''
     const fullUrl = `${apiBase}/v1/storage/view/${inf.id_doc}`
     window.open(fullUrl, '_blank')
   } else {
+    // Si está en BORRADOR, revisión o devuelto, abrir la previsualización viva con los datos guardados/editados (Caso 044)
     abrirVentanaImpresionOficial(inf)
   }
 }
@@ -4317,7 +4321,7 @@ const generarHtmlDocumentoOficial = (targetInf = null, autoPrint = false) => {
                                     <td style="padding: 2px 4px; text-align: right; border-right: 1px solid #e2e8f0;">$${formatCLP(r.almuerzo || 0)}</td>
                                     <td style="padding: 2px 4px; text-align: right; border-right: 1px solid #e2e8f0;">$${formatCLP(r.cena || 0)}</td>
                                     <td style="padding: 2px 4px; text-align: right; border-right: 1px solid #e2e8f0;">$${formatCLP(r.alojamiento || 0)}</td>
-                                    <td style="padding: 2px 4px; text-align: right; font-weight: 800;">$${formatCLP((r.desayuno || 0) + (r.almuerzo || 0) + (r.cena || 0) + (r.alojamiento || 0) + (r.traslado || 0))}</td>
+                                    <td style="padding: 2px 4px; text-align: right; font-weight: 800;">$${formatCLP(((r.desayuno || 0) + (r.almuerzo || 0) + (r.cena || 0) + (r.alojamiento || 0) + (r.traslado || 0)) || r.monto_total || r.monto || 0)}</td>
                                 </tr>
                             `).join('')}
                         </tbody>

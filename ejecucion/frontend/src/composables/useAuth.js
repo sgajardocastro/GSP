@@ -13,8 +13,18 @@ const resolverGoogleClientId = () => {
   return '377216762278-t19n05j9jkksqbufafs9j5pa474mu14e.apps.googleusercontent.com'
 }
 
+const resolverApiUrl = () => {
+  if (typeof window !== 'undefined' && window.location && window.location.hostname.includes('leanglobal.cl')) {
+    const p = window.location.pathname || ''
+    if (p.startsWith('/lg-gsp-prod')) return `${window.location.origin}/lg-gsp-prod/api`
+    if (p.startsWith('/lg-gsp-qa')) return `${window.location.origin}/lg-gsp-qa/api`
+    if (p.startsWith('/lg-gsp-dev')) return `${window.location.origin}/lg-gsp-dev/api`
+  }
+  return import.meta.env.VITE_API_BASE_URL || 'http://localhost:8086/api'
+}
+
 const GOOGLE_CLIENT_ID = resolverGoogleClientId()
-const API_URL = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8086/api'
+const API_URL = resolverApiUrl()
 
 export function useAuth() {
   const router = useRouter()

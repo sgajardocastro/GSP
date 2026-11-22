@@ -19,19 +19,37 @@ async function resolverFotoComoDataUri(fotoRaw) {
   const str = String(fotoRaw).trim();
   if (str.startsWith('data:image/')) return str;
 
-  const matchId = str.match(/\/storage\/(?:view|download)\/(\d+)/i) || (str.match(/^\d+$/) ? [null, str] : null);
+  const matchId = str.match(/(?:\/storage\/(?:view|download)|\/archivo\/ver)\/(\d+)/i) || (str.match(/^\d+$/) ? [null, str] : null);
   if (matchId && matchId[1]) {
     try {
       const idDoc = parseInt(matchId[1], 10);
       const fRes = await db.query('SELECT id_doc, mimetype, name_doc_orig, name_doc_interno, path_doc FROM tfmg_file WHERE id_doc = $1', [idDoc]);
       if (fRes.rows.length > 0) {
         const fRow = fRes.rows[0];
-        const diskPath = resolveStoragePath(fRow.path_doc || '', fRow.name_doc_interno);
-        if (diskPath && fs.existsSync(diskPath)) {
+        const candNames = [fRow.name_doc_interno, fRow.name_doc_orig].filter(Boolean);
+        let diskPath = '';
+        for (const nm of candNames) {
+          const p1 = resolveStoragePath(fRow.path_doc || '', nm);
+          if (p1 && fs.existsSync(p1) && fs.statSync(p1).isFile()) {
+            diskPath = p1;
+            break;
+          }
+          const p2 = path.join('/u05/LeanDocs', fRow.path_doc || '', nm);
+          if (fs.existsSync(p2) && fs.statSync(p2).isFile()) {
+            diskPath = p2;
+            break;
+          }
+          const p3 = path.join(STORAGE_ROOT, String(fRow.path_doc || '').replace(/^gsp\/?/i, ''), nm);
+          if (fs.existsSync(p3) && fs.statSync(p3).isFile()) {
+            diskPath = p3;
+            break;
+          }
+        }
+        if (diskPath && fs.existsSync(diskPath) && fs.statSync(diskPath).isFile()) {
           const buf = fs.readFileSync(diskPath);
           const mime = String(fRow.mimetype || fRow.mime_type || '').toLowerCase();
           const ext = path.extname(fRow.name_doc_interno || fRow.name_doc_orig || '').toLowerCase();
-          const imgMime = mime.startsWith('image/') ? mime : (ext === '.png' ? 'image/png' : 'image/jpeg');
+          const imgMime = mime.startsWith('image/') ? mime : (ext === '.png' ? 'image/png' : (ext === '.webp' ? 'image/webp' : 'image/jpeg'));
           return `data:${imgMime};base64,${buf.toString('base64')}`;
         }
       }
@@ -52,8 +70,15 @@ async function resolverFotoComoDataUri(fotoRaw) {
 function formatDateCL(dateStr) {
   if (!dateStr) return 'N/A';
   try {
-    const d = new Date(dateStr);
+    if (typeof dateStr === 'string') {
+      const m = dateStr.trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+      if (m) return `${m[3]}/${m[2]}/${m[1]}`;
+    }
+    const d = dateStr instanceof Date ? dateStr : new Date(dateStr);
     if (isNaN(d.getTime())) return String(dateStr);
+    if (d.getUTCHours() === 0 && d.getUTCMinutes() === 0 && d.getUTCSeconds() === 0) {
+      return `${String(d.getUTCDate()).padStart(2, '0')}/${String(d.getUTCMonth() + 1).padStart(2, '0')}/${d.getUTCFullYear()}`;
+    }
     return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
   } catch (e) {
     return String(dateStr);
@@ -117,8 +142,24 @@ function buildReportDiarioHtml(data) {
   const horasOperadas = Number(report.horas_operadas || 0).toFixed(1);
   const jfProy = proyecto?.json_field ? (typeof proyecto.json_field === 'string' ? JSON.parse(proyecto.json_field) : proyecto.json_field) : {};
   const crmV1 = jfProy.crm_v1 || {};
-  const lineasCrm = crmV1.lineas_operativas_vigentes || crmV1.lineas_servicio || [];
-  const lineaMensual = lineasCrm.find(l => String(l?.unidad || '').toUpperCase().includes('MES'));
+  let lineasCrm = Array.isArray(crmV1.lineas_operativas_vigentes) && crmV1.lineas_operativas_vigentes.length > 0
+    ? crmV1.lineas_operativas_vigentes
+    : (Array.isArray(crmV1.lineas_servicio) && crmV1.lineas_servicio.length > 0 ? crmV1.lineas_servicio : []);
+  if (lineasCrm.length === 0 && Array.isArray(crmV1.cotizaciones_historicas)) {
+    const cots = crmV1.cotizaciones_historicas.filter(c => c && (Array.isArray(c.eventos_envio) || c.evento_envio || c.lineas_snapshot)).sort((a,b) => Number(b.version||0) - Number(a.version||0));
+    if (cots.length > 0 && Array.isArray(cots[0].lineas_snapshot)) {
+      lineasCrm = cots[0].lineas_snapshot;
+    }
+  }
+  if (lineasCrm.length === 0) {
+    lineasCrm = Array.isArray(jfProy.lineas_servicio) ? jfProy.lineas_servicio : (Array.isArray(jfProy.items_cotizacion) ? jfProy.items_cotizacion : []);
+  }
+  const lineaMensual = lineasCrm.find(l => {
+    const u = String(l?.unidad || '').toUpperCase();
+    const d = String(l?.descripcion || '').toUpperCase();
+    const sub = String(l?.subcategoria || '').toUpperCase();
+    return u.includes('MES') || d.includes('MES') || sub.includes('MES') || Number(l?.pisoMinimo || 0) >= 100 || Number(l?.cantidad_horas || 0) >= 100;
+  });
   const esContratoMensual = Boolean(lineaMensual) || String(report.unidad_cobro || '').toUpperCase().includes('MES');
   const horasMinimasMes = lineaMensual ? Number(lineaMensual.cantidad_horas || lineaMensual.pisoMinimo || 180) : 180;
 
@@ -181,10 +222,18 @@ function buildReportDiarioHtml(data) {
   // Tabla de auditoría interna suprimida del PDF oficial del cliente
   const tablaAuditoriaHtml = '';
 
-  // Firma Mandante Canvas
+  // Firma Mandante Canvas o Contingencia Terreno
+  const ajustesRep = typeof report.ajustes_analista === 'string'
+    ? (() => { try { return JSON.parse(report.ajustes_analista); } catch (_) { return {}; } })()
+    : (report.ajustes_analista || {});
+  const esContingencia = Boolean(report.contingencia_sin_firma || ajustesRep.contingencia_sin_firma);
+  const motivoContingencia = String(report.motivo_sin_firma_cliente || ajustesRep.motivo_sin_firma_cliente || '').trim();
+
   const firmaMandanteImg = report.cliente_firma_canvas_base64
     ? `<img src="${report.cliente_firma_canvas_base64}" style="max-height: 70px; max-width: 220px; object-fit: contain; margin: 0 auto; display: block;" alt="Firma Mandante" />`
-    : `<div style="color: #94a3b8; font-style: italic; font-size: 11px; padding-top: 25px;">Firma registrada digitalmente en tablet de terreno</div>`;
+    : (esContingencia
+        ? `<div style="color: #92400e; background: #fffbeb; border: 1px dashed #f59e0b; border-radius: 4px; padding: 6px 8px; font-size: 9px; font-weight: 700; text-align: center; line-height: 1.3;">CONTINGENCIA TERRENO — SIN FIRMA PRESENCIAL MANDANTE<br><span style="font-weight: 400; color: #78350f;">Motivo: ${motivoContingencia || 'Registrado en terreno por operador'}</span></div>`
+        : `<div style="color: #94a3b8; font-style: italic; font-size: 11px; padding-top: 25px;">Firma registrada digitalmente en tablet de terreno</div>`);
 
   const gpsTexto = (report.latitud_inicio_servicio && report.longitud_inicio_servicio)
     ? `📍 GPS: Lat ${Number(report.latitud_inicio_servicio).toFixed(4)}, Lon ${Number(report.longitud_inicio_servicio).toFixed(4)} (±${Number(report.accuracy_firma || 15).toFixed(0)}m)`
@@ -655,7 +704,7 @@ async function resolverAnexosDelReporte(data) {
   const incluirFotoFin = privacidad.incluir_foto_termino === true;
 
   if (incluirFotoIni) {
-    const fotoIniRaw = rep.foto_tablero_inicio || rep.foto_horometro_inicio || rep.foto_horometro || null;
+    const fotoIniRaw = rep.foto_tablero_inicio || rep.id_doc_foto_inicio || rep.foto_horometro_inicio || rep.foto_horometro || null;
     const fotoIni = await resolverFotoComoDataUri(fotoIniRaw);
     if (fotoIni) {
       anexosImagenes.push({ titulo: 'FOTOGRAFÍA TABLERO / HORÓMETRO INICIO EN TERRENO', dataUri: fotoIni });
@@ -663,7 +712,7 @@ async function resolverAnexosDelReporte(data) {
   }
 
   if (incluirFotoFin) {
-    const fotoFinRaw = rep.foto_tablero_termino || rep.foto_horometro || null;
+    const fotoFinRaw = rep.foto_tablero_termino || rep.id_doc_foto_termino || rep.foto_horometro || null;
     const fotoFin = await resolverFotoComoDataUri(fotoFinRaw);
     if (fotoFin) {
       anexosImagenes.push({ titulo: 'FOTOGRAFÍA TABLERO / HORÓMETRO TÉRMINO EN TERRENO', dataUri: fotoFin });
@@ -689,9 +738,18 @@ async function resolverAnexosDelReporte(data) {
 
   for (const idDoc of idsAProcesar) {
     try {
-      const fRes = await db.query('SELECT id_doc, mimetype, name_doc_orig, name_doc_interno, path_doc FROM tfmg_file WHERE id_doc = $1', [idDoc]);
+      const fRes = await db.query('SELECT id_doc, mimetype, name_doc_orig, name_doc_interno, path_doc, tipo_doc FROM tfmg_file WHERE id_doc = $1', [idDoc]);
       if (fRes.rows.length > 0) {
         const fRow = fRes.rows[0];
+        // PROTOCOLO CERO PARCHES: Un REPORT_DIARIO nunca debe concatenarse como anexo de otro o de sí mismo (evita páginas residuales obsoletas)
+        const esReportDiario = fRow.tipo_doc === 'REPORT_DIARIO' ||
+          Number(fRow.id_doc) === Number(rep.id_doc_pdf) ||
+          String(fRow.name_doc_orig || '').startsWith('Report_Diario_') ||
+          String(fRow.name_doc_interno || '').startsWith('Report_Diario_');
+        if (esReportDiario) {
+          continue;
+        }
+
         const diskPath = resolveStoragePath(fRow.path_doc || '', fRow.name_doc_interno);
         if (diskPath && fs.existsSync(diskPath) && fs.statSync(diskPath).isFile()) {
           const buf = fs.readFileSync(diskPath);
@@ -717,8 +775,16 @@ async function resolverAnexosDelReporte(data) {
 }
 
 async function generarPdfReportDiario(data) {
-  const { anexosImagenes, anexosPdfs } = await resolverAnexosDelReporte(data);
-  const htmlContent = buildReportDiarioHtml({ ...data, anexosImagenes });
+  let reportResuelto = data.report || {};
+  if (!reportResuelto.cliente_firma_canvas_base64 && reportResuelto.id_doc_firma_cliente) {
+    const firmaDataUri = await resolverFotoComoDataUri(reportResuelto.id_doc_firma_cliente);
+    if (firmaDataUri) {
+      reportResuelto = { ...reportResuelto, cliente_firma_canvas_base64: firmaDataUri };
+    }
+  }
+  const dataConFirma = { ...data, report: reportResuelto };
+  const { anexosImagenes, anexosPdfs } = await resolverAnexosDelReporte(dataConFirma);
+  const htmlContent = buildReportDiarioHtml({ ...dataConFirma, anexosImagenes });
   const uuid = uuidv4();
   const tmpDir = os.tmpdir();
   const tempHtmlPath = path.join(tmpDir, `rep_${uuid}.html`);
@@ -768,5 +834,6 @@ async function generarPdfReportDiario(data) {
 
 module.exports = {
   generarPdfReportDiario,
-  buildReportDiarioHtml
+  buildReportDiarioHtml,
+  resolverFotoComoDataUri
 };

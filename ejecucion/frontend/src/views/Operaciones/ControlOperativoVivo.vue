@@ -1,68 +1,139 @@
 <template>
-  <div class="space-y-4 text-left animate-fadeIn">
-    <!-- BARRA SUPERIOR: RELOJ EN VIVO + TIMER 5 MIN + ACCIONES + ALERTAS -->
-    <div class="bg-[#0a0f1e] p-3.5 rounded-xl border border-white/10 flex flex-wrap items-center justify-between gap-3 shadow-xl">
-      <!-- Título + Reloj Oficial CLT -->
-      <div class="flex items-center gap-3">
-        <div class="p-2 bg-amber-500/10 border border-amber-500/20 rounded-xl text-amber-400 text-lg">
-          📡
-        </div>
-        <div>
-          <div class="flex items-center gap-2">
-            <h2 class="text-sm font-black text-white uppercase tracking-wider font-mono">
-              Control Operativo en Vivo
-            </h2>
-            <span 
-              class="text-[9px] px-2 py-0.5 rounded-full font-bold uppercase tracking-wider border"
-              :class="ventanaActiva ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30' : 'bg-slate-800 text-slate-400 border-white/10'"
-            >
-              {{ ventanaActiva ? '🟢 Ventana Activa (07:00 - 20:00)' : '⚪ Fuera de Ventana' }}
-            </span>
-          </div>
-          <p class="text-[11px] text-slate-400 font-mono mt-0.5 flex items-center gap-2">
-            <span>Hora Oficial Chile:</span>
-            <strong class="text-amber-300 font-bold text-xs">{{ horaChileStr }}</strong>
-            <span class="text-slate-600">|</span>
-            <span>Refresco en:</span>
-            <span class="text-blue-400 font-bold font-mono">{{ formatearSegundos(segundosRestantes) }}</span>
-          </p>
-        </div>
+  <div class="space-y-1.5 text-left animate-fadeIn">
+    <!-- BARRA SUPERIOR INTEGRADA EN UNA SOLA FILA COMPACTA: TÍTULO + CHIPS DE ESTADO + FECHA + CAMPANA -->
+    <div class="bg-[#0a0f1e] px-2.5 py-1 rounded-xl border border-white/10 flex flex-wrap xl:flex-nowrap items-center justify-between gap-1.5 shadow-lg">
+      <!-- Título -->
+      <div class="flex items-center gap-1.5 shrink-0 whitespace-nowrap">
+        <span class="text-[11px] font-black text-white uppercase tracking-wider font-mono">📡 Control Operativo en Vivo</span>
       </div>
 
-      <!-- Controles: Selector de Fecha + Botón Recargar + Campana Alertas -->
-      <div class="flex items-center gap-2 flex-wrap">
-        <!-- Selector de Fecha Operativa -->
-        <div class="flex items-center gap-1.5 bg-[#050810] border border-white/10 rounded-lg px-2.5 py-1">
-          <span class="text-[11px] text-slate-400 font-mono">Fecha:</span>
-          <input 
-            type="date" 
-            v-model="fechaFiltro" 
-            @change="cargarDatos"
-            class="bg-transparent text-white text-xs font-mono font-bold outline-none [color-scheme:dark]"
-          />
-        </div>
+      <!-- Estados Operativos (8 Chips interactivos de filtrado directo en una sola fila) -->
+      <div class="flex items-center gap-1 flex-wrap lg:flex-nowrap overflow-x-auto text-[10px] font-mono min-w-0">
+        <!-- Total OTs -->
+        <button 
+          type="button"
+          @click="filtroEstado = 'TODOS'"
+          class="px-1.5 py-0.5 rounded border font-bold transition-all cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0"
+          :class="filtroEstado === 'TODOS' ? 'bg-blue-600 text-white border-blue-400 shadow' : 'bg-[#0f1629] text-slate-300 border-white/10 hover:border-white/20'"
+        >
+          <span>Total OTs:</span>
+          <span class="font-black">{{ kpis.total_ots || 0 }}</span>
+        </button>
 
-        <!-- Botón Solo Ícono para Actualizar (Regla Estricta: Sin texto ni 'Cockpit') -->
+        <!-- Vencido (Rojo) -->
+        <button 
+          type="button"
+          @click="filtroEstado = 'rojo'"
+          class="px-1.5 py-0.5 rounded border font-bold transition-all cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0"
+          :class="filtroEstado === 'rojo' ? 'bg-red-600 text-white border-red-400 shadow' : (kpis.rojo > 0 ? 'bg-red-500/15 text-red-300 border-red-500/40' : 'bg-[#0f1629] text-slate-400 border-white/10 hover:border-white/20')"
+        >
+          <span class="w-1.5 h-1.5 rounded-full bg-red-400" :class="{'animate-ping': kpis.rojo > 0}"></span>
+          <span>Vencido:</span>
+          <span class="font-black" :class="kpis.rojo > 0 ? 'text-white' : 'text-slate-300'">{{ kpis.rojo || 0 }}</span>
+        </button>
+
+        <!-- < 1h al plan (Amarillo) -->
+        <button 
+          type="button"
+          @click="filtroEstado = 'amarillo'"
+          class="px-1.5 py-0.5 rounded border font-bold transition-all cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0"
+          :class="filtroEstado === 'amarillo' ? 'bg-amber-500 text-slate-950 font-black border-amber-300 shadow' : (kpis.amarillo > 0 ? 'bg-amber-500/15 text-amber-300 border-amber-500/40' : 'bg-[#0f1629] text-slate-400 border-white/10 hover:border-white/20')"
+        >
+          <span class="w-1.5 h-1.5 rounded-full bg-amber-400"></span>
+          <span>&lt;1h:</span>
+          <span class="font-black" :class="kpis.amarillo > 0 ? 'text-white' : 'text-slate-300'">{{ kpis.amarillo || 0 }}</span>
+        </button>
+
+        <!-- > 1h al plan (Azul) -->
+        <button 
+          type="button"
+          @click="filtroEstado = 'azul'"
+          class="px-1.5 py-0.5 rounded border font-bold transition-all cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0"
+          :class="filtroEstado === 'azul' ? 'bg-blue-600 text-white border-blue-400 shadow' : (kpis.azul > 0 ? 'bg-blue-500/15 text-blue-300 border-blue-500/40' : 'bg-[#0f1629] text-slate-400 border-white/10 hover:border-white/20')"
+        >
+          <span class="w-1.5 h-1.5 rounded-full bg-blue-400"></span>
+          <span>&gt;1h:</span>
+          <span class="font-black" :class="kpis.azul > 0 ? 'text-white' : 'text-slate-300'">{{ kpis.azul || 0 }}</span>
+        </button>
+
+        <!-- En tiempo (Verde) -->
+        <button 
+          type="button"
+          @click="filtroEstado = 'verde'"
+          class="px-1.5 py-0.5 rounded border font-bold transition-all cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0"
+          :class="filtroEstado === 'verde' ? 'bg-emerald-600 text-white border-emerald-400 shadow' : (kpis.verde > 0 ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40' : 'bg-[#0f1629] text-slate-400 border-white/10 hover:border-white/20')"
+        >
+          <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+          <span>En tiempo:</span>
+          <span class="font-black" :class="kpis.verde > 0 ? 'text-white' : 'text-slate-300'">{{ kpis.verde || 0 }}</span>
+        </button>
+
+        <!-- Realizado tarde (Negro) -->
+        <button 
+          type="button"
+          @click="filtroEstado = 'negro'"
+          class="px-1.5 py-0.5 rounded border font-bold transition-all cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0"
+          :class="filtroEstado === 'negro' ? 'bg-slate-700 text-white border-slate-500 shadow' : (kpis.negro > 0 ? 'bg-slate-700/40 text-slate-300 border-white/15' : 'bg-[#0f1629] text-slate-400 border-white/10 hover:border-white/20')"
+        >
+          <span class="w-1.5 h-1.5 rounded-full bg-slate-400"></span>
+          <span>Tarde:</span>
+          <span class="font-black" :class="kpis.negro > 0 ? 'text-white' : 'text-slate-300'">{{ kpis.negro || 0 }}</span>
+        </button>
+
+        <!-- Concluido (Candado) -->
+        <button 
+          type="button"
+          @click="filtroEstado = 'terminado'"
+          class="px-1.5 py-0.5 rounded border font-bold transition-all cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0"
+          :class="filtroEstado === 'terminado' ? 'bg-purple-600 text-white border-purple-400 shadow' : (kpis.terminado > 0 ? 'bg-purple-500/15 text-purple-300 border-purple-500/40' : 'bg-[#0f1629] text-slate-400 border-white/10 hover:border-white/20')"
+        >
+          <span>🔒</span>
+          <span>Concluido:</span>
+          <span class="font-black" :class="kpis.terminado > 0 ? 'text-white' : 'text-slate-300'">{{ kpis.terminado || 0 }}</span>
+        </button>
+
+        <!-- Sin Plan -->
+        <button 
+          type="button"
+          @click="filtroEstado = 'sinplan'"
+          class="px-1.5 py-0.5 rounded border font-bold transition-all cursor-pointer flex items-center gap-1 whitespace-nowrap shrink-0"
+          :class="filtroEstado === 'sinplan' ? 'bg-slate-600 text-white border-slate-400 shadow' : 'bg-[#0f1629] text-slate-400 border-white/10 hover:border-white/20'"
+        >
+          <span class="w-1.5 h-1.5 rounded-full bg-slate-500"></span>
+          <span>Sin plan:</span>
+          <span class="font-black" :class="kpis.sinplan > 0 ? 'text-white' : 'text-slate-300'">{{ kpis.sinplan || 0 }}</span>
+        </button>
+      </div>
+
+      <!-- Controles: Selector de Fecha + Recargar + Campana Alertas -->
+      <div class="flex items-center gap-1.5 shrink-0">
+        <input 
+          type="date" 
+          v-model="fechaFiltro" 
+          @change="cargarDatos"
+          class="bg-[#050810] border border-white/10 rounded-lg px-2 py-0.5 text-white text-[11px] font-mono font-bold outline-none [color-scheme:dark]"
+          title="Fecha Operativa"
+        />
+
         <button 
           @click="cargarDatos" 
           :disabled="cargando"
-          class="w-8 h-8 rounded-lg bg-blue-600 hover:bg-blue-500 text-white flex items-center justify-center text-sm font-bold transition-all shadow-md disabled:opacity-50"
+          class="w-6 h-6 rounded-lg bg-blue-600 hover:bg-blue-500 text-white flex items-center justify-center text-xs font-bold transition-all shadow disabled:opacity-50 cursor-pointer"
           :title="`Actualizar datos en vivo (Próximo auto-refresco en ${segundosRestantes}s)`"
         >
           <span :class="{ 'animate-spin': cargando }">🔄</span>
         </button>
 
-        <!-- Campana Interactiva de Notificaciones In-Web -->
         <div class="relative">
           <button 
             @click="modalAlertasAbierto = !modalAlertasAbierto"
-            class="h-8 px-2.5 rounded-lg border flex items-center gap-1.5 text-xs font-bold transition-all"
+            class="h-7 px-2 rounded-lg border flex items-center gap-1 text-[11px] font-bold transition-all cursor-pointer"
             :class="totalAlertasNoLeidas > 0 ? 'bg-red-500/10 border-red-500/40 text-red-300 hover:bg-red-500/20' : 'bg-white/5 border-white/10 text-slate-300 hover:bg-white/10'"
             title="Centro de Alertas Operativas del Día"
           >
             <span>🔔</span>
-            <span v-if="totalAlertasNoLeidas > 0" class="w-2 h-2 rounded-full bg-red-500 animate-ping"></span>
-            <span class="font-mono text-[11px]">{{ notificacionesWeb.length }}</span>
+            <span v-if="totalAlertasNoLeidas > 0" class="w-1.5 h-1.5 rounded-full bg-red-500 animate-ping"></span>
+            <span class="font-mono text-[10px]">{{ notificacionesWeb.length }}</span>
           </button>
 
           <!-- Dropdown Popup de Alertas -->
@@ -77,7 +148,7 @@
               <button 
                 v-if="totalAlertasNoLeidas > 0"
                 @click="marcarTodasNotificacionesLeidas" 
-                class="text-[10px] text-blue-400 hover:underline"
+                class="text-[10px] text-blue-400 hover:underline cursor-pointer"
               >
                 Marcar todas leídas
               </button>
@@ -113,7 +184,7 @@
                   <button 
                     v-if="!al.leido_por"
                     @click="marcarNotificacionLeida(al.id_notificacion)"
-                    class="text-[10px] text-slate-400 hover:text-white underline"
+                    class="text-[10px] text-slate-400 hover:text-white underline cursor-pointer"
                   >
                     Entendido / Leído
                   </button>
@@ -126,167 +197,35 @@
       </div>
     </div>
 
-    <!-- BARRA DE KPIS CROMÁTICOS (FILTRABLES CON CLICK) -->
-    <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2">
-      <!-- Total OTs -->
-      <div 
-        @click="filtroEstado = 'TODOS'"
-        class="bg-[#0f1629] border rounded-xl p-2.5 cursor-pointer transition-all hover:scale-[1.02] text-center"
-        :class="filtroEstado === 'TODOS' ? 'border-blue-500 bg-blue-500/10 shadow-md' : 'border-white/5'"
-      >
-        <p class="text-[9px] font-black text-slate-400 uppercase tracking-wider">Total OTs</p>
-        <p class="text-xl font-black text-white mt-0.5 font-mono">{{ kpis.total_ots || 0 }}</p>
-        <p class="text-[8px] text-slate-500 mt-0.5">Programadas</p>
-      </div>
-
-      <!-- Rojo: Retraso / Excepción Crítica -->
-      <div 
-        @click="filtroEstado = 'rojo'"
-        class="bg-[#0f1629] border rounded-xl p-2.5 cursor-pointer transition-all hover:scale-[1.02] text-center"
-        :class="[
-          filtroEstado === 'rojo' ? 'border-red-500 bg-red-500/10 shadow-md' : 'border-white/5',
-          kpis.rojo > 0 ? 'border-red-500/50 bg-red-500/5' : ''
-        ]"
-      >
-        <div class="flex items-center justify-center gap-1">
-          <span v-if="kpis.rojo > 0" class="w-1.5 h-1.5 rounded-full bg-red-500 animate-ping"></span>
-          <p class="text-[9px] font-black text-red-400 uppercase tracking-wider">🔴 Rojo</p>
-        </div>
-        <p class="text-xl font-black text-red-400 mt-0.5 font-mono">{{ kpis.rojo || 0 }}</p>
-        <p class="text-[8px] text-slate-500 mt-0.5">Vencido / Alerta</p>
-      </div>
-
-      <!-- Amarillo: Próximo a Vencer (< 1 h) -->
-      <div 
-        @click="filtroEstado = 'amarillo'"
-        class="bg-[#0f1629] border rounded-xl p-2.5 cursor-pointer transition-all hover:scale-[1.02] text-center"
-        :class="filtroEstado === 'amarillo' ? 'border-amber-500 bg-amber-500/10 shadow-md' : 'border-white/5'"
-      >
-        <p class="text-[9px] font-black text-amber-400 uppercase tracking-wider">🟡 Amarillo</p>
-        <p class="text-xl font-black text-amber-400 mt-0.5 font-mono">{{ kpis.amarillo || 0 }}</p>
-        <p class="text-[8px] text-slate-500 mt-0.5">&lt; 1h al plan</p>
-      </div>
-
-      <!-- Azul: En Espera / Planificado (>= 1 h) -->
-      <div 
-        @click="filtroEstado = 'azul'"
-        class="bg-[#0f1629] border rounded-xl p-2.5 cursor-pointer transition-all hover:scale-[1.02] text-center"
-        :class="filtroEstado === 'azul' ? 'border-blue-500 bg-blue-500/10 shadow-md' : 'border-white/5'"
-      >
-        <p class="text-[9px] font-black text-blue-400 uppercase tracking-wider">🔵 Azul</p>
-        <p class="text-xl font-black text-blue-400 mt-0.5 font-mono">{{ kpis.azul || 0 }}</p>
-        <p class="text-[8px] text-slate-500 mt-0.5">&gt; 1h al plan</p>
-      </div>
-
-      <!-- Verde: En Tiempo / Cumplido Estricto -->
-      <div 
-        @click="filtroEstado = 'verde'"
-        class="bg-[#0f1629] border rounded-xl p-2.5 cursor-pointer transition-all hover:scale-[1.02] text-center"
-        :class="filtroEstado === 'verde' ? 'border-emerald-500 bg-emerald-500/10 shadow-md' : 'border-white/5'"
-      >
-        <p class="text-[9px] font-black text-emerald-400 uppercase tracking-wider">🟢 Verde</p>
-        <p class="text-xl font-black text-emerald-400 mt-0.5 font-mono">{{ kpis.verde || 0 }}</p>
-        <p class="text-[8px] text-slate-500 mt-0.5">En tiempo (≤ plan)</p>
-      </div>
-
-      <!-- Negro: Realizado Tarde -->
-      <div 
-        @click="filtroEstado = 'negro'"
-        class="bg-[#0f1629] border rounded-xl p-2.5 cursor-pointer transition-all hover:scale-[1.02] text-center"
-        :class="filtroEstado === 'negro' ? 'border-slate-400 bg-slate-500/10 shadow-md' : 'border-white/5'"
-      >
-        <p class="text-[9px] font-black text-slate-300 uppercase tracking-wider">⚫ Negro</p>
-        <p class="text-xl font-black text-slate-300 mt-0.5 font-mono">{{ kpis.negro || 0 }}</p>
-        <p class="text-[8px] text-slate-500 mt-0.5">Realizado tarde</p>
-      </div>
-
-      <!-- Candado: Concluido Operacionalmente -->
-      <div 
-        @click="filtroEstado = 'terminado'"
-        class="bg-[#0f1629] border rounded-xl p-2.5 cursor-pointer transition-all hover:scale-[1.02] text-center"
-        :class="filtroEstado === 'terminado' ? 'border-purple-500 bg-purple-500/10 shadow-md' : 'border-white/5'"
-      >
-        <p class="text-[9px] font-black text-purple-400 uppercase tracking-wider">🔒 Concluido</p>
-        <p class="text-xl font-black text-purple-400 mt-0.5 font-mono">{{ kpis.terminado || 0 }}</p>
-        <p class="text-[8px] text-slate-500 mt-0.5">Cupo cerrado</p>
-      </div>
-
-      <!-- Sin Plan (Gris) -->
-      <div 
-        @click="filtroEstado = 'sinplan'"
-        class="bg-[#0f1629] border rounded-xl p-2.5 cursor-pointer transition-all hover:scale-[1.02] text-center"
-        :class="filtroEstado === 'sinplan' ? 'border-slate-500 bg-slate-500/10 shadow-md' : 'border-white/5'"
-      >
-        <p class="text-[9px] font-black text-slate-500 uppercase tracking-wider">⚪ Sin Plan</p>
-        <p class="text-xl font-black text-slate-400 mt-0.5 font-mono">{{ kpis.sinplan || 0 }}</p>
-        <p class="text-[8px] text-slate-500 mt-0.5">Sin horario base</p>
-      </div>
-    </div>
-
-    <!-- BARRA RESUMEN DE PIPELINE DOCUMENTAL & LIQUIDACIÓN (REQ-991) -->
-    <div class="bg-[#0a0f1e] border border-white/10 rounded-xl p-2.5 flex flex-wrap items-center justify-between gap-3 shadow-md">
-      <div class="flex items-center gap-2">
-        <span class="text-sm">📄</span>
-        <span class="text-xs font-black text-white uppercase tracking-wider font-mono">
-          Pipeline Documental & Facturación
-        </span>
-      </div>
-      <div class="flex items-center gap-2 flex-wrap font-mono text-xs">
-        <div class="px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 flex items-center gap-1.5 font-bold">
-          <span>1. ITS Listos:</span>
-          <span class="text-white">{{ kpis.pipeline?.its_listos || 0 }}</span>
-        </div>
-        <div 
-          class="px-2.5 py-1 rounded-lg border flex items-center gap-1.5 font-bold"
-          :class="kpis.pipeline?.its_sla_retraso > 0 ? 'bg-red-500/20 border-red-500/50 text-red-300 animate-pulse' : 'bg-white/5 border-white/10 text-slate-400'"
-        >
-          <span>🔴 Retraso SLA 13:00:</span>
-          <span class="text-white font-black">{{ kpis.pipeline?.its_sla_retraso || 0 }}</span>
-        </div>
-        <div class="px-2.5 py-1 rounded-lg bg-blue-500/10 border border-blue-500/30 text-blue-300 flex items-center gap-1.5 font-bold">
-          <span>2. EDP Listos:</span>
-          <span class="text-white">{{ kpis.pipeline?.edp_listos || 0 }}</span>
-        </div>
-        <div class="px-2.5 py-1 rounded-lg bg-purple-500/10 border border-purple-500/30 text-purple-300 flex items-center gap-1.5 font-bold">
-          <span>3. OC Listas:</span>
-          <span class="text-white">{{ kpis.pipeline?.oc_listas || 0 }}</span>
-        </div>
-        <div class="px-2.5 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 flex items-center gap-1.5 font-bold">
-          <span>4. Facturas:</span>
-          <span class="text-white">{{ kpis.pipeline?.facturas_listas || 0 }}</span>
-        </div>
-      </div>
-    </div>
-
-    <!-- BUSCADOR RÁPIDO & FILTROS DE EXCEPCIÓN -->
-    <div class="bg-[#0f1629] border border-white/5 rounded-xl p-2.5 flex flex-wrap items-center justify-between gap-2.5">
+    <!-- BUSCADOR RÁPIDO & FILTROS DE EXCEPCIÓN (COMPACTO) -->
+    <div class="bg-[#0b1120] border border-white/10 rounded-xl px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 shadow-sm">
       <div class="flex items-center gap-2 flex-1 max-w-md">
         <span class="text-slate-400 text-xs">🔍</span>
         <input 
           v-model="busquedaTexto" 
           type="text" 
           placeholder="Filtrar por OT, Cliente, Grúa, Operador u Obra..." 
-          class="w-full bg-[#070b14] border border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-white placeholder-slate-500 outline-none focus:border-blue-500"
+          class="w-full bg-[#070b14] border border-white/10 rounded-lg px-2.5 py-1 text-xs text-white placeholder-slate-500 outline-none focus:border-blue-500 font-sans"
         />
         <button 
           v-if="busquedaTexto" 
           @click="busquedaTexto = ''" 
-          class="text-slate-400 hover:text-white text-xs px-1"
+          class="text-slate-400 hover:text-white text-xs px-1 cursor-pointer"
         >
           ✕
         </button>
       </div>
 
-      <div class="flex items-center gap-2 text-xs">
+      <div class="flex items-center gap-3 text-xs">
         <span class="text-slate-400 font-mono text-[11px]">
           Mostrando: <strong class="text-white">{{ serviciosFiltrados.length }}</strong> de {{ servicios.length }} servicios
         </span>
         <button 
           v-if="filtroEstado !== 'TODOS' || busquedaTexto" 
           @click="resetFiltros"
-          class="text-[10px] text-blue-400 hover:underline font-mono"
+          class="text-[10px] text-blue-400 hover:underline font-mono cursor-pointer"
         >
-          Restablecer filtros
+          ✕ Restablecer filtros
         </button>
       </div>
     </div>

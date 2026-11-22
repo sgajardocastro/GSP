@@ -1,6 +1,6 @@
 <template>
   <div v-if="visible" :class="esMaximizada ? 'fixed inset-0 z-[100] flex flex-col bg-[#0b1021] p-0 w-screen h-screen' : 'fixed inset-0 z-[100] flex items-center justify-center bg-black/85 backdrop-blur-md p-3 sm:p-5 animate-fadeIn'">
-    <div :class="esMaximizada ? 'w-full h-full flex flex-col overflow-hidden bg-[#0b1021]' : 'bg-[#0b1021] border border-emerald-500/40 rounded-2xl w-full max-w-5xl max-h-[92vh] flex flex-col overflow-hidden shadow-2xl shadow-black'">
+    <div :class="esMaximizada ? 'w-full h-full flex flex-col overflow-hidden bg-[#0b1021]' : 'bg-[#0b1021] border border-emerald-500/40 rounded-2xl w-full max-w-5xl h-[88vh] max-h-[92vh] flex flex-col overflow-hidden shadow-2xl shadow-black'">
       
       <!-- CABECERA -->
       <div class="bg-[#050810] px-5 py-3.5 border-b border-white/10 flex justify-between items-center flex-shrink-0">
@@ -21,11 +21,32 @@
               </span>
             </div>
             <p class="text-[11px] text-slate-400">
-              {{ viaje?.marca }} {{ viaje?.modelo }} • Conductor: <strong class="text-emerald-400">{{ viaje?.chofer_nombre || 'Asignado' }}</strong> ({{ viaje?.chofer_email || 'Sin correo' }})
+              {{ viaje?.marca }} {{ viaje?.modelo }} • Conductor: <strong class="text-emerald-400">{{ viaje?.chofer_nombre || 'Asignado' }}</strong>
+              <template v-if="viaje?.rigger_nombre">
+                • Rigger: <strong class="text-amber-400">{{ viaje.rigger_nombre }}</strong>
+              </template>
+              ({{ viaje?.chofer_email || 'Sin correo' }})
             </p>
           </div>
         </div>
         <div class="flex items-center gap-2">
+          <!-- Selector Conmutador de Trayecto (Ida vs Retorno) -->
+          <div v-if="viajesRelacionados.length > 1" class="flex items-center gap-1 bg-black/60 border border-white/10 rounded-lg p-1">
+            <button
+              v-for="v in viajesRelacionados"
+              :key="v.id_log_desplazamiento"
+              type="button"
+              @click="cambiarViajeActivo(v)"
+              :class="viaje?.id_log_desplazamiento === v.id_log_desplazamiento
+                ? 'bg-emerald-500/25 text-emerald-300 border-emerald-500/40 font-bold shadow-sm'
+                : 'text-slate-400 hover:text-white border-transparent'"
+              class="px-2 py-0.5 rounded text-[10px] font-mono border transition-all cursor-pointer flex items-center gap-1"
+            >
+              <span>{{ v.tipo_trayecto === 'RETORNO' ? '🔄 Retorno' : '➔ Ida' }}</span>
+              <span class="text-[9px] opacity-75">({{ v.estado_trayecto }})</span>
+            </button>
+          </div>
+
           <!-- Botón Maximizar / Pantalla Completa -->
           <button 
             @click="toggleMaximizacion" 
@@ -98,11 +119,11 @@
         <div 
           :class="[
             !mostrarBitacora ? 'lg:col-span-12' : (esMaximizada ? 'lg:col-span-9' : 'lg:col-span-7'),
-            'relative bg-slate-950 h-72 lg:h-full min-h-[300px]',
+            'relative bg-slate-950 w-full h-full min-h-[420px]',
             mostrarBitacora ? 'border-r border-white/10' : ''
           ]"
         >
-          <div ref="mapContainer" class="w-full h-full z-0"></div>
+          <div ref="mapContainer" class="absolute inset-0 w-full h-full z-0 min-h-[420px]"></div>
           
           <!-- Controles Flotantes Superiores en Mapa (Centrar & Toggle Bitácora) -->
           <div class="absolute top-3 left-12 z-[1000] flex items-center gap-1.5">
@@ -125,6 +146,12 @@
               <span>📋</span>
               <span>{{ mostrarBitacora ? 'Ocultar Bitácora' : 'Ver Bitácora' }}</span>
             </button>
+          </div>
+
+          <!-- Aviso informativo flotante si no hay pings aún -->
+          <div v-if="totalPings === 0 && !viaje?.latitud_salida_patio" class="absolute top-16 left-1/2 -translate-x-1/2 z-[1000] bg-black/85 backdrop-blur-md px-3.5 py-1.5 rounded-xl border border-amber-500/40 text-[11px] text-amber-200 flex items-center gap-2 shadow-2xl font-mono pointer-events-none">
+            <span>📡</span>
+            <span>Esperando telemetría GPS en tiempo real desde la PWA del conductor...</span>
           </div>
 
           <!-- Badge flotante de coordenadas y estado -->
@@ -224,10 +251,16 @@
                   <span class="truncate max-w-[120px]" :title="viaje?.pin_hash">{{ viaje?.pin_hash?.substring(0, 10) }}...</span>
                 </div>
                 <!-- Foto de Odómetro/Horómetro de Salida -->
-                <div v-if="viaje?.foto_tablero_salida_path" class="mt-2 pt-2 border-t border-white/10">
-                  <span class="text-[10px] text-slate-400 block mb-1">📸 Foto Tablero Salida:</span>
-                  <a :href="viaje.foto_tablero_salida_path" target="_blank" class="block" @click.stop>
-                    <img :src="viaje.foto_tablero_salida_path" alt="Tablero Salida" class="h-28 w-full object-cover rounded-lg border border-white/15 hover:border-emerald-400 transition-colors" />
+                <div v-if="viaje?.foto_tablero_salida_path || viaje?.foto_odometro_salida_path" class="mt-2 pt-2 border-t border-white/10">
+                  <span class="text-[10px] text-slate-400 block mb-1">📸 Foto Tablero / Odómetro Salida:</span>
+                  <a :href="resolverFotoUrl(viaje.foto_tablero_salida_path || viaje.foto_odometro_salida_path)" target="_blank" class="block" @click.stop>
+                    <img :src="resolverFotoUrl(viaje.foto_tablero_salida_path || viaje.foto_odometro_salida_path)" alt="Tablero Salida" class="h-28 w-full object-cover rounded-lg border border-white/15 hover:border-emerald-400 transition-colors" />
+                  </a>
+                </div>
+                <div v-if="viaje?.foto_horometro_salida_path && viaje.foto_horometro_salida_path !== (viaje.foto_tablero_salida_path || viaje.foto_odometro_salida_path)" class="mt-2 pt-2 border-t border-white/10">
+                  <span class="text-[10px] text-slate-400 block mb-1">📸 Foto Horómetro Salida:</span>
+                  <a :href="resolverFotoUrl(viaje.foto_horometro_salida_path)" target="_blank" class="block" @click.stop>
+                    <img :src="resolverFotoUrl(viaje.foto_horometro_salida_path)" alt="Horómetro Salida" class="h-28 w-full object-cover rounded-lg border border-white/15 hover:border-emerald-400 transition-colors" />
                   </a>
                 </div>
               </div>
@@ -267,10 +300,16 @@
                   "{{ viaje.obs_termino }}"
                 </div>
                 <!-- Foto de Odómetro/Horómetro de Llegada -->
-                <div v-if="viaje?.foto_tablero_llegada_path" class="mt-2 pt-2 border-t border-white/10">
-                  <span class="text-[10px] text-slate-400 block mb-1">📸 Foto Tablero Llegada:</span>
-                  <a :href="viaje.foto_tablero_llegada_path" target="_blank" class="block" @click.stop>
-                    <img :src="viaje.foto_tablero_llegada_path" alt="Tablero Llegada" class="h-28 w-full object-cover rounded-lg border border-white/15 hover:border-emerald-400 transition-colors" />
+                <div v-if="viaje?.foto_tablero_llegada_path || viaje?.foto_odometro_llegada_path" class="mt-2 pt-2 border-t border-white/10">
+                  <span class="text-[10px] text-slate-400 block mb-1">📸 Foto Tablero / Odómetro Llegada:</span>
+                  <a :href="resolverFotoUrl(viaje.foto_tablero_llegada_path || viaje.foto_odometro_llegada_path)" target="_blank" class="block" @click.stop>
+                    <img :src="resolverFotoUrl(viaje.foto_tablero_llegada_path || viaje.foto_odometro_llegada_path)" alt="Tablero Llegada" class="h-28 w-full object-cover rounded-lg border border-white/15 hover:border-emerald-400 transition-colors" />
+                  </a>
+                </div>
+                <div v-if="viaje?.foto_horometro_camion_llegada_path && viaje.foto_horometro_camion_llegada_path !== (viaje.foto_tablero_llegada_path || viaje.foto_odometro_llegada_path)" class="mt-2 pt-2 border-t border-white/10">
+                  <span class="text-[10px] text-slate-400 block mb-1">📸 Foto Horómetro Camión Llegada:</span>
+                  <a :href="resolverFotoUrl(viaje.foto_horometro_camion_llegada_path)" target="_blank" class="block" @click.stop>
+                    <img :src="resolverFotoUrl(viaje.foto_horometro_camion_llegada_path)" alt="Horómetro Camión Llegada" class="h-28 w-full object-cover rounded-lg border border-white/15 hover:border-emerald-400 transition-colors" />
                   </a>
                 </div>
               </div>
@@ -319,13 +358,25 @@
 </template>
 
 <script setup>
-import { ref, computed, watch, nextTick, onBeforeUnmount } from 'vue'
+import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
+import { resolverFotoUrl } from '@/utils/storage'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
 
+// Fix Leaflet icons issue in Vite / bundlers
+if (L.Icon && L.Icon.Default && L.Icon.Default.prototype) {
+  delete L.Icon.Default.prototype._getIconUrl;
+  L.Icon.Default.mergeOptions({
+    iconRetinaUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-icon-2x.png',
+    iconUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-icon.png',
+    shadowUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-shadow.png',
+  });
+}
+
 const props = defineProps({
   visible: { type: Boolean, default: false },
-  viaje: { type: Object, default: () => null }
+  viaje: { type: Object, default: () => null },
+  viajesLista: { type: Array, default: () => [] }
 })
 
 const emit = defineEmits(['update:visible', 'close'])
@@ -339,6 +390,31 @@ let pingMarkers = []
 
 const esMaximizada = ref(false)
 const mostrarBitacora = ref(true)
+const viajeSeleccionadoLocal = ref(null)
+
+const viaje = computed(() => {
+  return viajeSeleccionadoLocal.value || props.viaje
+})
+
+const viajesRelacionados = computed(() => {
+  if (!Array.isArray(props.viajesLista) || props.viajesLista.length === 0) return []
+  const vTarget = viaje.value || props.viaje
+  if (!vTarget) return []
+  const eqId = vTarget.id_equipo
+  const pat = vTarget.patente
+  return props.viajesLista.filter(v => {
+    if (eqId && v.id_equipo && String(v.id_equipo) === String(eqId)) return true
+    if (pat && v.patente && String(v.patente).toUpperCase() === String(pat).toUpperCase()) return true
+    return false
+  }).sort((a, b) => Number(a.id_log_desplazamiento || 0) - Number(b.id_log_desplazamiento || 0))
+})
+
+const cambiarViajeActivo = (v) => {
+  viajeSeleccionadoLocal.value = v
+  nextTick(() => {
+    inicializarMapa()
+  })
+}
 
 const cerrar = () => {
   emit('update:visible', false)
@@ -347,30 +423,34 @@ const cerrar = () => {
 
 // Métricas Computadas
 const urlHojaConductor = computed(() => {
-  if (!props.viaje?.token_viaje) return '#'
+  const curV = viaje.value || props.viaje
+  if (!curV?.token_viaje) return '#'
   const isProd = typeof window !== 'undefined' && window.location.pathname.startsWith('/lg-gsp-prod')
   const base = isProd ? 'https://servidor.leanglobal.cl/lg-gsp-prod' : 'https://servidor.leanglobal.cl/lg-gsp-dev'
-  return `${base}/viaje/${props.viaje.token_viaje}`
+  return `${base}/viaje/${curV.token_viaje}`
 })
 
 const distanciaRecorridaKm = computed(() => {
-  if (!props.viaje) return 0
-  const ini = parseFloat(props.viaje.km_inicial) || 0
-  const fin = parseFloat(props.viaje.km_final) || 0
+  const curV = viaje.value || props.viaje
+  if (!curV) return 0
+  const ini = parseFloat(curV.km_inicial) || 0
+  const fin = parseFloat(curV.km_final) || 0
   if (fin >= ini && ini > 0) return (fin - ini).toFixed(1)
   return 0
 })
 
 const horasMotorDelta = computed(() => {
-  if (!props.viaje) return 0
-  const ini = parseFloat(props.viaje.horometro_inicial) || 0
-  const fin = parseFloat(props.viaje.horometro_final) || 0
+  const curV = viaje.value || props.viaje
+  if (!curV) return 0
+  const ini = parseFloat(curV.horometro_inicial) || 0
+  const fin = parseFloat(curV.horometro_final) || 0
   if (fin >= ini && ini > 0) return (fin - ini).toFixed(1)
   return 0
 })
 
 const totalPings = computed(() => {
-  const pings = props.viaje?.pings_ruta
+  const curV = viaje.value || props.viaje
+  const pings = curV?.pings_ruta
   if (Array.isArray(pings)) return pings.length
   return 0
 })
@@ -509,8 +589,8 @@ const centrarRutaCompleta = () => {
   if (!map) return
   if (routePolyline) {
     map.fitBounds(routePolyline.getBounds(), { padding: [50, 50] })
-  } else if (props.viaje?.latitud_salida_patio && props.viaje?.longitud_salida_patio) {
-    map.setView([parseFloat(props.viaje.latitud_salida_patio), parseFloat(props.viaje.longitud_salida_patio)], 14)
+  } else if (viaje.value?.latitud_salida_patio && viaje.value?.longitud_salida_patio) {
+    map.setView([parseFloat(viaje.value.latitud_salida_patio), parseFloat(viaje.value.longitud_salida_patio)], 14)
   }
 }
 
@@ -537,16 +617,18 @@ const inicializarMapa = () => {
     map = null
   }
 
+  const vActual = viaje.value || props.viaje
+
   // Coordenadas por defecto (Base GSP Temuco)
   let initialLat = -38.7614
   let initialLng = -72.7163
 
-  if (props.viaje?.latitud_salida_patio && props.viaje?.longitud_salida_patio) {
-    initialLat = parseFloat(props.viaje.latitud_salida_patio)
-    initialLng = parseFloat(props.viaje.longitud_salida_patio)
-  } else if (props.viaje?.latitud_llegada_faena && props.viaje?.longitud_llegada_faena) {
-    initialLat = parseFloat(props.viaje.latitud_llegada_faena)
-    initialLng = parseFloat(props.viaje.longitud_llegada_faena)
+  if (vActual?.latitud_salida_patio && vActual?.longitud_salida_patio) {
+    initialLat = parseFloat(vActual.latitud_salida_patio)
+    initialLng = parseFloat(vActual.longitud_salida_patio)
+  } else if (vActual?.latitud_llegada_faena && vActual?.longitud_llegada_faena) {
+    initialLat = parseFloat(vActual.latitud_llegada_faena)
+    initialLng = parseFloat(vActual.longitud_llegada_faena)
   }
 
   map = L.map(mapContainer.value, {
@@ -558,10 +640,15 @@ const inicializarMapa = () => {
   cambiarCapa(capaActiva.value || 'osm')
 
   dibujarRuta()
+
+  setTimeout(() => {
+    if (map) map.invalidateSize()
+  }, 250)
 }
 
 const dibujarRuta = async () => {
-  if (!map || !props.viaje) return
+  const vActual = viaje.value || props.viaje
+  if (!map || !vActual) return
 
   // Limpiar marcadores y líneas anteriores
   if (routePolyline) map.removeLayer(routePolyline)
@@ -574,8 +661,8 @@ const dibujarRuta = async () => {
   const rawLatLngs = []
 
   // 1. Punto de Salida (Patio)
-  if (props.viaje.latitud_salida_patio && props.viaje.longitud_salida_patio) {
-    const startPt = [parseFloat(props.viaje.latitud_salida_patio), parseFloat(props.viaje.longitud_salida_patio)]
+  if (vActual.latitud_salida_patio && vActual.longitud_salida_patio) {
+    const startPt = [parseFloat(vActual.latitud_salida_patio), parseFloat(vActual.longitud_salida_patio)]
     rawLatLngs.push(startPt)
 
     const startIcon = L.divIcon({
@@ -589,14 +676,14 @@ const dibujarRuta = async () => {
     startMarker.bindPopup(`
       <div style="font-family: sans-serif; font-size: 11px;">
         <strong style="color: #10b981;">🚜 Salida de Patio Base</strong><br>
-        Odómetro: ${props.viaje.km_inicial || 0} KM<br>
-        Hora: ${formatearFechaHora(props.viaje.fecha_salida_patio)}
+        Odómetro: ${vActual.km_inicial || 0} KM<br>
+        Hora: ${formatearFechaHora(vActual.fecha_salida_patio)}
       </div>
     `)
   }
 
   // 2. Waypoints de Telemetría GPS en Ruta (Ordenados estrictamente por Timestamp)
-  const rawPings = Array.isArray(props.viaje.pings_ruta) ? [...props.viaje.pings_ruta] : []
+  const rawPings = Array.isArray(vActual.pings_ruta) ? [...vActual.pings_ruta] : []
   rawPings.sort((a, b) => {
     const tA = new Date(a.timestamp || a.ts || 0).getTime()
     const tB = new Date(b.timestamp || b.ts || 0).getTime()
@@ -644,8 +731,8 @@ const dibujarRuta = async () => {
   })
 
   // 3. Punto de Llegada (Faena)
-  if (props.viaje.latitud_llegada_faena && props.viaje.longitud_llegada_faena) {
-    const endPt = [parseFloat(props.viaje.latitud_llegada_faena), parseFloat(props.viaje.longitud_llegada_faena)]
+  if (vActual.latitud_llegada_faena && vActual.longitud_llegada_faena) {
+    const endPt = [parseFloat(vActual.latitud_llegada_faena), parseFloat(vActual.longitud_llegada_faena)]
     rawLatLngs.push(endPt)
 
     const endIcon = L.divIcon({
@@ -659,8 +746,8 @@ const dibujarRuta = async () => {
     endMarker.bindPopup(`
       <div style="font-family: sans-serif; font-size: 11px;">
         <strong style="color: #ef4444;">🏁 Arribo a Faena (Destino)</strong><br>
-        Odómetro: ${props.viaje.km_final || 0} KM<br>
-        Hora: ${formatearFechaHora(props.viaje.fecha_llegada_faena)}
+        Odómetro: ${vActual.km_final || 0} KM<br>
+        Hora: ${formatearFechaHora(vActual.fecha_llegada_faena)}
       </div>
     `)
   }
@@ -695,8 +782,26 @@ const dibujarRuta = async () => {
     map.fitBounds(routePolyline.getBounds(), { padding: [45, 45] })
   } else if (finalCoords.length === 1) {
     map.setView(finalCoords[0], 15)
+  } else {
+    const vActual = viaje.value || props.viaje
+    const defLat = parseFloat(vActual?.latitud_salida_patio || -38.7614)
+    const defLng = parseFloat(vActual?.longitud_salida_patio || -72.7163)
+    map.setView([defLat, defLng], 13)
   }
 }
+
+let resizeObserver = null
+
+onMounted(() => {
+  if (props.visible) {
+    nextTick(() => {
+      setTimeout(() => {
+        inicializarMapa()
+        if (map) map.invalidateSize()
+      }, 200)
+    })
+  }
+})
 
 watch(() => props.visible, async (newVal) => {
   if (newVal) {
@@ -705,18 +810,30 @@ watch(() => props.visible, async (newVal) => {
     await nextTick()
     setTimeout(() => {
       inicializarMapa()
-      if (map) map.invalidateSize()
-    }, 150)
+      if (map) {
+        map.invalidateSize()
+      }
+      if (typeof ResizeObserver !== 'undefined' && mapContainer.value && !resizeObserver) {
+        resizeObserver = new ResizeObserver(() => {
+          if (map) map.invalidateSize()
+        })
+        resizeObserver.observe(mapContainer.value)
+      }
+    }, 200)
   }
-})
+}, { immediate: true })
 
-watch(() => props.viaje, () => {
+watch(() => [props.viaje, viajeSeleccionadoLocal.value], () => {
   if (props.visible && map) {
     dibujarRuta()
   }
 }, { deep: true })
 
 onBeforeUnmount(() => {
+  if (resizeObserver) {
+    resizeObserver.disconnect()
+    resizeObserver = null
+  }
   if (map) {
     map.remove()
     map = null

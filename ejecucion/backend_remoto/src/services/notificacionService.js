@@ -16,7 +16,7 @@ const messageModel = new MessageModel();
  */
 
 function esAmbienteProduccion() {
-  return process.env.APP_ENV === 'prod' || process.env.NODE_ENV === 'production' || SCHEMA === 'sch_leangsp_prod';
+  return process.env.APP_ENV === 'prod' || process.env.NODE_ENV === 'production' || process.env.DB_SCHEMA === 'sch_leangsp_prod' || SCHEMA === 'sch_leangsp_prod';
 }
 
 // 1. Resolución Canónica de URLs por Entorno (Zero Hardcoding)
@@ -104,7 +104,20 @@ function _enviarSolicitudHttp(urlDestino, payloadObj, timeoutMs = 7000) {
 
 // 3. Despacho HTTP/HTTPS hacia Microservicio Baileys con Fallback Resiliente
 async function despacharWhatsAppHttp({ telefono, mensaje }) {
-  const telefonoSanitizado = normalizarTelefono(telefono);
+  const isProd = esAmbienteProduccion();
+  const telOriginal = telefono;
+  let telefonoSanitizado = normalizarTelefono(telefono);
+  let mensajeFinal = mensaje;
+
+  if (!isProd) {
+    telefonoSanitizado = normalizarTelefono(process.env.DEV_REDIRECT_PHONE || '56936483259');
+    const prefixSandbox = `🟡 *[SANDBOX DEV — Redirigido a Sergio | Destino original: ${telOriginal}]*\n\n`;
+    if (!String(mensajeFinal || '').includes('[SANDBOX DEV')) {
+      mensajeFinal = `${prefixSandbox}${mensajeFinal || ''}`;
+    }
+    console.log(`[SANDBOX-DEV-WSP] Redirigido (Original: ${telOriginal}) -> ${telefonoSanitizado}`);
+  }
+
   if (!telefonoSanitizado) {
     console.warn(`[NOTIF-WSP] Número telefónico inválido o vacío: ${telefono}`);
     return { success: false, error: 'NUMERO_INVALIDO' };
@@ -112,8 +125,12 @@ async function despacharWhatsAppHttp({ telefono, mensaje }) {
 
   const payload = {
     numero: telefonoSanitizado,
-    mensaje: mensaje
+    mensaje: mensajeFinal
   };
+
+  const sandboxMeta = !isProd
+    ? { intercepted_dev: true, original_telefono: telOriginal, redirected_telefono: telefonoSanitizado }
+    : {};
 
   const listaEndpoints = [];
   if (process.env.WHATSAPP_URL) {
@@ -122,7 +139,6 @@ async function despacharWhatsAppHttp({ telefono, mensaje }) {
   // Endpoint local (por si estamos en servidor remoto con puerto 3085 activo)
   listaEndpoints.push('http://127.0.0.1:3085/enviar');
   // Endpoint HTTPS canónico en servidor.leanglobal.cl (para desarrollo local o fallback resiliente)
-  const isProd = esAmbienteProduccion();
   listaEndpoints.push(isProd 
     ? 'https://servidor.leanglobal.cl/lg-gsp-prod/whatsapp/enviar' 
     : 'https://servidor.leanglobal.cl/lg-gsp-dev/whatsapp/enviar');
@@ -133,10 +149,10 @@ async function despacharWhatsAppHttp({ telefono, mensaje }) {
       const res = await _enviarSolicitudHttp(ep, payload, 7000);
       if (res.ok && res.data && res.data.ok) {
         console.log(`[NOTIF-WSP] Despacho exitoso a ${telefonoSanitizado} vía ${ep}`);
-        return { success: true, data: res.data };
+        return { success: true, data: res.data, ...sandboxMeta };
       } else if (res.data && res.data.error) {
         console.warn(`[NOTIF-WSP] Servicio respondió error en ${ep}:`, res.data.error);
-        return { success: false, error: res.data.error };
+        return { success: false, error: res.data.error, ...sandboxMeta };
       }
     } catch (err) {
       ultimoError = err.message;
@@ -144,11 +160,11 @@ async function despacharWhatsAppHttp({ telefono, mensaje }) {
     }
   }
 
-  return { success: false, error: ultimoError || 'No se pudo contactar el servicio de WhatsApp' };
+  return { success: false, error: ultimoError || 'No se pudo contactar el servicio de WhatsApp', ...sandboxMeta };
 }
 
 // 4. Despacho SMTP Transaccional (MessageModel)
-async function despacharEmailSmtp({ para, cc, asunto, titulo, subtitulo, contenido, botonTexto, botonUrl }) {
+async function despacharEmailSmtp({ para, cc, asunto, titulo, subtitulo, contenido, botonTexto, botonUrl, attachments }) {
   try {
     const paraStr = Array.isArray(para) ? para.filter(Boolean).join(', ') : String(para || '').trim();
     const ccStr = Array.isArray(cc) ? cc.filter(Boolean).join(', ') : (cc ? String(cc).trim() : undefined);
@@ -170,7 +186,8 @@ async function despacharEmailSmtp({ para, cc, asunto, titulo, subtitulo, conteni
       cc: ccStr || undefined,
       asunto,
       cuerpo: html,
-      esHtml: true
+      esHtml: true,
+      attachments
     });
 
     console.log(`[NOTIF-MAIL] Correo enviado a ${paraStr}${ccStr ? ` (CC: ${ccStr})` : ''} con asunto: "${asunto}"`);

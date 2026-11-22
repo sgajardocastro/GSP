@@ -59,7 +59,7 @@
       </header>
 
       <!-- Viewport Area -->
-      <div class="flex-1 overflow-y-auto p-6 scrollbar-hide">
+      <div class="flex-1 overflow-y-auto px-4 py-2 sm:px-6 sm:py-2.5 scrollbar-hide">
         <router-view />
       </div>
     </main>

@@ -1,19 +1,18 @@
 <template>
-  <div class="space-y-6 text-left">
-    <!-- Header -->
-    <div class="bg-[#0a0f1e]/40 p-4 border border-white/5 rounded-xl flex flex-col md:flex-row md:items-center justify-between gap-4">
+  <div class="space-y-1 text-left">
+    <!-- Header Compacto -->
+    <div class="bg-[#0a0f1e]/60 px-3 py-1 border border-white/5 rounded-xl flex flex-col md:flex-row md:items-center justify-between gap-2">
       <div>
-        <div class="flex items-center gap-2.5 flex-wrap">
-          <h2 class="text-lg font-black text-white uppercase tracking-wider font-display">Torre de Control Operativa</h2>
+        <div class="flex items-center gap-2 flex-wrap">
+          <h2 class="text-sm font-black text-white uppercase tracking-wider font-display">Torre de Control Operativa</h2>
           <span 
-            :class="['px-2.5 py-0.5 rounded-full text-[10px] font-bold border tracking-wider uppercase inline-flex items-center gap-1 shadow-sm', scopeLabel.color]"
+            :class="['px-2 py-0.5 rounded-full text-[9px] font-bold border tracking-wider uppercase inline-flex items-center gap-1 shadow-sm', scopeLabel.color]"
             :title="`Usuario: ${currentUser?.name_frst || currentUser?.email || ''} | Roles: ${userRoles.join(', ') || 'Sin Rol'}`"
           >
             <span>{{ scopeLabel.icon }}</span>
             <span>{{ scopeLabel.text }}</span>
           </span>
         </div>
-        <p class="text-xs text-slate-400 mt-1">Planificación y seguimiento de maniobras de izaje, logística de contrapesos y telemetría de ruta.</p>
       </div>
 
       <!-- Buscador Omnibox Reactivo (Spec 16 - Sección 11) + Filtro Tipo (Spec 87) -->
@@ -139,18 +138,18 @@
     <!-- ========================================================================= -->
     <!-- VISTA 1: KANBAN OPERATIVO CON FILTROS MULTICRITERIO Y FECHAS CON FICHAS   -->
     <!-- ========================================================================= -->
-    <div v-if="activeView === 'kanban'" class="space-y-3 animate-fadeIn">
-      <!-- Barra de Comando y Filtros Multicriterio -->
-      <div class="bg-[#0b1120] border border-cyan-500/25 rounded-xl p-3 space-y-2.5 shadow-lg">
-        <!-- Fila 1: Modo Fecha + Presets Rápidos + Rango Fecha + Densidad -->
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <div class="flex flex-wrap items-center gap-2">
+    <div v-if="activeView === 'kanban'" class="mt-0.5 space-y-1 animate-fadeIn">
+      <!-- Barra de Comando y Filtros Multicriterio (Compacta, Cero Espacio Perdido) -->
+      <div class="bg-[#0b1120] border border-cyan-500/25 rounded-xl px-2.5 py-1 space-y-1 shadow-lg">
+        <!-- Fila 1: Modo Fecha + Presets Rápidos + Rango Fecha + Resumen de Negocios + Densidad -->
+        <div class="flex flex-wrap items-center justify-between gap-1.5">
+          <div class="flex flex-wrap items-center gap-1.5">
             <!-- Selector Tipo de Fecha: Ejecución vs Venta -->
             <div class="flex items-center bg-[#060a12] p-0.5 rounded-lg border border-white/10 text-[11px]">
               <button
                 type="button"
                 @click="tipoFechaKanbanPro = 'EJECUCION'"
-                class="px-2.5 py-1 rounded-md font-bold transition-all cursor-pointer flex items-center gap-1"
+                class="px-2 py-0.5 rounded-md font-bold transition-all cursor-pointer flex items-center gap-1"
                 :class="tipoFechaKanbanPro === 'EJECUCION' ? 'bg-cyan-600 text-white shadow' : 'text-slate-400 hover:text-white'"
               >
                 <span>📅</span>
@@ -159,7 +158,7 @@
               <button
                 type="button"
                 @click="tipoFechaKanbanPro = 'VENTA'"
-                class="px-2.5 py-1 rounded-md font-bold transition-all cursor-pointer flex items-center gap-1"
+                class="px-2 py-0.5 rounded-md font-bold transition-all cursor-pointer flex items-center gap-1"
                 :class="tipoFechaKanbanPro === 'VENTA' ? 'bg-indigo-600 text-white shadow' : 'text-slate-400 hover:text-white'"
               >
                 <span>🏷️</span>
@@ -180,7 +179,7 @@
                 :key="preset.id"
                 type="button"
                 @click="seleccionarPresetFechaPro(preset.id)"
-                class="px-2 py-1 rounded-md font-bold transition-all cursor-pointer"
+                class="px-2 py-0.5 rounded-md font-bold transition-all cursor-pointer"
                 :class="presetFechaKanbanPro === preset.id ? 'bg-amber-500 text-slate-950 font-black' : 'text-slate-400 hover:text-white'"
               >
                 {{ preset.label }}
@@ -188,7 +187,7 @@
             </div>
 
             <!-- Inputs Rango Desde / Hasta -->
-            <div class="flex items-center gap-1.5 bg-[#060a12] px-2 py-1 rounded-lg border border-white/10 text-[11px]">
+            <div class="flex items-center gap-1.5 bg-[#060a12] px-2 py-0.5 rounded-lg border border-white/10 text-[11px]">
               <span class="text-slate-500 font-bold">Desde:</span>
               <input
                 v-model="fechaDesdeKanbanPro"
@@ -207,13 +206,25 @@
             </div>
           </div>
 
-          <!-- Controles Derecha: Densidad + Agrupación -->
-          <div class="flex items-center gap-2">
+          <!-- Controles Derecha: Resumen de Negocios Integrado + Limpiar + Densidad -->
+          <div class="flex items-center gap-2 shrink-0">
+            <span class="text-slate-400 font-semibold text-[11px] whitespace-nowrap">
+              Mostrando <strong class="text-cyan-400 font-mono">{{ totalCoincidenciasKanbanPro }}</strong> de <strong class="text-white font-mono">{{ totalProyectosTablero }}</strong> negocios
+            </span>
+            <button
+              v-if="tieneFiltrosActivosKanbanPro"
+              type="button"
+              @click="limpiarFiltrosKanbanPro"
+              class="px-2 py-0.5 rounded bg-red-500/20 hover:bg-red-500 text-red-300 hover:text-white font-bold text-[10px] uppercase tracking-wider transition-colors cursor-pointer"
+              title="Limpiar todos los filtros"
+            >
+              ✕ Limpiar
+            </button>
             <div class="flex items-center bg-[#060a12] p-0.5 rounded-lg border border-white/10 text-[11px]">
               <button
                 type="button"
                 @click="densidadKanbanPro = 'expandida'"
-                class="px-2.5 py-1 rounded-md font-bold transition-all cursor-pointer"
+                class="px-2 py-0.5 rounded-md font-bold transition-all cursor-pointer"
                 :class="densidadKanbanPro === 'expandida' ? 'bg-cyan-600 text-white' : 'text-slate-400 hover:text-white'"
                 title="Tarjeta Operativa Detallada"
               >
@@ -222,7 +233,7 @@
               <button
                 type="button"
                 @click="densidadKanbanPro = 'compacta'"
-                class="px-2.5 py-1 rounded-md font-bold transition-all cursor-pointer"
+                class="px-2 py-0.5 rounded-md font-bold transition-all cursor-pointer"
                 :class="densidadKanbanPro === 'compacta' ? 'bg-cyan-600 text-white' : 'text-slate-400 hover:text-white'"
                 title="Tarjeta Compacta para Full Sucursal"
               >
@@ -233,14 +244,14 @@
         </div>
 
         <!-- Tira Interactiva de Fechas con Fichas (incorporada desde Vista Cardex) -->
-        <div v-if="fechasDisponiblesKardex.length > 0" class="flex items-center gap-1 overflow-x-auto py-1 border-t border-white/5 max-w-full">
+        <div v-if="fechasDisponiblesKardex.length > 0" class="flex items-center gap-1 overflow-x-auto pt-0.5 border-t border-white/5 max-w-full">
           <span class="text-[10px] text-slate-400 font-bold uppercase px-1 shrink-0">Fechas con fichas:</span>
           <button
             v-for="itemFecha in fechasDisponiblesKardex"
             :key="itemFecha.iso"
             type="button"
             @click="seleccionarFechaPuntualKardex(itemFecha.iso)"
-            class="px-2 py-1 rounded-lg text-[10px] font-mono font-bold border transition-all shrink-0 cursor-pointer flex items-center gap-1"
+            class="px-2 py-0.5 rounded-lg text-[10px] font-mono font-bold border transition-all shrink-0 cursor-pointer flex items-center gap-1"
             :class="fechaPuntualKardex === itemFecha.iso
               ? 'bg-cyan-500 text-slate-950 border-cyan-300 font-black scale-105 shadow-md shadow-cyan-500/30'
               : 'bg-[#070b14] text-cyan-300 border-cyan-500/25 hover:border-cyan-400'"
@@ -253,9 +264,9 @@
         </div>
 
         <!-- Fila 2: Selectores por Operador, Rigger, Equipo, Cliente y Comercial -->
-        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2 pt-1 border-t border-white/5">
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-1.5 pt-0.5 border-t border-white/5">
           <!-- Filtro Operador -->
-          <div class="flex items-center gap-1.5 bg-[#060a12] px-2.5 py-1.5 rounded-lg border border-white/10">
+          <div class="flex items-center gap-1.5 bg-[#060a12] px-2 py-0.5 rounded-lg border border-white/10">
             <span class="text-xs">👷</span>
             <select v-model="filtroOperadorKanbanPro" class="w-full bg-[#060a12] text-xs text-white focus:outline-none cursor-pointer">
               <option value="">Operador: Todos</option>
@@ -265,7 +276,7 @@
           </div>
 
           <!-- Filtro Rigger -->
-          <div class="flex items-center gap-1.5 bg-[#060a12] px-2.5 py-1.5 rounded-lg border border-white/10">
+          <div class="flex items-center gap-1.5 bg-[#060a12] px-2 py-0.5 rounded-lg border border-white/10">
             <span class="text-xs">🦺</span>
             <select v-model="filtroRiggerKanbanPro" class="w-full bg-[#060a12] text-xs text-white focus:outline-none cursor-pointer">
               <option value="">Rigger: Todos</option>
@@ -276,7 +287,7 @@
           </div>
 
           <!-- Filtro Equipo / Patente -->
-          <div class="flex items-center gap-1.5 bg-[#060a12] px-2.5 py-1.5 rounded-lg border border-white/10">
+          <div class="flex items-center gap-1.5 bg-[#060a12] px-2 py-0.5 rounded-lg border border-white/10">
             <span class="text-xs">🚜</span>
             <select v-model="filtroEquipoKanbanPro" class="w-full bg-[#060a12] text-xs text-white focus:outline-none cursor-pointer">
               <option value="">Equipo / Patente: Todos</option>
@@ -285,7 +296,7 @@
           </div>
 
           <!-- Filtro Cliente -->
-          <div class="flex items-center gap-1.5 bg-[#060a12] px-2.5 py-1.5 rounded-lg border border-white/10">
+          <div class="flex items-center gap-1.5 bg-[#060a12] px-2 py-0.5 rounded-lg border border-white/10">
             <span class="text-xs">🏢</span>
             <select v-model="filtroClienteKanbanPro" class="w-full bg-[#060a12] text-xs text-white focus:outline-none cursor-pointer">
               <option value="">Cliente: Todos</option>
@@ -294,7 +305,7 @@
           </div>
 
           <!-- Filtro Ejecutivo Comercial -->
-          <div class="flex items-center gap-1.5 bg-[#060a12] px-2.5 py-1.5 rounded-lg border border-white/10">
+          <div class="flex items-center gap-1.5 bg-[#060a12] px-2 py-0.5 rounded-lg border border-white/10">
             <span class="text-xs">👤</span>
             <select v-model="filtroVendedorKanbanPro" class="w-full bg-[#060a12] text-xs text-white focus:outline-none cursor-pointer">
               <option value="">Comercial: Todos</option>
@@ -302,42 +313,10 @@
             </select>
           </div>
         </div>
-
-        <!-- Fila 3: Resumen de Filtros Activos -->
-        <div class="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px]">
-          <div class="flex flex-wrap items-center gap-1.5">
-            <span class="text-slate-400 font-semibold">
-              Mostrando <strong class="text-cyan-400 font-mono">{{ totalCoincidenciasKanbanPro }}</strong> de <strong class="text-white font-mono">{{ totalProyectosTablero }}</strong> negocios
-            </span>
-            <span v-if="presetFechaKanbanPro !== 'TODOS' || fechaDesdeKanbanPro || fechaHastaKanbanPro" class="px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30 font-mono text-[10px]">
-              {{ tipoFechaKanbanPro === 'EJECUCION' ? '📅 Ejecución' : '🏷️ Venta' }}: {{ presetFechaKanbanPro }} {{ fechaDesdeKanbanPro ? `(${fechaDesdeKanbanPro} ➔ ${fechaHastaKanbanPro || '...'})` : '' }}
-            </span>
-            <span v-if="filtroOperadorKanbanPro" class="px-2 py-0.5 rounded-full bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 text-[10px]">
-              👷 {{ filtroOperadorKanbanPro }}
-            </span>
-            <span v-if="filtroRiggerKanbanPro" class="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-[10px]">
-              🦺 {{ filtroRiggerKanbanPro }}
-            </span>
-            <span v-if="filtroEquipoKanbanPro" class="px-2 py-0.5 rounded-full bg-blue-500/15 text-blue-300 border border-blue-500/30 text-[10px]">
-              🚜 {{ filtroEquipoKanbanPro }}
-            </span>
-            <span v-if="filtroClienteKanbanPro" class="px-2 py-0.5 rounded-full bg-purple-500/15 text-purple-300 border border-purple-500/30 text-[10px]">
-              🏢 {{ filtroClienteKanbanPro }}
-            </span>
-          </div>
-          <button
-            v-if="tieneFiltrosActivosKanbanPro"
-            type="button"
-            @click="limpiarFiltrosKanbanPro"
-            class="px-2.5 py-1 rounded-lg bg-red-500/15 hover:bg-red-500/25 text-red-300 border border-red-500/30 font-bold text-[10px] uppercase tracking-wider transition-all cursor-pointer"
-          >
-            ✕ Limpiar Filtros
-          </button>
-        </div>
       </div>
 
       <!-- 6 Columnas del Kanban + Filtros (Con Tarjeta Operativa Enriquecida y Densidad Dual) -->
-      <div class="grid grid-cols-1 lg:grid-cols-6 gap-3.5 h-[calc(100vh-320px)] overflow-y-auto">
+      <div class="grid grid-cols-1 lg:grid-cols-6 gap-3 h-[calc(100vh-210px)] overflow-y-auto">
         <div
           v-for="col in columnasKanbanPro"
           :key="col.id"
@@ -810,110 +789,95 @@
     </div>
 
     <!-- Vista 2: Torre PMO de Control de Gestión & Auditoría Operacional-Financiera -->
-    <div v-else-if="activeView === 'pmo'" class="space-y-4 animate-fadeIn">
-      <!-- KPIs PMO: Panel Ejecutivo del Analista de Operaciones -->
-      <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+    <div v-else-if="activeView === 'pmo'" class="space-y-1.5 animate-fadeIn">
+      <!-- KPIs PMO: Panel Ejecutivo del Analista de Operaciones (Compacto 50% altura) -->
+      <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
         <!-- 1. Reports Pendientes de Validación -->
         <div 
           @click="pmoVistaSecundaria = 'pendientes_reports'; filtroEstadoReportInbox = 'pendientes'"
-          class="bg-[#0f1629] border rounded-xl p-3.5 flex items-center justify-between shadow-lg cursor-pointer transition-all hover:scale-[1.02]"
-          :class="datosAnalistaPMO.kpis.reports_pendientes > 0 ? 'border-amber-500/50 bg-amber-500/5 shadow-amber-500/10' : 'border-white/5'"
+          class="bg-[#0f1629] border rounded-lg px-2.5 py-1.5 flex items-center justify-between shadow cursor-pointer transition-all hover:scale-[1.01]"
+          :class="datosAnalistaPMO.kpis.reports_pendientes > 0 ? 'border-amber-500/50 bg-amber-500/10' : 'border-white/5'"
+          title="Reports por Validar (Auditoría horas terreno)"
         >
-          <div>
-            <div class="flex items-center gap-1.5">
-              <span class="w-2 h-2 rounded-full" :class="datosAnalistaPMO.kpis.reports_pendientes > 0 ? 'bg-amber-400 animate-ping' : 'bg-slate-500'"></span>
-              <p class="text-[10px] font-black text-slate-400 uppercase tracking-wider">Reports por Validar</p>
-            </div>
-            <p class="text-2xl font-black mt-1" :class="datosAnalistaPMO.kpis.reports_pendientes > 0 ? 'text-amber-400' : 'text-white'">
-              {{ datosAnalistaPMO.kpis.reports_pendientes || 0 }}
-            </p>
-            <p class="text-[9px] text-slate-500 mt-0.5">Auditoría horas terreno</p>
+          <div class="flex items-center gap-1.5">
+            <span class="w-1.5 h-1.5 rounded-full" :class="datosAnalistaPMO.kpis.reports_pendientes > 0 ? 'bg-amber-400 animate-ping' : 'bg-slate-500'"></span>
+            <span class="text-[10px] font-black uppercase tracking-wider text-slate-300">Reports x Validar</span>
           </div>
-          <span class="text-2xl p-2 bg-white/5 rounded-lg border border-white/5">📋</span>
+          <span class="text-base font-black font-mono" :class="datosAnalistaPMO.kpis.reports_pendientes > 0 ? 'text-amber-400' : 'text-white'">
+            {{ datosAnalistaPMO.kpis.reports_pendientes || 0 }}
+          </span>
         </div>
 
         <!-- 2. Reports con Ajustes del Analista -->
         <div 
           @click="pmoVistaSecundaria = 'pendientes_reports'; filtroEstadoReportInbox = 'con_ajustes'"
-          class="bg-[#0f1629] border border-indigo-500/30 rounded-xl p-3.5 flex items-center justify-between shadow-lg cursor-pointer transition-all hover:scale-[1.02]"
+          class="bg-[#0f1629] border border-indigo-500/30 rounded-lg px-2.5 py-1.5 flex items-center justify-between shadow cursor-pointer transition-all hover:scale-[1.01]"
+          title="Reports con Ajustes del Analista (Con diffs y trazabilidad)"
         >
-          <div>
-            <div class="flex items-center gap-1.5">
-              <span class="w-2 h-2 rounded-full bg-indigo-400"></span>
-              <p class="text-[10px] font-black text-indigo-400 uppercase tracking-wider">Reports con Ajustes</p>
-            </div>
-            <p class="text-2xl font-black text-white mt-1">{{ datosAnalistaPMO.kpis.reports_con_ajustes || 0 }}</p>
-            <p class="text-[9px] text-slate-500 mt-0.5">Con diffs y trazabilidad</p>
+          <div class="flex items-center gap-1.5">
+            <span class="w-1.5 h-1.5 rounded-full bg-indigo-400"></span>
+            <span class="text-[10px] font-black text-indigo-300 uppercase tracking-wider">Con Ajustes</span>
           </div>
-          <span class="text-2xl p-2 bg-indigo-500/10 rounded-lg border border-indigo-500/20">✏️</span>
+          <span class="text-base font-black text-white font-mono">{{ datosAnalistaPMO.kpis.reports_con_ajustes || 0 }}</span>
         </div>
 
         <!-- 3. OTs Sin ITS / Pendiente Emisión -->
         <div 
           @click="pmoVistaSecundaria = 'pendientes_its'"
-          class="bg-[#0f1629] border border-amber-500/30 rounded-xl p-3.5 flex items-center justify-between shadow-lg cursor-pointer transition-all hover:scale-[1.02]"
+          class="bg-[#0f1629] border border-amber-500/30 rounded-lg px-2.5 py-1.5 flex items-center justify-between shadow cursor-pointer transition-all hover:scale-[1.01]"
+          title="OTs Sin ITS / Pendiente Emisión"
         >
-          <div>
-            <div class="flex items-center gap-1.5">
-              <span class="w-2 h-2 rounded-full bg-amber-400"></span>
-              <p class="text-[10px] font-black text-amber-400 uppercase tracking-wider">OTs Sin ITS</p>
-            </div>
-            <p class="text-2xl font-black text-amber-400 mt-1">{{ datosAnalistaPMO.kpis.ots_sin_its || 0 }}</p>
-            <p class="text-[9px] text-slate-500 mt-0.5">Pendiente emisión ITS</p>
+          <div class="flex items-center gap-1.5">
+            <span class="w-1.5 h-1.5 rounded-full bg-amber-400"></span>
+            <span class="text-[10px] font-black text-amber-300 uppercase tracking-wider">OTs Sin ITS</span>
           </div>
-          <span class="text-2xl p-2 bg-amber-500/10 rounded-lg border border-amber-500/20">📑</span>
+          <span class="text-base font-black text-amber-400 font-mono">{{ datosAnalistaPMO.kpis.ots_sin_its || 0 }}</span>
         </div>
 
         <!-- 4. ITS en Circuito de Firmas FES -->
         <div 
           @click="pmoVistaSecundaria = 'pendientes_its'"
-          class="bg-[#0f1629] border border-purple-500/30 rounded-xl p-3.5 flex items-center justify-between shadow-lg cursor-pointer transition-all hover:scale-[1.02]"
+          class="bg-[#0f1629] border border-purple-500/30 rounded-lg px-2.5 py-1.5 flex items-center justify-between shadow cursor-pointer transition-all hover:scale-[1.01]"
+          title="ITS en Circuito de Firmas FES"
         >
-          <div>
-            <div class="flex items-center gap-1.5">
-              <span class="w-2 h-2 rounded-full bg-purple-400"></span>
-              <p class="text-[10px] font-black text-purple-400 uppercase tracking-wider">ITS en Firmas FES</p>
-            </div>
-            <p class="text-2xl font-black text-purple-300 mt-1">{{ datosAnalistaPMO.kpis.its_en_aprobacion || 0 }}</p>
-            <p class="text-[9px] text-slate-500 mt-0.5">Operaciones / Contabilidad</p>
+          <div class="flex items-center gap-1.5">
+            <span class="w-1.5 h-1.5 rounded-full bg-purple-400"></span>
+            <span class="text-[10px] font-black text-purple-300 uppercase tracking-wider">ITS en Firmas</span>
           </div>
-          <span class="text-2xl p-2 bg-purple-500/10 rounded-lg border border-purple-500/20">✍️</span>
+          <span class="text-base font-black text-purple-300 font-mono">{{ datosAnalistaPMO.kpis.its_en_aprobacion || 0 }}</span>
         </div>
 
         <!-- 5. EDP Listos para Facturación -->
         <div 
           @click="pmoVistaSecundaria = 'pendientes_edp'"
-          class="bg-[#0f1629] border border-emerald-500/30 rounded-xl p-3.5 flex items-center justify-between shadow-lg cursor-pointer transition-all hover:scale-[1.02]"
+          class="bg-[#0f1629] border border-emerald-500/30 rounded-lg px-2.5 py-1.5 flex items-center justify-between shadow cursor-pointer transition-all hover:scale-[1.01]"
+          title="EDP Listos para Facturación"
         >
-          <div>
-            <div class="flex items-center gap-1.5">
-              <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
-              <p class="text-[10px] font-black text-emerald-400 uppercase tracking-wider">EDP Listos a Facturar</p>
-            </div>
-            <p class="text-2xl font-black text-emerald-400 mt-1">{{ datosAnalistaPMO.kpis.edp_listos_facturar || 0 }}</p>
-            <p class="text-[9px] text-slate-500 mt-0.5">ITS concluido y visado</p>
+          <div class="flex items-center gap-1.5">
+            <span class="w-1.5 h-1.5 rounded-full bg-emerald-400"></span>
+            <span class="text-[10px] font-black text-emerald-300 uppercase tracking-wider">EDP Listos</span>
           </div>
-          <span class="text-2xl p-2 bg-emerald-500/10 rounded-lg border border-emerald-500/20">💰</span>
+          <span class="text-base font-black text-emerald-400 font-mono">{{ datosAnalistaPMO.kpis.edp_listos_facturar || 0 }}</span>
         </div>
       </div>
 
-      <!-- Barra de Navegación de Sub-vistas PMO -->
-      <div class="bg-[#0f1629] border border-white/5 rounded-xl p-2 flex flex-wrap items-center justify-between gap-2 shadow-sm">
-        <div class="flex items-center gap-1.5 bg-[#070b14] p-1 rounded-lg border border-white/5">
+      <!-- Barra de Navegación de Sub-vistas PMO (Destacada, Nítida y Compacta) -->
+      <div class="bg-[#0b1120] border border-cyan-500/30 rounded-xl px-2.5 py-1.5 flex flex-wrap items-center justify-between gap-2 shadow-lg">
+        <div class="flex items-center gap-1.5 bg-[#060a14] p-1 rounded-lg border border-white/10">
           <button 
             @click="pmoVistaSecundaria = 'control_vivo'"
-            class="px-3 py-1.5 rounded-md text-xs font-bold transition-all flex items-center gap-2"
-            :class="pmoVistaSecundaria === 'control_vivo' ? 'bg-amber-600 text-white shadow-md' : 'text-slate-400 hover:text-white'"
+            class="px-3 py-1 rounded-md text-xs font-black transition-all flex items-center gap-1.5 cursor-pointer"
+            :class="pmoVistaSecundaria === 'control_vivo' ? 'bg-amber-500 text-slate-950 shadow-md shadow-amber-500/20' : 'text-slate-300 hover:text-white hover:bg-white/5'"
           >
             <span>📡 Control en Vivo</span>
           </button>
 
           <button 
             @click="pmoVistaSecundaria = 'pendientes_reports'"
-            class="px-3 py-1.5 rounded-md text-xs font-bold transition-all flex items-center gap-2"
-            :class="pmoVistaSecundaria === 'pendientes_reports' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:text-white'"
+            class="px-3 py-1 rounded-md text-xs font-black transition-all flex items-center gap-1.5 cursor-pointer"
+            :class="pmoVistaSecundaria === 'pendientes_reports' ? 'bg-blue-600 text-white shadow-md shadow-blue-500/20' : 'text-slate-300 hover:text-white hover:bg-white/5'"
           >
-            <span>📋 1. Reports Diarios Inbox</span>
+            <span>📋 1. Reports Inbox</span>
             <span 
               v-if="datosAnalistaPMO.kpis.reports_pendientes > 0" 
               class="px-1.5 py-0.2 text-[10px] rounded-full bg-amber-500 text-black font-black"
@@ -924,10 +888,10 @@
 
           <button 
             @click="pmoVistaSecundaria = 'pendientes_its'"
-            class="px-3 py-1.5 rounded-md text-xs font-bold transition-all flex items-center gap-2"
-            :class="pmoVistaSecundaria === 'pendientes_its' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:text-white'"
+            class="px-3 py-1 rounded-md text-xs font-black transition-all flex items-center gap-1.5 cursor-pointer"
+            :class="pmoVistaSecundaria === 'pendientes_its' ? 'bg-blue-600 text-white shadow-md shadow-blue-500/20' : 'text-slate-300 hover:text-white hover:bg-white/5'"
           >
-            <span>📑 2. Informes de Término (ITS)</span>
+            <span>📑 2. Informes ITS</span>
             <span 
               v-if="datosAnalistaPMO.kpis.its_en_aprobacion > 0" 
               class="px-1.5 py-0.2 text-[10px] rounded-full bg-purple-500 text-white font-black"
@@ -938,8 +902,8 @@
 
           <button 
             @click="pmoVistaSecundaria = 'pendientes_edp'"
-            class="px-3 py-1.5 rounded-md text-xs font-bold transition-all flex items-center gap-2"
-            :class="pmoVistaSecundaria === 'pendientes_edp' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:text-white'"
+            class="px-3 py-1 rounded-md text-xs font-black transition-all flex items-center gap-1.5 cursor-pointer"
+            :class="pmoVistaSecundaria === 'pendientes_edp' ? 'bg-blue-600 text-white shadow-md shadow-blue-500/20' : 'text-slate-300 hover:text-white hover:bg-white/5'"
           >
             <span>💰 3. Pipeline EDP & Facturación</span>
             <span 
@@ -952,18 +916,18 @@
 
           <button 
             @click="pmoVistaSecundaria = 'matriz_hitos'"
-            class="px-3 py-1.5 rounded-md text-xs font-bold transition-all flex items-center gap-2"
-            :class="pmoVistaSecundaria === 'matriz_hitos' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:text-white'"
+            class="px-3 py-1 rounded-md text-xs font-black transition-all flex items-center gap-1.5 cursor-pointer"
+            :class="pmoVistaSecundaria === 'matriz_hitos' ? 'bg-blue-600 text-white shadow-md shadow-blue-500/20' : 'text-slate-300 hover:text-white hover:bg-white/5'"
           >
-            <span>🗂️ 4. Matriz Hitos Global OT</span>
+            <span>🗂️ 4. Matriz Hitos OT</span>
           </button>
         </div>
 
         <button 
           @click="cargarPendientesAnalista" 
           :disabled="cargandoAnalistaPMO"
-          title="Actualizar datos"
-          class="p-2 bg-slate-800/80 hover:bg-blue-600/30 text-blue-400 hover:text-white rounded-lg border border-blue-500/30 flex items-center justify-center transition-all shadow-sm"
+          title="Actualizar datos PMO"
+          class="p-1.5 bg-slate-800/80 hover:bg-blue-600/30 text-blue-400 hover:text-white rounded-lg border border-blue-500/30 flex items-center justify-center transition-all shadow-sm cursor-pointer"
         >
           <span :class="{'animate-spin': cargandoAnalistaPMO}">🔄</span>
         </button>
@@ -1360,12 +1324,66 @@
 
       <!-- Sub-vista 3: Pipeline EDP & Facturación -->
       <div v-else-if="pmoVistaSecundaria === 'pendientes_edp'" class="bg-[#0f1629] border border-white/5 rounded-xl overflow-hidden shadow-xl">
-        <div class="p-3 border-b border-white/5 flex items-center justify-between bg-[#0a0f1e]/60">
-          <div class="flex items-center gap-2">
-            <span class="text-xs font-black uppercase text-white tracking-wider">Pipeline de Estados de Pago (EDP) & Emisión DTE</span>
-            <span class="text-[10px] text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20 font-mono">
-              {{ pipelineEdpFiltradas.length }} servicios en pipeline
-            </span>
+        <div class="px-3 py-2 border-b border-white/5 bg-[#0a0f1e]/60 space-y-1.5">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2">
+              <span class="text-xs font-black uppercase text-white tracking-wider">Pipeline de Estados de Pago (EDP) & Emisión DTE</span>
+              <span class="text-[10px] text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20 font-mono">
+                Mostrando {{ pipelineEdpFiltradas.length }} de {{ (datosAnalistaPMO.ots_liquidacion || []).length }} servicios
+              </span>
+            </div>
+
+            <button
+              v-if="busquedaEdpPMO || filtroClienteEdpPMO || filtroEstadoEdpPMO !== 'TODOS'"
+              type="button"
+              @click="limpiarFiltrosEdpPMO"
+              class="px-2 py-0.5 rounded bg-red-500/20 hover:bg-red-500 text-red-300 hover:text-white font-bold text-[10px] uppercase tracking-wider transition-colors cursor-pointer"
+            >
+              ✕ Limpiar filtros
+            </button>
+          </div>
+
+          <!-- Filtros estándar Kanban para Pipeline EDP -->
+          <div class="grid grid-cols-1 md:grid-cols-12 gap-2">
+            <div class="md:col-span-6 relative flex items-center">
+              <span class="absolute left-2.5 text-slate-400 pointer-events-none text-xs">🔍</span>
+              <input
+                v-model="busquedaEdpPMO"
+                type="text"
+                placeholder="Buscar por OT, Cliente, Obra, Folio ITS, OC o Factura..."
+                @keydown.esc="busquedaEdpPMO = ''"
+                class="w-full bg-[#060a12] border border-white/10 rounded-lg pl-8 pr-8 py-1 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500 transition-colors"
+              />
+              <button
+                v-if="busquedaEdpPMO"
+                type="button"
+                @click="busquedaEdpPMO = ''"
+                class="absolute right-2 text-slate-400 hover:text-white text-xs cursor-pointer"
+                title="Limpiar búsqueda"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div class="md:col-span-3 flex items-center gap-1.5 bg-[#060a12] px-2.5 py-1 rounded-lg border border-white/10">
+              <span class="text-xs">🏢</span>
+              <select v-model="filtroClienteEdpPMO" class="w-full bg-[#060a12] text-xs text-white focus:outline-none cursor-pointer">
+                <option value="">Cliente: Todos</option>
+                <option v-for="cl in opcionesClientesEdpPMO" :key="cl" :value="cl">{{ cl }}</option>
+              </select>
+            </div>
+
+            <div class="md:col-span-3 flex items-center gap-1.5 bg-[#060a12] px-2.5 py-1 rounded-lg border border-white/10">
+              <span class="text-xs">🚦</span>
+              <select v-model="filtroEstadoEdpPMO" class="w-full bg-[#060a12] text-xs text-white focus:outline-none cursor-pointer">
+                <option value="TODOS">Estado Semáforo: Todos</option>
+                <option value="PENDIENTE_EMITIR">⏳ Pendiente Emitir / Validar EDP</option>
+                <option value="ESPERANDO_OC">🟠 Esperando OC Cliente</option>
+                <option value="OBSERVADO">⚠️ EDP Observado por Conta</option>
+                <option value="LISTO_FACTURAR">🟢 Listo Facturar Inmediato</option>
+                <option value="FACTURADO">✅ Facturado</option>
+              </select>
+            </div>
           </div>
         </div>
 
@@ -2179,6 +2197,9 @@ const cargandoAnalistaPMO = ref(false)
 const pmoVistaSecundaria = ref('control_vivo') // 'control_vivo' | 'pendientes_reports' | 'pendientes_its' | 'pendientes_edp' | 'matriz_hitos'
 const filtroReportsPMO = ref('')
 const filtroItsPMO = ref('')
+const busquedaEdpPMO = ref('')
+const filtroClienteEdpPMO = ref('')
+const filtroEstadoEdpPMO = ref('TODOS')
 const filtroEstadoReportInbox = ref('todos') // 'todos' | 'pendientes' | 'validados' | 'con_ajustes'
 
 // Perfil de Usuario y Scope RBAC
@@ -2663,8 +2684,49 @@ const formatMoneda = (val) => {
   return '$' + Math.round(Number(val) || 0).toLocaleString('es-CL')
 }
 
+const getEstadoSemaforoEdp = (o) => {
+  if (!o) return 'PENDIENTE_EMITIR'
+  if (o.factura_numero || Number(o.id_proyecto_estado) === 7) return 'FACTURADO'
+  if (o.habilitado_facturar) return 'LISTO_FACTURAR'
+  if (o.edp_flujo_v1?.estado === 'OBSERVADO_CONTABILIDAD') return 'OBSERVADO'
+  if (o.requiere_oc_hes && !o.tiene_oc && o.edp_flujo_v1?.firma_1_analista) return 'ESPERANDO_OC'
+  return 'PENDIENTE_EMITIR'
+}
+
+const opcionesClientesEdpPMO = computed(() => {
+  const set = new Set()
+  ;(datosAnalistaPMO.value.ots_liquidacion || []).forEach(o => {
+    if (o.cliente_nombre) set.add(o.cliente_nombre)
+  })
+  return Array.from(set).sort()
+})
+
+const limpiarFiltrosEdpPMO = () => {
+  busquedaEdpPMO.value = ''
+  filtroClienteEdpPMO.value = ''
+  filtroEstadoEdpPMO.value = 'TODOS'
+}
+
 const pipelineEdpFiltradas = computed(() => {
   let list = datosAnalistaPMO.value.ots_liquidacion || []
+  const q = busquedaEdpPMO.value.trim().toLowerCase()
+  if (q) {
+    list = list.filter(o =>
+      (o.codi_proyecto || '').toLowerCase().includes(q) ||
+      (o.cliente_nombre || '').toLowerCase().includes(q) ||
+      (o.obra_nombre || '').toLowerCase().includes(q) ||
+      (o.nombre_proyecto || '').toLowerCase().includes(q) ||
+      (o.folio_its || '').toLowerCase().includes(q) ||
+      (o.numero_oc_principal || '').toLowerCase().includes(q) ||
+      String(o.factura_numero || '').toLowerCase().includes(q)
+    )
+  }
+  if (filtroClienteEdpPMO.value) {
+    list = list.filter(o => o.cliente_nombre === filtroClienteEdpPMO.value)
+  }
+  if (filtroEstadoEdpPMO.value !== 'TODOS') {
+    list = list.filter(o => getEstadoSemaforoEdp(o) === filtroEstadoEdpPMO.value)
+  }
   return list
 })
 
@@ -4048,9 +4110,20 @@ const toggleTarjetaKardexManual = (idProyecto) => {
 // formatIsoToDdMmYyyy already defined above
 
 const formatIsoToDdMm = (iso) => {
-  if (!iso || iso.length < 10) return '—'
-  const [, m, d] = iso.slice(0, 10).split('-')
-  return `${d}/${m}`
+  if (!iso) return '—'
+  const str = String(iso).trim().slice(0, 10)
+  if (str.includes('-')) {
+    const parts = str.split('-')
+    if (parts.length >= 3 && parts[1] && parts[2]) {
+      return `${parts[2].padStart(2, '0')}/${parts[1].padStart(2, '0')}`
+    }
+  } else if (str.includes('/')) {
+    const parts = str.split('/')
+    if (parts.length >= 2 && parts[0] && parts[1]) {
+      return `${parts[0].padStart(2, '0')}/${parts[1].padStart(2, '0')}`
+    }
+  }
+  return '—'
 }
 
 const getFichaOperativa = (p) => {
@@ -4367,18 +4440,19 @@ const fechasDisponiblesKardex = computed(() => {
   todosProyectosTableroList.value.forEach(p => {
     const f = getFichaOperativa(p)
     const iso = tipoFechaKanbanPro.value === 'EJECUCION' ? f.fechaEjecIniIso : f.fechaVentaIso
-    if (iso) {
+    if (iso && String(iso).length >= 10 && !String(iso).endsWith('-')) {
       counts.set(iso, (counts.get(iso) || 0) + 1)
     }
   })
   return Array.from(counts.entries())
     .sort((a, b) => b[0].localeCompare(a[0]))
-    .slice(0, 12)
+    .slice(0, 14)
     .map(([iso, count]) => ({
       iso,
       label: formatIsoToDdMm(iso),
       count
     }))
+    .filter(it => it.label && it.label !== '—' && !it.label.startsWith('/'))
 })
 
 const tieneFiltrosActivosKanbanPro = computed(() => {

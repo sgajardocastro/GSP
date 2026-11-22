@@ -152,76 +152,6 @@ class ProyectoModel {
     try {
       const { rows } = await this.pool.query(query, [id_proyecto]);
       const prj = rows[0] || null;
-      if (!prj) return null;
-
-      // SPEC-132 / BLINDAJE RELACIONAL DE ASIGNACIÓN (ANTI-RESURRECCIÓN DE EQUIPOS REEMPLAZADOS)
-      if (Number(prj.id_proyecto_estado) >= 4 && prj.json_field) {
-        try {
-          let jf = typeof prj.json_field === 'string' ? JSON.parse(prj.json_field) : prj.json_field;
-          if (jf && typeof jf === 'object') {
-            const { rows: allRelEq } = await this.pool.query(`
-              SELECT re.id_equipo, re.rol_equipo, re.estado_real, e.patente, e.modelo
-              FROM tpry_rel_equipo re
-              JOIN tequ_equipo e ON re.id_equipo = e.id_equipo
-              WHERE re.id_proyecto = $1
-              ORDER BY re.id_rel_equipo ASC;
-            `, [id_proyecto]);
-
-            const eqRows = allRelEq.filter(r => !['CANCELADO', 'REEMPLAZADO'].includes(String(r.estado_real || 'PROGRAMADO').toUpperCase()));
-            const reempSet = new Set(allRelEq.filter(r => String(r.estado_real || '').toUpperCase() === 'REEMPLAZADO').map(r => String(r.id_equipo)));
-
-            const { rows: perRows } = await this.pool.query(`
-              SELECT rp.id_user, rp.rol_asignado
-              FROM tpry_rel_persona rp
-              WHERE rp.id_proyecto = $1
-                AND COALESCE(rp.estado_real, 'PROGRAMADO') NOT IN ('CANCELADO', 'REEMPLAZADO')
-              ORDER BY rp.id_rel_persona ASC;
-            `, [id_proyecto]);
-
-            if (eqRows.length > 0) {
-              const eqPrincipal = eqRows.find(r => (r.rol_equipo || '').toUpperCase().includes('GRUA') || (r.rol_equipo || '').toUpperCase().includes('TELESCOPIC') || (r.rol_equipo || '').toUpperCase().includes('PLUMA')) || eqRows[0];
-              const activosSet = new Set(eqRows.map(r => String(r.id_equipo)));
-              if (eqPrincipal) {
-                const reconciliarListaLineas = (arr) => {
-                  if (!Array.isArray(arr)) return;
-                  arr.forEach((l, idx) => {
-                    if (!l || typeof l !== 'object') return;
-                    const curId = l.equipo_asignado_id ? String(l.equipo_asignado_id) : null;
-                    if (curId && (reempSet.has(curId) || !activosSet.has(curId))) {
-                      l.equipo_asignado_id = eqPrincipal.id_equipo;
-                    } else if (idx === 0 && !curId) {
-                      l.equipo_asignado_id = eqPrincipal.id_equipo;
-                    }
-                  });
-                };
-                reconciliarListaLineas((jf.crm_v1 && jf.crm_v1.lineas_servicio));
-                reconciliarListaLineas((jf.crm_v1 && jf.crm_v1.lineas_operativas_vigentes));
-                // Purgar de jf.ejecucion_v1 cualquier clave operativa relacional zombi
-                if (jf.ejecucion_v1) {
-                  delete jf.ejecucion_v1.operador_id;
-                  delete jf.ejecucion_v1.rigger_id;
-                  delete jf.ejecucion_v1.chofer_id;
-                  delete jf.ejecucion_v1.equipo_id;
-                  delete jf.ejecucion_v1.tripulacion_asignada;
-                }
-              }
-            }
-
-            if (jf.ejecucion_v1) {
-              delete jf.ejecucion_v1.operador_id;
-              delete jf.ejecucion_v1.rigger_id;
-              delete jf.ejecucion_v1.chofer_id;
-              delete jf.ejecucion_v1.equipo_id;
-              delete jf.ejecucion_v1.tripulacion_asignada;
-            }
-
-            prj.json_field = typeof prj.json_field === 'string' ? JSON.stringify(jf) : jf;
-          }
-        } catch (reconcileErr) {
-          console.warn(`[getProyectoById] Advertencia reconciliando asignacion relacional en #${id_proyecto}:`, reconcileErr.message);
-        }
-      }
-
       return prj;
     } catch (error) {
       throw new Error(`Error al obtener proyecto: ${error.message}`);
@@ -515,14 +445,13 @@ class ProyectoModel {
       }
 
       if (matchPrev) {
+        if (!copia.equipo_asignado_id && matchPrev.equipo_asignado_id) copia.equipo_asignado_id = matchPrev.equipo_asignado_id;
+        if (!copia.operador_asignado_id && matchPrev.operador_asignado_id) copia.operador_asignado_id = matchPrev.operador_asignado_id;
+        if (!copia.rigger_asignado_id && matchPrev.rigger_asignado_id) copia.rigger_asignado_id = matchPrev.rigger_asignado_id;
         if (!copia.fecha_plan_ini && matchPrev.fecha_plan_ini) copia.fecha_plan_ini = matchPrev.fecha_plan_ini;
         if (!copia.fecha_plan_fin && matchPrev.fecha_plan_fin) copia.fecha_plan_fin = matchPrev.fecha_plan_fin;
         if (!copia.regimen_operacional && matchPrev.regimen_operacional) copia.regimen_operacional = matchPrev.regimen_operacional;
       }
-      delete copia.equipo_asignado_id;
-      delete copia.operador_asignado_id;
-      delete copia.rigger_asignado_id;
-      delete copia.turnos_operadores;
       return copia;
     });
   }

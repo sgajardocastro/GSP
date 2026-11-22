@@ -1404,8 +1404,8 @@
                           </template>
                         </div>
 
-                        <!-- Fila 2: Rigger Vinculado al Equipo (Asociado a Grúa Principal a menos que se hayan vendido más riggers) -->
-                        <div v-if="opportunity.requiere_rigger && (idx === 0 || idx < cantidadRiggersVendidos)" class="flex items-center gap-1.5 pt-1 border-t border-white/5 min-w-0">
+                        <!-- Fila 2: Rigger Vinculado al Equipo (Disponible para toda Grúa Principal) -->
+                        <div v-if="!esLineaPlataforma(line)" class="flex items-center gap-1.5 pt-1 border-t border-white/5 min-w-0">
                           <span class="text-[10px] text-cyan-400 font-bold uppercase w-12 flex-shrink-0 flex items-center gap-0.5" title="Rigger asociado al Equipo">
                             🦺 Rig:
                           </span>
@@ -1543,7 +1543,11 @@
                       </div>
                     </td>
                     <td class="py-2 px-3 font-sans min-w-0 overflow-hidden">
-                      <div class="flex items-center gap-1.5 min-w-0">
+                      <div v-if="esEquipoRemolqueOImplemento(eqEx)" class="flex items-center gap-1.5 min-w-0 py-1.5 px-2 bg-slate-900/80 border border-slate-700/60 rounded text-[11px] text-slate-300 font-bold">
+                        <span class="flex-shrink-0">🚛</span>
+                        <span class="truncate">Acoplado a Tracto (Sin Chofer)</span>
+                      </div>
+                      <div v-else class="flex items-center gap-1.5 min-w-0">
                         <select v-model="eqEx.chofer_id" @change="marcarDirtyAsignacion" class="w-full min-w-0 bg-[#0a0f1e] border border-white/10 rounded px-2 py-1 text-xs text-white outline-none focus:border-blue-500/50 truncate">
                           <option value="" class="bg-[#0a0f1e] text-slate-400">-- Seleccionar Chofer / Escolta --</option>
                           <optgroup v-if="getUsuariosAgrupados(((eqEx.subcategoria||'').toLowerCase().includes('escolta') || (eqEx.tipo||'').toLowerCase().includes('liviano')) ? 'Escolta / Guía' : 'Chofer Cama Baja').sugeridos.length > 0" label="🎯 Choferes Sugeridos" class="bg-[#0a0f1e] text-blue-400 font-bold">
@@ -6853,6 +6857,7 @@
   <ModalMapaViaje 
     v-model:visible="modalMapaViajeAbierto" 
     :viaje="viajeSeleccionadoParaMapa" 
+    :viajes-lista="viajesProyecto"
     @close="modalMapaViajeAbierto = false" 
   />
 
@@ -8137,74 +8142,46 @@ const guardarCambiosAsignacion = async () => {
     const fechaIniGbl = sanitizarFechaLocal(operacionesAssignment.value.fecha_salida_plan, operacionesAssignment.value.hora_salida_plan || '08:00')
     const fechaFinGbl = sanitizarFechaLocal(operacionesAssignment.value.fecha_fin_plan, operacionesAssignment.value.hora_fin_plan || '18:00')
 
-    // 1. Persistir personas en tpry_rel_persona en PostgreSQL (Spec 22) - Deduplicado en memoria
+    // 1. Persistencia Relacional Atómica en PostgreSQL (SSOT Relacional Spec 22 / Spec 16)
+    // Se elimina el guardado ciego individual que creaba registros huérfanos sin id_equipo
     try {
-      const mapPersonas = new Map()
-      ;(tripulacionAsignada.value || []).forEach(p => {
-        if (p.id_user && !isNaN(parseInt(p.id_user))) {
-          mapPersonas.set(parseInt(p.id_user), p)
-        }
-      })
-
-      for (const p of mapPersonas.values()) {
-        const fIni = p.fecha_plan_ini ? new Date(p.fecha_plan_ini + 'T08:00').toISOString() : fechaIniGbl
-        const fFin = p.fecha_plan_fin ? new Date(p.fecha_plan_fin + 'T18:00').toISOString() : fechaFinGbl
-        await apiAxios.post(`/proyectos/${projectId}/asignaciones/personas`, {
-          id_proyecto: parseInt(projectId),
-          id_user: parseInt(p.id_user),
-          rol_asignado: p.cargo || 'Personal Asignado',
-          fecha_plan_ini: fIni,
-          fecha_plan_fin: fFin,
-          estado_real: 'PROGRAMADO',
-          id_user_creacion: currentUser.id_user || 1
-        }, { headers: { Authorization: `Bearer ${token}` } }).catch(() => {})
+      const payloadOperativa = {
+        equipos_principales: (linesEquiposPrincipales.value || []).map(l => ({
+          id_equipo: l.equipo_asignado_id,
+          equipo_asignado_id: l.equipo_asignado_id,
+          operador_asignado_id: l.operador_asignado_id,
+          rigger_asignado_id: l.rigger_asignado_id,
+          turnos_operadores: l.turnos_operadores || [],
+          fecha_plan_ini: l.fecha_plan_ini,
+          fecha_plan_fin: l.fecha_plan_fin,
+          descripcion: l.descripcion || l.subcategoria || l.tipo || 'Grúa Principal'
+        })),
+        equipos_auxiliares: (operacionesAssignment.value.equipos_extra || []).map((ex, idx) => ({
+          id_equipo: typeof ex === 'object' ? ex.id_equipo : ex,
+          chofer_id: typeof ex === 'object' ? ex.chofer_id : null,
+          fecha_plan_ini: ex.fecha_plan_ini,
+          fecha_plan_fin: ex.fecha_plan_fin,
+          descripcion: ex.descripcion || ex.subcategoria || ex.tipo || `Vehículo Traslado #${idx + 1}`
+        })),
+        especialistas: (especialistasTerreno.value || []).map(esp => ({
+          id_user: esp.id_user,
+          cargo: esp.cargo,
+          fecha_plan_ini: esp.fecha_plan_ini,
+          fecha_plan_fin: esp.fecha_plan_fin
+        })),
+        fecha_salida_plan: operacionesAssignment.value.fecha_salida_plan,
+        hora_salida_plan: operacionesAssignment.value.hora_salida_plan,
+        fecha_fin_plan: operacionesAssignment.value.fecha_fin_plan,
+        hora_fin_plan: operacionesAssignment.value.hora_fin_plan,
+        confirmar_ot: false
+      }
+      if (payloadOperativa.equipos_principales.length > 0 || payloadOperativa.equipos_auxiliares.length > 0) {
+        await apiAxios.put(`/proyectos/${projectId}/asignaciones/operativa`, payloadOperativa, {
+          headers: { Authorization: `Bearer ${token}` }
+        }).catch(err => console.warn('Advertencia en sincronización operativa atómica:', err))
       }
     } catch (relErr) {
-      console.warn('Advertencia en sincronización relacional de personas:', relErr)
-    }
-
-    // 2. Persistir equipos en tpry_rel_equipo en PostgreSQL (Spec 22) - Deduplicado en memoria
-    try {
-      const mapEquipos = new Map()
-      ;(linesValidas.value || []).forEach(l => {
-        if (l.equipo_asignado_id && !isNaN(parseInt(l.equipo_asignado_id))) {
-          mapEquipos.set(parseInt(l.equipo_asignado_id), {
-            id_equipo: l.equipo_asignado_id,
-            rol: l.tipo || 'Equipo Principal',
-            f_ini: l.fecha_plan_ini,
-            f_fin: l.fecha_plan_fin
-          })
-        }
-      })
-      
-      if (Array.isArray(operacionesAssignment.value.equipos_extra)) {
-        operacionesAssignment.value.equipos_extra.forEach(ex => {
-          if (ex.id_equipo && !isNaN(parseInt(ex.id_equipo)) && !mapEquipos.has(parseInt(ex.id_equipo))) {
-            mapEquipos.set(parseInt(ex.id_equipo), {
-              id_equipo: ex.id_equipo,
-              rol: ex.rol || 'Equipo Traslado',
-              f_ini: ex.fecha_plan_ini,
-              f_fin: ex.fecha_plan_fin
-            })
-          }
-        })
-      }
-
-      for (const eq of mapEquipos.values()) {
-        const fIni = eq.f_ini ? new Date(eq.f_ini + 'T08:00').toISOString() : fechaIniGbl
-        const fFin = eq.f_fin ? new Date(eq.f_fin + 'T18:00').toISOString() : fechaFinGbl
-        await apiAxios.post(`/proyectos/${projectId}/asignaciones/equipos`, {
-          id_proyecto: parseInt(projectId),
-          id_equipo: parseInt(eq.id_equipo),
-          rol_equipo: eq.rol || 'Equipo Asignado',
-          fecha_plan_ini: fIni,
-          fecha_plan_fin: fFin,
-          estado_real: 'PROGRAMADO',
-          id_user_creacion: currentUser.id_user || 1
-        }, { headers: { Authorization: `Bearer ${token}` } }).catch(() => {})
-      }
-    } catch (relEqErr) {
-      console.warn('Advertencia en sincronización relacional de equipos:', relEqErr)
+      console.warn('Advertencia en sincronización operativa relacional:', relErr)
     }
 
     // 3. Propagación retroactiva de Operador y Rigger a Reportes Diarios y Despachos (SPEC-077 / REQ-1043)
@@ -9996,6 +9973,18 @@ const esLineaPlataforma = (line) => {
   return false;
 };
 
+// Helper canónico: Las ramplas, semirremolques y remolques van acoplados a un tracto camión y no llevan chofer independiente
+const esEquipoRemolqueOImplemento = (itemOrId) => {
+  if (!itemOrId) return false;
+  let eq = typeof itemOrId === 'object' ? itemOrId : getEquipoObj(itemOrId);
+  const idEq = typeof itemOrId === 'object' ? (itemOrId.id_equipo || itemOrId.id) : itemOrId;
+  if (!eq && idEq) eq = getEquipoObj(idEq);
+  
+  const text = `${eq?.tipo_equipo || ''} ${eq?.desc_equipo || ''} ${eq?.modelo || ''} ${eq?.nombre_subcategoria || ''} ${eq?.subcategoria || ''} ${eq?.json_data?.tipo_planilla || ''} ${typeof itemOrId === 'object' ? ((itemOrId.subcategoria || '') + ' ' + (itemOrId.descripcion || '') + ' ' + (itemOrId.tipo || '')) : ''}`.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
+  
+  return text.includes('SEMIREMOLQUE') || text.includes('RAMPLA') || text.includes('REMOLQUE') || text.includes('SEMI-REMOLQUE') || text.includes('BATEA') || text.includes('DOLLY');
+};
+
 // Tripulación completa unificada y computada linealmente
 const tripulacionAsignada = computed(() => {
   const list = [];
@@ -10054,6 +10043,8 @@ const tripulacionAsignada = computed(() => {
   // 2. Choferes de equipos de traslado (Segmento 2)
   if (Array.isArray(operacionesAssignment.value?.equipos_extra)) {
     operacionesAssignment.value.equipos_extra.forEach((eqEx, idx) => {
+      // Ramplas/Semirremolques van acoplados a un Tracto y no llevan chofer independiente
+      if (esEquipoRemolqueOImplemento(eqEx)) return;
       const rol = (typeof eqEx === 'object' && eqEx !== null && (eqEx.descripcion || eqEx.subcategoria || eqEx.rol)) ? (eqEx.descripcion || eqEx.subcategoria || eqEx.rol) : (eqEx.subcategoria || `Vehículo Traslado #${idx + 1}`)
       const textoRol = (rol + ' ' + (eqEx.subcategoria || '') + ' ' + (eqEx.tipo || '')).toLowerCase()
       const isEscolta = textoRol.includes('escolta') || textoRol.includes('guia') || (eqEx.tipo || '').toLowerCase().includes('liviano')
@@ -13044,8 +13035,9 @@ const inyectarFleteRecomendado = aplicarConfiguracionCaso
 
 watch(() => opportunity.value.requiere_rigger, (newVal) => {
   // REQ-1100 & REQ-1101 & REQ-1104: No inyectar línea comercial a $0 de Rigger.
-  // El selector de Rigger de la grúa opera a nivel operacional gobernado por opportunity.requiere_rigger.
+  // El selector de Rigger de la grúa opera a nivel operacional.
   if (isHydrating.value) return
+  if (Number(estadoDbActual.value || 1) >= 3) return
   if (!newVal) {
     lines.value = lines.value.filter(l => !(isPersonalLine(l) && String(l.subcategoria || '').toUpperCase().includes('RIGGER')))
     if (linesEquiposPrincipales.value[0]) {
@@ -13289,9 +13281,16 @@ const cargarDatosCotizacion = async () => {
               return true
             })
             lines.value = lineasLimpias.map(l => {
-              let mappedUnidad = l.unidad
-              let pisoMin = Number(l.pisoMinimo) || 0
-              let mappedTipo = l.tipo || ''
+              const {
+                equipo_asignado_id: _discardEq,
+                operador_asignado_id: _discardOp,
+                turnos_operadores: _discardTurnos,
+                rigger_asignado_id: _discardRig,
+                ...cleanL
+              } = l
+              let mappedUnidad = cleanL.unidad
+              let pisoMin = Number(cleanL.pisoMinimo) || 0
+              let mappedTipo = cleanL.tipo || ''
               const norm = String(mappedTipo).normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase()
               if (norm === 'EQUIPO (GRUA)' || norm === 'GRUA' || norm === 'GRUAS TELESCOPICAS' || norm === 'GRUA TELESCOPICA' || norm === 'GRÚAS TELESCÓPICAS' || norm === 'GRÚA TELESCÓPICA') {
                 mappedTipo = 'GRUAS TELESCOPICAS'
@@ -13317,33 +13316,41 @@ const cargarDatosCotizacion = async () => {
 
               if (mappedUnidad === 'Horas' || mappedUnidad === 'Diario' || mappedUnidad === 'Jornada' || mappedUnidad === 'Horas Diarias Minimas') {
                 mappedUnidad = 'Horas Diarias Minimas'
-                let dias = Number(l.cantidad_dias || l.cantidad) || 1
-                let horas = Number(l.cantidad_horas || l.pisoMinimo) || 8
+                let dias = Number(cleanL.cantidad_dias || cleanL.cantidad) || 1
+                let horas = Number(cleanL.cantidad_horas || cleanL.pisoMinimo) || 8
                 return {
-                  ...l,
+                  ...cleanL,
+                  equipo_asignado_id: '',
+                  operador_asignado_id: '',
+                  rigger_asignado_id: '',
+                  turnos_operadores: [],
                   tipo: mappedTipo,
                   unidad: mappedUnidad,
                   cantidad_dias: dias,
                   cantidad_horas: horas,
                   cantidad: dias,
                   pisoMinimo: horas,
-                  valorUnitario: Number(l.valor_unitario !== undefined ? l.valor_unitario : l.valorUnitario) || 0,
-                  valor_unitario: Number(l.valor_unitario !== undefined ? l.valor_unitario : l.valorUnitario) || 0
+                  valorUnitario: Number(cleanL.valor_unitario !== undefined ? cleanL.valor_unitario : cleanL.valorUnitario) || 0,
+                  valor_unitario: Number(cleanL.valor_unitario !== undefined ? cleanL.valor_unitario : cleanL.valorUnitario) || 0
                 }
               } else if (mappedUnidad === 'Mensual' || mappedUnidad === 'Horas Mensuales Minimas' || mappedUnidad === 'Horas Mes Minimas') {
                 mappedUnidad = 'Horas Mes Minimas'
-                let meses = Number(l.cantidad_meses || l.cantidad) || 1
-                let horas = Number(l.cantidad_horas || l.pisoMinimo) || 180
+                let meses = Number(cleanL.cantidad_meses || cleanL.cantidad) || 1
+                let horas = Number(cleanL.cantidad_horas || cleanL.pisoMinimo) || 180
                 return {
-                  ...l,
+                  ...cleanL,
+                  equipo_asignado_id: '',
+                  operador_asignado_id: '',
+                  rigger_asignado_id: '',
+                  turnos_operadores: [],
                   tipo: mappedTipo,
                   unidad: mappedUnidad,
                   cantidad_meses: meses,
                   cantidad_horas: horas,
                   cantidad: meses,
                   pisoMinimo: horas,
-                  valorUnitario: Number(l.valor_unitario !== undefined ? l.valor_unitario : l.valorUnitario) || 0,
-                  valor_unitario: Number(l.valor_unitario !== undefined ? l.valor_unitario : l.valorUnitario) || 0
+                  valorUnitario: Number(cleanL.valor_unitario !== undefined ? cleanL.valor_unitario : cleanL.valorUnitario) || 0,
+                  valor_unitario: Number(cleanL.valor_unitario !== undefined ? cleanL.valor_unitario : cleanL.valorUnitario) || 0
                 }
               } else if (mappedUnidad === 'Flete' || mappedUnidad === 'Viaje' || mappedUnidad === 'Traslados' || mappedUnidad === 'Traslado' || (typeof mappedUnidad === 'string' && mappedUnidad.toUpperCase().includes('TRASLADO'))) {
                 if (typeof mappedUnidad === 'string' && mappedUnidad.toUpperCase().includes('IDA/VUELTA')) {
@@ -13356,7 +13363,11 @@ const cargarDatosCotizacion = async () => {
                   mappedUnidad = 'TRASLADO IDA/VUELTA'
                 }
                 return {
-                  ...l,
+                  ...cleanL,
+                  equipo_asignado_id: '',
+                  operador_asignado_id: '',
+                  rigger_asignado_id: '',
+                  turnos_operadores: [],
                   tipo: mappedTipo,
                   unidad: mappedUnidad,
                   cantidad: 1,
@@ -13364,13 +13375,17 @@ const cargarDatosCotizacion = async () => {
                   cantidad_meses: null,
                   cantidad_horas: null,
                   pisoMinimo: 0,
-                  valorUnitario: Number(l.valor_unitario !== undefined ? l.valor_unitario : l.valorUnitario) || 0,
-                  valor_unitario: Number(l.valor_unitario !== undefined ? l.valor_unitario : l.valorUnitario) || 0
+                  valorUnitario: Number(cleanL.valor_unitario !== undefined ? cleanL.valor_unitario : cleanL.valorUnitario) || 0,
+                  valor_unitario: Number(cleanL.valor_unitario !== undefined ? cleanL.valor_unitario : cleanL.valorUnitario) || 0
                 }
               } else {
                 mappedUnidad = 'Valor Fijo'
                 return {
-                  ...l,
+                  ...cleanL,
+                  equipo_asignado_id: '',
+                  operador_asignado_id: '',
+                  rigger_asignado_id: '',
+                  turnos_operadores: [],
                   tipo: mappedTipo,
                   unidad: mappedUnidad,
                   cantidad: 1,
@@ -13378,8 +13393,8 @@ const cargarDatosCotizacion = async () => {
                   cantidad_meses: null,
                   cantidad_horas: null,
                   pisoMinimo: 0,
-                  valorUnitario: Number(l.valor_unitario !== undefined ? l.valor_unitario : l.valorUnitario) || 0,
-                  valor_unitario: Number(l.valor_unitario !== undefined ? l.valor_unitario : l.valorUnitario) || 0
+                  valorUnitario: Number(cleanL.valor_unitario !== undefined ? cleanL.valor_unitario : cleanL.valorUnitario) || 0,
+                  valor_unitario: Number(cleanL.valor_unitario !== undefined ? cleanL.valor_unitario : cleanL.valorUnitario) || 0
                 }
               }
             })
@@ -13545,47 +13560,42 @@ const cargarDatosCotizacion = async () => {
         }
 
         // Mapear json_field.ejecucion_v1 si existe
-        const ejecucion = jsonField?.ejecucion_v1
-        if (ejecucion) {
-          rawEjecucionJson.value = { ...ejecucion }
+        const ejecucion = jsonField?.ejecucion_v1 || {}
+        rawEjecucionJson.value = { ...ejecucion }
+        
+        const estadoDb = parseInt(p.id_proyecto_estado) || 1
+        
+        if (estadoDb >= 3) {
+          topTab.value = 'operaciones'
           
-          const estadoDb = parseInt(p.id_proyecto_estado) || 1
-          
-          if (estadoDb >= 3) {
-            topTab.value = 'operaciones'
-            
-            if (estadoDb === ESTADOS_DB.VALIDACION_DIFF) {
-              operacionesSubTab.value = 'validacion'
-              requerimientoAprobado.value = false
-              asignacionConfirmada.value = false
-            } else if (estadoDb === ESTADOS_DB.ASIGNACION_RECURSOS) {
-              requerimientoAprobado.value = true
-              asignacionConfirmada.value = false
-              operacionesSubTab.value = 'asignacion'
-            } else if (estadoDb >= ESTADOS_DB.PREPARACION_PATIO) {
-              requerimientoAprobado.value = true
-              asignacionConfirmada.value = true
-              operacionesSubTab.value = route?.query?.subtab || props.initialSubTab || (estadoDb >= 5 ? (ejecucion.subtab_actual_view || 'reports') : 'preparacion_salida')
-              if (operacionesSubTab.value === 'reports' || estadoDb >= 5) {
-                cargarReportsProyecto(targetId)
-              }
-              if (operacionesSubTab.value === 'liquidacion' || estadoDb >= 5) {
-                cargarResumenEDP(targetId)
-              }
-            }
-          } else {
-            topTab.value = 'comercial'
+          if (estadoDb === ESTADOS_DB.VALIDACION_DIFF) {
+            operacionesSubTab.value = route?.query?.subtab || props?.initialSubTab || 'validacion'
             requerimientoAprobado.value = false
             asignacionConfirmada.value = false
+          } else if (estadoDb === ESTADOS_DB.ASIGNACION_RECURSOS) {
+            requerimientoAprobado.value = true
+            asignacionConfirmada.value = false
+            operacionesSubTab.value = route?.query?.subtab || props?.initialSubTab || 'asignacion'
+          } else if (estadoDb >= ESTADOS_DB.PREPARACION_PATIO) {
+            requerimientoAprobado.value = true
+            asignacionConfirmada.value = true
+            operacionesSubTab.value = route?.query?.subtab || props?.initialSubTab || (estadoDb >= 5 ? (ejecucion.subtab_actual_view || 'reports') : 'preparacion_salida')
+            if (operacionesSubTab.value === 'reports' || estadoDb >= 5) {
+              cargarReportsProyecto(targetId)
+            }
+            if (operacionesSubTab.value === 'liquidacion' || estadoDb >= 5) {
+              cargarResumenEDP(targetId)
+            }
           }
+        } else {
+          topTab.value = 'comercial'
+          requerimientoAprobado.value = false
+          asignacionConfirmada.value = false
+        }
 
           if (ejecucion.observaciones) {
             operacionesAssignment.value.observaciones_operaciones = ejecucion.observaciones
           }
-          operacionesAssignment.value.equipo_id = (ejecucion.equipo_id && ejecucion.equipo_id !== 'CRN-DEFAULT') ? ejecucion.equipo_id : ''
-          operacionesAssignment.value.operador_id = (ejecucion.operador_id && ejecucion.operador_id !== 'OP-101') ? ejecucion.operador_id : ''
-          operacionesAssignment.value.rigger_id = (ejecucion.rigger_id && ejecucion.rigger_id !== 'RIG-201') ? ejecucion.rigger_id : ''
-          if (ejecucion.chofer_id) operacionesAssignment.value.chofer_id = ejecucion.chofer_id
           const confirmadoOp = ejecucion.regimen_operacional_confirmado === true || jsonField?.crm_v1?.regimen_operacional_confirmado === true || estadoDb >= 4
           operacionesAssignment.value.regimen_operacional_confirmado = confirmadoOp
           operacionesAssignment.value.regimen_operacional = confirmadoOp
@@ -13599,39 +13609,9 @@ const cargarDatosCotizacion = async () => {
           operacionesAssignment.value.hora_llegada_plan = ejecucion.hora_llegada_plan || '09:30'
           operacionesAssignment.value.fecha_fin_plan = ejecucion.fecha_fin_plan || comFinFecha || operacionesAssignment.value.fecha_salida_plan
           operacionesAssignment.value.hora_fin_plan = ejecucion.hora_fin_plan || comFinHora || '18:00'
-          // 1. Asignar operadores y riggers a líneas de equipos principales
-          if (linesEquiposPrincipales.value[0]) {
-            if (ejecucion.equipo_id && ejecucion.equipo_id !== 'CRN-DEFAULT' && !linesEquiposPrincipales.value[0].equipo_asignado_id) {
-              linesEquiposPrincipales.value[0].equipo_asignado_id = ejecucion.equipo_id
-            }
-            if (ejecucion.operador_id && ejecucion.operador_id !== 'OP-101' && !linesEquiposPrincipales.value[0].operador_asignado_id) {
-              linesEquiposPrincipales.value[0].operador_asignado_id = ejecucion.operador_id
-            }
-          }
-          if (Array.isArray(ejecucion.tripulacion_asignada) && ejecucion.tripulacion_asignada.length > 0) {
-            const trip = ejecucion.tripulacion_asignada
-            linesEquiposPrincipales.value.forEach(l => {
-              const opMatch = trip.find(t => 
-                t.equipo_asignado_id && String(t.equipo_asignado_id) === String(l.equipo_asignado_id) &&
-                (t.cargo?.includes('Operador') || t.cargo?.includes('Grúa') || t.cargo?.includes('Pluma') || t.cargo?.includes('Camión'))
-              ) || trip.find(t => (t.cargo?.includes('Operador') || t.cargo?.includes('Grúa') || t.cargo?.includes('Pluma')) && !l.operador_asignado_id)
-              if (opMatch) {
-                l.operador_asignado_id = opMatch.id_user || ''
-              }
 
-              const rigMatch = trip.find(t => 
-                t.equipo_asignado_id && String(t.equipo_asignado_id) === String(l.equipo_asignado_id) &&
-                t.cargo?.includes('Rigger')
-              ) || trip.find(t => t.cargo?.includes('Rigger') && !l.rigger_asignado_id)
-              if (rigMatch) {
-                l.rigger_asignado_id = rigMatch.id_user || ''
-              }
-            })
-          }
-
-          if (ejecucion.rigger_id && ejecucion.rigger_id !== 'RIG-201' && linesEquiposPrincipales.value[0] && !linesEquiposPrincipales.value[0].rigger_asignado_id) {
-            linesEquiposPrincipales.value[0].rigger_asignado_id = ejecucion.rigger_id
-          }
+          // NOTA: La asignación de flota (equipos principales, auxiliares) y dotación (operadores, riggers, choferes)
+          // se realiza exclusivamente de forma relacional en el Paso 3 (GET /asignaciones/resumen), prescindiendo de JSON.
 
           // 2. Restaurar Especialistas de Terreno (priorizando ejecucion.especialistas_terreno)
           // REQ-1090: Cuando la OT es exclusivamente de Personal Certificado sin grúa (linesEquiposPrincipales.length === 0),
@@ -13863,42 +13843,114 @@ const cargarDatosCotizacion = async () => {
           if (eqObj) operacionesAssignment.value.equipo_id = eqObj.id_equipo
         }
 
-        // 3. Sincronizar directamente con las tablas relacionales en PostgreSQL
+        // 3. Sincronizar directamente con las tablas relacionales en PostgreSQL (SSOT Relacional)
         try {
-          const [resEq, resPer] = await Promise.all([
-            apiAxios.get(`/proyectos/${targetId}/asignaciones/equipos`).catch(() => ({ data: [] })),
-            apiAxios.get(`/proyectos/${targetId}/asignaciones/personas`).catch(() => ({ data: [] }))
-          ])
-          const eqRows = resEq.data || []
-          const perRows = resPer.data || []
+          const resResumen = await apiAxios.get(`/proyectos/${targetId}/asignaciones/resumen`).catch(() => null)
+          if (resResumen && resResumen.data) {
+            const resumen = resResumen.data
+            // A. Equipos Principales y Tripulaciones Directas (Operador Titular, Rigger y Turnos)
+            if (Array.isArray(resumen.equipos_principales) && resumen.equipos_principales.length > 0) {
+              resumen.equipos_principales.forEach((eqRel, idx) => {
+                const idEq = eqRel.id_equipo || eqRel.equipo_asignado_id
+                if (idx === 0) {
+                  if (idEq) operacionesAssignment.value.equipo_id = idEq
+                  if (eqRel.operador_asignado_id) operacionesAssignment.value.operador_id = eqRel.operador_asignado_id
+                  if (eqRel.rigger_asignado_id) {
+                    operacionesAssignment.value.rigger_id = eqRel.rigger_asignado_id
+                    opportunity.value.requiere_rigger = true
+                  }
+                }
+                let targetLine = (linesEquiposPrincipales.value || [])[idx]
+                if (!targetLine) {
+                  const currentLines = Array.isArray(lines.value) ? lines.value : []
+                  targetLine = {
+                    _uid: `rel-eq-${eqRel.id_equipo || idx}`,
+                    tipo: eqRel.tipo_equipo || 'GRUAS TELESCOPICAS',
+                    subcategoria: eqRel.modelo || 'Grúa Principal',
+                    descripcion: eqRel.rol_equipo || `${eqRel.tipo_equipo || 'Grúa'} ${eqRel.modelo || ''}`.trim(),
+                    unidad: 'Diario',
+                    cantidad: 1,
+                    valorUnitario: 0,
+                    equipo_asignado_id: idEq,
+                    operador_asignado_id: eqRel.operador_asignado_id || '',
+                    rigger_asignado_id: eqRel.rigger_asignado_id || '',
+                    turnos_operadores: Array.isArray(eqRel.turnos_operadores) ? eqRel.turnos_operadores : [],
+                    fecha_plan_ini: eqRel.fecha_plan_ini || '',
+                    fecha_plan_fin: eqRel.fecha_plan_fin || '',
+                    is_linea_base: false
+                  }
+                  currentLines.push(targetLine)
+                  lines.value = currentLines
+                } else {
+                  if (idEq) targetLine.equipo_asignado_id = idEq
+                  if (eqRel.operador_asignado_id) targetLine.operador_asignado_id = eqRel.operador_asignado_id
+                  if (eqRel.rigger_asignado_id) targetLine.rigger_asignado_id = eqRel.rigger_asignado_id
+                  if (Array.isArray(eqRel.turnos_operadores)) targetLine.turnos_operadores = eqRel.turnos_operadores
+                  if (eqRel.fecha_plan_ini) targetLine.fecha_plan_ini = eqRel.fecha_plan_ini
+                  if (eqRel.fecha_plan_fin) targetLine.fecha_plan_fin = eqRel.fecha_plan_fin
+                }
+              })
+            }
 
-          if (Array.isArray(eqRows) && eqRows.length > 0) {
-            eqRows.forEach((eqRel, idx) => {
-              const idEq = eqRel.id_equipo || eqRel.id
-              if (idx === 0 && !operacionesAssignment.value.equipo_id) {
-                operacionesAssignment.value.equipo_id = idEq
-              }
-              if (linesEquiposPrincipales.value && linesEquiposPrincipales.value[idx]) {
-                linesEquiposPrincipales.value[idx].equipo_asignado_id = idEq
-                if (eqRel.fecha_plan_ini) linesEquiposPrincipales.value[idx].fecha_plan_ini = eqRel.fecha_plan_ini.split('T')[0]
-                if (eqRel.fecha_plan_fin) linesEquiposPrincipales.value[idx].fecha_plan_fin = eqRel.fecha_plan_fin.split('T')[0]
-              }
-            })
-          }
+            // B. Equipos Auxiliares de Traslado
+            if (Array.isArray(resumen.equipos_auxiliares) && resumen.equipos_auxiliares.length > 0) {
+              operacionesAssignment.value.equipos_extra = resumen.equipos_auxiliares.map(ea => ({
+                id_equipo: ea.id_equipo,
+                chofer_id: ea.chofer_id || null,
+                descripcion: ea.rol_equipo || ea.modelo || 'Vehículo Traslado',
+                fecha_plan_ini: ea.fecha_plan_ini,
+                fecha_plan_fin: ea.fecha_plan_fin
+              }))
+            }
 
-          if (Array.isArray(perRows) && perRows.length > 0) {
-            perRows.forEach(perRel => {
-              if (!perRel.id_user) return
-              const matchEsp = especialistasTerreno.value.find(e => 
-                (e.id_user && String(e.id_user) === String(perRel.id_user)) ||
-                (e.cargo && perRel.rol_asignado && e.cargo.toLowerCase().includes(perRel.rol_asignado.toLowerCase()))
-              )
-              if (matchEsp) {
-                matchEsp.id_user = perRel.id_user
-                if (perRel.fecha_plan_ini) matchEsp.fecha_plan_ini = perRel.fecha_plan_ini.split('T')[0]
-                if (perRel.fecha_plan_fin) matchEsp.fecha_plan_fin = perRel.fecha_plan_fin.split('T')[0]
+            // C. Especialistas de Terreno
+            if (Array.isArray(resumen.especialistas)) {
+              if (resumen.especialistas.length === 0) {
+                // Si la BD relacional certifica 0 especialistas, depurar cualquier operador/chofer residual
+                especialistasTerreno.value = (especialistasTerreno.value || []).filter(e => {
+                  const c = String(e.cargo || '').toLowerCase()
+                  return !c.includes('operador') && !c.includes('chofer') && !c.includes('conductor')
+                })
+              } else {
+                resumen.especialistas.forEach(espRel => {
+                  if (!espRel.id_user) return
+                  const matchEsp = especialistasTerreno.value.find(e => 
+                    (e.id_user && String(e.id_user) === String(espRel.id_user)) ||
+                    (e.cargo && espRel.cargo && e.cargo.toLowerCase().includes(espRel.cargo.toLowerCase()))
+                  )
+                  if (matchEsp) {
+                    matchEsp.id_user = espRel.id_user
+                    if (espRel.fecha_plan_ini) matchEsp.fecha_plan_ini = espRel.fecha_plan_ini
+                    if (espRel.fecha_plan_fin) matchEsp.fecha_plan_fin = espRel.fecha_plan_fin
+                  } else {
+                    especialistasTerreno.value.push({
+                      id_user: espRel.id_user,
+                      cargo: espRel.cargo || 'Especialista',
+                      requerimiento: espRel.cargo || '',
+                      is_linea_base: false,
+                      semaforo: 'GREEN',
+                      fecha_plan_ini: espRel.fecha_plan_ini || '',
+                      fecha_plan_fin: espRel.fecha_plan_fin || ''
+                    })
+                  }
+                })
               }
+            }
+
+            // D. Filtro de Integridad Estricto: Ningún tripulante asignado a flota puede duplicarse en Sección 3 Especialistas
+            const usedCrewIds = new Set()
+            ;(linesEquiposPrincipales.value || []).forEach(eq => {
+              if (eq.operador_asignado_id) usedCrewIds.add(String(eq.operador_asignado_id))
+              if (eq.rigger_asignado_id) usedCrewIds.add(String(eq.rigger_asignado_id))
+              ;(eq.turnos_operadores || []).forEach(t => {
+                const uid = t.operador_id || t.id_user
+                if (uid) usedCrewIds.add(String(uid))
+              })
             })
+            ;(operacionesAssignment.value.equipos_extra || []).forEach(ea => {
+              if (ea.chofer_id) usedCrewIds.add(String(ea.chofer_id))
+            })
+            especialistasTerreno.value = (especialistasTerreno.value || []).filter(e => !usedCrewIds.has(String(e.id_user)))
           }
         } catch (eRel) {
           console.warn('Error al sincronizar asignaciones relacionales:', eRel)
@@ -13906,17 +13958,16 @@ const cargarDatosCotizacion = async () => {
 
         // 4. Pre-cargar expedientes de los recursos asignados
         cargarExpedientesAsignados()
-      }
 
-      if (!ejecucion) {
-        const { iniFecha, iniHora, finFecha, finHora } = obtenerFechasComercialesDefecto()
-        operacionesAssignment.value.fecha_salida_plan = iniFecha || new Date().toISOString().substring(0, 10)
-        operacionesAssignment.value.hora_salida_plan = iniHora || '08:00'
-        operacionesAssignment.value.fecha_fin_plan = finFecha || operacionesAssignment.value.fecha_salida_plan
-        operacionesAssignment.value.hora_fin_plan = finHora || '18:00'
-        propagarFechasPlanificadas()
-      }
-    } catch (e) {
+        if (!operacionesAssignment.value.fecha_salida_plan) {
+          const { iniFecha, iniHora, finFecha, finHora } = obtenerFechasComercialesDefecto()
+          operacionesAssignment.value.fecha_salida_plan = iniFecha || new Date().toISOString().substring(0, 10)
+          operacionesAssignment.value.hora_salida_plan = iniHora || '08:00'
+          operacionesAssignment.value.fecha_fin_plan = finFecha || operacionesAssignment.value.fecha_salida_plan
+          operacionesAssignment.value.hora_fin_plan = finHora || '18:00'
+          propagarFechasPlanificadas()
+        }
+      } catch (e) {
       console.error('Error al cargar proyecto:', e)
     }
     await cargarViajesProyecto(targetId)
@@ -14150,7 +14201,16 @@ const buildPayload = () => {
         tipo_proceso:          antecedentes.value.tipo_proceso,
         n_licitacion:          antecedentes.value.identificador || '',
         archivos_licitacion:   antecedentes.value.archivos,
-        lineas_servicio:       lines.value,
+        lineas_servicio:       (lines.value || []).map(l => {
+          const {
+            equipo_asignado_id: _discardEq,
+            operador_asignado_id: _discardOp,
+            turnos_operadores: _discardTurnos,
+            rigger_asignado_id: _discardRig,
+            ...cleanComercialLine
+          } = l
+          return cleanComercialLine
+        }),
         servicios:             serviciosArbol.value,
         lineas_servicio_activas: Array.from(new Set((serviciosArbol.value || []).map(s => s.linea_servicio).filter(Boolean))),
         cotizaciones_historicas: cotizaciones_historicas.value,
@@ -14201,36 +14261,41 @@ const buildPayload = () => {
               pensiones: { ...comercial.value.pensiones }
             }
       },
-      ejecucion_v1: {
-        ...(rawEjecucionJson.value || {}),
-        ...(opportunity.value.json_field?.ejecucion_v1 || {}),
-        subtab_activa: rawEjecucionJson.value?.subtab_activa || opportunity.value.json_field?.ejecucion_v1?.subtab_activa || operacionesSubTab.value,
-        regimen_operacional: operacionesAssignment.value.regimen_operacional || '',
-        regimen_operacional_confirmado: !!operacionesAssignment.value.regimen_operacional_confirmado,
-        traza_correos: trazaCorreosList.value,
-        preparacion_salida: preparacionSalidaState.value,
-        equipo_id: linesEquiposPrincipales.value[0]?.equipo_asignado_id || operacionesAssignment.value.equipos_extra?.[0]?.id_equipo || (operacionesAssignment.value.equipo_id && operacionesAssignment.value.equipo_id !== 'CRN-DEFAULT' ? operacionesAssignment.value.equipo_id : null) || null,
-        equipos_extra: operacionesAssignment.value.equipos_extra || [],
-        especialistas_terreno: especialistasTerreno.value || [],
-        operador_id: linesEquiposPrincipales.value[0]?.operador_asignado_id || operacionesAssignment.value.equipos_extra?.[0]?.chofer_id || (operacionesAssignment.value.operador_id && operacionesAssignment.value.operador_id !== 'OP-101' ? operacionesAssignment.value.operador_id : null) || null,
-        rigger_id: linesEquiposPrincipales.value[0]?.rigger_asignado_id || especialistasTerreno.value.find(e => (e.cargo || '').toLowerCase().includes('rigger') && e.id_user)?.id_user || (operacionesAssignment.value.rigger_id && operacionesAssignment.value.rigger_id !== 'RIG-201' ? operacionesAssignment.value.rigger_id : null) || null,
-        chofer_id: operacionesAssignment.value.chofer_id,
-        tripulacion_asignada: tripulacionAsignada.value || [],
-        fecha_salida_plan: operacionesAssignment.value.fecha_salida_plan,
-        hora_salida_plan: operacionesAssignment.value.hora_salida_plan,
-        hora_llegada_plan: operacionesAssignment.value.hora_llegada_plan || '09:30',
-        fecha_fin_plan: operacionesAssignment.value.fecha_fin_plan,
-        hora_fin_plan: operacionesAssignment.value.hora_fin_plan,
-        plan_diario: generarPlanDiario(),
-        observaciones: operacionesAssignment.value.observaciones_operaciones,
-        aparejos_asignados_json: operacionesAssignment.value.implementos_survey || operacionesAssignment.value.aparejos || [],
-        implementos_survey: operacionesAssignment.value.implementos_survey || [],
-        aparejos: operacionesAssignment.value.implementos_survey || operacionesAssignment.value.aparejos || [],
-        aparejos_bloqueados_survey: true,
-        cumplimiento_acreditaciones: operacionesAssignment.value.cumplimiento_acreditaciones,
-        porcentaje_acreditacion: porcentajeAcreditacionReal.value,
-        ot_versiones: ot_versiones.value
-      }
+      ejecucion_v1: (() => {
+        const baseEjec = {
+          ...(rawEjecucionJson.value || {}),
+          ...(opportunity.value.json_field?.ejecucion_v1 || {})
+        }
+        delete baseEjec.operador_id
+        delete baseEjec.rigger_id
+        delete baseEjec.chofer_id
+        delete baseEjec.equipo_id
+        delete baseEjec.tripulacion_asignada
+        delete baseEjec.equipos_extra
+        delete baseEjec.especialistas_terreno
+        return {
+          ...baseEjec,
+          subtab_activa: rawEjecucionJson.value?.subtab_activa || opportunity.value.json_field?.ejecucion_v1?.subtab_activa || operacionesSubTab.value,
+          regimen_operacional: operacionesAssignment.value.regimen_operacional || '',
+          regimen_operacional_confirmado: !!operacionesAssignment.value.regimen_operacional_confirmado,
+          traza_correos: trazaCorreosList.value,
+          preparacion_salida: preparacionSalidaState.value,
+          fecha_salida_plan: operacionesAssignment.value.fecha_salida_plan,
+          hora_salida_plan: operacionesAssignment.value.hora_salida_plan,
+          hora_llegada_plan: operacionesAssignment.value.hora_llegada_plan || '09:30',
+          fecha_fin_plan: operacionesAssignment.value.fecha_fin_plan,
+          hora_fin_plan: operacionesAssignment.value.hora_fin_plan,
+          plan_diario: generarPlanDiario(),
+          observaciones: operacionesAssignment.value.observaciones_operaciones,
+          aparejos_asignados_json: operacionesAssignment.value.implementos_survey || operacionesAssignment.value.aparejos || [],
+          implementos_survey: operacionesAssignment.value.implementos_survey || [],
+          aparejos: operacionesAssignment.value.implementos_survey || operacionesAssignment.value.aparejos || [],
+          aparejos_bloqueados_survey: true,
+          cumplimiento_acreditaciones: operacionesAssignment.value.cumplimiento_acreditaciones,
+          porcentaje_acreditacion: porcentajeAcreditacionReal.value,
+          ot_versiones: ot_versiones.value
+        }
+      })()
     }
   }
 }
@@ -14583,9 +14648,9 @@ const getOperadorAsignadoAEquipo = (eqId) => {
     }
   }
 
-  // 4. Fallback a inspeccion de patio
+  // 4. Fallback pasivo a inspeccion de patio (sin reentrancia circular a getInspeccionEquipo)
   if (!targetUserId) {
-    const ins = getInspeccionEquipo(eqId)
+    const ins = preparacionSalidaState.value?.inspecciones_patio?.[eqId]
     if (ins && (ins.operador_id || ins.jefe_patio_id)) {
       targetUserId = ins.operador_id || ins.jefe_patio_id
     }
@@ -14613,7 +14678,7 @@ const getOperadorAsignadoAEquipo = (eqId) => {
 
 const getNombreOperadorAsignado = (eqId) => {
   const opTrip = getOperadorAsignadoAEquipo(eqId)
-  const ins = getInspeccionEquipo(eqId)
+  const ins = preparacionSalidaState.value?.inspecciones_patio?.[eqId]
   const targetUserId = opTrip?.id_user || ins?.operador_id || ins?.jefe_patio_id
   if (!targetUserId) return 'Sin Operador Asignado'
   const u = (usuarios.value || []).find(user => Number(user.id_user) === Number(targetUserId))
@@ -14660,17 +14725,21 @@ const getInspeccionEquipo = (eqId) => {
     preparacionSalidaState.value.inspecciones_patio = {}
   }
   if (!preparacionSalidaState.value.inspecciones_patio[eqId]) {
-    const op = getOperadorAsignadoAEquipo(eqId)
     preparacionSalidaState.value.inspecciones_patio[eqId] = {
       patio_programado: false,
       id_survey: null,
-      operador_id: op?.id_user || null,
-      jefe_patio_id: op?.id_user || null,
+      operador_id: null,
+      jefe_patio_id: null,
       fecha_inspeccion_plan: new Date().toISOString().substring(0, 10),
       hora_inspeccion_plan: '07:30',
       patio_checklist_completado: false,
       patio_requiere_taller: false,
       id_doc_pdf: null
+    }
+    const op = getOperadorAsignadoAEquipo(eqId)
+    if (op?.id_user) {
+      preparacionSalidaState.value.inspecciones_patio[eqId].operador_id = op.id_user
+      preparacionSalidaState.value.inspecciones_patio[eqId].jefe_patio_id = op.id_user
     }
   } else {
     // Sincronizar operador con la asignación vigente de la OT (Sub-tab 2)
@@ -14952,7 +15021,7 @@ const getViajeDeEquipo = (eqId) => {
   const idEqStr = String(eqObj?.id_equipo || eqObj?.id || '').trim().toUpperCase()
 
   const list = viajesProyecto.value || []
-  return list.find(v => {
+  const matches = list.filter(v => {
     const vEqIdStr = String(v.id_equipo || '').trim().toUpperCase()
     const vPatStr = String(v.patente || '').trim().toUpperCase()
     const vToken = String(v.token_viaje || '').trim().toUpperCase()
@@ -14976,7 +15045,15 @@ const getViajeDeEquipo = (eqId) => {
     ))
 
     return matchId || matchPat || matchToken || matchTokenEq
-  }) || null
+  })
+
+  if (matches.length === 0) return null
+  // Priorizar viajes con telemetría real (waypoints GPS o odómetro) sobre viajes de retorno no iniciados
+  const conPings = matches.find(v => (Array.isArray(v.pings_ruta) && v.pings_ruta.length > 0) || (v.latitud_salida_patio && v.latitud_llegada_faena))
+  if (conPings) return conPings
+  const enRuta = matches.find(v => v.estado_trayecto === 'EN_RUTA' || v.km_inicial != null)
+  if (enRuta) return enRuta
+  return matches[0]
 }
 
 const abrirMapaViaje = (target) => {
@@ -15752,7 +15829,7 @@ const confirmarAsignacionOT = async () => {
     operacionesAssignment.value.equipos_extra.forEach((eqEx, idx) => {
       const eqId = (typeof eqEx === 'object' && eqEx !== null) ? eqEx.id_equipo : eqEx
       const choferId = (typeof eqEx === 'object' && eqEx !== null) ? eqEx.chofer_id : null
-      if (eqId && !choferId) {
+      if (eqId && !choferId && !esEquipoRemolqueOImplemento(eqEx)) {
         const eqObj = getEquipoObj(eqId)
         const pat = eqObj?.patente || eqId
         const nom = eqObj?.nombre_equipo || eqObj?.modelo || eqEx.descripcion || eqEx.subcategoria || `Vehículo Traslado #${idx + 1}`
@@ -15768,134 +15845,49 @@ const confirmarAsignacionOT = async () => {
   try {
     const token = localStorage.getItem('token') || ''
     const currentUser = JSON.parse(localStorage.getItem('user') || '{}')
-    
-    asignacionConfirmada.value = true
-    operacionesSubTab.value = 'preparacion_salida'
-    
-    const payload = buildPayload()
-    payload.json_field.ejecucion_v1 = {
-      ...(payload.json_field?.ejecucion_v1 || {}),
-      asignacion_confirmada: true,
-      equipo_id: linesEquiposPrincipales.value[0]?.equipo_asignado_id || operacionesAssignment.value.equipos_extra?.[0]?.id_equipo || (operacionesAssignment.value.equipo_id && operacionesAssignment.value.equipo_id !== 'CRN-DEFAULT' ? operacionesAssignment.value.equipo_id : null) || null,
-      equipos_extra: operacionesAssignment.value.equipos_extra,
-      operador_id: linesEquiposPrincipales.value[0]?.operador_asignado_id || operacionesAssignment.value.equipos_extra?.[0]?.chofer_id || (operacionesAssignment.value.operador_id && operacionesAssignment.value.operador_id !== 'OP-101' ? operacionesAssignment.value.operador_id : null) || null,
-      rigger_id: linesEquiposPrincipales.value[0]?.rigger_asignado_id || especialistasTerreno.value.find(e => (e.cargo || '').toLowerCase().includes('rigger') && e.id_user)?.id_user || (operacionesAssignment.value.rigger_id && operacionesAssignment.value.rigger_id !== 'RIG-201' ? operacionesAssignment.value.rigger_id : null) || null,
-      chofer_id: operacionesAssignment.value.chofer_id,
+    const projectId = props.proyectoId || currentProyectoId.value
+
+    // Construcción del Payload Relacional Atómico Único (SSOT PostgreSQL)
+    const payloadOperativa = {
+      equipos_principales: (linesEquiposPrincipales.value || []).map(l => ({
+        id_equipo: l.equipo_asignado_id,
+        equipo_asignado_id: l.equipo_asignado_id,
+        operador_asignado_id: l.operador_asignado_id,
+        rigger_asignado_id: l.rigger_asignado_id,
+        turnos_operadores: l.turnos_operadores || [],
+        fecha_plan_ini: l.fecha_plan_ini,
+        fecha_plan_fin: l.fecha_plan_fin,
+        descripcion: l.descripcion || l.subcategoria || l.tipo || 'Grúa Principal'
+      })),
+      equipos_auxiliares: (operacionesAssignment.value.equipos_extra || []).map((ex, idx) => ({
+        id_equipo: typeof ex === 'object' ? ex.id_equipo : ex,
+        chofer_id: typeof ex === 'object' ? ex.chofer_id : null,
+        fecha_plan_ini: ex.fecha_plan_ini,
+        fecha_plan_fin: ex.fecha_plan_fin,
+        descripcion: ex.descripcion || ex.subcategoria || ex.tipo || `Vehículo Traslado #${idx + 1}`
+      })),
+      especialistas: (especialistasTerreno.value || []).map(esp => ({
+        id_user: esp.id_user,
+        cargo: esp.cargo,
+        fecha_plan_ini: esp.fecha_plan_ini,
+        fecha_plan_fin: esp.fecha_plan_fin
+      })),
       fecha_salida_plan: operacionesAssignment.value.fecha_salida_plan,
       hora_salida_plan: operacionesAssignment.value.hora_salida_plan,
-      hora_llegada_plan: operacionesAssignment.value.hora_llegada_plan || '09:30',
       fecha_fin_plan: operacionesAssignment.value.fecha_fin_plan,
       hora_fin_plan: operacionesAssignment.value.hora_fin_plan,
-      plan_diario: generarPlanDiario(),
-      observaciones: operacionesAssignment.value.observaciones_operaciones,
-      aparejos_solicitados_json: snapshotComercial.value.aparejos || {},
-      aparejos_asignados_json: operacionesAssignment.value.implementos_survey || operacionesAssignment.value.aparejos,
-      preparacion_salida: preparacionSalidaState.value
+      confirmar_ot: true
     }
-    
-    const projectId = props.proyectoId || currentProyectoId.value
-    payload.id_proyecto_estado = ESTADOS_DB.PREPARACION_PATIO
-    opportunity.value.id_proyecto_estado = ESTADOS_DB.PREPARACION_PATIO
-    await apiAxios.put(`/proyectos/${projectId}`, payload, {
+
+    // Guardado Atómico Transaccional en Base de Datos Relacional
+    await apiAxios.put(`/proyectos/${projectId}/asignaciones/operativa`, payloadOperativa, {
       headers: { Authorization: `Bearer ${token}` }
     })
 
-    // Persistencia relacional en tablas tpry_rel_persona y tpry_rel_equipo con Fechas Plan individuales (Spec 22)
-    try {
-      const fechaIniGbl = operacionesAssignment.value.fecha_salida_plan ? new Date(operacionesAssignment.value.fecha_salida_plan + 'T' + (operacionesAssignment.value.hora_salida_plan || '08:00')).toISOString() : new Date().toISOString()
-      const fechaFinGbl = operacionesAssignment.value.fecha_fin_plan ? new Date(operacionesAssignment.value.fecha_fin_plan + 'T' + (operacionesAssignment.value.hora_fin_plan || '18:00')).toISOString() : new Date().toISOString()
-      
-      // Personal de Tripulación (Deduplicación estricta por id_user)
-      const poolPersonas = [...(tripulacionAsignada.value || [])]
-      const rolesExtra = [
-        { id_user: operacionesAssignment.value.operador_id, cargo: 'Operador Grúa' },
-        { id_user: operacionesAssignment.value.rigger_id, cargo: 'Rigger' },
-        { id_user: operacionesAssignment.value.chofer_id, cargo: 'Chofer Transporte' }
-      ]
-      for (const re of rolesExtra) {
-        if (re.id_user && !poolPersonas.some(p => String(p.id_user) === String(re.id_user))) {
-          poolPersonas.push(re)
-        }
-      }
-
-      const mapPersonas = new Map()
-      poolPersonas.forEach(p => {
-        if (p.id_user && !isNaN(parseInt(p.id_user))) {
-          const uid = parseInt(p.id_user)
-          const existing = mapPersonas.get(uid)
-          if (!existing) {
-            mapPersonas.set(uid, p)
-          } else {
-            // Spec 65 §4: Prioridad inmutable. Operador Grúa y Rigger jamás se degradan a Chofer
-            const cargoNuevo = (p.cargo || '').toUpperCase()
-            if (cargoNuevo.includes('OPERADOR') || cargoNuevo.includes('RIGGER')) {
-              mapPersonas.set(uid, p)
-            }
-          }
-        }
-      })
-      const tripulacionLista = Array.from(mapPersonas.values())
-      
-      for (const p of tripulacionLista) {
-        const fIni = p.fecha_plan_ini ? new Date(p.fecha_plan_ini + 'T08:00').toISOString() : fechaIniGbl
-        const fFin = p.fecha_plan_fin ? new Date(p.fecha_plan_fin + 'T18:00').toISOString() : fechaFinGbl
-        
-        await apiAxios.post(`/proyectos/${projectId}/asignaciones/personas`, {
-          id_proyecto: parseInt(projectId),
-          id_user: parseInt(p.id_user),
-          rol_asignado: p.cargo || 'Personal Asignado',
-          fecha_plan_ini: fIni,
-          fecha_plan_fin: fFin,
-          estado_real: 'PROGRAMADO',
-          id_user_creacion: currentUser.id_user || 1
-        }, { headers: { Authorization: `Bearer ${token}` } }).catch(e => console.warn('Rel persona:', e))
-      }
-
-      // Equipos (Deduplicación estricta por id_equipo)
-      const mapEquipos = new Map()
-      ;(linesEquiposPrincipales.value || []).forEach(l => {
-        if (l.equipo_asignado_id && !isNaN(parseInt(l.equipo_asignado_id))) {
-          mapEquipos.set(parseInt(l.equipo_asignado_id), {
-            id_equipo: l.equipo_asignado_id,
-            rol: [l.tipo, l.subcategoria].filter(Boolean).join(' - ') || 'Equipo Principal',
-            f_ini: l.fecha_plan_ini,
-            f_fin: l.fecha_plan_fin
-          })
-        }
-      })
-      
-      if (Array.isArray(operacionesAssignment.value.equipos_extra)) {
-        operacionesAssignment.value.equipos_extra.forEach((ex, idx) => {
-          if (ex.id_equipo && !isNaN(parseInt(ex.id_equipo)) && !mapEquipos.has(parseInt(ex.id_equipo))) {
-            mapEquipos.set(parseInt(ex.id_equipo), {
-              id_equipo: ex.id_equipo,
-              rol: ex.descripcion || ex.subcategoria || ex.tipo || `Vehículo Traslado #${idx + 1}`,
-              f_ini: ex.fecha_plan_ini,
-              f_fin: ex.fecha_plan_fin
-            })
-          }
-        })
-      }
-
-      const equiposLista = Array.from(mapEquipos.values())
-
-      for (const eq of equiposLista) {
-        const fIni = eq.f_ini ? new Date(eq.f_ini + 'T08:00').toISOString() : fechaIniGbl
-        const fFin = eq.f_fin ? new Date(eq.f_fin + 'T18:00').toISOString() : fechaFinGbl
-        
-        await apiAxios.post(`/proyectos/${projectId}/asignaciones/equipos`, {
-          id_proyecto: parseInt(projectId),
-          id_equipo: parseInt(eq.id_equipo),
-          rol_equipo: eq.rol || 'Equipo Asignado',
-          fecha_plan_ini: fIni,
-          fecha_plan_fin: fFin,
-          estado_real: 'PROGRAMADO',
-          id_user_creacion: currentUser.id_user || 1
-        }, { headers: { Authorization: `Bearer ${token}` } }).catch(e => console.warn('Rel equipo:', e))
-      }
-    } catch (errRel) {
-      console.warn('Error al guardar relaciones de asignación:', errRel)
-    }
+    // Actualización de estado local UI
+    asignacionConfirmada.value = true
+    opportunity.value.id_proyecto_estado = ESTADOS_DB.PREPARACION_PATIO
+    operacionesSubTab.value = 'preparacion_salida'
     
     // Notification for Comercial
     const comercialEmail = currentUser.email || 'sgajardoc@gmail.com'
@@ -16060,6 +16052,7 @@ const sincronizarViajesAsignadosConBackend = async (projectId) => {
     // 2. Vehículos de traslado / apoyo logístico (equipos_extra)
     const extras = Array.isArray(operacionesAssignment.value?.equipos_extra) ? operacionesAssignment.value.equipos_extra : []
     for (const ex of extras) {
+      if (esEquipoRemolqueOImplemento(ex)) continue;
       const eqId = typeof ex === 'object' ? ex?.id_equipo : null
       const chId = typeof ex === 'object' ? ex?.chofer_id : null
       const trayecto = resolverTipoTrayectoEquipo(eqId)
@@ -16790,10 +16783,47 @@ const generarPDFOT = async () => {
     const token = localStorage.getItem('token') || ''
     const payload = buildPayload()
     
-    // Asegurar guardado previo de los cambios de asignación
+    // Asegurar guardado previo de los cambios de asignación tanto en JSON como relacionalmente en PostgreSQL
     await apiAxios.put(`/proyectos/${projectId}`, payload, {
       headers: { Authorization: `Bearer ${token}` }
     })
+
+    // Sincronización relacional estricta previa a la compilación del PDF oficial
+    const payloadOperativa = {
+      equipos_principales: (linesEquiposPrincipales.value || []).map(l => ({
+        id_equipo: l.equipo_asignado_id,
+        equipo_asignado_id: l.equipo_asignado_id,
+        operador_asignado_id: l.operador_asignado_id,
+        rigger_asignado_id: l.rigger_asignado_id,
+        turnos_operadores: l.turnos_operadores || [],
+        fecha_plan_ini: l.fecha_plan_ini,
+        fecha_plan_fin: l.fecha_plan_fin,
+        descripcion: l.descripcion || l.subcategoria || l.tipo || 'Grúa Principal'
+      })),
+      equipos_auxiliares: (operacionesAssignment.value.equipos_extra || []).map((ex, idx) => ({
+        id_equipo: typeof ex === 'object' ? ex.id_equipo : ex,
+        chofer_id: typeof ex === 'object' ? ex.chofer_id : null,
+        fecha_plan_ini: ex.fecha_plan_ini,
+        fecha_plan_fin: ex.fecha_plan_fin,
+        descripcion: ex.descripcion || ex.subcategoria || ex.tipo || `Vehículo Traslado #${idx + 1}`
+      })),
+      especialistas: (especialistasTerreno.value || []).map(esp => ({
+        id_user: esp.id_user,
+        cargo: esp.cargo,
+        fecha_plan_ini: esp.fecha_plan_ini,
+        fecha_plan_fin: esp.fecha_plan_fin
+      })),
+      fecha_salida_plan: operacionesAssignment.value.fecha_salida_plan,
+      hora_salida_plan: operacionesAssignment.value.hora_salida_plan,
+      fecha_fin_plan: operacionesAssignment.value.fecha_fin_plan,
+      hora_fin_plan: operacionesAssignment.value.hora_fin_plan,
+      confirmar_ot: false
+    }
+    if (payloadOperativa.equipos_principales.length > 0 || payloadOperativa.equipos_auxiliares.length > 0) {
+      await apiAxios.put(`/proyectos/${projectId}/asignaciones/operativa`, payloadOperativa, {
+        headers: { Authorization: `Bearer ${token}` }
+      }).catch(err => console.warn('Advertencia en sincronización operativa antes de generar OT:', err))
+    }
 
     const { data } = await apiAxios.post(`/proyectos/${projectId}/generar-ot`, {}, {
       headers: { Authorization: `Bearer ${token}` }
