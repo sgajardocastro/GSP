@@ -2,6 +2,27 @@
 
 Este archivo contiene el historial detallado de versiones y mejoras liberadas en los ambientes del Ecosistema GSP (Web, PWA y Backend).
 
+## [Ecosistema GSP v2.0.8 (Portal Web, PWA & Backend)] - Estabilización Integral Post-Feedback Operaciones: Paridad 1:1 Personal en PDF ITS, Desglose Comercial EDP, Folio Único `REP-{OT}-D{Día}`, Doble Candado RRHH/EDP, Edición de Fechas, Rollover `12h` Nocturno y Despacho `Opt-In`
+- **Ambiente:** `dev` (Certificación E2E Pre-Producción)
+- **Fecha de Despliegue:** 2026-11-28 17:35:00 (-03:00)
+- **Ruta de Despliegue:** `/var/www/html/lg-gsp-dev`, `/var/www/html/pwa-gsp-dev`, `/home/nodeadmin/proyectos/lean-services-gsp` (PM2 ID 10) y esquema PostgreSQL `sch_leangsp`
+- **Requerimientos Asociados:** `REQ-1203` (`SPEC-046` §10, `SPEC-038` v3.2.0 `INV-EDP-14..15`, `SPEC-088` §6 `INV-13..16`, `SPEC-066` §5.2, `SPEC-140` v2.0)
+- **Especificación Técnica:**
+  - **[Paridad 1:1 de Personal Asignado entre Modal ITS y PDF Oficial (`SPEC-046` §10.1, `itsController.js`, `itsPdfService.js`)]**:
+    - Recolección multi-operador/conductor/rigger deduplicada (`.filter(...)`) y Regla Cero Huérfanos para garantizar que el 100% de las personas visibles en `asignaciones.personal` se impriman en el PDF del ITS.
+  - **[Restauración de Desglose Horario, Subtítulo Comercial y Saneamiento de `1.00 GL` en EDP (`SPEC-038` `INV-EDP-14`, `motorValorizacionService.js`, `estadoPagoController.js`, `edpPdfService.js`, `ModalCaratulaEDP.vue`)]**:
+    - Preservación y auto-reparación de glosas comerciales descriptivas (`${tipo} — ${subcategoria}` + subtítulo `${descripcion}`), unidad `Horas`, cantidad `${hrs} hrs` y tarifa unitaria `$/hr`, erradicando filas placeholder genéricas `1.00 GL`.
+  - **[Folio Canónico Único `REP-{OT}-D{Día}` (`SPEC-088` `INV-13`, `reportDiarioController.js`, `reportDiarioPdfService.js`, `itsController.js`, `ModalITS.vue`, `ModalVisorReport.vue`)]**:
+    - Unificación de la nomenclatura del Report Diario en encabezado PDF, sello operativo inferior, visor web y tabla Sección 2 del ITS, más normalización SQL en `tits_jornada_detalle`.
+  - **[Doble Candado Independiente Comercial EDP vs. Costos ITS + Sincronización Transaccional (`SPEC-088` `INV-14`, `reportDiarioController.js`, `ModalVisorReport.vue`)]**:
+    - Desacople entre `candado_comercial_edp` (protege horas/cobro al cliente) y `candado_costos_its` (gobierna Sección 3 RRHH/flete/viáticos hasta el cierre contable del ITS), permitiendo guardar con PIN FES y propagando automáticamente los costos al ITS abierto.
+  - **[Edición Gobernada de Fechas en Report Diario y Carátula EDP (`SPEC-088` `INV-15` & `SPEC-038` `INV-EDP-15`)]**:
+    - Habilitación de `<input type="date">` para `fecha_reporte` en `ModalVisorReport.vue` (con reenumeración segura `1..N`) y endpoint `PUT /api/operaciones/edp/:id_edp/fechas` para `fecha_emision`, `fecha_corte_inicio` y `fecha_corte_fin` en `ModalCaratulaEDP.vue` sin desfase UTC.
+  - **[Rollover Automático por Tope de Turno de `12 Horas` y Protección de Turnos Nocturnos (`SPEC-088` `INV-16`, `reportDiarioController.js`, `ReportDiarioIzaje.vue`, `Surveys.vue`, `ControlOperativoVivo.vue`)]**:
+    - Jornadas activas `< 12 horas` desde su inicio permanecen 100% abiertas al cruzar medianoche (soportando cálculo `+1 día` ej. `21:00 -> 08:00`); jornadas `>= 12 horas` y días previos omitidos pasan a `CERRADO_POR_DEFECTO` sin bloqueos `409` en la PWA.
+  - **[Despacho Discrecional `Opt-In` al Mandante (`SPEC-140` v2.0, `ModalVisorReport.vue`, `reportDiarioController.js`)]**:
+    - Casillas de Correo y WhatsApp separadas e inicializadas siempre en `false` por defecto, más endpoint manual diferido `POST /api/operaciones/report/:id/despachar-cliente`.
+
 ## [Portal Web GSP & Backend v2.0.7] - Contingencia Urgente Cierre Mensual: Edición Libre Integral en ITS y Sincronización 1-Clic en Estados de Pago (EDP)
 - **Ambiente:** `prod` & `dev`
 - **Fecha de Despliegue:** 2026-11-27 18:22:00 (-03:00)
