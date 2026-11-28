@@ -320,7 +320,13 @@
             ℹ️ <strong>Equipo de Reemplazo:</strong> Operas la patente <strong>{{ reportPrincipalPendiente.patente }}</strong>{{ reportPrincipalPendiente.patente_reemplazada ? ' (en reemplazo de ' + reportPrincipalPendiente.patente_reemplazada + ')' : '' }}.
           </div>
           <div class="text-[11px] text-amber-700 dark:text-amber-400 mt-1 font-semibold">
-            {{ reportPrincipalPendiente.jornada_en_curso ? '⏳ Jornada iniciada. Registra horómetro final y firma supervisor.' : '⏱️ Listo para iniciar jornada de izaje.' }}
+            {{
+              reportPrincipalPendiente.jornada_en_curso
+                ? (reportPrincipalPendiente.jornada_datos?.es_dia_anterior
+                    ? `🌙 Turno nocturno / jornada activa iniciada ${reportPrincipalPendiente.jornada_datos?.hora_inicio_str || '--:--'} — Registrar término y firma`
+                    : '⏳ Jornada iniciada. Registra horómetro final y firma supervisor.')
+                : '⏱️ Listo para iniciar jornada de izaje.'
+            }}
           </div>
         </div>
         <div v-else-if="primerConcluido" class="bg-emerald-50/60 dark:bg-emerald-950/30 rounded-xl pa-3 mb-3 border border-emerald-200 dark:border-emerald-900/40">
@@ -2070,11 +2076,15 @@ const proximaAccionFlujo = computed(() => {
 
   // 3. FAENA: JORNADA EN CURSO -> FINALIZAR Y FIRMAR MANDANTE (MOMENTO 2 Y 3)
   if (p2 === 'JORNADA_EN_CURSO' && r) {
+    const esDiaAnt = Boolean(r.jornada_datos?.es_dia_anterior)
+    const horaIni = r.jornada_datos?.hora_inicio_str || '--:--'
     return {
       paso: 2,
       titulo: `2. FINALIZAR FAENA & FIRMAR REPORT DÍA ${r.dia_a_reportar} ➔`,
-      subtitulo: `Jornada iniciada. Toca aquí para registrar horómetro final y firmar con mandante`,
-      badge: 'FAENA EN CURSO',
+      subtitulo: esDiaAnt
+        ? `Turno nocturno / jornada activa iniciada ${horaIni} — Registrar término y firma`
+        : `Jornada iniciada. Toca aquí para registrar horómetro final y firmar con mandante`,
+      badge: esDiaAnt ? 'TURNO NOCTURNO' : 'FAENA EN CURSO',
       color: 'amber-darken-3',
       colorTexto: 'text-white',
       icono: 'mdi-file-document-edit-outline',

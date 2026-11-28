@@ -9,9 +9,12 @@
           <span class="text-2xl">📋</span>
           <div>
             <div class="flex items-center gap-2.5 flex-wrap">
-              <h3 class="text-base font-black text-white uppercase tracking-wider font-mono">
-                Report Diario Digital — Día {{ reportLocal?.dia_correlativo || 1 }}
-                <span v-if="reportLocal?.id_reporte_avance" class="text-amber-400 font-normal">· #{{ reportLocal.id_reporte_avance }}</span>
+              <h3 class="text-base font-black text-white uppercase tracking-wider font-mono flex items-center gap-2 flex-wrap">
+                <span>Report Diario Digital — Día {{ reportLocal?.dia_correlativo || 1 }}</span>
+                <span class="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 text-xs font-mono font-bold">
+                  {{ folioReportCanonico }}
+                </span>
+                <span v-if="reportLocal?.id_reporte_avance" class="text-slate-400 font-normal text-xs">· #{{ reportLocal.id_reporte_avance }}</span>
               </h3>
               <span 
                 v-if="reportLocal?.ajustes_analista?.evidencia_fisica_adjunta"
@@ -24,6 +27,12 @@
                 class="text-[11px] font-mono font-bold uppercase px-2 py-0.5 rounded-md border bg-emerald-500/20 text-emerald-300 border-emerald-500/40"
               >
                 ✅ Validado FES
+              </span>
+              <span 
+                v-else-if="reportLocal?.estado_reporte === 'CERRADO_POR_DEFECTO'"
+                class="text-[11px] font-mono font-bold uppercase px-2 py-0.5 rounded-md border bg-amber-500/20 text-amber-300 border-amber-500/50 animate-pulse"
+              >
+                ⚠️ CIERRE POR DEFECTO (REVISAR PMO)
               </span>
               <span 
                 v-else-if="reportLocal?.estado_reporte === 'REGULARIZADO_MANUAL' || reportLocal?.ajustes_analista?.requiere_evidencia_fisica"
@@ -70,10 +79,22 @@
                 <span>WSP Mandante</span>
               </span>
             </div>
-            <p class="text-xs text-slate-300 mt-0.5">
-              OT: <strong class="text-amber-400 font-mono">{{ reportLocal?.codi_proyecto || 'GSP-OT' }}</strong> • 
-              Faena: <span class="text-slate-100 font-semibold">{{ reportLocal?.obra_nombre || 'Faena' }}</span> • 
-              Fecha: <span class="text-slate-100 font-semibold">{{ formatearFecha(reportLocal?.fecha_reporte) }}</span>
+            <p class="text-xs text-slate-300 mt-0.5 flex items-center gap-1.5 flex-wrap">
+              <span>OT: <strong class="text-amber-400 font-mono">{{ reportLocal?.codi_proyecto || 'GSP-OT' }}</strong> •</span>
+              <span>Faena: <span class="text-slate-100 font-semibold">{{ reportLocal?.obra_nombre || 'Faena' }}</span> •</span>
+              <span class="inline-flex items-center gap-1">
+                Fecha:
+                <input
+                  v-if="modoAjuste && !esLiquidadoEdp"
+                  type="date"
+                  v-model="formAjustes.fecha_reporte"
+                  class="bg-[#0a0f1e] border border-amber-500/60 rounded px-2 py-0.5 text-xs font-mono font-bold text-amber-300 focus:outline-none focus:border-amber-400 [color-scheme:dark]"
+                  title="Editar fecha oficial del Report Diario (reordena días correlativos al guardar con PIN)"
+                />
+                <span v-else class="text-slate-100 font-semibold" :class="{ 'text-amber-300': esFechaModificada }">
+                  {{ formatearFecha(formAjustes.fecha_reporte || reportLocal?.fecha_reporte) }}
+                </span>
+              </span>
             </p>
           </div>
         </div>
@@ -136,16 +157,19 @@
       <!-- 2. CUERPO AUTOCONTENIDO (2 COLUMNAS SIN SCROLL INNECESARIO) -->
       <div class="flex-1 overflow-y-auto p-4 grid grid-cols-1 lg:grid-cols-12 gap-4 text-slate-200">
         
-        <!-- BANNER DE BLOQUEO POR EDP (SPEC-139 / REQ-1190) -->
-        <div v-if="esLiquidadoEdp" class="lg:col-span-12 bg-purple-950/40 border border-purple-500/40 rounded-xl p-3 flex items-center justify-between gap-3 text-xs text-purple-200">
+        <!-- BANNER DE BLOQUEO POR EDP (SPEC-139 / REQ-1190 / INV-14 DOBLE CANDADO) -->
+        <div v-if="esLiquidadoEdp" class="lg:col-span-12 bg-purple-950/40 border border-purple-500/40 rounded-xl p-3 flex flex-wrap items-center justify-between gap-3 text-xs text-purple-200">
           <div class="flex items-center gap-2">
             <span class="text-lg">🔒</span>
             <span>
-              <strong>Reporte Inmutable:</strong> Este reporte diario se encuentra liquidado en <strong class="text-white font-mono">{{ reportLocal?.numero_edp || 'EDP #' + reportLocal?.id_edp }}</strong>. Sus horas, operarios y registros se encuentran protegidos contra modificaciones.
+              <strong>Candado Comercial EDP Activo:</strong> Este reporte diario se encuentra liquidado en <strong class="text-white font-mono">{{ reportLocal?.numero_edp || 'EDP #' + reportLocal?.id_edp }}</strong>. Sus horas facturables, fecha y PDF al mandante están protegidos.
+              <template v-if="soloModoRrhh">
+                <strong class="text-cyan-300 ml-1">La Sección 3 (RRHH / Viáticos) permanece abierta</strong> para ajustes internos hacia el ITS.
+              </template>
             </span>
           </div>
           <span class="px-2 py-0.5 rounded bg-purple-500/20 text-purple-300 font-mono text-[10px] font-bold border border-purple-500/30 shrink-0">
-            Candado EDP Activo
+            {{ esCostosItsCerrado ? 'Candado EDP + ITS Cerrados' : 'Candado EDP Activo · RRHH Abierto' }}
           </span>
         </div>
 
@@ -298,7 +322,16 @@
               <!-- 1. Horario Faena & Colación -->
               <div class="bg-[#050810] border border-white/10 rounded-xl p-3 flex flex-col justify-between">
                 <div>
-                  <span class="text-[10px] text-slate-400 font-bold uppercase block">⏱️ Horario Faena</span>
+                  <div class="flex items-center justify-between gap-1">
+                    <span class="text-[10px] text-slate-400 font-bold uppercase block">⏱️ Horario Faena</span>
+                    <span
+                      v-if="esCruceMedianoche"
+                      class="text-[9px] font-mono font-bold px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300 border border-indigo-400/40"
+                      title="Turno nocturno con cruce de medianoche (+1 día calendario al término)"
+                    >
+                      🌙 +1 día
+                    </span>
+                  </div>
                   
                   <div v-if="modoAjuste" class="pt-1.5 flex items-center gap-1 flex-wrap">
                     <input 
@@ -635,9 +668,21 @@
                 </span>
               </div>
 
-              <div class="flex items-center gap-2">
+              <div class="flex items-center gap-2 flex-wrap">
                 <span class="text-[10px] font-mono text-slate-300 bg-white/5 px-2 py-0.5 rounded border border-white/10">
                   {{ formLiquidacionDia.categoria_label || 'Tabulador' }} · Sugerido ${{ formatMiles(formLiquidacionDia.tarifa_sugerida) }}/hr
+                </span>
+                <span
+                  v-if="esCostosItsCerrado"
+                  class="text-[10px] font-mono font-bold px-2 py-0.5 rounded border bg-purple-500/20 text-purple-300 border-purple-500/40"
+                >
+                  🔒 Costos cerrados en ITS Contabilidad
+                </span>
+                <span
+                  v-else-if="esLiquidadoEdp && !esCostosItsCerrado"
+                  class="text-[10px] font-mono font-bold px-2 py-0.5 rounded border bg-cyan-500/15 text-cyan-300 border-cyan-500/40"
+                >
+                  🔓 Abierto para cierre ITS / RRHH
                 </span>
                 <span
                   class="text-[10px] font-mono font-bold px-2 py-0.5 rounded border"
@@ -671,7 +716,7 @@
                 <div>
                   <label class="text-[9.5px] text-slate-400 uppercase font-bold block mb-1">Hrs Faena Pagar</label>
                   <input
-                    v-if="!readonly"
+                    v-if="!readonly && !esCostosItsCerrado"
                     v-model.number="formLiquidacionDia.horas_faena_pagar"
                     @input="onCambioHorasLiq"
                     type="number"
@@ -688,7 +733,7 @@
                 <div>
                   <label class="text-[9.5px] text-slate-400 uppercase font-bold block mb-1">Hrs Flete Pagar</label>
                   <input
-                    v-if="!readonly"
+                    v-if="!readonly && !esCostosItsCerrado"
                     v-model.number="formLiquidacionDia.horas_flete_pagar"
                     @input="onCambioHorasLiq"
                     type="number"
@@ -713,7 +758,7 @@
                 <div>
                   <label class="text-[9.5px] text-slate-400 uppercase font-bold block mb-1">Valor Hora ($/hr)</label>
                   <input
-                    v-if="!readonly"
+                    v-if="!readonly && !esCostosItsCerrado"
                     v-model.number="formLiquidacionDia.precio_unitario"
                     type="number"
                     step="500"
@@ -742,7 +787,7 @@
                     </span>
                   </div>
                   <input
-                    v-if="!readonly"
+                    v-if="!readonly && !esCostosItsCerrado"
                     v-model.number="formLiquidacionDia.monto_viatico_operador"
                     @input="formLiquidacionDia.viatico_manual = true"
                     type="number"
@@ -775,7 +820,7 @@
                 <div>
                   <label class="text-[9.5px] text-slate-400 uppercase font-bold block mb-1">Hrs Jornada Rigger</label>
                   <input
-                    v-if="!readonly"
+                    v-if="!readonly && !esCostosItsCerrado"
                     v-model.number="formLiquidacionDia.horas_totales_rigger"
                     @input="onCambioHorasRiggerLiq"
                     type="number"
@@ -803,7 +848,7 @@
                     </span>
                   </div>
                   <input
-                    v-if="!readonly"
+                    v-if="!readonly && !esCostosItsCerrado"
                     v-model.number="formLiquidacionDia.monto_viatico_rigger"
                     @input="formLiquidacionDia.viatico_rigger_manual = true"
                     type="number"
@@ -1216,6 +1261,84 @@
                 </span>
                 <span class="italic">"{{ reportLocal?.observaciones_cliente || reportLocal?.ajustes_analista?.observaciones_cliente }}"</span>
               </div>
+
+              <!-- DESPACHO MANUAL DIFERIDO AL CLIENTE (SPEC-140 v2.0) -->
+              <div v-if="reportLocal?.id_reporte_avance" class="pt-1 space-y-2">
+                <div class="flex items-center justify-between gap-2 flex-wrap">
+                  <button
+                    type="button"
+                    @click="abrirDespachoManual"
+                    class="px-3 py-1.5 rounded-lg bg-cyan-600/20 hover:bg-cyan-600/35 text-cyan-200 hover:text-white border border-cyan-500/40 text-xs font-mono font-bold flex items-center gap-1.5 cursor-pointer transition-colors"
+                  >
+                    <span>📤</span>
+                    <span>Enviar copia al Cliente</span>
+                  </button>
+                  <span v-if="!despachoMandanteInfo?.email_ok && !despachoMandanteInfo?.wsp_ok" class="text-[10px] font-mono text-slate-400">
+                    Sin envío externo al cliente
+                  </span>
+                </div>
+
+                <div v-if="mostrarDespachoManual" class="bg-[#050810] border border-cyan-500/40 rounded-xl p-3 space-y-2.5 animate-fadeIn">
+                  <div class="text-[10.5px] font-mono font-bold uppercase text-cyan-300 flex items-center justify-between">
+                    <span>📤 Despacho Manual al Mandante</span>
+                    <button type="button" @click="mostrarDespachoManual = false" class="text-slate-400 hover:text-white cursor-pointer">✕</button>
+                  </div>
+
+                  <div class="space-y-1.5">
+                    <label class="flex items-center gap-2 text-xs text-slate-200 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        v-model="despachoManual.enviar_email"
+                        class="rounded border-slate-600 text-cyan-500 focus:ring-cyan-400 h-4 w-4 bg-slate-950 cursor-pointer"
+                      />
+                      <span>✉️ Enviar copia PDF por Correo</span>
+                    </label>
+                    <input
+                      v-if="despachoManual.enviar_email"
+                      type="text"
+                      v-model="despachoManual.email"
+                      placeholder="cliente@empresa.cl (separar por coma)"
+                      class="w-full bg-slate-900 border border-white/20 rounded-lg px-2.5 py-1.5 text-xs text-cyan-200 focus:border-cyan-400 focus:outline-none font-mono"
+                    />
+                  </div>
+
+                  <div class="space-y-1.5">
+                    <label class="flex items-center gap-2 text-xs text-slate-200 cursor-pointer select-none">
+                      <input
+                        type="checkbox"
+                        v-model="despachoManual.enviar_whatsapp"
+                        class="rounded border-slate-600 text-emerald-500 focus:ring-emerald-400 h-4 w-4 bg-slate-950 cursor-pointer"
+                      />
+                      <span>📱 Enviar aviso con link PDF por WhatsApp</span>
+                    </label>
+                    <input
+                      v-if="despachoManual.enviar_whatsapp"
+                      type="text"
+                      v-model="despachoManual.telefono"
+                      placeholder="+56912345678"
+                      class="w-full bg-slate-900 border border-white/20 rounded-lg px-2.5 py-1.5 text-xs text-emerald-200 focus:border-emerald-400 focus:outline-none font-mono"
+                    />
+                  </div>
+
+                  <div class="flex items-center justify-end gap-2 pt-1">
+                    <button
+                      type="button"
+                      @click="mostrarDespachoManual = false"
+                      class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] font-bold cursor-pointer"
+                    >
+                      Cancelar
+                    </button>
+                    <button
+                      type="button"
+                      @click="despacharCopiaClienteManual"
+                      :disabled="despachandoCliente || (!despachoManual.enviar_email && !despachoManual.enviar_whatsapp)"
+                      class="px-3 py-1 rounded-lg bg-cyan-600 hover:bg-cyan-500 text-white text-[11px] font-mono font-bold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                    >
+                      {{ despachandoCliente ? '⏳ Enviando...' : 'Confirmar Envío' }}
+                    </button>
+                  </div>
+                </div>
+              </div>
             </div>
 
             <div v-else-if="readonly" class="bg-amber-950/20 border border-amber-500/40 rounded-xl p-3.5 space-y-1.5 text-xs">
@@ -1279,6 +1402,7 @@
         <!-- Lado Izquierdo: Herramientas de edición (Oculto en modo readonly) -->
         <div v-if="!readonly" class="flex items-center gap-3">
           <button 
+            v-if="!esLiquidadoEdp"
             @click="toggleModoEdicion" 
             type="button" 
             class="text-xs text-slate-300 hover:text-white flex items-center gap-1.5 cursor-pointer font-medium"
@@ -1287,7 +1411,7 @@
           </button>
           
           <button 
-            v-if="hayModificaciones" 
+            v-if="hayModificaciones || (soloModoRrhh && esLiquidacionPersonalModificada)" 
             @click="restablecerAjustes" 
             type="button" 
             class="text-xs text-amber-400 hover:text-amber-300 underline cursor-pointer"
@@ -1295,7 +1419,7 @@
             ↺ Revertir Cambios
           </button>
 
-          <span v-if="hayModificaciones" class="text-[11px] font-mono text-amber-300 bg-amber-500/10 px-2 py-0.5 rounded border border-amber-500/30 hidden sm:inline-block">
+          <span v-if="hayModificaciones || (soloModoRrhh && esLiquidacionPersonalModificada)" class="text-[11px] font-mono text-amber-300 bg-amber-500/10 px-2 py-0.5 rounded border border-amber-500/30 hidden sm:inline-block">
             Modificaciones no guardadas
           </span>
         </div>
@@ -1322,18 +1446,21 @@
             Cerrar Visor
           </button>
 
-          <!-- BOTÓN DISPARADOR DE VALIDACIÓN / GUARDADO CON PIN FES (Solo visible para Analista) -->
+          <!-- BOTÓN DISPARADOR DE VALIDACIÓN / GUARDADO CON PIN FES (Doble Candado INV-14) -->
           <button
-            v-if="!readonly"
+            v-if="!readonly && !(esLiquidadoEdp && esCostosItsCerrado) && (!soloModoRrhh || esLiquidacionPersonalModificada)"
             @click="abrirModalPin"
             :disabled="validando"
             type="button"
             class="px-5 py-2 rounded-xl text-xs sm:text-sm font-bold font-mono transition-all flex items-center gap-2 cursor-pointer shadow-lg disabled:opacity-50 disabled:cursor-not-allowed"
-            :class="hayModificaciones 
-              ? 'bg-amber-500 hover:bg-amber-400 text-slate-950 shadow-amber-900/30 font-black' 
-              : (esValidado ? 'bg-amber-600 hover:bg-amber-500 text-white' : 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-emerald-900/30')"
+            :class="soloModoRrhh
+              ? 'bg-cyan-600 hover:bg-cyan-500 text-white shadow-cyan-900/30 font-black'
+              : (hayModificaciones 
+                ? 'bg-amber-500 hover:bg-amber-400 text-slate-950 shadow-amber-900/30 font-black' 
+                : (esValidado ? 'bg-amber-600 hover:bg-amber-500 text-white' : 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-emerald-900/30'))"
           >
             <span v-if="validando">⏳ Procesando...</span>
+            <span v-else-if="soloModoRrhh">💾 Guardar Liquidación RRHH con PIN FES</span>
             <span v-else-if="esValidado && modoAjuste">💾 Guardar Nuevos Ajustes con PIN</span>
             <span v-else-if="hayModificaciones">⚠️ Guardar Ajustes con PIN FES</span>
             <span v-else-if="esValidado">🔐 Re-validar con PIN FES</span>
@@ -1358,10 +1485,10 @@
             <span class="text-lg">📄</span>
             <div class="flex items-center gap-2 truncate">
               <h3 class="text-xs sm:text-sm font-bold text-white uppercase tracking-wider font-mono truncate">
-                Previsualización Oficial de Report Diario: {{ reportLocal?.codi_proyecto || 'GSP-OT' }} (Día {{ reportLocal?.dia_correlativo || 1 }})
+                Previsualización Oficial de Report Diario: {{ folioReportCanonico }}
               </h3>
               <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 font-bold shrink-0">
-                Firma FES Analista
+                {{ soloModoRrhh ? 'Certificación RRHH / ITS' : 'Firma FES Analista' }}
               </span>
             </div>
           </div>
@@ -1404,19 +1531,25 @@
                     <span>🔏</span> Firma Electrónica FES
                   </span>
                   <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 font-bold">
-                    Control de Gestión
+                    {{ soloModoRrhh ? 'RRHH / ITS' : 'Control de Gestión' }}
                   </span>
                 </div>
                 <h3 class="text-sm font-extrabold text-white mt-1">
-                  Certificación de Report Diario
+                  {{ soloModoRrhh ? 'Certificación Interna de Liquidación RRHH' : 'Certificación de Report Diario' }}
                 </h3>
                 <p class="text-[11px] text-slate-400 mt-0.5">
-                  Revise el documento oficial propuesto a la izquierda e ingrese su PIN para certificar y despachar.
+                  {{ soloModoRrhh
+                    ? 'Ingrese su PIN FES para actualizar únicamente la liquidación interna de personal y sincronizar el ITS sin alterar el EDP del cliente.'
+                    : 'Revise el documento oficial propuesto a la izquierda e ingrese su PIN para certificar.' }}
                 </p>
               </div>
 
               <!-- Ficha Resumen de Horas y Tripulación -->
               <div class="bg-black/50 border border-white/10 rounded-xl p-3.5 text-xs space-y-1.5 font-mono">
+                <div class="flex justify-between items-center text-slate-300">
+                  <span class="text-[11px] text-slate-400">Folio Canónico:</span>
+                  <strong class="text-amber-300">{{ folioReportCanonico }}</strong>
+                </div>
                 <div class="flex justify-between items-center text-slate-300">
                   <span class="text-[11px] text-slate-400">Analista Firmante:</span>
                   <strong class="text-white">{{ currentUserAnalista.nombre }}</strong>
@@ -1443,37 +1576,65 @@
                 </div>
               </div>
 
-              <!-- CONTROL DE DESPACHO GESTIONABLE AL MANDANTE -->
-              <div class="bg-slate-900/80 border border-cyan-500/30 rounded-xl p-3.5 space-y-2.5">
-                <div class="flex items-center justify-between gap-2 flex-wrap">
-                  <label class="text-[11px] font-mono font-bold uppercase tracking-wider text-cyan-300 flex items-center gap-2 cursor-pointer select-none">
-                    <input 
-                      type="checkbox" 
-                      v-model="notifCliente.enviar" 
-                      class="rounded border-slate-600 text-cyan-500 focus:ring-cyan-400 h-4 w-4 bg-slate-950 cursor-pointer"
-                    />
-                    <span>Enviar copia al Mandante</span>
-                  </label>
-                  <span v-if="notifCliente.telefono" class="text-[10px] font-mono text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">
-                    📱 {{ notifCliente.telefono }}
-                  </span>
-                  <span v-else class="text-[10px] font-mono text-slate-500">
-                    (Sin WhatsApp)
-                  </span>
+              <!-- CONTROL DE DESPACHO DISCRECIONAL OPT-IN AL MANDANTE (SPEC-140 v2.0) -->
+              <div v-if="!soloModoRrhh" class="bg-slate-900/80 border border-cyan-500/30 rounded-xl p-3.5 space-y-2.5">
+                <div class="text-[10.5px] font-mono font-bold uppercase tracking-wider text-cyan-300">
+                  📤 Despacho Opcional al Mandante (Opt-In)
                 </div>
 
-                <div v-if="notifCliente.enviar" class="space-y-1">
-                  <label class="text-[10px] text-slate-400 block font-mono">Casilla(s) correo mandante (separar con coma si son varias):</label>
-                  <input 
-                    type="text" 
-                    v-model="notifCliente.email" 
-                    placeholder="cliente@empresa.cl"
-                    class="w-full bg-[#050810] border border-white/20 rounded-lg px-2.5 py-1.5 text-xs text-cyan-200 focus:border-cyan-400 focus:outline-none font-mono"
-                  />
+                <!-- Casilla 1: Correo -->
+                <div class="space-y-1.5">
+                  <label class="text-[11px] font-mono font-bold text-slate-200 flex items-center gap-2 cursor-pointer select-none">
+                    <input 
+                      type="checkbox" 
+                      v-model="notifCliente.enviar_email" 
+                      class="rounded border-slate-600 text-cyan-500 focus:ring-cyan-400 h-4 w-4 bg-slate-950 cursor-pointer"
+                    />
+                    <span>✉️ Enviar copia PDF por Correo al Mandante</span>
+                  </label>
+                  <div v-if="notifCliente.enviar_email" class="pl-6 space-y-1">
+                    <input 
+                      type="text" 
+                      v-model="notifCliente.email" 
+                      placeholder="cliente@empresa.cl (separar por coma)"
+                      class="w-full bg-[#050810] border border-white/20 rounded-lg px-2.5 py-1.5 text-xs text-cyan-200 focus:border-cyan-400 focus:outline-none font-mono"
+                    />
+                  </div>
                 </div>
-                <div v-else class="text-[10px] text-slate-500 italic font-mono">
-                  ℹ️ Se omitirá el reenvío al mandante; el Report solo se archivará internamente.
+
+                <!-- Casilla 2: WhatsApp -->
+                <div class="space-y-1.5">
+                  <label class="text-[11px] font-mono font-bold text-slate-200 flex items-center gap-2 cursor-pointer select-none">
+                    <input 
+                      type="checkbox" 
+                      v-model="notifCliente.enviar_whatsapp" 
+                      class="rounded border-slate-600 text-emerald-500 focus:ring-emerald-400 h-4 w-4 bg-slate-950 cursor-pointer"
+                    />
+                    <span>📱 Enviar aviso con link PDF por WhatsApp al Mandante</span>
+                  </label>
+                  <div v-if="notifCliente.enviar_whatsapp" class="pl-6 space-y-1">
+                    <input 
+                      type="text" 
+                      v-model="notifCliente.telefono" 
+                      placeholder="+56912345678"
+                      class="w-full bg-[#050810] border border-white/20 rounded-lg px-2.5 py-1.5 text-xs text-emerald-200 focus:border-emerald-400 focus:outline-none font-mono"
+                    />
+                  </div>
                 </div>
+
+                <div v-if="!notifCliente.enviar_email && !notifCliente.enviar_whatsapp" class="text-[10px] text-slate-400 italic font-mono">
+                  ℹ️ Cero mensajes externos: si firmas sin marcar casillas, el Report solo se archivará internamente.
+                </div>
+              </div>
+
+              <!-- AVISO MODO SOLO RRHH (INV-14) -->
+              <div v-else class="bg-cyan-950/35 border border-cyan-500/40 rounded-xl p-3.5 text-xs text-cyan-100 space-y-1">
+                <div class="font-mono font-bold text-cyan-300 uppercase text-[11px]">
+                  🔓 Solo Liquidación Interna RRHH
+                </div>
+                <p class="text-[11px] text-slate-300 leading-relaxed">
+                  Este Report ya está liquidado en EDP. Solo se certifica la liquidación interna RRHH (Sección 3) sincronizando al ITS sin tocar el EDP ni enviar avisos al cliente.
+                </p>
               </div>
 
               <!-- Formulario PIN FES -->
@@ -1691,15 +1852,108 @@ const cerrarViajePmoDesdeReport = async (viaje) => {
   }
 }
 
-// Control de despacho de copia al cliente (SPEC-140 / REQ-1191)
+// Control de despacho discrecional Opt-In al cliente (SPEC-140 v2.0 / REQ-1203)
 const notifCliente = ref({
-  enviar: true,
+  enviar_email: false,
+  enviar_whatsapp: false,
   email: '',
   telefono: ''
 })
 
+// Despacho manual diferido sobre Report ya validado (SPEC-140 v2.0)
+const mostrarDespachoManual = ref(false)
+const despachandoCliente = ref(false)
+const despachoManual = ref({
+  enviar_email: false,
+  enviar_whatsapp: false,
+  email: '',
+  telefono: ''
+})
+
+const abrirDespachoManual = () => {
+  const rep = reportLocal.value || {}
+  const cliEmail = notifCliente.value.email || rep.cliente_email || rep.contacto_email || rep.proyecto_json?.crm_v1?.contacto_email || ''
+  const cliTel = notifCliente.value.telefono || rep.cliente_telefono || rep.contacto_telefono || rep.proyecto_json?.crm_v1?.contacto_obj?.telefono || ''
+  despachoManual.value = {
+    enviar_email: false,
+    enviar_whatsapp: false,
+    email: cliEmail,
+    telefono: cliTel
+  }
+  mostrarDespachoManual.value = !mostrarDespachoManual.value
+}
+
+const despacharCopiaClienteManual = async () => {
+  if (!reportLocal.value?.id_reporte_avance) return
+  if (!despachoManual.value.enviar_email && !despachoManual.value.enviar_whatsapp) {
+    alert('Seleccione al menos un canal (Correo o WhatsApp) para despachar al cliente.')
+    return
+  }
+  try {
+    despachandoCliente.value = true
+    const { data } = await apiAxios.post(`/operaciones/report/${reportLocal.value.id_reporte_avance}/despachar-cliente`, {
+      enviar_email: despachoManual.value.enviar_email === true,
+      enviar_whatsapp: despachoManual.value.enviar_whatsapp === true,
+      cliente_email: despachoManual.value.email,
+      cliente_telefono: despachoManual.value.telefono,
+      id_user: currentUserAnalista.value.id_user || 10
+    })
+    if (data?.success) {
+      const dm = data.despacho_mandante || data.data?.despacho_mandante || null
+      if (!reportLocal.value.ajustes_analista) reportLocal.value.ajustes_analista = {}
+      if (dm) {
+        reportLocal.value.ajustes_analista.despacho_mandante = dm
+      } else {
+        const prev = reportLocal.value.ajustes_analista.despacho_mandante || {}
+        reportLocal.value.ajustes_analista.despacho_mandante = {
+          ...prev,
+          ...(despachoManual.value.enviar_email ? { email: { exitoso: true, destinatarios: despachoManual.value.email } } : {}),
+          ...(despachoManual.value.enviar_whatsapp ? { whatsapp: { exitoso: true, telefono: despachoManual.value.telefono } } : {})
+        }
+      }
+      mostrarDespachoManual.value = false
+      emit('report-validado', reportLocal.value)
+      alert('✅ Copia oficial del Report Diario despachada al cliente mandante.')
+    } else {
+      alert(`⚠️ ${data?.error || data?.message || 'No se pudo completar el despacho al cliente.'}`)
+    }
+  } catch (err) {
+    console.error('Error despachando copia al cliente:', err)
+    alert('❌ Error al despachar al cliente: ' + (err.response?.data?.error || err.response?.data?.message || err.message))
+  } finally {
+    despachandoCliente.value = false
+  }
+}
+
+// Folio Canónico Único (SPEC-088 INV-13)
+const folioReportCanonico = computed(() => {
+  if (reportLocal.value?.folio_report) return reportLocal.value.folio_report
+  const ot = reportLocal.value?.codi_proyecto || ('OT-' + (reportLocal.value?.id_proyecto || ''))
+  const dia = reportLocal.value?.dia_correlativo || 1
+  return `REP-${ot}-D${dia}`
+})
+
+const extraerFechaYYYYMMDD = (rep) => {
+  if (!rep) return ''
+  if (rep.fecha_reporte_iso) return String(rep.fecha_reporte_iso).slice(0, 10)
+  if (rep.fecha_reporte) return String(rep.fecha_reporte).slice(0, 10)
+  return ''
+}
+
 const esLiquidadoEdp = computed(() => {
   return Boolean(reportLocal.value?.id_edp || reportLocal.value?.bloqueado_por_edp)
+})
+
+// Doble Candado Independiente (SPEC-088 INV-14)
+const esCostosItsCerrado = computed(() => {
+  return Boolean(
+    reportLocal.value?.bloqueado_costos_its ||
+    ['CONCLUIDO', 'APROBADO', 'RECIBIDO_CONTABILIDAD'].includes(String(reportLocal.value?.estado_its || '').toUpperCase())
+  )
+})
+
+const soloModoRrhh = computed(() => {
+  return esLiquidadoEdp.value && !esCostosItsCerrado.value
 })
 
 // Trazabilidad de despacho al mandante (SPEC-140 / REQ-1191)
@@ -1771,6 +2025,7 @@ const usuariosOperativos = computed(() => usuariosLista.value)
 
 // Formulario de ajustes de lo reportado por operaciones
 const formAjustes = ref({
+  fecha_reporte: '',
   id_equipo: null,
   hora_inicio: '08:00',
   hora_termino: '18:00',
@@ -2124,6 +2379,7 @@ watch(() => props.report, (newRep) => {
       : (newRep.observaciones_cliente || newRep.ajustes_analista?.observaciones_cliente || '')
 
     formAjustes.value = {
+      fecha_reporte: extraerFechaYYYYMMDD(newRep),
       id_equipo: eqId,
       hora_inicio: hIni,
       hora_termino: hFin,
@@ -2141,14 +2397,16 @@ watch(() => props.report, (newRep) => {
       observaciones_cliente: valObsCli
     }
 
-    // Prefill de contacto mandante desde preventa (SPEC-140)
+    // Prefill de contacto mandante desde preventa (SPEC-140 v2.0 Opt-In Estricto: siempre false por defecto)
     const cliEmail = newRep.cliente_email || newRep.contacto_email || newRep.proyecto_json?.crm_v1?.contacto_email || ''
     const cliTel = newRep.cliente_telefono || newRep.contacto_telefono || newRep.proyecto_json?.crm_v1?.contacto_obj?.telefono || ''
     notifCliente.value = {
-      enviar: Boolean(cliEmail),
+      enviar_email: false,
+      enviar_whatsapp: false,
       email: cliEmail,
       telefono: cliTel
     }
+    mostrarDespachoManual.value = false
 
     obsValidacion.value = newRep.obs_validador || ''
     modoAjuste.value = !props.readonly && props.modoEdicionInicial && !Boolean(newRep.id_edp || newRep.bloqueado_por_edp)
@@ -2295,6 +2553,7 @@ const restablecerAjustes = () => {
     const origHFact = reportLocal.value?.ajustes_analista?.valores_originales?.horas_facturables ?? reportLocal.value?.horas_operadas ?? null
     const origObsCli = reportLocal.value?.ajustes_analista?.valores_originales?.observaciones_cliente ?? reportLocal.value?.observaciones_cliente ?? ''
     formAjustes.value = {
+      fecha_reporte: extraerFechaYYYYMMDD(reportLocal.value),
       id_equipo: reportLocal.value.id_equipo ? Number(reportLocal.value.id_equipo) : null,
       hora_inicio: formatHoraSimple(reportLocal.value.fecha_inicio_servicio, '08:00'),
       hora_termino: formatHoraSimple(reportLocal.value.fecha_termino_servicio, '18:00'),
@@ -2343,6 +2602,16 @@ const tieneFotos = computed(() => {
 
 const esValidado = computed(() => {
   return reportLocal.value?.estado_reporte === 'VALIDADO_ANALISTA'
+})
+
+const esCruceMedianoche = computed(() => {
+  const hIni = formAjustes.value.hora_inicio
+  const hFin = formAjustes.value.hora_termino
+  if (!hIni || !hFin) return false
+  const [h1, m1] = hIni.split(':').map(Number)
+  const [h2, m2] = hFin.split(':').map(Number)
+  if (isNaN(h1) || isNaN(m1) || isNaN(h2) || isNaN(m2)) return false
+  return (h2 * 60 + m2) < (h1 * 60 + m1)
 })
 
 // Horas reportadas en obra (Inicio Obra -> Término Obra - Colación)
@@ -2483,6 +2752,13 @@ const esDeltaHorometroAnomalo = computed(() => {
 })
 
 // Detección reactiva de qué campos modificó el analista respecto a lo reportado
+const esFechaModificada = computed(() => {
+  if (!reportLocal.value) return false
+  const orig = extraerFechaYYYYMMDD(reportLocal.value)
+  const curr = String(formAjustes.value.fecha_reporte || '').slice(0, 10)
+  return Boolean(curr && orig && curr !== orig)
+})
+
 const esHorarioModificado = computed(() => {
   if (!reportLocal.value) return false
   const origIni = formatHoraSimple(reportLocal.value.fecha_inicio_servicio, '08:00')
@@ -2707,13 +2983,16 @@ const esObservacionesClienteModificadas = computed(() => {
 })
 
 const hayModificaciones = computed(() => {
-  return esHorarioModificado.value || esColacionModificada.value || esHorometroModificado.value || esOdometroModificado.value || esOperadorModificado.value || esEquipoModificado.value || esRiggerModificado.value || esStandbyModificado.value || esLiquidacionPersonalModificada.value || esObsValidacionModificada.value || esHorasFacturablesModificadas.value || esPrivacidadModificada.value || esObservacionesClienteModificadas.value
+  return esFechaModificada.value || esHorarioModificado.value || esColacionModificada.value || esHorometroModificado.value || esOdometroModificado.value || esOperadorModificado.value || esEquipoModificado.value || esRiggerModificado.value || esStandbyModificado.value || esLiquidacionPersonalModificada.value || esObsValidacionModificada.value || esHorasFacturablesModificadas.value || esPrivacidadModificada.value || esObservacionesClienteModificadas.value
 })
 
 const formatearFecha = (fechaStr) => {
   if (!fechaStr) return '---'
   try {
-    const d = new Date(fechaStr)
+    const str = String(fechaStr).trim()
+    const m = str.match(/^(\d{4})-(\d{2})-(\d{2})/)
+    if (m) return `${m[3]}-${m[2]}-${m[1]}`
+    const d = new Date(str)
     return d.toLocaleDateString('es-CL', { day: '2-digit', month: '2-digit', year: 'numeric', timeZone: 'UTC' })
   } catch (e) {
     return fechaStr
@@ -2848,22 +3127,32 @@ const ejecutarValidacionConPin = async () => {
 
     const idUser = currentUserAnalista.value.id_user || 10
 
+    const esSoloRrhh = soloModoRrhh.value === true
     const justificacionFinal = obsValidacion.value.trim() || 
-      (hayModificaciones.value ? 'Ajustes de horario, tripulación y telemetría por Control de Gestión' : 'Report validado conforme por Analista de Operaciones')
+      (esSoloRrhh
+        ? 'Actualización de liquidación interna RRHH y viáticos sincronizada a ITS'
+        : (hayModificaciones.value ? 'Ajustes de horario, fecha, tripulación y telemetría por Control de Gestión' : 'Report validado conforme por Analista de Operaciones'))
+
+    const enviarEmail = !esSoloRrhh && notifCliente.value.enviar_email === true
+    const enviarWsp = !esSoloRrhh && notifCliente.value.enviar_whatsapp === true
 
     const payload = {
       id_user_validador: idUser,
       pin: pinCompleto.value,
       obs_validador: justificacionFinal,
-      enviar_copia_cliente: notifCliente.value.enviar,
-      cliente_email: notifCliente.value.email,
-      cliente_telefono: notifCliente.value.telefono,
+      solo_liquidacion_rrhh: esSoloRrhh,
+      enviar_email_cliente: enviarEmail,
+      enviar_wsp_cliente: enviarWsp,
+      enviar_copia_cliente: enviarEmail || enviarWsp,
+      cliente_email: esSoloRrhh ? '' : notifCliente.value.email,
+      cliente_telefono: esSoloRrhh ? '' : notifCliente.value.telefono,
       privacidad_pdf: {
         incluir_foto_inicio: privacidadPdf.incluir_foto_inicio === true,
         incluir_foto_termino: privacidadPdf.incluir_foto_termino === true,
         docs_incluidos_pdf: [...privacidadPdf.docs_incluidos_pdf]
       },
-      ajustes: hayModificaciones.value ? {
+      ajustes: (!esSoloRrhh && hayModificaciones.value) ? {
+        fecha_reporte: formAjustes.value.fecha_reporte,
         id_equipo: formAjustes.value.id_equipo,
         hora_inicio: formAjustes.value.hora_inicio,
         hora_termino: formAjustes.value.hora_termino,
@@ -2882,7 +3171,7 @@ const ejecutarValidacionConPin = async () => {
         horas_sobretiempo: sobretiempoCalculado.value,
         observaciones_cliente: formAjustes.value.observaciones_cliente
       } : null,
-      observaciones_cliente: formAjustes.value.observaciones_cliente,
+      observaciones_cliente: esSoloRrhh ? (reportLocal.value?.observaciones_cliente || '') : formAjustes.value.observaciones_cliente,
       liquidacion_personal_dia: {
         regimen: formLiquidacionDia.value.regimen,
         distancia_km: formLiquidacionDia.value.distancia_km,
@@ -2911,6 +3200,9 @@ const ejecutarValidacionConPin = async () => {
           ...reportLocal.value,
           ...res.data.data
         }
+        if (res.data.data.fecha_reporte_iso || res.data.data.fecha_reporte) {
+          formAjustes.value.fecha_reporte = extraerFechaYYYYMMDD(res.data.data)
+        }
         if (res.data.data.horas_facturables !== undefined && res.data.data.horas_facturables !== null) {
           formAjustes.value.horas_facturables = Number(res.data.data.horas_facturables)
         }
@@ -2920,6 +3212,16 @@ const ejecutarValidacionConPin = async () => {
       }
       modoAjuste.value = false
       emit('report-validado', res.data.data || reportLocal.value)
+
+      if (esSoloRrhh) {
+        alert(
+          `✅ Liquidación interna RRHH actualizada y certificada con PIN FES.\n\n` +
+          `• Folio: ${folioReportCanonico.value}\n` +
+          `• Sincronización automática con ITS aplicada.\n` +
+          `• El Estado de Pago (EDP) y PDF comercial al cliente permanecieron intactos.`
+        )
+        return
+      }
 
       const dm = res.data?.despacho_mandante
       let extraDespacho = ''
@@ -2939,6 +3241,7 @@ const ejecutarValidacionConPin = async () => {
 
       alert(
         `✅ Report Diario validado y certificado con Firma Electrónica Simple (FES).\n\n` +
+        `• Folio: ${folioReportCanonico.value}\n` +
         `• Código FES: ${res.data.data?.codigo_validacion_fes || 'Certificado'}\n` +
         `• Documento PDF Oficial generado y anexado al Dossier del Proyecto.\n` +
         `• Notificaciones internas despachadas por correo formal con enlace de descarga.` +

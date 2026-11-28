@@ -189,32 +189,35 @@ function buildItsHtml(data) {
 
   // Tripulación deduplicada con nombres reales y cargos
   const tripMap = new Map();
-  // PLAN DE CONTINGENCIA: Tripulacion obtenida desde asignaciones relacionales o costos (desconectado de jfProy)
+  const normNomKey = (n) => String(n || '').replace(/\s+/g, ' ').trim().toUpperCase();
+  const addTripPersona = (nombre, rol) => {
+    const cleanNom = String(nombre || '').replace(/\s+/g, ' ').trim();
+    if (!cleanNom) return;
+    const key = normNomKey(cleanNom);
+    if (!tripMap.has(key)) {
+      tripMap.set(key, rol ? `${cleanNom} (${rol})` : cleanNom);
+    }
+  };
   if (Array.isArray(asignaciones)) {
     asignaciones.forEach(a => {
-      if (a.operador_nombre && !tripMap.has(a.operador_nombre.toUpperCase())) {
-        tripMap.set(a.operador_nombre.toUpperCase(), `${a.operador_nombre} (Operador)`);
-      }
-      if (a.rigger_nombre && !tripMap.has(a.rigger_nombre.toUpperCase())) {
-        tripMap.set(a.rigger_nombre.toUpperCase(), `${a.rigger_nombre} (Rigger)`);
-      }
-      if (a.conductor_nombre && !tripMap.has(a.conductor_nombre.toUpperCase())) {
-        tripMap.set(a.conductor_nombre.toUpperCase(), `${a.conductor_nombre} (Chofer)`);
-      }
+      if (a.operador_nombre) addTripPersona(a.operador_nombre, 'Operador');
+      if (a.rigger_nombre) addTripPersona(a.rigger_nombre, 'Rigger');
+      if (a.conductor_nombre) addTripPersona(a.conductor_nombre, 'Chofer');
+    });
+  } else if (asignaciones && typeof asignaciones === 'object') {
+    (asignaciones.personal || []).forEach(p => {
+      const nom = `${p.name_frst || p.nombre || ''} ${p.apellido_pat || p.apellido || ''}`.trim() || p.nombre_completo || '';
+      addTripPersona(nom, p.rol_personal || p.cargo || 'Personal Operacional');
     });
   }
   (costos?.costo_hora_operador || []).forEach(c => {
     const nom = (c.nombre_personal || c.personal || '').trim();
     const rol = (c.rol_personal || c.categoria || 'Operador').trim();
-    if (nom && !tripMap.has(nom.toUpperCase())) {
-      tripMap.set(nom.toUpperCase(), `${nom} (${rol})`);
-    }
+    addTripPersona(nom, rol);
   });
   (costos?.alimentacion || []).forEach(c => {
     const nom = (c.nombre_personal || c.personal || '').trim();
-    if (nom && !tripMap.has(nom.toUpperCase())) {
-      tripMap.set(nom.toUpperCase(), nom);
-    }
+    addTripPersona(nom, '');
   });
   const tripulacionStr = Array.from(tripMap.values()).join(', ') || 'Personal GSP Asignado';
 
@@ -340,16 +343,32 @@ function buildItsHtml(data) {
     const esOperativo = esEquipoOperativoCheck(eq, lMatch);
     const esTracto = !esOperativo && (String(eq.tipo_equipo || eq.modelo || '').toUpperCase().includes('TRACTO') || String(eq.tipo_equipo || eq.modelo || '').toUpperCase().includes('CAMION') || String(eq.tipo_equipo || eq.modelo || '').toUpperCase().includes('TRANSPORTE'));
 
+    const recolectarTripulacionPorRoles = (rolesMatch = [], cargoLabel = '') => {
+      const vistos = new Set();
+      const nombres = [];
+      (asignaciones?.personal || []).forEach(p => {
+        const rol = String(p.rol_personal || p.cargo || '').toUpperCase();
+        if (!rolesMatch.some(rk => rol.includes(rk))) return;
+        const nom = `${p.name_frst || p.nombre || ''} ${p.apellido_pat || p.apellido || ''}`.replace(/\s+/g, ' ').trim() || String(p.nombre_completo || '').trim();
+        if (!nom) return;
+        const key = p.id_user ? `U_${p.id_user}` : `N_${normNomKey(nom)}`;
+        if (vistos.has(key) || vistos.has(`N_${normNomKey(nom)}`)) return;
+        vistos.add(key);
+        vistos.add(`N_${normNomKey(nom)}`);
+        nombres.push(`${nom} (${cargoLabel || p.rol_personal || 'PERSONAL'})`);
+      });
+      return nombres;
+    };
+
     if (esOperativo) {
       patentesYaMostradas.add(dedupKey);
       const tipoLabel = String(eq.tipo_equipo || lMatch?.tipo || 'GRÚA').toUpperCase();
       const modeloLabel = eq.modelo || eq.subcategoria || lMatch?.subcategoria || 'PRINCIPAL';
       const tripFallback = (() => {
-        const partes = [];
-        const op = (asignaciones?.personal || []).find(p => String(p.rol_personal || '').toUpperCase().includes('OPERADOR'));
-        const rig = (asignaciones?.personal || []).find(p => String(p.rol_personal || '').toUpperCase().includes('RIGGER'));
-        if (op) partes.push(`${op.name_frst} ${op.apellido_pat || ''}`.trim() + ' (OPERADOR GRÚA)');
-        if (rig) partes.push(`${rig.name_frst} ${rig.apellido_pat || ''}`.trim() + ' (RIGGER)');
+        const partes = [
+          ...recolectarTripulacionPorRoles(['OPERADOR'], 'OPERADOR GRÚA'),
+          ...recolectarTripulacionPorRoles(['RIGGER'], 'RIGGER')
+        ];
         return partes.join(', ') || 'Personal Operacional Asignado';
       })();
 
@@ -360,12 +379,14 @@ function buildItsHtml(data) {
         horas_minimas: formatearHrsMinEquipo(eq, lMatch),
         valor_hora_display: formatearValorHoraEquipo(eq, lMatch, jMatch),
         ots_asociadas: codigoOt,
-        personal_tripulacion: eq.tripulacion_str || tripFallback
+        personal_tripulacion: eq.tripulacion_str || tripFallback,
+        _es_operativo: true
       });
     } else if (esTracto) {
       if (patentesYaMostradas.has('TRACTO_INCLUIDO')) return;
       patentesYaMostradas.add('TRACTO_INCLUIDO');
       patentesYaMostradas.add(dedupKey);
+      const condPartes = recolectarTripulacionPorRoles(['CONDUCTOR', 'CHOFER', 'CAMA BAJA', 'TRACTO', 'TRANSPORTISTA'], 'CONDUCTOR');
       equipos.push({
         patente: rawPat,
         subcategoria: `TRACTO CAMIÓN / ${eq.modelo || 'TRANSPORTE Y APOYO'} (TRANSPORTE Y APOYO)`,
@@ -373,7 +394,8 @@ function buildItsHtml(data) {
         horas_minimas: esValorFijo ? 'INCLUIDO EN SERVICIO' : 'NO APLICA',
         valor_hora_display: esValorFijo ? '— (INCLUIDO)' : '—',
         ots_asociadas: codigoOt,
-        personal_tripulacion: eq.tripulacion_str || (asignaciones?.personal?.find(p => String(p.rol_personal || '').toUpperCase().includes('CONDUCTOR') || String(p.rol_personal || '').toUpperCase().includes('CHOFER'))?.name_frst ? `${asignaciones.personal.find(p => String(p.rol_personal || '').toUpperCase().includes('CONDUCTOR') || String(p.rol_personal || '').toUpperCase().includes('CHOFER')).name_frst} (CONDUCTOR)` : 'Personal Asignado')
+        personal_tripulacion: eq.tripulacion_str || condPartes.join(', ') || 'Personal Asignado',
+        _es_operativo: false
       });
     } else {
       patentesYaMostradas.add(dedupKey);
@@ -384,10 +406,55 @@ function buildItsHtml(data) {
         horas_minimas: esValorFijo ? 'INCLUIDO EN SERVICIO' : 'NO APLICA',
         valor_hora_display: esValorFijo ? '— (INCLUIDO)' : '—',
         ots_asociadas: codigoOt,
-        personal_tripulacion: eq.tripulacion_str || 'PERSONAL GSP ASIGNADO'
+        personal_tripulacion: eq.tripulacion_str || 'PERSONAL GSP ASIGNADO',
+        _es_operativo: false
       });
     }
   });
+
+  // Regla Cero Huérfanos (INV-ITS-TRIPULACION-COMPLETA): toda persona activa en asignaciones.personal / personal_manual_v1 debe aparecer en el PDF
+  const personalManualPdf = [
+    ...(Array.isArray(jfProy?.personal_manual_v1) ? jfProy.personal_manual_v1 : []),
+    ...(Array.isArray(jfProy?.ejecucion_v1?.personal_manual_v1) ? jfProy.ejecucion_v1.personal_manual_v1 : []),
+    ...(Array.isArray(jfProy?.operaciones_v1?.personal_manual_v1) ? jfProy.operaciones_v1.personal_manual_v1 : [])
+  ];
+  const todoPersonalPdf = [...(asignaciones?.personal || []), ...personalManualPdf];
+  if (todoPersonalPdf.length > 0) {
+    const nombresYaImpresosUpper = equipos.map(e => normNomKey(e.personal_tripulacion)).join(' | ');
+    const huerfanos = [];
+    const huerfanosVistos = new Set();
+    todoPersonalPdf.forEach(p => {
+      if (!p || p.activo === false) return;
+      const nom = `${p.name_frst || p.nombre || ''} ${p.apellido_pat || p.apellido || ''}`.replace(/\s+/g, ' ').trim() || String(p.nombre_completo || '').trim();
+      if (!nom) return;
+      const nomUp = normNomKey(nom);
+      if (huerfanosVistos.has(nomUp)) return;
+      if (!nombresYaImpresosUpper.includes(nomUp)) {
+        huerfanosVistos.add(nomUp);
+        const cargo = String(p.rol_personal || p.cargo || 'Personal Operacional').trim();
+        huerfanos.push(`${nom} (${cargo})`);
+      }
+    });
+    if (huerfanos.length > 0) {
+      const eqPrincipal = equipos.find(e => e._es_operativo) || equipos[0];
+      if (eqPrincipal) {
+        const baseTrip = eqPrincipal.personal_tripulacion && !['PERSONAL GSP ASIGNADO', 'PERSONAL ASIGNADO', 'PERSONAL OPERACIONAL ASIGNADO', '—'].includes(normNomKey(eqPrincipal.personal_tripulacion))
+          ? eqPrincipal.personal_tripulacion
+          : '';
+        eqPrincipal.personal_tripulacion = [baseTrip, ...huerfanos].filter(Boolean).join(', ');
+      } else {
+        equipos.push({
+          patente: 'PERSONAL',
+          subcategoria: 'DOTACIÓN GENERAL DE FAENA',
+          glosa_comercial: proyecto?.glosa_servicio || proyecto?.nombre_proyecto || '',
+          horas_minimas: esValorFijo ? 'NO APLICA (VALOR FIJO)' : 'NO APLICA',
+          valor_hora_display: '—',
+          ots_asociadas: codigoOt,
+          personal_tripulacion: huerfanos.join(', ')
+        });
+      }
+    }
+  }
 
   // Jornadas de terreno con columnas de ancho controlado (SPEC-121)
   const esUrbano = (its?.tipo_contexto === 'URBANO') || (!its?.tipo_contexto && !esModalidadMensual);
@@ -436,11 +503,26 @@ function buildItsHtml(data) {
     if (!esViajeJornada) {
       totalHorasReportNum += hrsRep;
     }
-    const numReportFinal = (j.numero_report && j.numero_report.startsWith('VIAJE-'))
-      ? j.numero_report
-      : ((!j.numero_report || esHashHex(j.numero_report) || j.numero_report.length >= 16)
-          ? `REP-${proyecto?.id_proyecto || 'OT'}-${j.id_reporte_avance || (idx + 1)}`
-          : j.numero_report);
+    const rawNumRep = String(j.numero_report || '').trim();
+    const esViajePuroPdf = !j.id_reporte_avance && (
+      esViajeJornada ||
+      rawNumRep.toUpperCase().startsWith('VJ-') ||
+      rawNumRep.toUpperCase().startsWith('VIAJE-')
+    );
+    const esTrasladoPuroPdf = !j.id_reporte_avance && !j.dia_correlativo && (
+      String(j.tipo_servicio || '').toLowerCase().includes('flete') ||
+      String(j.tipo_servicio || '').toLowerCase().includes('traslado') ||
+      rawNumRep.toUpperCase() === 'TRASLADO' ||
+      rawNumRep.toUpperCase().startsWith('FLE-')
+    );
+    const diaCanon = Number(j.dia_correlativo || j.orden || (idx + 1)) || (idx + 1);
+    const numReportFinal = esViajePuroPdf
+      ? (rawNumRep || `VJ-${codigoOt}-${idx + 1}`)
+      : (esTrasladoPuroPdf
+          ? (rawNumRep || 'TRASLADO')
+          : ((j.id_reporte_avance || j.dia_correlativo || rawNumRep.startsWith('REG-') || rawNumRep.startsWith('DOC-FIS-') || esHashHex(rawNumRep) || /^REP-\d+-\d+$/.test(rawNumRep) || !rawNumRep)
+              ? `REP-${codigoOt}-D${diaCanon}`
+              : rawNumRep));
 
     const glosaTexto = j.glosa_fila ||
       edicionLibreMeta?.glosas_filas?.[j.id_jornada] ||

@@ -47,6 +47,304 @@ function esHashHex(str) {
 }
 
 /**
+ * Normaliza el folio del Report Diario en ITS al formato único canónico REP-{OT}-D{Día} (SPEC-046 §10.1 / SPEC-088 INV-13).
+ * Preserva prefijos VJ-... / VIAJE-... únicamente cuando es un registro de viaje puro sin report diario.
+ */
+function normalizarFolioReportCanonico({
+  numero_report,
+  codi_proyecto,
+  id_proyecto,
+  dia_correlativo,
+  id_reporte_avance,
+  tipo_servicio,
+  orden,
+  idx = 0
+} = {}) {
+  const rawNum = String(numero_report || '').trim();
+  const tsStr = String(tipo_servicio || '').trim();
+  const esViajePuro = !id_reporte_avance && (
+    tsStr === 'Registro de Viaje' ||
+    rawNum.toUpperCase().startsWith('VJ-') ||
+    rawNum.toUpperCase().startsWith('VIAJE-')
+  );
+  if (esViajePuro) {
+    return rawNum || `VJ-${codi_proyecto || id_proyecto}-${idx + 1}`;
+  }
+  const esTrasladoSinRep = !id_reporte_avance && !dia_correlativo && esJornadaTraslado({ tipo_servicio: tsStr, numero_report: rawNum });
+  if (esTrasladoSinRep) {
+    return rawNum || 'TRASLADO';
+  }
+  const otCode = codi_proyecto || `OT-${id_proyecto}`;
+  const diaNum = Number(dia_correlativo || orden || (idx + 1)) || (idx + 1);
+  if (
+    id_reporte_avance ||
+    dia_correlativo ||
+    rawNum.startsWith('REG-') ||
+    rawNum.startsWith('DOC-FIS-') ||
+    esHashHex(rawNum) ||
+    /^REP-\d+-\d+$/.test(rawNum) ||
+    !rawNum
+  ) {
+    return `REP-${otCode}-D${diaNum}`;
+  }
+  return rawNum;
+}
+
+/**
+ * Sincroniza transaccionalmente los ajustes RRHH/Viáticos firmados en Report Diario hacia un ITS abierto (SPEC-046 §10.2).
+ */
+async function sincronizarLiquidacionReportEnIts(dbClient, id_proyecto, reportRow, liqDia) {
+  const client = dbClient || pool;
+  const idProy = Number(id_proyecto);
+  if (!idProy || !reportRow || !liqDia) {
+    return { synced: false, reason: 'INVALID_ARGS' };
+  }
+
+  const itsRes = await client.query(`
+    SELECT id_its, estado_its, total_ingresos_facturables
+    FROM tits_informe_termino
+    WHERE id_proyecto = $1
+    ORDER BY version DESC, id_its DESC
+    LIMIT 1;
+  `, [idProy]);
+
+  if (itsRes.rows.length === 0) {
+    return { synced: false, reason: 'NO_ITS' };
+  }
+
+  const its = itsRes.rows[0];
+  const estadoUpper = String(its.estado_its || '').trim().toUpperCase();
+  if (['CONCLUIDO', 'APROBADO', 'RECIBIDO_CONTABILIDAD'].includes(estadoUpper)) {
+    return { synced: false, locked: true };
+  }
+
+  const fechaIso = reportRow.fecha_reporte instanceof Date
+    ? reportRow.fecha_reporte.toISOString().slice(0, 10)
+    : String(reportRow.fecha_reporte || '').slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(fechaIso)) {
+    return { synced: false, reason: 'INVALID_FECHA' };
+  }
+
+  const proyRes = await client.query(`SELECT json_field FROM tpry_proyecto WHERE id_proyecto = $1;`, [idProy]);
+  const jf = proyRes.rows[0]?.json_field || {};
+  const crmPensiones = jf?.crm_v1?.pensiones || jf?.crm_v1?.snapshot_comercial?.pensiones || {};
+  const valsAlim = [crmPensiones.desayuno_costeado, crmPensiones.almuerzo_costeado, crmPensiones.cena_costeado]
+    .map(v => String(v || '').trim().toUpperCase())
+    .filter(Boolean);
+  const alimentacionCargoGsp = valsAlim.length === 0
+    ? true
+    : valsAlim.some(v => v === 'SAN_PABLO' || v === 'GSP');
+
+  let patenteEq = String(reportRow.patente || liqDia.patente || '').trim();
+  const idEquipo = reportRow.id_equipo || liqDia.id_equipo || null;
+  if ((!patenteEq || patenteEq === 'S/P') && idEquipo) {
+    const eqRes = await client.query(`SELECT patente FROM tequ_equipo WHERE id_equipo = $1;`, [idEquipo]);
+    if (eqRes.rows[0]?.patente) patenteEq = eqRes.rows[0].patente;
+  }
+
+  const idOperador = liqDia.id_user_operador || reportRow.id_user_operador || null;
+  let nombreOperador = String(liqDia.operador_nombre || reportRow.operador_nombre || '').trim();
+  if (!nombreOperador && idOperador) {
+    const uOp = await client.query(`SELECT name_frst, apellido_pat FROM tsec_users WHERE id_user = $1;`, [idOperador]);
+    if (uOp.rows[0]) nombreOperador = `${uOp.rows[0].name_frst || ''} ${uOp.rows[0].apellido_pat || ''}`.trim();
+  }
+
+  const idRigger = liqDia.id_user_rigger || reportRow.id_user_rigger || null;
+  let nombreRigger = String(liqDia.rigger_nombre || reportRow.rigger_nombre || '').trim();
+  if (!nombreRigger && idRigger) {
+    const uRig = await client.query(`SELECT name_frst, apellido_pat FROM tsec_users WHERE id_user = $1;`, [idRigger]);
+    if (uRig.rows[0]) nombreRigger = `${uRig.rows[0].name_frst || ''} ${uRig.rows[0].apellido_pat || ''}`.trim();
+  }
+
+  const costosExistRes = await client.query(`
+    SELECT id_costo_item, categoria, id_personal, nombre_personal, patente, concepto_detalle,
+           monto_desayuno, monto_almuerzo, monto_cena, monto_alojamiento, monto_traslado, monto_total
+    FROM tits_costo_operacional
+    WHERE id_its = $1
+      AND TO_CHAR(fecha, 'YYYY-MM-DD') = $2
+    ORDER BY id_costo_item ASC;
+  `, [its.id_its, fechaIso]);
+  const costosDia = costosExistRes.rows || [];
+
+  const normTxt = (s) => String(s || '').replace(/\s+/g, ' ').trim().toUpperCase();
+  const normPat = (p) => String(p || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
+  const matchPersona = (row, idPer, nomPer, allowPatFallback = false) => {
+    if (idPer && row.id_personal && Number(row.id_personal) === Number(idPer)) return true;
+    if (nomPer && row.nombre_personal && normTxt(row.nombre_personal) === normTxt(nomPer)) return true;
+    if (allowPatFallback && patenteEq && row.patente && normPat(row.patente) === normPat(patenteEq)) return true;
+    return false;
+  };
+
+  // a) Sincronizar COSTO_HORA_OPERADOR
+  const cantHorasOp = Number(liqDia.horas_totales_pagar || 0);
+  const precioUnitOp = Number(liqDia.precio_unitario || 0);
+  const montoTotalOp = Math.round(Number(liqDia.monto_total_hora_operador || 0));
+
+  const rowHoraOp = costosDia.find(r =>
+    String(r.categoria || '').toUpperCase() === 'COSTO_HORA_OPERADOR' &&
+    matchPersona(r, idOperador, nombreOperador, true)
+  );
+
+  if (rowHoraOp) {
+    let conceptoUpd = String(rowHoraOp.concepto_detalle || `Liquidación Diaria Operador (${fechaIso})`);
+    const auditMatch = conceptoUpd.match(/<!--AUDIT:(.*?)-->/);
+    if (auditMatch && auditMatch[1]) {
+      try {
+        const auditObj = JSON.parse(auditMatch[1]);
+        auditObj.horas_faena_pagar = Number(liqDia.horas_faena_pagar ?? auditObj.horas_faena_pagar ?? cantHorasOp);
+        auditObj.horas_flete_pagar = Number(liqDia.horas_flete_pagar ?? auditObj.horas_flete_pagar ?? 0);
+        auditObj.tarifa_modificada = Boolean(liqDia.tarifa_modificada ?? auditObj.tarifa_modificada);
+        auditObj.modificado_por = liqDia.nombre_validador_rrhh || auditObj.modificado_por || 'RRHH Report Diario';
+        auditObj.vb_validado = true;
+        conceptoUpd = conceptoUpd.replace(/<!--AUDIT:.*?-->/g, '').trim() + ` <!--AUDIT:${JSON.stringify(auditObj)}-->`;
+      } catch (_) {}
+    }
+    await client.query(`
+      UPDATE tits_costo_operacional
+      SET cantidad_unidades = $1,
+          precio_unitario = $2,
+          monto_total = $3,
+          concepto_detalle = $4,
+          id_personal = COALESCE(id_personal, $5),
+          nombre_personal = COALESCE(NULLIF(nombre_personal, ''), $6)
+      WHERE id_costo_item = $7;
+    `, [cantHorasOp, precioUnitOp, montoTotalOp, conceptoUpd, idOperador, nombreOperador || null, rowHoraOp.id_costo_item]);
+  } else if (montoTotalOp > 0) {
+    const auditObj = {
+      rol_personal: 'OPERADOR',
+      horas_faena_pagar: Number(liqDia.horas_faena_pagar ?? cantHorasOp),
+      horas_flete_pagar: Number(liqDia.horas_flete_pagar ?? 0),
+      tarifa_modificada: Boolean(liqDia.tarifa_modificada),
+      modificado_por: liqDia.nombre_validador_rrhh || 'RRHH Report Diario',
+      vb_validado: true
+    };
+    const conceptoIns = `Liquidación Diaria Operador (${fechaIso}) <!--AUDIT:${JSON.stringify(auditObj)}-->`;
+    await client.query(`
+      INSERT INTO tits_costo_operacional (
+        id_its, categoria, fecha, id_personal, nombre_personal,
+        id_equipo, patente, concepto_detalle, tipo_calculo,
+        cantidad_unidades, precio_unitario, monto_total,
+        monto_desayuno, monto_almuerzo, monto_cena, monto_alojamiento, monto_traslado
+      ) VALUES (
+        $1, 'COSTO_HORA_OPERADOR', $2, $3, $4,
+        $5, $6, $7, 'HORA_OPERADOR',
+        $8, $9, $10,
+        0, 0, 0, 0, 0
+      );
+    `, [its.id_its, fechaIso, idOperador, nombreOperador || 'OPERADOR', idEquipo, patenteEq || null, conceptoIns, cantHorasOp, precioUnitOp, montoTotalOp]);
+  }
+
+  // b) Sincronizar PENSIONES / Alimentación (Operador y Rigger) cuando es costeada por GSP
+  const personasViat = [
+    {
+      rol: 'OPERADOR',
+      idPer: idOperador,
+      nomPer: nombreOperador || 'OPERADOR',
+      montoViat: Math.round(Number(liqDia.monto_viatico_operador || 0))
+    }
+  ];
+  if (liqDia.tiene_rigger) {
+    personasViat.push({
+      rol: 'RIGGER',
+      idPer: idRigger,
+      nomPer: nombreRigger || 'RIGGER',
+      montoViat: Math.round(Number(liqDia.monto_viatico_rigger || 0))
+    });
+  }
+
+  for (const pv of personasViat) {
+    const rowsAlimOp = costosDia.filter(r =>
+      ['PENSIONES', 'ALIMENTACION', 'VIATICOS_ALIMENTACION'].includes(String(r.categoria || '').toUpperCase()) &&
+      matchPersona(r, pv.idPer, pv.nomPer, pv.rol === 'OPERADOR')
+    );
+
+    if (rowsAlimOp.length > 0 && alimentacionCargoGsp) {
+      for (const rAlim of rowsAlimOp) {
+        const catUp = String(rAlim.categoria || '').toUpperCase();
+        if (catUp === 'PENSIONES') {
+          const des = Number(rAlim.monto_desayuno || 0);
+          const alm = Number(rAlim.monto_almuerzo || 0);
+          const cen = Number(rAlim.monto_cena || 0);
+          const alj = Number(rAlim.monto_alojamiento || 0);
+          const tra = Number(rAlim.monto_traslado || 0);
+          const sumComidas = des + alm + cen;
+          let nDes = des;
+          let nAlm = alm;
+          let nCen = cen;
+          if (sumComidas > 0) {
+            nDes = Math.round((des / sumComidas) * pv.montoViat);
+            nAlm = Math.round((alm / sumComidas) * pv.montoViat);
+            nCen = Math.max(0, pv.montoViat - nDes - nAlm);
+          } else {
+            nDes = 0;
+            nAlm = pv.montoViat;
+            nCen = 0;
+          }
+          const totPension = pv.montoViat + alj + tra;
+          await client.query(`
+            UPDATE tits_costo_operacional
+            SET monto_desayuno = $1,
+                monto_almuerzo = $2,
+                monto_cena = $3,
+                monto_total = $4
+            WHERE id_costo_item = $5;
+          `, [nDes, nAlm, nCen, totPension, rAlim.id_costo_item]);
+        } else {
+          await client.query(`
+            UPDATE tits_costo_operacional
+            SET precio_unitario = $1,
+                monto_total = $1
+            WHERE id_costo_item = $2;
+          `, [pv.montoViat, rAlim.id_costo_item]);
+        }
+      }
+    } else if (rowsAlimOp.length === 0 && pv.montoViat > 0 && alimentacionCargoGsp) {
+      await client.query(`
+        INSERT INTO tits_costo_operacional (
+          id_its, categoria, fecha, id_personal, nombre_personal,
+          id_equipo, patente, concepto_detalle, tipo_calculo,
+          cantidad_unidades, precio_unitario, monto_total,
+          monto_desayuno, monto_almuerzo, monto_cena, monto_alojamiento, monto_traslado
+        ) VALUES (
+          $1, 'PENSIONES', $2, $3, $4,
+          $5, $6, $7, 'DESGLOSE_PENSION',
+          1, $8, $8,
+          0, $8, 0, 0, 0
+        );
+      `, [its.id_its, fechaIso, pv.idPer, pv.nomPer, idEquipo, patenteEq || null, `Viático Alimentación (${pv.rol}) — Report Diario`, pv.montoViat]);
+    }
+  }
+
+  // Recalcular totales globales en tits_informe_termino
+  const sumRes = await client.query(`
+    SELECT COALESCE(SUM(monto_total), 0) AS total_costos
+    FROM tits_costo_operacional
+    WHERE id_its = $1;
+  `, [its.id_its]);
+  const totalCostos = Math.round(Number(sumRes.rows[0]?.total_costos || 0));
+  const totalIngresos = Number(its.total_ingresos_facturables || 0);
+  const utilidadBruta = totalIngresos - totalCostos;
+  const margenPct = totalIngresos > 0 ? Number(((utilidadBruta / totalIngresos) * 100).toFixed(2)) : 0;
+
+  await client.query(`
+    UPDATE tits_informe_termino
+    SET total_costos_operacionales = $1,
+        utilidad_bruta = $2,
+        margen_porcentaje = $3,
+        fecha_actualizacion = CURRENT_TIMESTAMP
+    WHERE id_its = $4;
+  `, [totalCostos, utilidadBruta, margenPct, its.id_its]);
+
+  return {
+    synced: true,
+    id_its: its.id_its,
+    total_costos_operacionales: totalCostos,
+    utilidad_bruta: utilidadBruta,
+    margen_porcentaje: margenPct
+  };
+}
+
+/**
  * Construye las filas diarias precalculadas por persona (Operador y Rigger)
  * para las pestañas "Hora Operador" y "Viático Alimentación" según SPEC-078.
  * Preserva las ediciones y validaciones (V°B°) realizadas por Control de Gestión (Yiara).
@@ -500,6 +798,7 @@ const itsController = {
       const repRes = await pool.query(`
         SELECT 
           ra.id_reporte_avance,
+          ra.dia_correlativo,
           TO_CHAR(ra.fecha_reporte, 'YYYY-MM-DD') AS fecha_reporte_fmt,
           ra.fecha_reporte,
           ra.horas_operadas,
@@ -691,6 +990,34 @@ const itsController = {
           p.rol_personal = 'Rigger';
         }
         return p;
+      });
+
+      // Incorporar personal_manual_v1 (deduplicado por id_user o nombre normalizado uppercase)
+      const normNombreUpper = (n) => String(n || '').replace(/\s+/g, ' ').trim().toUpperCase();
+      const personalManualSources = [
+        ...(Array.isArray(proyecto.json_field?.personal_manual_v1) ? proyecto.json_field.personal_manual_v1 : []),
+        ...(Array.isArray(proyecto.json_field?.ejecucion_v1?.personal_manual_v1) ? proyecto.json_field.ejecucion_v1.personal_manual_v1 : []),
+        ...(Array.isArray(proyecto.json_field?.operaciones_v1?.personal_manual_v1) ? proyecto.json_field.operaciones_v1.personal_manual_v1 : [])
+      ];
+      personalManualSources.forEach(pm => {
+        if (!pm || pm.activo === false) return;
+        const nomManual = String(pm.nombre_completo || `${pm.name_frst || pm.nombre || ''} ${pm.apellido_pat || pm.apellido || ''}`).replace(/\s+/g, ' ').trim();
+        if (!nomManual) return;
+        const uidManual = pm.id_user ? Number(pm.id_user) : null;
+        const nomNorm = normNombreUpper(nomManual);
+        const yaExiste = personalAsignado.some(p =>
+          (uidManual && p.id_user && Number(p.id_user) === uidManual) ||
+          normNombreUpper(`${p.name_frst || ''} ${p.apellido_pat || ''}`) === nomNorm
+        );
+        if (!yaExiste) {
+          personalAsignado.push({
+            id_user: uidManual,
+            name_frst: pm.name_frst || pm.nombre || nomManual,
+            apellido_pat: pm.apellido_pat || pm.apellido || '',
+            email: pm.email || '',
+            rol_personal: pm.rol_personal || pm.cargo || 'Personal Operacional'
+          });
+        }
       });
 
       // Filtrar reports evidentemente incompletos/inválidos (sin hora_termino, 0 hrs operadas y 0 hrs facturables)
@@ -902,6 +1229,7 @@ const itsController = {
             jd.id_jornada,
             jd.id_its,
             jd.id_reporte_avance,
+            ra.dia_correlativo,
             TO_CHAR(jd.fecha, 'YYYY-MM-DD') AS fecha,
             jd.numero_ot,
             jd.id_equipo,
@@ -969,6 +1297,7 @@ const itsController = {
               if (matchRep) {
                 usedReportIds.add(Number(matchRep.id_reporte_avance));
                 j.id_reporte_avance = j.id_reporte_avance || matchRep.id_reporte_avance;
+                j.dia_correlativo = j.dia_correlativo || matchRep.dia_correlativo;
                 j.cliente_firma_canvas_base64 = matchRep.cliente_firma_canvas_base64 || j.cliente_firma_canvas_base64;
                 j.cliente_nombre = j.cliente_nombre || matchRep.cliente_nombre;
                 j.cliente_cargo = j.cliente_cargo || matchRep.cliente_cargo;
@@ -976,14 +1305,21 @@ const itsController = {
                 j.accuracy_firma = j.accuracy_firma || matchRep.accuracy_firma;
                 j.horometro_inicio = j.horometro_inicio || matchRep.horometro_inicio;
                 j.horometro_termino = j.horometro_termino || matchRep.horometro_termino;
-                if (!j.numero_report || esHashHex(j.numero_report) || (matchRep.token_report && matchRep.token_report.startsWith(j.numero_report) && !j.numero_report.startsWith('REP-'))) {
-                  j.numero_report = `REP-${id_proyecto}-${matchRep.id_reporte_avance || (idx + 1)}`;
-                }
                 if (matchRep.cliente_firma_canvas_base64 || matchRep.codigo_validacion_fes) {
                   j.tipo_respaldo = 'DIGITAL_FES';
                 }
               }
             }
+            j.numero_report = normalizarFolioReportCanonico({
+              numero_report: j.numero_report,
+              codi_proyecto: proyecto.codi_proyecto,
+              id_proyecto,
+              dia_correlativo: j.dia_correlativo,
+              id_reporte_avance: j.id_reporte_avance,
+              tipo_servicio: j.tipo_servicio,
+              orden: j.orden,
+              idx
+            });
           });
         }
 
@@ -1241,6 +1577,7 @@ const itsController = {
                 id_jornada: null,
                 id_its: its.id_its,
                 id_reporte_avance: r.id_reporte_avance,
+                dia_correlativo: r.dia_correlativo || (idx + 1),
                 fecha: r.fecha_reporte_fmt || (r.fecha_reporte ? new Date(r.fecha_reporte).toISOString().slice(0, 10) : new Date().toISOString().slice(0, 10)),
                 numero_ot: proyecto.codi_proyecto || `OT-${proyecto.id_proyecto}`,
                 id_equipo: r.id_equipo,
@@ -1387,9 +1724,15 @@ const itsController = {
           jornadas.forEach((j, idx) => {
             const normP = (j.patente || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
             if (!j.conductor_nombre && !j.operador_nombre) {
-              const rMatch = (repRes.rows || []).find(r => (r.patente || '').replace(/[^A-Z0-9]/gi, '').toUpperCase() === normP || (r.id_equipo && j.id_equipo && Number(r.id_equipo) === Number(j.id_equipo)));
-              if (rMatch && (rMatch.op_nombre || rMatch.id_user_operador)) {
-                j.operador_nombre = [rMatch.op_nombre, rMatch.op_apellido].filter(Boolean).join(' ').trim();
+              const rMatch = (repRes.rows || []).find(r =>
+                (j.id_reporte_avance && Number(r.id_reporte_avance) === Number(j.id_reporte_avance)) ||
+                ((r.patente || '').replace(/[^A-Z0-9]/gi, '').toUpperCase() === normP || (r.id_equipo && j.id_equipo && Number(r.id_equipo) === Number(j.id_equipo)))
+              );
+              if (rMatch) {
+                j.dia_correlativo = j.dia_correlativo || rMatch.dia_correlativo;
+                if (rMatch.op_nombre || rMatch.id_user_operador) {
+                  j.operador_nombre = [rMatch.op_nombre, rMatch.op_apellido].filter(Boolean).join(' ').trim();
+                }
               }
               const vMatch = (viajesRows || []).find(v => (v.patente || '').replace(/[^A-Z0-9]/gi, '').toUpperCase() === normP || (v.id_equipo && j.id_equipo && Number(v.id_equipo) === Number(j.id_equipo)));
               if (vMatch && (vMatch.chofer_nombre || vMatch.id_user_chofer)) {
@@ -1405,11 +1748,16 @@ const itsController = {
                 if (pCh) j.conductor_nombre = [pCh.name_frst, pCh.apellido_pat].filter(Boolean).join(' ').trim();
               }
             }
-            if (!j.numero_report || esHashHex(j.numero_report) || j.numero_report.length >= 16) {
-              j.numero_report = (j.tipo_servicio === 'Registro de Viaje')
-                ? `VIAJE-${id_proyecto}-${idx + 1}`
-                : `REP-${id_proyecto}-${j.id_reporte_avance || (idx + 1)}`;
-            }
+            j.numero_report = normalizarFolioReportCanonico({
+              numero_report: j.numero_report,
+              codi_proyecto: proyecto.codi_proyecto,
+              id_proyecto,
+              dia_correlativo: j.dia_correlativo,
+              id_reporte_avance: j.id_reporte_avance,
+              tipo_servicio: j.tipo_servicio,
+              orden: j.orden,
+              idx
+            });
           });
 
           if (edicionLibreMeta?.conductores) {
@@ -1634,14 +1982,20 @@ const itsController = {
           const tipoResp = tieneDoc || esReg 
             ? 'FISICO_MANUAL' 
             : ((r.codigo_validacion_fes || r.cliente_firma_canvas_base64) ? 'DIGITAL_FES' : 'PENDIENTE');
-          const numRep = (r.token_report && r.token_report.startsWith('REG-')) 
-            ? r.token_report 
-            : (tieneDoc ? `DOC-FIS-${r.id_reporte_avance}` : `REP-${id_proyecto}-${r.id_reporte_avance || (idx + 1)}`);
+          const numRep = normalizarFolioReportCanonico({
+            numero_report: r.token_report,
+            codi_proyecto: proyecto.codi_proyecto,
+            id_proyecto,
+            dia_correlativo: r.dia_correlativo || (idx + 1),
+            id_reporte_avance: r.id_reporte_avance,
+            idx
+          });
 
           jornadas.push({
             id_jornada: null,
             id_its: null,
             id_reporte_avance: r.id_reporte_avance,
+            dia_correlativo: r.dia_correlativo || (idx + 1),
             fecha: r.fecha_reporte_fmt || (r.fecha_reporte ? new Date(r.fecha_reporte).toISOString().slice(0, 10) : new Date().toISOString().slice(0, 10)),
             numero_ot: proyecto.codi_proyecto || `OT-${proyecto.id_proyecto}`,
             id_equipo: r.id_equipo,
@@ -1972,56 +2326,149 @@ const itsController = {
 
       // SPEC-136: Eliminado fallback a proyecto.json_field.operaciones_v1 para evitar resurrección de equipos obsoletos.
 
-      equiposAsignados = Array.from(equiposMap.values()).map(eq => {
+      // Incorporar personal_manual_v1 almacenado en cabecera ITS (categorias_sin_costo) si existe
+      const personalManualIts = Array.isArray(its?.categorias_sin_costo?.personal_manual_v1)
+        ? its.categorias_sin_costo.personal_manual_v1
+        : [];
+      personalManualIts.forEach(pm => {
+        if (!pm || pm.activo === false) return;
+        const nomManual = String(pm.nombre_completo || `${pm.name_frst || pm.nombre || ''} ${pm.apellido_pat || pm.apellido || ''}`).replace(/\s+/g, ' ').trim();
+        if (!nomManual) return;
+        const uidManual = pm.id_user ? Number(pm.id_user) : null;
+        const nomNorm = normNombreUpper(nomManual);
+        const yaExiste = personalAsignado.some(p =>
+          (uidManual && p.id_user && Number(p.id_user) === uidManual) ||
+          normNombreUpper(`${p.name_frst || ''} ${p.apellido_pat || ''}`) === nomNorm
+        );
+        if (!yaExiste) {
+          personalAsignado.push({
+            id_user: uidManual,
+            name_frst: pm.name_frst || pm.nombre || nomManual,
+            apellido_pat: pm.apellido_pat || pm.apellido || '',
+            email: pm.email || '',
+            rol_personal: pm.rol_personal || pm.cargo || 'Personal Operacional'
+          });
+        }
+      });
+
+      const equiposArr = Array.from(equiposMap.values());
+      const esTipoGrua = (eqObj) => String(eqObj?.tipo_equipo || '').toUpperCase().includes('GRÚA') || String(eqObj?.tipo_equipo || '').toUpperCase().includes('GRUA');
+      const esTipoTransporte = (eqObj) => String(eqObj?.tipo_equipo || '').toUpperCase().includes('TRACTO') || String(eqObj?.tipo_equipo || '').toUpperCase().includes('CAMION');
+      const countEquiposGrua = equiposArr.filter(esTipoGrua).length;
+      const countEquiposTrans = equiposArr.filter(esTipoTransporte).length;
+      const personasImpresasKeys = new Set();
+
+      const registrarPersonaEnLista = (lista, vistosSet, { id_user = null, nombre = '', cargo = '' }) => {
+        const cleanNom = String(nombre || '').replace(/\s+/g, ' ').trim();
+        if (!cleanNom) return;
+        const nomNorm = normNombreUpper(cleanNom);
+        const uKey = id_user ? `U_${Number(id_user)}` : null;
+        const nKey = `N_${nomNorm}`;
+        if ((uKey && vistosSet.has(uKey)) || vistosSet.has(nKey)) return;
+        if (uKey) {
+          vistosSet.add(uKey);
+          personasImpresasKeys.add(uKey);
+        }
+        vistosSet.add(nKey);
+        personasImpresasKeys.add(nKey);
+        lista.push({ id_user: id_user ? Number(id_user) : null, nombre: cleanNom, cargo });
+      };
+
+      equiposAsignados = equiposArr.map(eq => {
         const normP = (eq.patente || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
-        let operadorNombre = '';
-        let conductorNombre = '';
-        let riggerNombre = '';
+        const matchEquipo = (item) =>
+          (normP && (item.patente || '').replace(/[^A-Z0-9]/gi, '').toUpperCase() === normP) ||
+          (item.id_equipo && eq.id_equipo && Number(item.id_equipo) === Number(eq.id_equipo));
 
-        // 1. Cruzar con reportsRows (tedp_reporte_avance)
-        const rMatch = reportsRows.find(r => (r.patente || '').replace(/[^A-Z0-9]/gi, '').toUpperCase() === normP || (r.id_equipo && eq.id_equipo && Number(r.id_equipo) === Number(eq.id_equipo)));
-        if (rMatch) {
-          if (rMatch.op_nombre) operadorNombre = `${rMatch.op_nombre} ${rMatch.op_apellido || ''}`.trim();
-          if (rMatch.rig_nombre) riggerNombre = `${rMatch.rig_nombre} ${rMatch.rig_apellido || ''}`.trim();
-        }
+        const operadoresList = [];
+        const conductoresList = [];
+        const riggersList = [];
+        const vistosEq = new Set();
 
-        // 2. Cruzar con viajesRows (tequ_log_desplazamiento)
-        const vMatch = viajesRows.find(v => (v.patente || '').replace(/[^A-Z0-9]/gi, '').toUpperCase() === normP || (v.id_equipo && eq.id_equipo && Number(v.id_equipo) === Number(eq.id_equipo)));
-        if (vMatch && vMatch.chofer_nombre) {
-          conductorNombre = `${vMatch.chofer_nombre} ${vMatch.chofer_apellido || ''}`.trim();
-        }
+        // 1. Recolectar TODOS los operadores y riggers desde reportsRows (tedp_reporte_avance)
+        const rMatches = (reportsRows || []).filter(matchEquipo);
+        rMatches.forEach(r => {
+          const opNom = `${r.op_nombre || ''} ${r.op_apellido || ''}`.trim();
+          if (opNom) registrarPersonaEnLista(operadoresList, vistosEq, { id_user: r.id_user_operador, nombre: opNom, cargo: 'Operador Grúa' });
+          const rigNom = `${r.rig_nombre || ''} ${r.rig_apellido || ''}`.trim();
+          if (rigNom) registrarPersonaEnLista(riggersList, vistosEq, { id_user: r.id_user_rigger, nombre: rigNom, cargo: 'Rigger' });
+        });
 
-        // 3. Fallback dinámico desde personalAsignado según el tipo de equipo
-        const esGrua = String(eq.tipo_equipo || '').toUpperCase().includes('GRÚA') || String(eq.tipo_equipo || '').toUpperCase().includes('GRUA');
-        const esTransporte = String(eq.tipo_equipo || '').toUpperCase().includes('TRACTO') || String(eq.tipo_equipo || '').toUpperCase().includes('CAMION');
+        // 2. Recolectar TODOS los conductores desde viajesRows (tequ_log_desplazamiento)
+        const vMatches = (viajesRows || []).filter(matchEquipo);
+        vMatches.forEach(v => {
+          const condNom = `${v.chofer_nombre || ''} ${v.chofer_apellido || ''}`.trim();
+          if (condNom) registrarPersonaEnLista(conductoresList, vistosEq, { id_user: v.id_user_chofer, nombre: condNom, cargo: 'Conductor Tracto Camión' });
+        });
+
+        // 3. Recolectar desde jornadas ITS (ediciones manuales o jornadas cargadas)
+        const jMatches = (jornadas || []).filter(j => !esJornadaTraslado(j) && matchEquipo(j));
+        jMatches.forEach(j => {
+          if (j.operador_nombre) {
+            registrarPersonaEnLista(operadoresList, vistosEq, { nombre: j.operador_nombre, cargo: 'Operador Grúa' });
+          }
+          if (j.conductor_nombre) {
+            registrarPersonaEnLista(conductoresList, vistosEq, { nombre: j.conductor_nombre, cargo: 'Conductor Tracto Camión' });
+          }
+        });
+
+        // 4. Recolectar TODOS los tripulantes compatibles desde personalAsignado (tpry_rel_persona + personal_manual_v1)
+        const esGrua = esTipoGrua(eq);
+        const esTransporte = esTipoTransporte(eq);
 
         if (esGrua) {
-          if (!operadorNombre) {
-            const pOp = personalAsignado.find(p => String(p.rol_personal || '').toUpperCase().includes('OPERADOR'));
-            if (pOp) operadorNombre = `${pOp.name_frst} ${pOp.apellido_pat || ''}`.trim();
+          if (operadoresList.length === 0 || countEquiposGrua <= 1) {
+            personalAsignado
+              .filter(p => String(p.rol_personal || '').toUpperCase().includes('OPERADOR'))
+              .forEach(pOp => {
+                const nom = `${pOp.name_frst || ''} ${pOp.apellido_pat || ''}`.trim();
+                registrarPersonaEnLista(operadoresList, vistosEq, { id_user: pOp.id_user, nombre: nom, cargo: 'Operador Grúa' });
+              });
           }
-          if (!riggerNombre) {
-            const pRig = personalAsignado.find(p => String(p.rol_personal || '').toUpperCase().includes('RIGGER'));
-            if (pRig) riggerNombre = `${pRig.name_frst} ${pRig.apellido_pat || ''}`.trim();
+          if (riggersList.length === 0 || countEquiposGrua <= 1) {
+            personalAsignado
+              .filter(p => String(p.rol_personal || '').toUpperCase().includes('RIGGER'))
+              .forEach(pRig => {
+                const nom = `${pRig.name_frst || ''} ${pRig.apellido_pat || ''}`.trim();
+                registrarPersonaEnLista(riggersList, vistosEq, { id_user: pRig.id_user, nombre: nom, cargo: 'Rigger' });
+              });
           }
         } else if (esTransporte) {
-          if (!conductorNombre) {
-            const pCond = personalAsignado.find(p => {
-              const rol = String(p.rol_personal || '').toUpperCase();
-              return rol.includes('CONDUCTOR') || rol.includes('CHOFER') || rol.includes('CAMA BAJA') || rol.includes('TRACTO');
-            });
-            if (pCond) conductorNombre = `${pCond.name_frst} ${pCond.apellido_pat || ''}`.trim();
+          if (conductoresList.length === 0 || countEquiposTrans <= 1) {
+            personalAsignado
+              .filter(p => {
+                const rol = String(p.rol_personal || '').toUpperCase();
+                return rol.includes('CONDUCTOR') || rol.includes('CHOFER') || rol.includes('CAMA BAJA') || rol.includes('TRACTO');
+              })
+              .forEach(pCond => {
+                const nom = `${pCond.name_frst || ''} ${pCond.apellido_pat || ''}`.trim();
+                registrarPersonaEnLista(conductoresList, vistosEq, { id_user: pCond.id_user, nombre: nom, cargo: 'Conductor Tracto Camión' });
+              });
           }
-          if (!riggerNombre) {
-            const pRig = personalAsignado.find(p => String(p.rol_personal || '').toUpperCase().includes('RIGGER'));
-            if (pRig) riggerNombre = `${pRig.name_frst} ${pRig.apellido_pat || ''}`.trim();
+          if (riggersList.length === 0) {
+            personalAsignado
+              .filter(p => String(p.rol_personal || '').toUpperCase().includes('RIGGER'))
+              .forEach(pRig => {
+                const nom = `${pRig.name_frst || ''} ${pRig.apellido_pat || ''}`.trim();
+                registrarPersonaEnLista(riggersList, vistosEq, { id_user: pRig.id_user, nombre: nom, cargo: 'Rigger' });
+              });
           }
         }
 
+        const operadorNombre = operadoresList.map(x => x.nombre).join(', ');
+        const conductorNombre = conductoresList.map(x => x.nombre).join(', ');
+        const riggerNombre = riggersList.map(x => x.nombre).join(', ');
+
         const tripPartes = [];
-        if (operadorNombre) tripPartes.push(`${operadorNombre} (Operador Grúa)`);
-        if (conductorNombre && conductorNombre !== operadorNombre && !esGrua) tripPartes.push(`${conductorNombre} (Conductor Tracto Camión)`);
-        if (riggerNombre) tripPartes.push(`${riggerNombre} (Rigger)`);
+        operadoresList.forEach(p => tripPartes.push(`${p.nombre} (${p.cargo})`));
+        if (!esGrua) {
+          conductoresList.forEach(p => {
+            if (!operadoresList.some(op => normNombreUpper(op.nombre) === normNombreUpper(p.nombre))) {
+              tripPartes.push(`${p.nombre} (${p.cargo})`);
+            }
+          });
+        }
+        riggersList.forEach(p => tripPartes.push(`${p.nombre} (${p.cargo})`));
 
         const lineaComercialEq = resolverLineaEquipoComercial(eq.id_equipo, eq.tipo_equipo, eq.modelo);
         const jorEqMatch = (jornadas || []).find(j => !esJornadaTraslado(j) && j.tipo_servicio !== 'Registro de Viaje' && (
@@ -2067,6 +2514,48 @@ const itsController = {
           es_equipo_operativo: esOperativoReal
         };
       });
+
+      // Regla Cero Huérfanos (INV-ITS-TRIPULACION-COMPLETA): toda persona activa en personalAsignado debe quedar impresa en el equipo principal (o dotación general)
+      const huerfanosPersonal = [];
+      personalAsignado.forEach(p => {
+        const nom = `${p.name_frst || ''} ${p.apellido_pat || ''}`.replace(/\s+/g, ' ').trim();
+        if (!nom) return;
+        const uKey = p.id_user ? `U_${Number(p.id_user)}` : null;
+        const nKey = `N_${normNombreUpper(nom)}`;
+        if ((uKey && personasImpresasKeys.has(uKey)) || personasImpresasKeys.has(nKey)) return;
+        if (uKey) personasImpresasKeys.add(uKey);
+        personasImpresasKeys.add(nKey);
+        const cargoStr = p.rol_personal || 'Personal Operacional';
+        huerfanosPersonal.push({ nombre: nom, cargo: cargoStr, label: `${nom} (${cargoStr})` });
+      });
+
+      if (huerfanosPersonal.length > 0) {
+        const eqPrincipal = equiposAsignados.find(e => e.es_equipo_operativo) || equiposAsignados[0];
+        if (eqPrincipal) {
+          const baseTrip = eqPrincipal.tripulacion_str && eqPrincipal.tripulacion_str !== 'Personal GSP Asignado'
+            ? eqPrincipal.tripulacion_str
+            : '';
+          eqPrincipal.tripulacion_str = [baseTrip, ...huerfanosPersonal.map(h => h.label)].filter(Boolean).join(', ');
+        } else {
+          equiposAsignados.push({
+            id_equipo: null,
+            patente: 'PERSONAL',
+            modelo: 'DOTACIÓN GENERAL DE FAENA',
+            tipo_equipo: 'PERSONAL',
+            capacidad_maxima: 0,
+            unidad_capacidad: '',
+            rol_equipo: 'Dotación General',
+            operador_nombre: huerfanosPersonal.map(h => h.nombre).join(', '),
+            conductor_nombre: '',
+            rigger_nombre: '',
+            tripulacion_str: huerfanosPersonal.map(h => h.label).join(', '),
+            horas_minimas: 'NO APLICA',
+            valor_hora: 0,
+            glosa_comercial: proyecto?.glosa_servicio || proyecto?.nombre_proyecto || 'DOTACIÓN GENERAL DE FAENA',
+            es_equipo_operativo: false
+          });
+        }
+      }
 
       // REQ-1124: Normalizar formato HH:mm y calcular HRS SERVICIO (según régimen URBANO/RURAL) y HRS VIÁTICOS (universal SALIDA -> RETORNO)
       const regimenContextoFinal = (its && its.tipo_contexto) ? its.tipo_contexto : (tipoContexto || 'URBANO');
@@ -2280,6 +2769,14 @@ const itsController = {
       await client.query('DELETE FROM tits_jornada_detalle WHERE id_its = $1', [idIts]);
 
       if (Array.isArray(jornadas) && jornadas.length > 0) {
+        const proyCodRes = await client.query(`SELECT codi_proyecto FROM tpry_proyecto WHERE id_proyecto = $1;`, [id_proyecto]);
+        const codiProyGuardar = proyCodRes.rows[0]?.codi_proyecto || `OT-${id_proyecto}`;
+        const repDiaRes = await client.query(
+          `SELECT id_reporte_avance, dia_correlativo FROM tedp_reporte_avance WHERE id_proyecto = $1;`,
+          [id_proyecto]
+        );
+        const repDiaMap = new Map((repDiaRes.rows || []).map(r => [Number(r.id_reporte_avance), r.dia_correlativo]));
+
         if (!categoriasSinCostoObj.edicion_libre_v1) categoriasSinCostoObj.edicion_libre_v1 = {};
         if (!categoriasSinCostoObj.edicion_libre_v1.glosas_filas) categoriasSinCostoObj.edicion_libre_v1.glosas_filas = {};
         if (!categoriasSinCostoObj.edicion_libre_v1.conductores) categoriasSinCostoObj.edicion_libre_v1.conductores = {};
@@ -2327,6 +2824,17 @@ const itsController = {
           } else if (!['Hora', 'Mensual', 'Fijo', 'Valor Fijo', 'Valor Fijo / Jornada', 'Registro de Viaje', 'Traslado', 'Flete Ida y Retorno', 'Flete Solo Ida', 'Flete Solo Retorno', 'Visita Terreno', 'Interno'].includes(tipoServicioFila)) {
             tipoServicioFila = 'Hora';
           }
+          const diaCorrGuardar = j.dia_correlativo || (j.id_reporte_avance ? repDiaMap.get(Number(j.id_reporte_avance)) : null);
+          const numRepGuardar = normalizarFolioReportCanonico({
+            numero_report: j.numero_report,
+            codi_proyecto: codiProyGuardar,
+            id_proyecto,
+            dia_correlativo: diaCorrGuardar,
+            id_reporte_avance: j.id_reporte_avance,
+            tipo_servicio: tipoServicioFila,
+            orden: j.orden || oIdx,
+            idx: oIdx - 1
+          });
           await client.query(`
             INSERT INTO tits_jornada_detalle (
               id_its, id_reporte_avance, fecha, numero_ot, id_equipo, patente,
@@ -2343,7 +2851,7 @@ const itsController = {
             idIts,
             j.id_reporte_avance || null,
             j.fecha,
-            j.numero_ot || `OT-${id_proyecto}`,
+            j.numero_ot || codiProyGuardar || `OT-${id_proyecto}`,
             j.id_equipo || null,
             j.patente || 'S/P',
             tipoServicioFila,
@@ -2356,7 +2864,7 @@ const itsController = {
             j.horas_report || 0,
             tarifa,
             subtotal,
-            j.numero_report || null,
+            numRepGuardar || null,
             j.es_oculta === true,
             j.vb_conciliado === true,
             oIdx++
@@ -4420,7 +4928,9 @@ const itsController = {
   // Fallback compatibilidad previa
   async firmarPasoITS(req, res) {
     return itsController.firmarFesITS(req, res);
-  }
+  },
+
+  sincronizarLiquidacionReportEnIts
 };
 
 module.exports = itsController;

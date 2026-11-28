@@ -70,13 +70,25 @@
     </v-card>
 
     <div v-else class="space-y-6">
-      <!-- REQ-1060: Aviso de jornada de un día anterior sin cerrar -->
-      <div v-if="jornadaDiaAnterior" class="bg-orange-950/70 border-2 border-orange-500/70 rounded-2xl p-4 text-white">
-        <div class="text-sm font-black uppercase text-orange-300 mb-1">⚠️ Jornada anterior sin cerrar</div>
-        <div class="text-sm text-slate-100">
-          Tiene una jornada abierta del <strong>{{ form.fecha_reporte }}</strong> (iniciada {{ form.hora_inicio }} hrs).
-          Registre su término y la firma del mandante para cerrarla antes de iniciar una nueva.
+      <!-- REQ-1060 / INV-16: Aviso amigable de turno activo iniciado previamente -->
+      <div v-if="jornadaDiaAnterior" class="bg-amber-950/70 border-2 border-amber-500/70 rounded-2xl p-4 text-white space-y-3">
+        <div>
+          <div class="text-sm font-black uppercase text-amber-300 mb-1">🌙 Turno en Curso</div>
+          <div class="text-sm text-slate-100">
+            Turno en curso iniciado el <strong>{{ form.fecha_reporte }}</strong> a las <strong>{{ form.hora_inicio }}</strong> hrs.
+            Si corresponde a su turno nocturno, registre término y firma abajo.
+          </div>
         </div>
+        <v-btn
+          variant="outlined"
+          color="amber-lighten-2"
+          size="small"
+          class="font-bold text-xs text-none rounded-xl"
+          :loading="iniciandoNuevaJornadaForzada"
+          @click="iniciarNuevaJornadaDejandoAnteriorPmo"
+        >
+          No pude firmar este turno — Dejar para PMO e iniciar nueva jornada de hoy
+        </v-btn>
       </div>
 
       <!-- REQ-1060: OT sin equipo asignado -->
@@ -399,9 +411,17 @@
         >
           <!-- Hora Término (Numérico HH : MM sin reloj circular) -->
           <div class="mb-4">
-            <label class="text-sm font-black text-red-400 text-uppercase mb-1.5 d-block tracking-wider">
-              🔴 HORA DE TÉRMINO DE FAENA *
-            </label>
+            <div class="d-flex align-center justify-space-between mb-1.5 ga-2 flex-wrap">
+              <label class="text-sm font-black text-red-400 text-uppercase tracking-wider">
+                🔴 HORA DE TÉRMINO DE FAENA *
+              </label>
+              <span
+                v-if="calculoHoras.cruzaMedianoche"
+                class="text-xs font-mono font-black text-indigo-200 bg-indigo-950/90 px-2.5 py-1 rounded-lg border border-indigo-400/60"
+              >
+                🌙 Turno nocturno (+1 día)
+              </span>
+            </div>
             <div class="d-flex align-center justify-center ga-2 bg-slate-950 border-2 border-slate-700 rounded-2xl p-3">
               <div class="flex-1 text-center">
                 <span class="text-[10px] font-bold text-slate-400 uppercase d-block mb-1">HORA (00-23)</span>
@@ -688,6 +708,9 @@
                 <div class="text-lg sm:text-xl font-mono font-black text-white mt-0.5">
                   {{ form.hora_inicio }} - {{ form.hora_termino }}
                 </div>
+                <div v-if="calculoHoras.cruzaMedianoche" class="text-[10px] font-mono font-bold text-indigo-300 mt-0.5">
+                  🌙 Turno nocturno (+1 día)
+                </div>
               </div>
               <div class="p-2.5 bg-slate-900/90 rounded-2xl border border-white/10">
                 <div class="text-xs uppercase font-black text-slate-300 tracking-wider">Colación</div>
@@ -890,7 +913,7 @@
 </template>
 
 <script setup>
-import { ref, reactive, computed, watch, onMounted } from 'vue'
+import { ref, reactive, computed, watch, onMounted, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import api from '@/services/api'
 import SignatureField from '@/components/SignatureField.vue'
@@ -1296,14 +1319,17 @@ const comprimirYAsignar = (event, callback) => {
 // Cálculo reactivo en vivo de horas
 const calculoHoras = computed(() => {
   if (!form.hora_inicio || !form.hora_termino) {
-    return { efectivas: 0, facturables: horasMinimas.value, sobretiempo: 0, standbyCliente: 0, standbyGsp: 0 }
+    return { efectivas: 0, facturables: horasMinimas.value, sobretiempo: 0, standbyCliente: 0, standbyGsp: 0, cruzaMedianoche: false }
   }
 
   const [hIni, mIni] = form.hora_inicio.split(':').map(Number)
   const [hFin, mFin] = form.hora_termino.split(':').map(Number)
 
-  let minutosTotales = (hFin * 60 + mFin) - (hIni * 60 + mIni)
-  if (minutosTotales < 0) minutosTotales += 24 * 60
+  const minIni = hIni * 60 + mIni
+  let minFin = hFin * 60 + mFin
+  const cruzaMedianoche = minFin < minIni
+  if (cruzaMedianoche) minFin += 24 * 60
+  const minutosTotales = minFin - minIni
 
   const stbyCliente = Number(form.horas_standby_cliente || 0)
   const stbyGsp = Number(form.horas_standby_gsp || 0)
@@ -1328,9 +1354,21 @@ const calculoHoras = computed(() => {
     sobretiempo,
     totalComputable,
     standbyCliente: stbyCliente,
-    standbyGsp: stbyGsp
+    standbyGsp: stbyGsp,
+    cruzaMedianoche
   }
 })
+
+const fechaHoyServidor = ref(fechaHoyChile())
+const iniciandoNuevaJornadaForzada = ref(false)
+let omitirWatchFecha = false
+
+const horaActualChile = () => new Date().toLocaleTimeString('es-CL', {
+  timeZone: 'America/Santiago',
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false
+}).slice(0, 5)
 
 // Persistir automáticamente cualquier cambio del formulario en localStorage
 watch(form, () => {
@@ -1339,6 +1377,7 @@ watch(form, () => {
 
 // SPEC-088 INV-11: Al cambiar fecha del reporte en Fase 1, refrescar contexto de flota asignada para esa fecha
 watch(() => form.fecha_reporte, (newVal, oldVal) => {
+  if (omitirWatchFecha) return
   if (newVal && oldVal && newVal !== oldVal && faseVisual.value === 1) {
     cargarContexto()
   }
@@ -1458,13 +1497,18 @@ const cargarContexto = async (idEqParam = null) => {
       }
 
       // Si hay una jornada activa, precargarla y pasar directo a Momento 2
+      if (d.fecha_hoy) {
+        fechaHoyServidor.value = d.fecha_hoy
+      }
       if (d.jornada_activa) {
         const j = d.jornada_activa
         idReporteAvanceActivo.value = j.id_reporte_avance
         idReporteAvanceRuta.value = j.id_reporte_avance
         jornadaDiaAnterior.value = Boolean(j.es_dia_anterior)
         if (j.fecha_reporte_str) {
+          omitirWatchFecha = true
           form.fecha_reporte = j.fecha_reporte_str
+          nextTick(() => { omitirWatchFecha = false })
         }
         if (j.hora_inicio_str && j.hora_inicio_str !== '00:00') {
           form.hora_inicio = j.hora_inicio_str
@@ -1481,10 +1525,10 @@ const cargarContexto = async (idEqParam = null) => {
         form.foto_odometro_termino = j.foto_odometro_termino || null
         if (!j.hora_inicio_str && j.fecha_inicio_servicio) {
           try {
-            const d = new Date(j.fecha_inicio_servicio)
-            if (!isNaN(d.getTime())) {
-              const hh = String(d.getHours()).padStart(2, '0')
-              const mm = String(d.getMinutes()).padStart(2, '0')
+            const dtIni = new Date(j.fecha_inicio_servicio)
+            if (!isNaN(dtIni.getTime())) {
+              const hh = String(dtIni.getHours()).padStart(2, '0')
+              const mm = String(dtIni.getMinutes()).padStart(2, '0')
               if (`${hh}:${mm}` !== '00:00') form.hora_inicio = `${hh}:${mm}`
             } else {
               const t = j.fecha_inicio_servicio.split('T')[1] || ''
@@ -1506,12 +1550,21 @@ const cargarContexto = async (idEqParam = null) => {
 
         // REQ-1108: form.horometro_termino permanece vacío (null) para obligar digitación manual
       } else {
-        // Sin jornada abierta para esta OT/equipo: el respaldo local (si existía) ya no es válido
+        // Rollover limpio 12h (INV-16): sin jornada abierta para esta OT/equipo, limpiar respaldo y arrancar en Momento 1 del día actual
         idReporteAvanceActivo.value = null
+        idReporteAvanceRuta.value = null
         jornadaDiaAnterior.value = false
         faseVisual.value = 1
+        localStorage.removeItem(claveRespaldoJornada())
+        if (respaldo) {
+          borrarRespaldoJornada()
+          borrarBorradorFormulario()
+        }
+        omitirWatchFecha = true
+        form.fecha_reporte = d.fecha_hoy || fechaHoyChile()
+        nextTick(() => { omitirWatchFecha = false })
+        diaCorrelativo.value = d.dia_sugerido || 1
         sincronizarCajasHora()
-        if (respaldo) borrarRespaldoJornada()
         horometroMinimoInicio.value = Number(d.horometro_sugerido || 0)
         // REQ-1108: form.horometro_inicio permanece vacío (null) para obligar digitación manual
         if (d.odometro_sugerido && form.odometro_inicio === null) {
@@ -1552,6 +1605,78 @@ const resolverIdOperador = () => {
   }
   const op = personas.value.find(p => (p.rol_asignado || '').toUpperCase().includes('OPERADOR'))
   return op?.id_user || idUserSesion() || null
+}
+
+const iniciarNuevaJornadaDejandoAnteriorPmo = async () => {
+  try {
+    if (esRiggerExclusivoEnIzaje.value) {
+      snackbar.text = '🛑 En servicios de Izaje el Report Diario es único y lo emite el Operador de la grúa'
+      snackbar.color = 'error'
+      snackbar.show = true
+      return
+    }
+    if (!esLineaProfesional.value && !equipoSeleccionado.value?.id_equipo) {
+      snackbar.text = '⚠️ Esta OT no tiene una grúa asignada. Contacte a Control de Gestión.'
+      snackbar.color = 'error'
+      snackbar.show = true
+      return
+    }
+    const idOperador = resolverIdOperador()
+    if (!idOperador) {
+      snackbar.text = '⚠️ No se pudo identificar al operador. Cierre sesión y vuelva a ingresar.'
+      snackbar.color = 'error'
+      snackbar.show = true
+      return
+    }
+    iniciandoNuevaJornadaForzada.value = true
+    const hoy = fechaHoyServidor.value || fechaHoyChile()
+    const horaAhora = horaActualChile()
+    const payload = {
+      id_proyecto: Number(idProyecto.value),
+      id_equipo: equipoSeleccionado.value?.id_equipo ? Number(equipoSeleccionado.value.id_equipo) : null,
+      id_user_operador: idOperador,
+      id_user_rigger: personas.value.find(p => (p.rol_asignado || '').toUpperCase().includes('RIGGER'))?.id_user || null,
+      dia_correlativo: diaCorrelativo.value,
+      fecha_reporte: hoy,
+      hora_inicio: horaAhora,
+      horometro_inicio: null,
+      odometro_inicio: null,
+      forzar_nueva_jornada: true,
+      device_timestamp: new Date().toISOString()
+    }
+    const res = await api.post('/operaciones/report/inicio-jornada', payload)
+    if (res.data && res.data.success) {
+      borrarRespaldoJornada()
+      borrarBorradorFormulario()
+      idReporteAvanceActivo.value = res.data.data?.id_reporte_avance || null
+      idReporteAvanceRuta.value = res.data.data?.id_reporte_avance || null
+      jornadaDiaAnterior.value = false
+      omitirWatchFecha = true
+      form.fecha_reporte = hoy
+      nextTick(() => { omitirWatchFecha = false })
+      form.hora_inicio = horaAhora
+      sincronizarCajasHora()
+      if (idReporteAvanceActivo.value) {
+        guardarRespaldoJornada({
+          id_reporte_avance: idReporteAvanceActivo.value,
+          id_equipo: payload.id_equipo,
+          fecha_reporte: hoy
+        })
+      }
+      snackbar.text = '✅ Turno anterior dejado para PMO e iniciada nueva jornada de hoy.'
+      snackbar.color = 'success'
+      snackbar.show = true
+      await cargarContexto()
+    }
+  } catch (err) {
+    console.error('Error al iniciar nueva jornada forzada:', err)
+    const data = err.response?.data || {}
+    snackbar.text = data.message || data.error || err.message || 'Error al iniciar nueva jornada'
+    snackbar.color = 'error'
+    snackbar.show = true
+  } finally {
+    iniciandoNuevaJornadaForzada.value = false
+  }
 }
 
 // Guardar Momento 1 (Inicio de Jornada)

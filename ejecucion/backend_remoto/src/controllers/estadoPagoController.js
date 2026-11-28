@@ -137,10 +137,92 @@ exports.getReportesDiariosPorProyecto = async (req, res) => {
 function normalizarFechaCorteIso(val) {
   if (!val) return null;
   if (val instanceof Date && !isNaN(val.getTime())) {
+    if (val.getUTCHours() === 0 && val.getUTCMinutes() === 0 && val.getUTCSeconds() === 0) {
+      return val.toISOString().slice(0, 10);
+    }
+    const santiagoIso = val.toLocaleDateString('en-CA', { timeZone: 'America/Santiago' });
+    if (/^\d{4}-\d{2}-\d{2}$/.test(santiagoIso)) return santiagoIso;
     return val.toISOString().slice(0, 10);
   }
   const s = String(val).trim().slice(0, 10);
   return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : null;
+}
+
+/**
+ * Detecta si las filas persistidas en tedp_estado_pago_detalle corresponden a una glosa sintética genérica 1.00 GL
+ * heredada que no debe pisar el desglose horario/comercial real (SPEC-038 INV-EDP-14).
+ */
+function esDetallePlaceholderGenerico(rows = [], montoNetoEdp = null, tieneEdicionManual = false) {
+  if (!Array.isArray(rows) || rows.length === 0) return false;
+  return rows.some(r => {
+    const concepto = String(r?.concepto || '').trim();
+    const conceptoLow = concepto.toLowerCase();
+    const esGlosaSintetica =
+      conceptoLow.includes('servicio operacional y arriendo de grúa según liquidación aprobada') ||
+      conceptoLow.includes('servicio operacional y arriendo de grua segun liquidacion aprobada');
+    if (esGlosaSintetica) return true;
+
+    if (!tieneEdicionManual && rows.length === 1) {
+      const unidad = String(r?.unidad_cobro || r?.unidad || '').trim().toUpperCase();
+      const cant = Number(parseFloat(String(r?.cantidad ?? 0).replace(',', '.')) || 0);
+      const precio = Math.round(Number(r?.precio_unitario || 0));
+      const sub = Math.round(Number(r?.monto_subtotal || 0));
+      const netoRef = montoNetoEdp !== null && montoNetoEdp !== undefined ? Math.round(Number(montoNetoEdp)) : sub;
+      if (unidad === 'GL' && Math.abs(cant - 1) < 0.01 && precio > 0 && (precio === sub || (netoRef > 0 && precio === netoRef))) {
+        return true;
+      }
+    }
+    return false;
+  });
+}
+
+async function validarPermisoEdicionEdp(req, idUserParam = null) {
+  let idUser = idUserParam ? Number(idUserParam) : (req.user?.id_user ? Number(req.user.id_user) : null);
+  if (!idUser) {
+    const sol = await resolverUsuarioSolicitantePdf(req, db);
+    if (sol?.id_user) idUser = Number(sol.id_user);
+  }
+  if (!idUser) {
+    return { status: 400, message: 'id_user es requerido' };
+  }
+
+  const uRes = await db.query(`
+    SELECT u.id_user, u.name_frst, u.apellido_pat, u.email, ur.id_rol, r.name_rol
+    FROM tsec_users u
+    LEFT JOIN tsec_user_roles ur ON u.id_user = ur.id_user
+    LEFT JOIN tsec_roles r ON ur.id_rol = r.id_rol
+    WHERE u.id_user = $1;
+  `, [idUser]);
+
+  if (uRes.rows.length === 0) {
+    return { status: 404, message: 'Usuario no encontrado' };
+  }
+
+  const usuario = uRes.rows[0];
+  const nombreCompleto = `${usuario.name_frst || ''} ${usuario.apellido_pat || ''}`.toLowerCase();
+  const email = (usuario.email || '').toLowerCase();
+
+  const tieneRolAdmin = uRes.rows.some(r => Number(r.id_rol) === 1 || (r.name_rol || '').toUpperCase().includes('ADMIN'));
+  const tieneRolConta = uRes.rows.some(r => Number(r.id_rol) === 33 || (r.name_rol || '').toUpperCase().includes('CONTA') || (r.name_rol || '').toUpperCase().includes('TESOR'));
+  const tieneRolPmoOpe = uRes.rows.some(r => [6, 31, 32, 35].includes(Number(r.id_rol)) || (r.name_rol || '').toUpperCase().includes('PMO') || (r.name_rol || '').toUpperCase().includes('GESTION') || (r.name_rol || '').toUpperCase().includes('OPERAC'));
+  const esEmailAdmin = email.includes('sgajardo') || email.includes('admin');
+  const esPamela = nombreCompleto.includes('pamela') || email.includes('pamela');
+  const esYiaraOJorge = email.includes('controlflota') || email.includes('jponce') || Number(usuario.id_user) === 65;
+
+  const esHabilitado = tieneRolAdmin || tieneRolConta || tieneRolPmoOpe || esEmailAdmin || esPamela || esYiaraOJorge;
+  if (!esHabilitado) {
+    return {
+      status: 403,
+      message: 'Acceso Denegado: Solo Pamela (Gerente de Tesorería), Yiara Mendoza (Control de Gestión), Jorge Ponce, Operaciones o Administradores pueden modificar el EDP.'
+    };
+  }
+
+  return {
+    ok: true,
+    usuario,
+    tieneRolAdmin,
+    esEmailAdmin
+  };
 }
 
 function reconstruirFlujoEdpRelacional(edpRow, { requiereOc = false, tieneOc = false, foliosOverride = null } = {}) {
@@ -523,17 +605,23 @@ exports.emitirCorteEdp = async (req, res) => {
     let ordenIdx = 1;
     for (const it of lineasDetalle) {
       let cantNum = 1;
-      if (typeof it.cantidad === 'number' && !isNaN(it.cantidad)) {
+      if (typeof it.cantidad_numerica === 'number' && !isNaN(it.cantidad_numerica)) {
+        cantNum = it.cantidad_numerica;
+      } else if (typeof it.cantidad === 'number' && !isNaN(it.cantidad)) {
         cantNum = it.cantidad;
-      } else if (it.cantidad) {
+      } else if (it.cantidad !== undefined && it.cantidad !== null) {
         const strCant = String(it.cantidad).trim();
         const m = strCant.match(/^-?\d+(?:[\.,]\d+)?/);
         cantNum = m ? parseFloat(m[0].replace(',', '.')) : 1;
       }
-      if (isNaN(cantNum) || cantNum <= 0) cantNum = 1;
+      if (isNaN(cantNum) || cantNum < 0) cantNum = 1;
 
-      const precioUnit = Number(it.precio_unitario || it.tarifa_unitaria || 0) || 0;
-      const montoSub = Number(it.monto_subtotal || it.subtotal || Math.round(cantNum * precioUnit)) || 0;
+      const precioUnit = Number(it.precio_unitario ?? it.tarifa_unitaria ?? 0) || 0;
+      const montoSub = (it.monto_subtotal !== undefined && it.monto_subtotal !== null && !isNaN(Number(it.monto_subtotal)))
+        ? Math.round(Number(it.monto_subtotal))
+        : ((it.subtotal !== undefined && it.subtotal !== null && !isNaN(Number(it.subtotal)))
+            ? Math.round(Number(it.subtotal))
+            : Math.round(cantNum * precioUnit));
 
       await client.query(`
         INSERT INTO tedp_estado_pago_detalle (
@@ -544,7 +632,7 @@ exports.emitirCorteEdp = async (req, res) => {
         ordenIdx++,
         String(it.concepto || it.descripcion || 'Servicio Operativo').slice(0, 255),
         it.subtitulo ? String(it.subtitulo) : null,
-        String(it.unidad_cobro || it.unidad || 'GL').slice(0, 20),
+        String(it.unidad_cobro || it.unidad || 'Horas').slice(0, 20),
         cantNum,
         precioUnit,
         montoSub
@@ -776,6 +864,9 @@ exports.generarPdfEdp = async (req, res) => {
       const edpRes = await db.query(
         isByProyecto
           ? `SELECT e.*, p.codi_proyecto, p.json_field AS proy_json,
+                    TO_CHAR(e.fecha_emision, 'YYYY-MM-DD') AS fecha_emision_iso,
+                    TO_CHAR(e.fecha_corte_inicio, 'YYYY-MM-DD') AS fecha_corte_inicio_iso,
+                    TO_CHAR(e.fecha_corte_fin, 'YYYY-MM-DD') AS fecha_corte_fin_iso,
                     u1.name_frst AS u1_name, u1.apellido_pat AS u1_apellido, u1.email AS u1_email, u1.rut AS u1_rut,
                     u2.name_frst AS u2_name, u2.apellido_pat AS u2_apellido, u2.email AS u2_email, u2.rut AS u2_rut,
                     ud.name_frst AS ud_name, ud.apellido_pat AS ud_apellido, ud.email AS ud_email
@@ -790,6 +881,9 @@ exports.generarPdfEdp = async (req, res) => {
                e.id_edp DESC
              LIMIT 1;`
           : `SELECT e.*, p.codi_proyecto, p.json_field AS proy_json,
+                    TO_CHAR(e.fecha_emision, 'YYYY-MM-DD') AS fecha_emision_iso,
+                    TO_CHAR(e.fecha_corte_inicio, 'YYYY-MM-DD') AS fecha_corte_inicio_iso,
+                    TO_CHAR(e.fecha_corte_fin, 'YYYY-MM-DD') AS fecha_corte_fin_iso,
                     u1.name_frst AS u1_name, u1.apellido_pat AS u1_apellido, u1.email AS u1_email, u1.rut AS u1_rut,
                     u2.name_frst AS u2_name, u2.apellido_pat AS u2_apellido, u2.email AS u2_email, u2.rut AS u2_rut,
                     ud.name_frst AS ud_name, ud.apellido_pat AS ud_apellido, ud.email AS ud_email
@@ -1151,10 +1245,13 @@ exports.generarPdfEdp = async (req, res) => {
     );
     const sumaDetallesPers = detallesPersistidos.reduce((acc, d) => acc + Number(d.monto_subtotal || 0), 0);
     const tieneEdicionManual = Boolean(edp?.snapshot_conciliacion_json?.edicion_manual_lineas);
-    const detallesPersCuadranConEdp = ((edpCerradoFacturado || tieneEdicionManual) && detallesPersistidos.length > 0 && Number(edp?.monto_neto) > 0) ||
+    const esPlaceholderPers = !tieneEdicionManual && esDetallePlaceholderGenerico(detallesPersistidos, edp?.monto_neto, tieneEdicionManual);
+    const detallesPersCuadranConEdp = !esPlaceholderPers && (
+      ((edpCerradoFacturado || tieneEdicionManual) && detallesPersistidos.length > 0 && Number(edp?.monto_neto) > 0) ||
       (detallesPersistidos.length > 0 && Number(edp?.monto_neto) > 0 &&
       Math.round(sumaDetallesPers - descuentoMonto) === Math.round(Number(edp.monto_neto)) &&
-      (conciliacion.monto_neto === 0 || Math.round(Number(edp.monto_neto)) === conciliacion.monto_neto));
+      (conciliacion.monto_neto === 0 || Math.round(Number(edp.monto_neto)) === conciliacion.monto_neto))
+    );
 
     if (detallesPersCuadranConEdp) {
       detalles_adicionales = detallesPersistidos;
@@ -1162,6 +1259,80 @@ exports.generarPdfEdp = async (req, res) => {
       subtotalBase = Math.round(totalNetoFinal + descuentoMonto);
       totalIvaFinal = Math.round(totalNetoFinal * 0.19);
       totalBrutoFinal = totalNetoFinal + totalIvaFinal;
+    } else if (esPlaceholderPers && Array.isArray(conciliacion.detalles_pdf) && conciliacion.detalles_pdf.length > 0) {
+      let detallesReparados = conciliacion.detalles_pdf;
+      const netoEdpObj = Number(edp?.monto_neto || 0);
+      const netoConc = Number(conciliacion.monto_neto || 0);
+      if (edpCerradoFacturado && netoEdpObj > 0 && netoConc > 0 && Math.round(netoConc) !== Math.round(netoEdpObj)) {
+        const subObjetivo = Math.round(netoEdpObj + descuentoMonto);
+        const sumConcBase = detallesReparados.reduce((acc, d) => acc + Number(d.monto_subtotal || 0), 0);
+        if (sumConcBase > 0 && Math.round(sumConcBase) !== subObjetivo) {
+          const factor = subObjetivo / sumConcBase;
+          let acum = 0;
+          detallesReparados = detallesReparados.map((d, idx) => {
+            if (idx === detallesReparados.length - 1) {
+              const subRest = Math.max(0, subObjetivo - acum);
+              const cantN = Number(d.cantidad_numerica ?? parseFloat(String(d.cantidad ?? 1).replace(',', '.'))) || 1;
+              return {
+                ...d,
+                monto_subtotal: subRest,
+                precio_unitario: cantN > 0 ? Math.round(subRest / cantN) : subRest
+              };
+            }
+            const subAj = Math.round(Number(d.monto_subtotal || 0) * factor);
+            acum += subAj;
+            const cantN = Number(d.cantidad_numerica ?? parseFloat(String(d.cantidad ?? 1).replace(',', '.'))) || 1;
+            return {
+              ...d,
+              monto_subtotal: subAj,
+              precio_unitario: cantN > 0 ? Math.round(subAj / cantN) : subAj
+            };
+          });
+        }
+      }
+      detalles_adicionales = detallesReparados;
+      if (edpCerradoFacturado && netoEdpObj > 0) {
+        totalNetoFinal = Math.round(netoEdpObj);
+        subtotalBase = Math.round(totalNetoFinal + descuentoMonto);
+        totalIvaFinal = Math.round(totalNetoFinal * 0.19);
+        totalBrutoFinal = totalNetoFinal + totalIvaFinal;
+      }
+
+      // Auto-reparar tedp_estado_pago_detalle reemplazando la fila sintética por las líneas reales
+      if (edp?.id_edp) {
+        try {
+          await db.query(`DELETE FROM tedp_estado_pago_detalle WHERE id_edp = $1;`, [edp.id_edp]);
+          let ordRep = 1;
+          for (const it of detallesReparados) {
+            let cantNum = 1;
+            if (typeof it.cantidad_numerica === 'number' && !isNaN(it.cantidad_numerica)) {
+              cantNum = it.cantidad_numerica;
+            } else if (typeof it.cantidad === 'number' && !isNaN(it.cantidad)) {
+              cantNum = it.cantidad;
+            } else if (it.cantidad !== undefined && it.cantidad !== null) {
+              const m = String(it.cantidad).trim().match(/^-?\d+(?:[\.,]\d+)?/);
+              cantNum = m ? parseFloat(m[0].replace(',', '.')) : 1;
+            }
+            if (isNaN(cantNum) || cantNum < 0) cantNum = 1;
+            await db.query(`
+              INSERT INTO tedp_estado_pago_detalle (
+                id_edp, orden_linea, concepto, subtitulo, unidad_cobro, cantidad, precio_unitario, monto_subtotal
+              ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8);
+            `, [
+              edp.id_edp,
+              ordRep++,
+              String(it.concepto || 'Servicio de Izaje').slice(0, 255),
+              it.subtitulo ? String(it.subtitulo) : null,
+              String(it.unidad_cobro || it.unidad || 'Horas').slice(0, 20),
+              cantNum,
+              Number(it.precio_unitario || 0) || 0,
+              Math.round(Number(it.monto_subtotal || 0))
+            ]);
+          }
+        } catch (errRep) {
+          console.warn('[EDP_AUTO_REPARACION_DETALLE] Advertencia:', errRep.message);
+        }
+      }
     } else {
       detalles_adicionales = conciliacion.detalles_pdf;
     }
@@ -1173,8 +1344,9 @@ exports.generarPdfEdp = async (req, res) => {
       totalBrutoFinal = totalNetoFinal + totalIvaFinal;
     }
 
-    const fInicio = reports[0]?.fecha_reporte || crmV1.fecha_inicio || jf.datos_generales?.fecha_inicio || proyecto.fecha_plan_ini || new Date().toISOString().split('T')[0];
+    const fInicio = reports[0]?.fecha_reporte || crmV1.fecha_inicio || jf.datos_generales?.fecha_inicio || proyecto.fecha_plan_ini || new Date().toLocaleDateString('en-CA', { timeZone: 'America/Santiago' });
     const fFin = reports[reports.length - 1]?.fecha_reporte || crmV1.fecha_termino || jf.datos_generales?.fecha_termino || proyecto.fecha_plan_fin || fInicio;
+    const hoySantiagoIso = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Santiago' });
 
     const edpConsolidado = {
       id_edp: edp?.id_edp || 1,
@@ -1183,9 +1355,9 @@ exports.generarPdfEdp = async (req, res) => {
       naturaleza_edp: naturalezaEdpPdf,
       tipo_emision: edp?.tipo_emision || modoEdp,
       folio_its: itsRow?.folio_its || null,
-      fecha_emision: edp?.fecha_emision || new Date(),
-      fecha_corte_inicio: edp?.fecha_corte_inicio || fInicio,
-      fecha_corte_fin: edp?.fecha_corte_fin || fFin,
+      fecha_emision: edp?.fecha_emision_iso || normalizarFechaCorteIso(edp?.fecha_emision) || hoySantiagoIso,
+      fecha_corte_inicio: edp?.fecha_corte_inicio_iso || normalizarFechaCorteIso(edp?.fecha_corte_inicio) || normalizarFechaCorteIso(fInicio) || fInicio,
+      fecha_corte_fin: edp?.fecha_corte_fin_iso || normalizarFechaCorteIso(edp?.fecha_corte_fin) || normalizarFechaCorteIso(fFin) || fFin,
       dias_totales: Math.max(reports.length, 1),
       horas_facturables_totales: totalHorasFact,
       monto_subtotal_base: subtotalBase,
@@ -1440,45 +1612,116 @@ exports.getVisor360Proyecto = async (req, res) => {
   }
 };
 
+// 7.5 Edición Gobernada de Fechas en Carátula EDP (SPEC-038 INV-EDP-15)
+exports.actualizarFechasEdp = async (req, res) => {
+  try {
+    const idEdp = Number(req.params.id_edp);
+    if (!idEdp) {
+      return res.status(400).json({ success: false, message: 'id_edp es requerido y debe ser numérico.' });
+    }
+
+    const perm = await validarPermisoEdicionEdp(req, req.body?.id_user);
+    if (!perm.ok) {
+      return res.status(perm.status).json({ success: false, message: perm.message });
+    }
+
+    const { fecha_emision, fecha_corte_inicio, fecha_corte_fin } = req.body || {};
+    const fEmiIso = fecha_emision ? normalizarFechaCorteIso(fecha_emision) : null;
+    const fIniIso = fecha_corte_inicio ? normalizarFechaCorteIso(fecha_corte_inicio) : null;
+    const fFinIso = fecha_corte_fin ? normalizarFechaCorteIso(fecha_corte_fin) : null;
+
+    if (fecha_emision && !fEmiIso) {
+      return res.status(400).json({ success: false, message: 'Formato inválido para fecha_emision (use YYYY-MM-DD).' });
+    }
+    if (fecha_corte_inicio && !fIniIso) {
+      return res.status(400).json({ success: false, message: 'Formato inválido para fecha_corte_inicio (use YYYY-MM-DD).' });
+    }
+    if (fecha_corte_fin && !fFinIso) {
+      return res.status(400).json({ success: false, message: 'Formato inválido para fecha_corte_fin (use YYYY-MM-DD).' });
+    }
+
+    const curRes = await db.query(
+      `SELECT id_edp, estado_edp,
+              TO_CHAR(fecha_emision, 'YYYY-MM-DD') AS fecha_emision_iso,
+              TO_CHAR(fecha_corte_inicio, 'YYYY-MM-DD') AS fecha_corte_inicio_iso,
+              TO_CHAR(fecha_corte_fin, 'YYYY-MM-DD') AS fecha_corte_fin_iso
+       FROM tedp_estado_pago
+       WHERE id_edp = $1;`,
+      [idEdp]
+    );
+    if (curRes.rows.length === 0) {
+      return res.status(404).json({ success: false, message: 'Estado de Pago no encontrado.' });
+    }
+    const edpCur = curRes.rows[0];
+    if (String(edpCur.estado_edp || '').toUpperCase() === 'FACTURADO_CONFORME') {
+      return res.status(409).json({
+        success: false,
+        message: 'No se pueden modificar fechas de un Estado de Pago cerrado en FACTURADO_CONFORME.'
+      });
+    }
+
+    const finalIni = fIniIso || edpCur.fecha_corte_inicio_iso;
+    const finalFin = fFinIso || edpCur.fecha_corte_fin_iso;
+    if (finalIni && finalFin && finalFin < finalIni) {
+      return res.status(400).json({
+        success: false,
+        message: 'La fecha de término del corte (fecha_corte_fin) debe ser mayor o igual a la fecha de inicio (fecha_corte_inicio).'
+      });
+    }
+
+    const updRes = await db.query(
+      `UPDATE tedp_estado_pago
+       SET fecha_emision = COALESCE($1::date, fecha_emision),
+           fecha_corte_inicio = COALESCE($2::date, fecha_corte_inicio),
+           fecha_corte_fin = COALESCE($3::date, fecha_corte_fin),
+           updated_at = NOW()
+       WHERE id_edp = $4
+       RETURNING id_edp, numero_edp,
+                 TO_CHAR(fecha_emision, 'YYYY-MM-DD') AS fecha_emision,
+                 TO_CHAR(fecha_corte_inicio, 'YYYY-MM-DD') AS fecha_corte_inicio,
+                 TO_CHAR(fecha_corte_fin, 'YYYY-MM-DD') AS fecha_corte_fin,
+                 estado_edp;`,
+      [fEmiIso, fIniIso, fFinIso, idEdp]
+    );
+
+    return res.status(200).json({
+      success: true,
+      message: 'Fechas de carátula EDP actualizadas exitosamente.',
+      data: updRes.rows[0]
+    });
+  } catch (error) {
+    console.error('[EDP_FECHAS] Error actualizando fechas del EDP:', error);
+    return res.status(500).json({ success: false, message: 'Error al actualizar fechas del EDP', error: error.message });
+  }
+};
+
 // 8. Guardar Ajustes de Tarifas y Descuentos Exclusivo de Tesorería (Pamela) (Spec 57 / REQ-028)
 exports.guardarAjustesTesoreria = async (req, res) => {
   try {
-    const { id_proyecto, id_edp, id_user, lineas_ajustadas, descuento_global, motivo_ajuste } = req.body;
+    const {
+      id_proyecto, id_edp, id_user, lineas_ajustadas, descuento_global, motivo_ajuste,
+      fecha_emision, fecha_corte_inicio, fecha_corte_fin
+    } = req.body;
     if (!id_proyecto || !id_user) {
       return res.status(400).json({ success: false, message: 'id_proyecto e id_user son requeridos' });
     }
 
-    // Validar rol de Tesorería (Pamela / GSP_CONTA) o Administrador (Sergio Gajardo / Admin)
-    const uRes = await db.query(`
-      SELECT u.id_user, u.name_frst, u.apellido_pat, u.email, ur.id_rol, r.name_rol
-      FROM tsec_users u
-      LEFT JOIN tsec_user_roles ur ON u.id_user = ur.id_user
-      LEFT JOIN tsec_roles r ON ur.id_rol = r.id_rol
-      WHERE u.id_user = $1;
-    `, [id_user]);
-
-    if (uRes.rows.length === 0) {
-      return res.status(404).json({ success: false, message: 'Usuario no encontrado' });
+    const perm = await validarPermisoEdicionEdp(req, id_user);
+    if (!perm.ok) {
+      return res.status(perm.status).json({ success: false, message: perm.message });
     }
+    const { usuario, tieneRolAdmin, esEmailAdmin } = perm;
 
-    const usuario = uRes.rows[0];
-    const nombreCompleto = `${usuario.name_frst || ''} ${usuario.apellido_pat || ''}`.toLowerCase();
-    const email = (usuario.email || '').toLowerCase();
-
-    // Evaluar si alguno de sus roles es Admin, Contabilidad/Tesorería, o Control de Gestión/Operaciones
-    const tieneRolAdmin = uRes.rows.some(r => Number(r.id_rol) === 1 || (r.name_rol || '').toUpperCase().includes('ADMIN'));
-    const tieneRolConta = uRes.rows.some(r => Number(r.id_rol) === 33 || (r.name_rol || '').toUpperCase().includes('CONTA') || (r.name_rol || '').toUpperCase().includes('TESOR'));
-    const tieneRolPmoOpe = uRes.rows.some(r => [6, 31, 32, 35].includes(Number(r.id_rol)) || (r.name_rol || '').toUpperCase().includes('PMO') || (r.name_rol || '').toUpperCase().includes('GESTION') || (r.name_rol || '').toUpperCase().includes('OPERAC'));
-    const esEmailAdmin = email.includes('sgajardo') || email.includes('admin');
-    const esPamela = nombreCompleto.includes('pamela') || email.includes('pamela');
-    const esYiaraOJorge = email.includes('controlflota') || email.includes('jponce') || Number(usuario.id_user) === 65;
-
-    const esHabilitado = tieneRolAdmin || tieneRolConta || tieneRolPmoOpe || esEmailAdmin || esPamela || esYiaraOJorge;
-
-    if (!esHabilitado) {
-      return res.status(403).json({
+    const fEmiIso = fecha_emision ? normalizarFechaCorteIso(fecha_emision) : null;
+    const fIniIso = fecha_corte_inicio ? normalizarFechaCorteIso(fecha_corte_inicio) : null;
+    const fFinIso = fecha_corte_fin ? normalizarFechaCorteIso(fecha_corte_fin) : null;
+    if ((fecha_emision && !fEmiIso) || (fecha_corte_inicio && !fIniIso) || (fecha_corte_fin && !fFinIso)) {
+      return res.status(400).json({ success: false, message: 'Formato inválido en fechas de carátula (use YYYY-MM-DD).' });
+    }
+    if (fIniIso && fFinIso && fFinIso < fIniIso) {
+      return res.status(400).json({
         success: false,
-        message: 'Acceso Denegado: Solo Pamela (Gerente de Tesorería), Yiara Mendoza (Control de Gestión), Jorge Ponce o Administradores pueden modificar líneas y tarifas del EDP.'
+        message: 'La fecha de término del corte (fecha_corte_fin) no puede ser anterior a la fecha de inicio (fecha_corte_inicio).'
       });
     }
 
@@ -1499,13 +1742,17 @@ exports.guardarAjustesTesoreria = async (req, res) => {
     // Sincronizar ajuste en tedp_estado_pago relacional (SPEC-141) cuando aplica a un EDP emitido
     const targetEdpRes = id_edp
       ? await db.query(
-          `SELECT id_edp, monto_subtotal_base, monto_neto, descuento_tesoreria, estado_edp
+          `SELECT id_edp, monto_subtotal_base, monto_neto, descuento_tesoreria, estado_edp,
+                  TO_CHAR(fecha_corte_inicio, 'YYYY-MM-DD') AS fecha_corte_inicio_iso,
+                  TO_CHAR(fecha_corte_fin, 'YYYY-MM-DD') AS fecha_corte_fin_iso
              FROM tedp_estado_pago
             WHERE id_edp = $1 AND id_proyecto = $2`,
           [Number(id_edp), Number(id_proyecto)]
         )
       : await db.query(
-          `SELECT id_edp, monto_subtotal_base, monto_neto, descuento_tesoreria, estado_edp
+          `SELECT id_edp, monto_subtotal_base, monto_neto, descuento_tesoreria, estado_edp,
+                  TO_CHAR(fecha_corte_inicio, 'YYYY-MM-DD') AS fecha_corte_inicio_iso,
+                  TO_CHAR(fecha_corte_fin, 'YYYY-MM-DD') AS fecha_corte_fin_iso
              FROM tedp_estado_pago
             WHERE id_proyecto = $1
               AND COALESCE(estado_edp, '') NOT IN ('ANULADO', 'FACTURADO_CONFORME')
@@ -1516,6 +1763,14 @@ exports.guardarAjustesTesoreria = async (req, res) => {
 
     if (targetEdpRes.rows.length > 0) {
       const edpRow = targetEdpRes.rows[0];
+      const finalIni = fIniIso || edpRow.fecha_corte_inicio_iso;
+      const finalFin = fFinIso || edpRow.fecha_corte_fin_iso;
+      if (finalIni && finalFin && finalFin < finalIni) {
+        return res.status(400).json({
+          success: false,
+          message: 'La fecha de término del corte (fecha_corte_fin) no puede ser anterior a la fecha de inicio (fecha_corte_inicio).'
+        });
+      }
       let sumLineas = 0;
       if (Array.isArray(lineas_ajustadas) && lineas_ajustadas.length > 0) {
         for (const l of lineas_ajustadas) {
@@ -1563,6 +1818,7 @@ exports.guardarAjustesTesoreria = async (req, res) => {
         }
       }
 
+      const puedeEditarFechas = String(edpRow.estado_edp || '').toUpperCase() !== 'FACTURADO_CONFORME';
       await db.query(
         `UPDATE tedp_estado_pago
             SET monto_subtotal_base = $1,
@@ -1572,13 +1828,21 @@ exports.guardarAjustesTesoreria = async (req, res) => {
                 monto_neto = $5,
                 monto_iva = $6,
                 monto_total = $7,
+                fecha_emision = CASE WHEN $9::boolean THEN COALESCE($10::date, fecha_emision) ELSE fecha_emision END,
+                fecha_corte_inicio = CASE WHEN $9::boolean THEN COALESCE($11::date, fecha_corte_inicio) ELSE fecha_corte_inicio END,
+                fecha_corte_fin = CASE WHEN $9::boolean THEN COALESCE($12::date, fecha_corte_fin) ELSE fecha_corte_fin END,
+                updated_at = NOW(),
                 snapshot_conciliacion_json = jsonb_set(
                   COALESCE(snapshot_conciliacion_json, '{}'::jsonb),
                   '{edicion_manual_lineas}',
                   'true'::jsonb
                 )
           WHERE id_edp = $8`,
-        [subtotalBase, descuentoNum, motivoLimpio, Number(usuario.id_user), nuevoNeto, nuevoIva, nuevoTotal, edpRow.id_edp]
+        [
+          subtotalBase, descuentoNum, motivoLimpio, Number(usuario.id_user),
+          nuevoNeto, nuevoIva, nuevoTotal, edpRow.id_edp,
+          puedeEditarFechas, fEmiIso, fIniIso, fFinIso
+        ]
       );
       ajusteRegistro.id_edp = edpRow.id_edp;
     } else {

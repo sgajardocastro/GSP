@@ -279,6 +279,7 @@ function buildReportDiarioHtml(data) {
 
   const codiOT = report.codi_proyecto || proyecto?.codi_proyecto || `GSP-OT-${report.id_proyecto}`;
   const diaNum = report.dia_correlativo || 1;
+  const folioCanonico = `REP-${codiOT}-D${diaNum}`;
   const fechaServicio = formatDateCL(report.fecha_reporte || new Date());
   const horaInicio = formatTime(report.fecha_inicio_servicio, '08:00');
   const horaTermino = formatTime(report.fecha_termino_servicio, '18:00');
@@ -700,7 +701,7 @@ function buildReportDiarioHtml(data) {
         </td>
         <td class="folio-col">
           <div class="badge-doc">Report Diario Digital</div>
-          <div class="folio-number">FOLIO: REP-${codiOT}-D${diaNum}</div>
+          <div class="folio-number">FOLIO: ${folioCanonico}</div>
           <div style="font-size: 9px; color: #475569; margin-top: 2px;">Fecha Emisión: <strong>${fechaServicio}</strong></div>
         </td>
       </tr>
@@ -814,9 +815,10 @@ function buildReportDiarioHtml(data) {
             <span style="color: ${codigoFes ? '#166534' : '#b45309'};">${codigoFes ? 'CERTIFICACIÓN DIGITAL ANALISTA PMO' : 'CONTROL OPERACIONAL GSP'}</span>
             <span style="color: ${codigoFes ? '#166534' : '#b45309'}; font-size: 8.5px;">${codigoFes ? 'CONTROL GESTIÓN' : 'EMISIÓN EN FAENA'}</span>
           </div>
-          <div class="fes-seal-zone">
+          <div class="fes-seal-zone" style="height: auto; min-height: 75px;">
             <div class="fes-stamp">${codigoFes ? '🔒 FIRMA ELECTRÓNICA SIMPLE (FES)' : '📋 REGISTRO OPERATIVO DE FAENA'}</div>
-            <div class="fes-code">${codigoFes || `REP-OPERATIVO-${report.id_reporte_avance || 'FAENA'}`}</div>
+            <div class="fes-code">${folioCanonico}</div>
+            ${codigoFes ? `<div style="font-size: 8px; font-weight: 700; color: #166534; font-family: 'Courier New', Courier, monospace; margin-top: 1px;">Sello FES: ${codigoFes}</div>` : ''}
             <div class="fes-legend">${codigoFes ? 'Validado con Clave Secreta PIN y Trazabilidad Criptográfica SHA-256' : 'Registrado en faena con firma táctil mandante y georreferencia GPS'}</div>
           </div>
           <div class="sig-data">

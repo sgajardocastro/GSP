@@ -44,6 +44,11 @@ function formatDateCL(dateStr) {
     if (d.getUTCHours() === 0 && d.getUTCMinutes() === 0 && d.getUTCSeconds() === 0) {
       return `${String(d.getUTCDate()).padStart(2, '0')}/${String(d.getUTCMonth() + 1).padStart(2, '0')}/${d.getUTCFullYear()}`;
     }
+    const santiagoIso = d.toLocaleDateString('en-CA', { timeZone: 'America/Santiago' });
+    const mS = santiagoIso.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (mS) {
+      return `${mS[3]}/${mS[2]}/${mS[1]}`;
+    }
     return `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
   } catch (e) {
     return String(dateStr);
@@ -261,18 +266,39 @@ function buildEdpHtml(data) {
         }
       ];
 
-  const rowsFinancieroHtml = detallesLista.map((it) => `
+  const rowsFinancieroHtml = detallesLista.map((it) => {
+    const conceptoTxt = String(it.concepto || 'Servicio de Izaje').trim();
+    const subtituloTxt = String(it.subtitulo || '').trim();
+    const mostrarSubtitulo = Boolean(subtituloTxt && subtituloTxt.toUpperCase() !== conceptoTxt.toUpperCase());
+    const unidadTxt = String(it.unidad_cobro || it.unidad || 'GL').trim();
+    const esUnidadHora = unidadTxt.toUpperCase().includes('HORA');
+    const cantRaw = it.cantidad !== undefined && it.cantidad !== null ? String(it.cantidad).trim() : '1';
+    const cantParsed = parseFloat(cantRaw.replace(',', '.'));
+    let cantDisplay = '1';
+    if (esUnidadHora) {
+      cantDisplay = `${(isNaN(cantParsed) ? 0 : cantParsed).toFixed(1)} hrs`;
+    } else if (!isNaN(cantParsed) && /^-?\d+(?:[.,]\d+)?(?:\s*(?:hrs?|d|un|gl))?$/i.test(cantRaw)) {
+      if (Number.isInteger(cantParsed)) {
+        cantDisplay = String(cantParsed);
+      } else {
+        cantDisplay = String(Number(cantParsed.toFixed(2)));
+      }
+    } else {
+      cantDisplay = cantRaw || '1';
+    }
+    return `
     <tr>
       <td>
-        <div class="font-bold text-dark">${it.concepto || 'Servicio de Izaje'}</div>
-        ${it.subtitulo ? `<div class="text-muted" style="font-size: 8.5px;">${it.subtitulo}</div>` : ''}
+        <div class="font-bold text-dark">${sanitizeHtml(conceptoTxt)}</div>
+        ${mostrarSubtitulo ? `<div class="text-muted" style="font-size: 8.5px;">${sanitizeHtml(subtituloTxt)}</div>` : ''}
       </td>
-      <td class="text-center font-mono">${it.unidad_cobro || 'GL'}</td>
-      <td class="text-center font-mono font-bold">${it.cantidad ?? 1}</td>
+      <td class="text-center font-mono">${sanitizeHtml(unidadTxt)}</td>
+      <td class="text-center font-mono font-bold">${sanitizeHtml(cantDisplay)}</td>
       <td class="text-right font-mono">${it.precio_unitario ? formatCLP(it.precio_unitario) : '-'}</td>
       <td class="text-right font-mono font-bold text-dark">${formatCLP(it.monto_subtotal)}</td>
     </tr>
-  `).join('');
+  `;
+  }).join('');
 
   const rowDescuentoHtml = montoDescuento > 0 ? `
     <tr style="background: #fffbeb;">

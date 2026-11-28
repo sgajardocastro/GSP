@@ -555,6 +555,53 @@
           </div>
         </div>
 
+        <!-- CONTROL DE FECHAS OFICIALES DEL EDP (SPEC-038 INV-EDP-15) -->
+        <div
+          v-if="esHabilitadoEdicion && !esFacturado && !soloLectura && idEdpActivo"
+          class="bg-[#080d1a] border border-amber-500/35 rounded-xl p-3.5 flex flex-wrap items-end justify-between gap-3 text-xs shadow-sm"
+        >
+          <div class="flex flex-wrap items-end gap-3">
+            <div>
+              <label class="text-[10px] font-mono font-bold uppercase text-amber-300 block mb-1">
+                📅 Fecha de Emisión
+              </label>
+              <input
+                type="date"
+                v-model="formFechasEdp.fecha_emision"
+                class="bg-[#050810] border border-amber-500/40 rounded-lg px-2.5 py-1.5 text-xs font-mono text-white focus:border-amber-400 outline-none [color-scheme:dark]"
+              />
+            </div>
+            <div>
+              <label class="text-[10px] font-mono font-bold uppercase text-amber-300 block mb-1">
+                📆 Período de Cobro (Inicio)
+              </label>
+              <input
+                type="date"
+                v-model="formFechasEdp.fecha_corte_inicio"
+                class="bg-[#050810] border border-amber-500/40 rounded-lg px-2.5 py-1.5 text-xs font-mono text-white focus:border-amber-400 outline-none [color-scheme:dark]"
+              />
+            </div>
+            <div>
+              <label class="text-[10px] font-mono font-bold uppercase text-amber-300 block mb-1">
+                📆 Período de Cobro (Término)
+              </label>
+              <input
+                type="date"
+                v-model="formFechasEdp.fecha_corte_fin"
+                class="bg-[#050810] border border-amber-500/40 rounded-lg px-2.5 py-1.5 text-xs font-mono text-white focus:border-amber-400 outline-none [color-scheme:dark]"
+              />
+            </div>
+          </div>
+          <button
+            type="button"
+            @click="guardarFechasEdp"
+            :disabled="guardandoFechasEdp"
+            class="px-3.5 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500 text-amber-300 hover:text-slate-950 border border-amber-500/40 font-mono text-xs font-bold cursor-pointer transition-colors disabled:opacity-50"
+          >
+            {{ guardandoFechasEdp ? '⏳ Guardando...' : '💾 Guardar Fechas' }}
+          </button>
+        </div>
+
         <!-- TARJETAS TOTALES DE COBRO -->
         <div class="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
           <div class="bg-[#050810] border border-white/15 rounded-xl p-4 space-y-1">
@@ -672,14 +719,26 @@
               <tbody class="divide-y divide-white/10 text-slate-200">
                 <tr v-for="(l, idx) in lineasEditables" :key="idx" class="hover:bg-white/[0.02]">
                   <td class="py-2.5 px-3.5 font-bold text-white">
-                    <input 
-                      v-if="modoAjusteTesoreria"
-                      v-model="l.descripcion"
-                      type="text"
-                      placeholder="Concepto de cobro..."
-                      class="w-full bg-[#080d1a] border border-amber-500/40 rounded px-2 py-1 text-white text-xs outline-none"
-                    />
-                    <span v-else>{{ l.descripcion || l.subcategoria || l.tipo }}</span>
+                    <template v-if="modoAjusteTesoreria">
+                      <input 
+                        v-model="l.descripcion"
+                        type="text"
+                        placeholder="Concepto de cobro..."
+                        class="w-full bg-[#080d1a] border border-amber-500/40 rounded px-2 py-1 text-white text-xs outline-none"
+                      />
+                      <input
+                        v-model="l.subtitulo"
+                        type="text"
+                        placeholder="Subtítulo / Glosa comercial (opcional)..."
+                        class="w-full bg-[#080d1a] border border-white/15 rounded px-2 py-0.5 text-slate-300 text-[10px] mt-1 outline-none focus:border-amber-500/40"
+                      />
+                    </template>
+                    <template v-else>
+                      <div>{{ l.descripcion || l.subcategoria || l.tipo }}</div>
+                      <div v-if="l.subtitulo" class="text-[10px] font-normal text-slate-400 mt-0.5">
+                        {{ l.subtitulo }}
+                      </div>
+                    </template>
                   </td>
                   <td class="py-2.5 px-3.5 text-slate-400 font-mono">
                     <input 
@@ -1892,6 +1951,30 @@ const lineasEditables = ref([])
 const descuentoTesoreria = ref(0)
 const motivoDescuentoTesoreria = ref('')
 
+// Edición de Fechas Oficiales del EDP (SPEC-038 INV-EDP-15)
+const extraerFechaIsoLocal = (fStr, fallbackHoy = false) => {
+  if (!fStr) {
+    return fallbackHoy ? new Date().toLocaleDateString('en-CA', { timeZone: 'America/Santiago' }) : ''
+  }
+  const str = String(fStr).trim()
+  const m = str.match(/^(\d{4}-\d{2}-\d{2})/)
+  if (m) return m[1]
+  try {
+    const d = new Date(str)
+    if (!isNaN(d.getTime())) {
+      return d.toLocaleDateString('en-CA', { timeZone: 'America/Santiago' })
+    }
+  } catch {}
+  return ''
+}
+
+const formFechasEdp = ref({
+  fecha_emision: '',
+  fecha_corte_inicio: '',
+  fecha_corte_fin: ''
+})
+const guardandoFechasEdp = ref(false)
+
 // Requerimientos de Modificación (RFC de EDP) (Spec 59 / REQ-037)
 const modalSolicitudRfcAbierto = ref(false)
 const formRfc = ref({
@@ -2196,8 +2279,8 @@ const esValorFijo = computed(() => {
 })
 
 const periodoArriendoTexto = computed(() => {
-  const fCorteIni = props.edpData?.fecha_corte_inicio || props.edpData?.edp_activo?.fecha_corte_inicio
-  const fCorteFin = props.edpData?.fecha_corte_fin || props.edpData?.edp_activo?.fecha_corte_fin
+  const fCorteIni = formFechasEdp.value.fecha_corte_inicio || props.edpData?.fecha_corte_inicio || props.edpData?.edp_activo?.fecha_corte_inicio
+  const fCorteFin = formFechasEdp.value.fecha_corte_fin || props.edpData?.fecha_corte_fin || props.edpData?.edp_activo?.fecha_corte_fin
   if (fCorteIni && fCorteFin) {
     const iniStr = formatearFecha(fCorteIni)
     const finStr = formatearFecha(fCorteFin)
@@ -2399,14 +2482,21 @@ const anularBorradorEdp = async () => {
   }
 }
 
-// Sincronizar líneas editables, OC y formulario de próxima Factura DTE (100% relacional sobre este id_edp)
+// Sincronizar líneas editables, OC, fechas del EDP y formulario de próxima Factura DTE (100% relacional sobre este id_edp)
 watch(() => props.edpData, (nuevo) => {
   facturaRecienGuardada.value = false
   if (nuevo?.lineas_cotizadas && Array.isArray(nuevo.lineas_cotizadas)) {
     lineasEditables.value = nuevo.lineas_cotizadas.map(l => ({
       ...l,
+      subtitulo: l.subtitulo || '',
       valorUnitario: Number(l.valorUnitario ?? l.valor_unitario ?? l.valor_unitario_aplicado ?? l.precio_unitario ?? l.tarifa ?? 0)
     }))
+  }
+  const edpObj = nuevo?.edp_activo || nuevo?.edp || nuevo || {}
+  formFechasEdp.value = {
+    fecha_emision: extraerFechaIsoLocal(edpObj.fecha_emision || nuevo?.fecha_emision, true),
+    fecha_corte_inicio: extraerFechaIsoLocal(edpObj.fecha_corte_inicio || nuevo?.fecha_corte_inicio),
+    fecha_corte_fin: extraerFechaIsoLocal(edpObj.fecha_corte_fin || nuevo?.fecha_corte_fin)
   }
   descuentoTesoreria.value = Number(nuevo?.descuento_tesoreria ?? nuevo?.edp_activo?.descuento_tesoreria ?? nuevo?.proyecto?.json_field?.edp_ajustes_v1?.descuento_global ?? 0)
   motivoDescuentoTesoreria.value = nuevo?.motivo_descuento || nuevo?.edp_activo?.motivo_descuento || nuevo?.proyecto?.json_field?.edp_ajustes_v1?.motivo_ajuste || ''
@@ -2460,6 +2550,50 @@ watch(() => props.edpData, (nuevo) => {
   excluirAnexosDossier.value = !Boolean(incAnexos)
 }, { immediate: true })
 
+const guardarFechasEdp = async () => {
+  const targetIdEdp = idEdpActivo.value
+  if (!targetIdEdp) return
+  if (
+    formFechasEdp.value.fecha_corte_inicio &&
+    formFechasEdp.value.fecha_corte_fin &&
+    formFechasEdp.value.fecha_corte_fin < formFechasEdp.value.fecha_corte_inicio
+  ) {
+    alert('⚠️ La fecha de término del período de cobro debe ser mayor o igual a la fecha de inicio.')
+    return
+  }
+  guardandoFechasEdp.value = true
+  try {
+    const res = await apiAxios.put(`/operaciones/edp/${targetIdEdp}/fechas`, {
+      fecha_emision: formFechasEdp.value.fecha_emision || null,
+      fecha_corte_inicio: formFechasEdp.value.fecha_corte_inicio || null,
+      fecha_corte_fin: formFechasEdp.value.fecha_corte_fin || null,
+      id_user: currentUser.value?.id_user || 1
+    })
+    if (res.data?.success) {
+      if (props.edpData) {
+        props.edpData.fecha_emision = formFechasEdp.value.fecha_emision
+        props.edpData.fecha_corte_inicio = formFechasEdp.value.fecha_corte_inicio
+        props.edpData.fecha_corte_fin = formFechasEdp.value.fecha_corte_fin
+        if (props.edpData.edp_activo) {
+          props.edpData.edp_activo.fecha_emision = formFechasEdp.value.fecha_emision
+          props.edpData.edp_activo.fecha_corte_inicio = formFechasEdp.value.fecha_corte_inicio
+          props.edpData.edp_activo.fecha_corte_fin = formFechasEdp.value.fecha_corte_fin
+        }
+      }
+      pdfPreviewTimestampEdp.value = Date.now()
+      emit('edp-actualizado')
+      alert('✅ Fechas del Estado de Pago actualizadas correctamente.')
+    } else {
+      alert(`⚠️ ${res.data?.message || 'No se pudieron actualizar las fechas del EDP.'}`)
+    }
+  } catch (err) {
+    console.error('Error al guardar fechas del EDP:', err)
+    alert('❌ No se pudieron guardar las fechas: ' + (err.response?.data?.message || err.response?.data?.error || err.message))
+  } finally {
+    guardandoFechasEdp.value = false
+  }
+}
+
 const guardarObservacionesEdp = async () => {
   const targetIdEdp = props.edpData?.edp_activo?.id_edp || props.edpData?.id_edp
   if (!targetIdEdp) return
@@ -2492,22 +2626,43 @@ const toggleModoAjusteTesoreria = () => {
   modoAjusteTesoreria.value = !modoAjusteTesoreria.value
 }
 
-// Guardar ajustes de Tesorería o Administrador (Spec 57 / Spec 59 / SPEC-141)
+// Guardar ajustes de Tesorería o Administrador (Spec 57 / Spec 59 / SPEC-141 / INV-EDP-14 / INV-EDP-15)
 const guardarAjustesTesoreria = async () => {
   const idProyecto = props.edpData?.proyecto?.id_proyecto || props.edpData?.id_proyecto
   if (!idProyecto) return
+  if (
+    formFechasEdp.value.fecha_corte_inicio &&
+    formFechasEdp.value.fecha_corte_fin &&
+    formFechasEdp.value.fecha_corte_fin < formFechasEdp.value.fecha_corte_inicio
+  ) {
+    alert('⚠️ La fecha de término del período de cobro debe ser mayor o igual a la fecha de inicio.')
+    return
+  }
 
   guardandoAjustes.value = true
   try {
-    const { data } = await apiAxios.post('/operaciones/edp/ajustes-tesoreria', {
+    const lineasNormalizadas = (lineasEditables.value || []).map(l => ({
+      ...l,
+      subtitulo: l.subtitulo || '',
+      monto_subtotal: calcularSubtotalLinea(l),
+      subtotal_calculado: calcularSubtotalLinea(l)
+    }))
+    const payload = {
       id_proyecto: idProyecto,
       id_edp: idEdpActivo.value,
       id_user: currentUser.value.id_user || 1,
-      lineas_ajustadas: lineasEditables.value,
+      lineas_ajustadas: lineasNormalizadas,
       descuento_global: descuentoTesoreria.value,
       motivo_ajuste: motivoDescuentoTesoreria.value
-    })
+    }
+    if (idEdpActivo.value && formFechasEdp.value.fecha_emision) {
+      payload.fecha_emision = formFechasEdp.value.fecha_emision
+      payload.fecha_corte_inicio = formFechasEdp.value.fecha_corte_inicio || null
+      payload.fecha_corte_fin = formFechasEdp.value.fecha_corte_fin || null
+    }
+    const { data } = await apiAxios.post('/operaciones/edp/ajustes-tesoreria', payload)
     if (data?.success) {
+      pdfPreviewTimestampEdp.value = Date.now()
       alert(`✅ ${data.message || 'Ajustes de tarifas y descuentos guardados exitosamente.'}`)
       modoAjusteTesoreria.value = false
       emit('edp-actualizado')
@@ -2522,7 +2677,7 @@ const guardarAjustesTesoreria = async () => {
   }
 }
 
-// Sincronización 1-Clic de Cobros desde ITS y Edición Libre de Líneas (REQ-1202)
+// Sincronización 1-Clic de Cobros desde ITS preservando glosas comerciales y desglose horario (REQ-1202 / REQ-1203 INV-EDP-14)
 const sincronizandoIts = ref(false)
 const sincronizarCobroDesdeIts = async () => {
   const idProyecto = props.edpData?.proyecto?.id_proyecto || props.edpData?.id_proyecto
@@ -2536,16 +2691,64 @@ const sincronizarCobroDesdeIts = async () => {
       const edicionLibre = its.categorias_sin_costo?.edicion_libre_v1 || {}
       const nuevasLineas = []
 
+      const lineasComerciales = Array.isArray(props.edpData?.lineas_cotizadas) && props.edpData.lineas_cotizadas.length > 0
+        ? props.edpData.lineas_cotizadas
+        : (props.edpData?.proyecto?.json_field?.crm_v1?.lineas_servicio || [])
+
+      const construirTextosComerciales = (lc, fallbackDesc, fallbackSub = '') => {
+        if (!lc) {
+          return { descripcion: fallbackDesc, subtitulo: fallbackSub }
+        }
+        const tipo = String(lc.tipo || '').trim()
+        const subcat = String(lc.subcategoria || '').trim()
+        const rawDesc = String(lc.descripcion || '').trim()
+        const rawConc = String(lc.concepto || '').trim()
+        const rawSub = String(lc.subtitulo || '').trim()
+        const concepto = (tipo && subcat && !rawDesc.includes('—'))
+          ? `${tipo} — ${subcat}`
+          : (rawConc || (tipo && subcat ? `${tipo} — ${subcat}` : '') || rawDesc || fallbackDesc)
+        const subtitulo = rawSub || ((rawDesc && rawDesc !== concepto) ? rawDesc : fallbackSub)
+        return { descripcion: concepto, subtitulo }
+      }
+
+      const buscarLineaComercialEquipo = (j) => {
+        const eqId = Number(j?.id_equipo || 0)
+        const pat = String(j?.patente || '').trim().toUpperCase()
+        const tarifa = Number(j?.tarifa_hora || 0)
+        const noTraslados = lineasComerciales.filter(l => !esLineaTrasladoOFijo(l))
+        if (eqId > 0) {
+          const byId = noTraslados.find(l => Number(l.id_equipo || l.equipo_asignado_id || 0) === eqId)
+          if (byId) return byId
+        }
+        if (pat) {
+          const byPat = noTraslados.find(l => String(l.patente || l.equipo_patente || '').trim().toUpperCase() === pat)
+          if (byPat) return byPat
+        }
+        if (tarifa > 0) {
+          const byTarifa = noTraslados.find(l => Number(l.valorUnitario ?? l.valor_unitario ?? l.precio_unitario ?? l.tarifa ?? 0) === tarifa)
+          if (byTarifa) return byTarifa
+        }
+        return noTraslados[0] || lineasComerciales.find(l => !String(l.tipo || '').toUpperCase().includes('TRASLADO')) || null
+      }
+
       // 1. Servicio fijo o valor fijo pactado
       const vFijo = Number(edicionLibre.total_ingresos_fijo || its.valor_fijo_pactado || (its.es_valor_fijo ? its.total_ingresos_horas : 0)) || 0
       if (vFijo > 0) {
+        const lcFijo = lineasComerciales.find(l => {
+          const u = String(l.unidad || '').toUpperCase()
+          const t = String(l.tipo || '').toUpperCase()
+          return u.includes('FIJO') || u.includes('ALZADA') || (t.includes('FIJO') && !t.includes('TRASLADO'))
+        })
+        const txtFijo = construirTextosComerciales(lcFijo, 'Servicio Valor Fijo / Suma Alzada')
         nuevasLineas.push({
-          descripcion: 'Servicio Valor Fijo / Suma Alzada',
-          tipo: 'EQUIPO',
+          descripcion: txtFijo.descripcion,
+          subtitulo: txtFijo.subtitulo,
+          tipo: lcFijo?.tipo || 'EQUIPO',
           unidad: 'Valor Fijo',
           cantidad: 1,
           valorUnitario: vFijo,
           monto_subtotal: vFijo,
+          subtotal_calculado: vFijo,
           _tarifaEditada: true
         })
       }
@@ -2557,15 +2760,28 @@ const sincronizarCobroDesdeIts = async () => {
         const esFlete = String(j.tipo_servicio || '').toLowerCase().includes('flete') || String(j.tipo_servicio || '').toLowerCase().includes('traslado')
         if (esFlete) return // se procesa con fletes abajo
         if (vFijo > 0 && idx === 0 && sub === vFijo) return // ya agregado como valor fijo arriba
-        if (sub > 0) {
-          const desc = j.glosa_fila || `${j.tipo_servicio || 'Servicio'} ${j.patente ? `(${j.patente})` : ''}`.trim()
+        const hrs = Number(j.horas_report) || 0
+        const tarifaJ = Number(j.tarifa_hora) || 0
+        const lc = buscarLineaComercialEquipo(j)
+        const tarifaLc = Number(lc?.valorUnitario ?? lc?.valor_unitario ?? lc?.precio_unitario ?? lc?.tarifa ?? 0)
+        const tarifaEfectiva = tarifaJ > 0 ? tarifaJ : tarifaLc
+        if (sub > 0 || (hrs > 0 && tarifaEfectiva > 0)) {
+          const esPorHora = hrs > 0 && tarifaEfectiva > 0
+          const fallbackDesc = j.glosa_fila || `${j.tipo_servicio || 'Servicio'} ${j.patente ? `(${j.patente})` : ''}`.trim()
+          const txt = construirTextosComerciales(lc, fallbackDesc, j.glosa_fila || '')
+          const subCalculado = esPorHora ? Math.round(hrs * tarifaEfectiva) : sub
           nuevasLineas.push({
-            descripcion: desc,
-            tipo: 'EQUIPO',
-            unidad: (Number(j.horas_report) > 0 && Number(j.tarifa_hora) > 0) ? 'Hora' : 'GL',
-            cantidad: Number(j.horas_report) > 0 ? Number(j.horas_report) : 1,
-            valorUnitario: Number(j.tarifa_hora) > 0 ? Number(j.tarifa_hora) : sub,
-            monto_subtotal: sub,
+            descripcion: txt.descripcion,
+            subtitulo: txt.subtitulo,
+            tipo: lc?.tipo || 'EQUIPO',
+            id_equipo: j.id_equipo || lc?.id_equipo || null,
+            patente: j.patente || lc?.patente || '',
+            unidad: esPorHora ? 'Horas' : (lc?.unidad || 'Valor Fijo'),
+            cantidad: esPorHora ? hrs : 1,
+            valorUnitario: esPorHora ? tarifaEfectiva : subCalculado,
+            horas_aplicadas: esPorHora ? hrs : undefined,
+            monto_subtotal: subCalculado,
+            subtotal_calculado: subCalculado,
             _tarifaEditada: true
           })
         }
@@ -2574,13 +2790,21 @@ const sincronizarCobroDesdeIts = async () => {
       // 3. Fletes / Traslados
       const vFlete = Number(edicionLibre.total_ingresos_fletes || its.total_ingresos_fletes || its.valor_flete_pactado || 0) || 0
       if (vFlete > 0) {
+        const lcFlete = lineasComerciales.find(l => {
+          const t = String(l.tipo || '').toUpperCase()
+          const u = String(l.unidad || '').toUpperCase()
+          return t.includes('TRASLADO') || t.includes('FLETE') || u.startsWith('TRASLADO')
+        })
+        const txtFlete = construirTextosComerciales(lcFlete, 'Fletes y Traslados de Equipos')
         nuevasLineas.push({
-          descripcion: 'Fletes y Traslados de Equipos',
-          tipo: 'TRASLADOS',
-          unidad: 'TRASLADO IDA/VUELTA',
+          descripcion: txtFlete.descripcion,
+          subtitulo: txtFlete.subtitulo,
+          tipo: lcFlete?.tipo || 'TRASLADOS',
+          unidad: lcFlete?.unidad || 'TRASLADO IDA/VUELTA',
           cantidad: 1,
           valorUnitario: vFlete,
           monto_subtotal: vFlete,
+          subtotal_calculado: vFlete,
           _tarifaEditada: true
         })
       }
@@ -2604,8 +2828,9 @@ const sincronizarCobroDesdeIts = async () => {
 const agregarLineaManual = () => {
   lineasEditables.value.push({
     descripcion: 'Nuevo concepto de cobro',
+    subtitulo: '',
     tipo: 'EQUIPO',
-    unidad: 'GL',
+    unidad: 'Horas',
     cantidad: 1,
     valorUnitario: 0,
     monto_subtotal: 0,

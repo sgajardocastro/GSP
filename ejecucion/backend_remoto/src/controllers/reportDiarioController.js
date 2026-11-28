@@ -494,10 +494,819 @@ async function getReportesConsumidosOT(id_proyecto, dbClient) {
   return parseInt(res.rows[0]?.total || '0', 10);
 }
 
-// --- SPEC-088 / REQ-1060: IDENTIDAD CANÓNICA DE LA JORNADA DEL REPORT DIARIO ---
+// --- SPEC-088 / REQ-1060 / REQ-1203: IDENTIDAD CANÓNICA, ROLLOVER 12H Y SINCRONIZACIÓN ITS ---
 // Fecha local operativa (America/Santiago) en formato YYYY-MM-DD (INV-7)
 function fechaHoyChile() {
   return new Date().toLocaleDateString('en-CA', { timeZone: 'America/Santiago' });
+}
+
+function construirFolioReportCanonico(codiProyecto, idProyecto, diaCorrelativo) {
+  return `REP-${codiProyecto || ('OT-' + idProyecto)}-D${diaCorrelativo || 1}`;
+}
+
+function normalizarFechaIso(val) {
+  if (!val) return '';
+  if (typeof val === 'string') {
+    const m = val.trim().match(/^(\d{4}-\d{2}-\d{2})/);
+    if (m) return m[1];
+  }
+  try {
+    const d = val instanceof Date ? val : new Date(val);
+    if (!isNaN(d.getTime())) {
+      if (d.getUTCHours() === 0 && d.getUTCMinutes() === 0 && d.getUTCSeconds() === 0) {
+        return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`;
+      }
+      return d.toLocaleDateString('en-CA', { timeZone: 'America/Santiago' });
+    }
+  } catch (_) {}
+  return '';
+}
+
+function sumarDiasIso(fechaIso, dias = 1) {
+  const [y, m, d] = String(fechaIso).slice(0, 10).split('-').map(Number);
+  const dt = new Date(Date.UTC(y, (m || 1) - 1, d || 1));
+  dt.setUTCDate(dt.getUTCDate() + dias);
+  return `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, '0')}-${String(dt.getUTCDate()).padStart(2, '0')}`;
+}
+
+function construirTimestampsJornada(fechaBase, horaInicio, horaTermino) {
+  const fBase = String(fechaBase).slice(0, 10);
+  const hIni = horaInicio ? String(horaInicio).trim().slice(0, 5) : null;
+  const hFin = horaTermino ? String(horaTermino).trim().slice(0, 5) : null;
+  const tsIni = hIni ? `${fBase} ${hIni}:00` : null;
+  let tsFin = null;
+  let cruzaMedianoche = false;
+  if (hFin) {
+    let fFin = fBase;
+    if (hIni && /^\d{2}:\d{2}$/.test(hIni) && /^\d{2}:\d{2}$/.test(hFin)) {
+      const [ih, im] = hIni.split(':').map(Number);
+      const [fh, fm] = hFin.split(':').map(Number);
+      if ((fh * 60 + fm) < (ih * 60 + im)) {
+        fFin = sumarDiasIso(fBase, 1);
+        cruzaMedianoche = true;
+      }
+    }
+    tsFin = `${fFin} ${hFin}:00`;
+  }
+  return { fecha_inicio_servicio: tsIni, fecha_termino_servicio: tsFin, cruza_medianoche: cruzaMedianoche };
+}
+
+function _buildConceptoCostoConAudit(conceptoActual, fallbackText, auditUpdates = {}) {
+  let base = String(conceptoActual || fallbackText || '').trim();
+  let auditObj = {};
+  const m = base.match(/<!--AUDIT:(.*?)-->/);
+  if (m && m[1]) {
+    try { auditObj = JSON.parse(m[1]); } catch (_) {}
+    base = base.replace(/\s*<!--AUDIT:.*?-->/g, '').trim();
+  }
+  const nextAudit = { ...auditObj, ...auditUpdates };
+  return `${base || fallbackText} <!--AUDIT:${JSON.stringify(nextAudit)}-->`;
+}
+
+function _extraerAuditCosto(conceptoActual) {
+  if (!conceptoActual || typeof conceptoActual !== 'string') return {};
+  const m = conceptoActual.match(/<!--AUDIT:(.*?)-->/);
+  if (!m || !m[1]) return {};
+  try { return JSON.parse(m[1]); } catch (_) { return {}; }
+}
+
+/**
+ * Sincroniza liquidación RRHH del Report Diario hacia el ITS abierto de la OT (SPEC-088 INV-14 / REQ-1203)
+ */
+async function sincronizarLiquidacionReportEnIts(dbClient, {
+  id_proyecto,
+  fecha_reporte,
+  id_reporte_avance = null,
+  liqFinal,
+  nombreValidador = 'Control de Gestión',
+  repMeta = {}
+}) {
+  if (!id_proyecto || !liqFinal) return { synced: false, reason: 'PARAMETROS_INCOMPLETOS' };
+
+  const itsRes = await dbClient.query(
+    `SELECT id_its, estado_its, total_ingresos_facturables
+     FROM tits_informe_termino
+     WHERE id_proyecto = $1
+     ORDER BY id_its DESC
+     LIMIT 1`,
+    [id_proyecto]
+  );
+  if (itsRes.rows.length === 0) return { synced: false, reason: 'SIN_ITS' };
+
+  const its = itsRes.rows[0];
+  const estadoIts = String(its.estado_its || '').toUpperCase();
+  if (['CONCLUIDO', 'APROBADO', 'RECIBIDO_CONTABILIDAD'].includes(estadoIts)) {
+    return { synced: false, reason: 'ITS_CERRADO', estado_its: estadoIts };
+  }
+
+  const fechaStr = normalizarFechaIso(fecha_reporte);
+  if (!fechaStr) return { synced: false, reason: 'SIN_FECHA' };
+
+  const costosRes = await dbClient.query(
+    `SELECT id_costo_item, categoria, fecha, id_personal, nombre_personal, concepto_detalle,
+            cantidad_unidades, precio_unitario, monto_total
+     FROM tits_costo_operacional
+     WHERE id_its = $1
+     ORDER BY id_costo_item ASC`,
+    [its.id_its]
+  );
+
+  const allRows = costosRes.rows || [];
+  let updatedRows = 0;
+
+  const coincidePersona = (row, idPers, nomPers, rolEsperado = null) => {
+    const audit = _extraerAuditCosto(row.concepto_detalle);
+    const rolAudit = String(audit.rol_personal || '').toUpperCase();
+    if (rolEsperado && rolAudit && rolAudit !== rolEsperado.toUpperCase()) return false;
+    if (rolEsperado === 'OPERADOR' && rolAudit === 'RIGGER') return false;
+    if (idPers && row.id_personal && Number(row.id_personal) === Number(idPers)) return true;
+    const n1 = String(row.nombre_personal || '').trim().toUpperCase();
+    const n2 = String(nomPers || '').trim().toUpperCase();
+    if (n1 && n2 && n1 === n2) return true;
+    return false;
+  };
+
+  const rowsFecha = allRows.filter(r => normalizarFechaIso(r.fecha) === fechaStr);
+
+  // 1. Operador: COSTO_HORA_OPERADOR
+  const opHoraRows = rowsFecha.filter(r =>
+    String(r.categoria || '').toUpperCase() === 'COSTO_HORA_OPERADOR' &&
+    coincidePersona(r, liqFinal.id_user_operador, liqFinal.operador_nombre, 'OPERADOR')
+  );
+  for (const row of opHoraRows) {
+    const nuevoConcepto = _buildConceptoCostoConAudit(
+      row.concepto_detalle,
+      `Liquidación Diaria Operador (${fechaStr})`,
+      {
+        rol_personal: 'Operador',
+        horas_faena_pagar: liqFinal.horas_faena_pagar,
+        horas_flete_pagar: liqFinal.horas_flete_pagar,
+        tarifa_sugerida: liqFinal.tarifa_sugerida,
+        tarifa_modificada: liqFinal.tarifa_modificada,
+        modificado_por: nombreValidador,
+        vb_validado: true
+      }
+    );
+    await dbClient.query(
+      `UPDATE tits_costo_operacional
+       SET cantidad_unidades = $1,
+           precio_unitario = $2,
+           monto_total = $3,
+           concepto_detalle = $4
+       WHERE id_costo_item = $5`,
+      [
+        liqFinal.horas_totales_pagar,
+        liqFinal.precio_unitario,
+        liqFinal.monto_total_hora_operador,
+        nuevoConcepto,
+        row.id_costo_item
+      ]
+    );
+    updatedRows++;
+  }
+
+  // 2. Operador: Viático Alimentación (ALIMENTACION / VIATICOS_ALIMENTACION / PENSIONES alimentación)
+  const opViatRows = rowsFecha.filter(r => {
+    const cat = String(r.categoria || '').toUpperCase();
+    const esCatViat = cat === 'ALIMENTACION' || cat === 'VIATICOS_ALIMENTACION' ||
+      (cat === 'PENSIONES' && /aliment|vi[aá]tico/i.test(String(r.concepto_detalle || '')));
+    return esCatViat && coincidePersona(r, liqFinal.id_user_operador, liqFinal.operador_nombre, 'OPERADOR');
+  });
+  for (const row of opViatRows) {
+    const nuevoConcepto = _buildConceptoCostoConAudit(
+      row.concepto_detalle,
+      'Viático Alimentación',
+      {
+        rol_personal: 'Operador',
+        tarifa_sugerida: liqFinal.monto_viatico_sugerido_operador,
+        tarifa_modificada: liqFinal.viatico_modificado,
+        modificado_por: nombreValidador,
+        vb_validado: true
+      }
+    );
+    await dbClient.query(
+      `UPDATE tits_costo_operacional
+       SET precio_unitario = $1,
+           monto_total = $2,
+           concepto_detalle = $3
+       WHERE id_costo_item = $4`,
+      [
+        liqFinal.monto_viatico_operador,
+        liqFinal.monto_viatico_operador,
+        nuevoConcepto,
+        row.id_costo_item
+      ]
+    );
+    updatedRows++;
+  }
+
+  // 3. Rigger (si existe)
+  if (liqFinal.tiene_rigger) {
+    const rigHoraRows = rowsFecha.filter(r =>
+      String(r.categoria || '').toUpperCase() === 'COSTO_HORA_OPERADOR' &&
+      coincidePersona(r, liqFinal.id_user_rigger, liqFinal.rigger_nombre, 'RIGGER')
+    );
+    for (const row of rigHoraRows) {
+      const nuevoConcepto = _buildConceptoCostoConAudit(
+        row.concepto_detalle,
+        `Registro Horas Rigger (${fechaStr})`,
+        {
+          rol_personal: 'Rigger',
+          tarifa_no_aplica: true,
+          horas_faena_pagar: liqFinal.horas_totales_rigger,
+          horas_flete_pagar: 0,
+          modificado_por: nombreValidador,
+          vb_validado: true
+        }
+      );
+      await dbClient.query(
+        `UPDATE tits_costo_operacional
+         SET cantidad_unidades = $1,
+             precio_unitario = 0,
+             monto_total = 0,
+             concepto_detalle = $2
+         WHERE id_costo_item = $3`,
+        [liqFinal.horas_totales_rigger, nuevoConcepto, row.id_costo_item]
+      );
+      updatedRows++;
+    }
+
+    const rigViatRows = rowsFecha.filter(r => {
+      const cat = String(r.categoria || '').toUpperCase();
+      const esCatViat = cat === 'ALIMENTACION' || cat === 'VIATICOS_ALIMENTACION' ||
+        (cat === 'PENSIONES' && /aliment|vi[aá]tico/i.test(String(r.concepto_detalle || '')));
+      return esCatViat && coincidePersona(r, liqFinal.id_user_rigger, liqFinal.rigger_nombre, 'RIGGER');
+    });
+    for (const row of rigViatRows) {
+      const nuevoConcepto = _buildConceptoCostoConAudit(
+        row.concepto_detalle,
+        'Viático Alimentación Rigger',
+        {
+          rol_personal: 'Rigger',
+          tarifa_sugerida: liqFinal.monto_viatico_sugerido_rigger,
+          tarifa_modificada: liqFinal.viatico_rigger_modificado,
+          modificado_por: nombreValidador,
+          vb_validado: true
+        }
+      );
+      await dbClient.query(
+        `UPDATE tits_costo_operacional
+         SET precio_unitario = $1,
+             monto_total = $2,
+             concepto_detalle = $3
+         WHERE id_costo_item = $4`,
+        [
+          liqFinal.monto_viatico_rigger,
+          liqFinal.monto_viatico_rigger,
+          nuevoConcepto,
+          row.id_costo_item
+        ]
+      );
+      updatedRows++;
+    }
+  }
+
+  // Si el ITS ya tenía filas guardadas en tits_costo_operacional pero faltaba la fila del día, insertarla
+  if (allRows.length > 0 && opHoraRows.length === 0) {
+    const conceptoOpH = _buildConceptoCostoConAudit(
+      `Liquidación Diaria Operador (${fechaStr})`,
+      `Liquidación Diaria Operador (${fechaStr})`,
+      {
+        rol_personal: 'Operador',
+        horas_faena_pagar: liqFinal.horas_faena_pagar,
+        horas_flete_pagar: liqFinal.horas_flete_pagar,
+        tarifa_sugerida: liqFinal.tarifa_sugerida,
+        tarifa_modificada: liqFinal.tarifa_modificada,
+        modificado_por: nombreValidador,
+        vb_validado: true
+      }
+    );
+    await dbClient.query(
+      `INSERT INTO tits_costo_operacional (
+         id_its, categoria, fecha, id_personal, nombre_personal, id_equipo, patente,
+         concepto_detalle, tipo_calculo, cantidad_unidades, precio_unitario, monto_total
+       ) VALUES ($1, 'COSTO_HORA_OPERADOR', $2::date, $3, $4, $5, $6, $7, 'HORA_OPERADOR', $8, $9, $10)`,
+      [
+        its.id_its,
+        fechaStr,
+        liqFinal.id_user_operador || null,
+        liqFinal.operador_nombre || 'Operador',
+        repMeta.id_equipo || null,
+        repMeta.equipo_patente || null,
+        conceptoOpH,
+        liqFinal.horas_totales_pagar,
+        liqFinal.precio_unitario,
+        liqFinal.monto_total_hora_operador
+      ]
+    );
+    updatedRows++;
+  }
+
+  if (allRows.length > 0 && opViatRows.length === 0) {
+    const conceptoOpV = _buildConceptoCostoConAudit(
+      'Viático Alimentación',
+      'Viático Alimentación',
+      {
+        rol_personal: 'Operador',
+        tarifa_sugerida: liqFinal.monto_viatico_sugerido_operador,
+        tarifa_modificada: liqFinal.viatico_modificado,
+        modificado_por: nombreValidador,
+        vb_validado: true
+      }
+    );
+    await dbClient.query(
+      `INSERT INTO tits_costo_operacional (
+         id_its, categoria, fecha, id_personal, nombre_personal, id_equipo, patente,
+         concepto_detalle, tipo_calculo, cantidad_unidades, precio_unitario, monto_total
+       ) VALUES ($1, 'ALIMENTACION', $2::date, $3, $4, $5, $6, $7, 'MONTO_DIRECTO', 1, $8, $8)`,
+      [
+        its.id_its,
+        fechaStr,
+        liqFinal.id_user_operador || null,
+        liqFinal.operador_nombre || 'Operador',
+        repMeta.id_equipo || null,
+        repMeta.equipo_patente || null,
+        conceptoOpV,
+        liqFinal.monto_viatico_operador
+      ]
+    );
+    updatedRows++;
+  }
+
+  // Recalcular totales en tits_informe_termino si tiene costos persistidos
+  if (allRows.length > 0 || updatedRows > 0) {
+    const sumRes = await dbClient.query(
+      `SELECT COALESCE(SUM(monto_total), 0)::numeric AS sum_costos
+       FROM tits_costo_operacional
+       WHERE id_its = $1`,
+      [its.id_its]
+    );
+    const totalCostos = parseFloat(sumRes.rows[0]?.sum_costos || 0);
+    const totalIngresos = parseFloat(its.total_ingresos_facturables || 0);
+    const utilidadBruta = totalIngresos - totalCostos;
+    const margenPct = totalIngresos > 0 ? (utilidadBruta / totalIngresos) * 100 : 0;
+
+    await dbClient.query(
+      `UPDATE tits_informe_termino
+       SET total_costos_operacionales = $1,
+           utilidad_bruta = $2,
+           margen_porcentaje = $3,
+           fecha_actualizacion = CURRENT_TIMESTAMP
+       WHERE id_its = $4`,
+      [totalCostos, utilidadBruta, Number(margenPct.toFixed(2)), its.id_its]
+    );
+  } else {
+    await dbClient.query(
+      `UPDATE tits_informe_termino SET fecha_actualizacion = CURRENT_TIMESTAMP WHERE id_its = $1`,
+      [its.id_its]
+    );
+  }
+
+  return { synced: true, id_its: its.id_its, updated_rows: updatedRows };
+}
+
+/**
+ * Rollover Automático por Tope de Turno de 12 Horas y Días Previos sin Reporte (SPEC-088 INV-16 / REQ-1203)
+ * Regla A: < 12h desde inicio permanece 100% abierto (protege turnos nocturnos).
+ * Regla B: >= 12h desde inicio se cierra en CERRADO_POR_DEFECTO.
+ * Regla C: Días operativos previos (< hoy) sin registro y sin turno nocturno activo < 12h se insertan en CERRADO_POR_DEFECTO.
+ */
+async function ejecutarRolloverJornadasProyecto(dbClient, id_proyecto) {
+  if (!id_proyecto) return { cerradas_12h: 0, dias_omitidos_insertados: 0 };
+  let cerradas12h = 0;
+  let diasOmitidosInsertados = 0;
+
+  // Regla B: Cerrar jornadas en curso que llevan >= 12.0 horas desde inicio
+  const expiradasRes = await dbClient.query(
+    `SELECT r.id_reporte_avance, r.id_proyecto, r.id_equipo, r.dia_correlativo,
+            r.fecha_reporte, r.fecha_inicio_servicio, r.fecha_termino_servicio,
+            r.fecha_registro, r.horas_colacion, r.horas_minimas, r.horas_operadas,
+            r.ajustes_analista, p.json_field AS proyecto_json
+     FROM tedp_reporte_avance r
+     JOIN tpry_proyecto p ON r.id_proyecto = p.id_proyecto
+     WHERE r.id_proyecto = $1
+       AND r.estado_reporte = 'JORNADA_EN_CURSO'
+       AND (r.token_report IS NULL OR r.token_report NOT LIKE 'FLT-%')
+       AND EXTRACT(EPOCH FROM (NOW() - COALESCE(r.fecha_inicio_servicio, r.fecha_registro))) / 3600.0 >= 12.0`,
+    [id_proyecto]
+  );
+
+  for (const r of expiradasRes.rows) {
+    try {
+      const jf = typeof r.proyecto_json === 'string' ? JSON.parse(r.proyecto_json || '{}') : (r.proyecto_json || {});
+      const modCobro = resolverModalidadCobroOT(jf, r.id_equipo);
+      const horasMin = resolverPisoMinimoContractualOT(jf, r.id_equipo);
+      const colacion = (r.horas_colacion !== null && r.horas_colacion !== undefined && !isNaN(Number(r.horas_colacion)))
+        ? Number(r.horas_colacion)
+        : 1.0;
+
+      let horasOp = Number(r.horas_operadas || 0);
+      if (horasOp <= 0) {
+        if (r.fecha_termino_servicio && (r.fecha_inicio_servicio || r.fecha_registro)) {
+          const msIni = new Date(r.fecha_inicio_servicio || r.fecha_registro).getTime();
+          const msFin = new Date(r.fecha_termino_servicio).getTime();
+          const spanHrs = !isNaN(msIni) && !isNaN(msFin) && msFin > msIni ? (msFin - msIni) / 3600000 : 9.0;
+          horasOp = Math.max(0, Number((spanHrs - colacion).toFixed(2)));
+        } else {
+          horasOp = Math.max(0, Number((9.0 - colacion).toFixed(2)));
+        }
+      }
+
+      const horasFact = (modCobro === 'VALOR_FIJO' || horasMin <= 0)
+        ? horasOp
+        : Math.max(horasOp, horasMin);
+      const horasSobretiempo = (modCobro === 'VALOR_FIJO' || horasMin <= 0)
+        ? 0
+        : Math.max(0, Number((horasFact - horasMin).toFixed(2)));
+
+      const prevAj = typeof r.ajustes_analista === 'string'
+        ? (() => { try { return JSON.parse(r.ajustes_analista || '{}'); } catch (_) { return {}; } })()
+        : (r.ajustes_analista && typeof r.ajustes_analista === 'object' ? r.ajustes_analista : {});
+
+      const nuevoAj = {
+        ...prevAj,
+        cierre_automatico_sistema: true,
+        motivo_cierre_auto: 'TOPE_TURNO_12H',
+        sin_firma_mandante: true,
+        requiere_revision_pmo: true,
+        fecha_cierre_auto: new Date().toISOString()
+      };
+
+      await dbClient.query(
+        `UPDATE tedp_reporte_avance
+         SET estado_reporte = 'CERRADO_POR_DEFECTO',
+             estado_jornada = 'CONCLUIDO',
+             fecha_termino_servicio = COALESCE(fecha_termino_servicio, COALESCE(fecha_inicio_servicio, fecha_registro) + INTERVAL '9 hours'),
+             horas_operadas = $1,
+             horas_facturables = $2,
+             horas_sobretiempo = $3,
+             horas_minimas = $4,
+             unidad_cobro = $5,
+             ajustes_analista = $6::jsonb
+         WHERE id_reporte_avance = $7
+           AND estado_reporte = 'JORNADA_EN_CURSO'`,
+        [horasOp, horasFact, horasSobretiempo, horasMin, modCobro, JSON.stringify(nuevoAj), r.id_reporte_avance]
+      );
+      cerradas12h++;
+    } catch (errRow) {
+      console.warn(`[ROLLOVER-12H] Aviso cerrando jornada ${r.id_reporte_avance}:`, errRow.message);
+    }
+  }
+
+  // Regla C: Días operativos previos (< hoy) con 0 registros en PWA en OTs activas multi-día
+  const proyRes = await dbClient.query(
+    `SELECT id_proyecto, codi_proyecto, id_proyecto_estado, fecha_plan_ini, fecha_plan_fin, json_field
+     FROM tpry_proyecto
+     WHERE id_proyecto = $1
+       AND id_proyecto_estado IN (4, 5)
+       AND (json_field->'ejecucion_v1'->>'retorno_concluido')::boolean IS DISTINCT FROM true`,
+    [id_proyecto]
+  );
+  if (proyRes.rows.length === 0) {
+    return { cerradas_12h: cerradas12h, dias_omitidos_insertados: diasOmitidosInsertados };
+  }
+
+  const proy = proyRes.rows[0];
+  const jf = typeof proy.json_field === 'string' ? JSON.parse(proy.json_field || '{}') : (proy.json_field || {});
+  const ejec = jf.ejecucion_v1 || {};
+  const diasLaboralesOverride = jf.dias_laborales_override || ejec.dias_laborales_override || {};
+  const planDiarioFechas = new Set(
+    (Array.isArray(ejec.plan_diario) ? ejec.plan_diario : [])
+      .map(d => String(d?.fecha || '').slice(0, 10))
+      .filter(f => /^\d{4}-\d{2}-\d{2}$/.test(f))
+  );
+
+  const hoy = fechaHoyChile();
+  const ayer = sumarDiasIso(hoy, -1);
+  const hace14 = sumarDiasIso(hoy, -14);
+
+  const eqRes = await dbClient.query(
+    `SELECT re.id_equipo,
+            re.genera_report_diario,
+            to_char(re.fecha_plan_ini AT TIME ZONE 'America/Santiago', 'YYYY-MM-DD') AS fecha_ini_cl,
+            to_char(re.fecha_plan_fin AT TIME ZONE 'America/Santiago', 'YYYY-MM-DD') AS fecha_fin_cl
+     FROM tpry_rel_equipo re
+     WHERE re.id_proyecto = $1
+       AND COALESCE(re.activo, true) = true
+       AND COALESCE(re.estado_real, 'PROGRAMADO') NOT IN ('CANCELADO', 'REEMPLAZADO')`,
+    [id_proyecto]
+  );
+
+  const equiposOperativos = eqRes.rows.filter(eq => eq.genera_report_diario !== false);
+  if (equiposOperativos.length === 0) {
+    return { cerradas_12h: cerradas12h, dias_omitidos_insertados: diasOmitidosInsertados };
+  }
+
+  // Verificar turnos nocturnos activos (< 12h) para no interferir con ellos
+  const activasRes = await dbClient.query(
+    `SELECT id_equipo
+     FROM tedp_reporte_avance
+     WHERE id_proyecto = $1
+       AND estado_reporte = 'JORNADA_EN_CURSO'
+       AND (token_report IS NULL OR token_report NOT LIKE 'FLT-%')`,
+    [id_proyecto]
+  );
+  const equiposConTurnoActivo = new Set(activasRes.rows.map(x => Number(x.id_equipo || 0)));
+
+  const repsExistRes = await dbClient.query(
+    `SELECT id_equipo, dia_correlativo, to_char(fecha_reporte, 'YYYY-MM-DD') AS fecha_str, id_user_operador
+     FROM tedp_reporte_avance
+     WHERE id_proyecto = $1
+       AND COALESCE(estado_reporte, '') != 'ANULADO'
+       AND (token_report IS NULL OR token_report NOT LIKE 'FLT-%')`,
+    [id_proyecto]
+  );
+
+  for (const eq of equiposOperativos) {
+    const idEq = Number(eq.id_equipo);
+    if (!idEq || equiposConTurnoActivo.has(idEq)) continue;
+
+    const fIniEq = eq.fecha_ini_cl ||
+      (ejec.fecha_salida_plan ? String(ejec.fecha_salida_plan).slice(0, 10) : null) ||
+      (proy.fecha_plan_ini ? normalizarFechaIso(proy.fecha_plan_ini) : null) ||
+      (planDiarioFechas.size > 0 ? [...planDiarioFechas].sort()[0] : null);
+
+    if (!fIniEq) continue;
+
+    const fFinEq = eq.fecha_fin_cl ||
+      (ejec.fecha_fin_plan ? String(ejec.fecha_fin_plan).slice(0, 10) : null) ||
+      (proy.fecha_plan_fin ? normalizarFechaIso(proy.fecha_plan_fin) : null);
+
+    const desde = fIniEq > hace14 ? fIniEq : hace14;
+    const hasta = (fFinEq && fFinEq < ayer) ? fFinEq : ayer;
+
+    const fechasCandidatasSet = new Set();
+    if (desde <= hasta) {
+      let cur = desde;
+      let guard = 0;
+      while (cur <= hasta && guard < 20) {
+        let esOperativo = false;
+        if (Object.prototype.hasOwnProperty.call(diasLaboralesOverride, cur)) {
+          esOperativo = Boolean(diasLaboralesOverride[cur]);
+        } else if (planDiarioFechas.has(cur)) {
+          esOperativo = true;
+        } else {
+          const dow = new Date(`${cur}T12:00:00Z`).getUTCDay();
+          esOperativo = dow >= 1 && dow <= 5;
+        }
+        if (esOperativo) fechasCandidatasSet.add(cur);
+        cur = sumarDiasIso(cur, 1);
+        guard++;
+      }
+    }
+    for (const pdF of planDiarioFechas) {
+      if (pdF < hoy && pdF >= hace14 && pdF >= fIniEq && (!fFinEq || pdF <= fFinEq)) {
+        if (!Object.prototype.hasOwnProperty.call(diasLaboralesOverride, pdF) || Boolean(diasLaboralesOverride[pdF])) {
+          fechasCandidatasSet.add(pdF);
+        }
+      }
+    }
+
+    const repsEq = repsExistRes.rows.filter(r => Number(r.id_equipo) === idEq);
+    const fechasConReport = new Set(repsEq.map(r => r.fecha_str).filter(Boolean));
+    const fechasFaltantes = [...fechasCandidatasSet].filter(f => !fechasConReport.has(f)).sort();
+
+    if (fechasFaltantes.length === 0) continue;
+
+    let idOp = repsEq.find(r => r.id_user_operador)?.id_user_operador || null;
+    if (!idOp) {
+      const perOp = await dbClient.query(
+        `SELECT id_user FROM tpry_rel_persona
+         WHERE id_proyecto = $1
+           AND (id_equipo = $2 OR id_equipo IS NULL)
+           AND COALESCE(estado_real, 'PROGRAMADO') NOT IN ('CANCELADO', 'REEMPLAZADO')
+           AND (UPPER(COALESCE(rol_asignado, '')) LIKE '%OPERADOR%' OR UPPER(COALESCE(rol_asignado, '')) LIKE '%CHOFER%' OR id_equipo = $2)
+         ORDER BY CASE WHEN id_equipo = $2 THEN 0 ELSE 1 END ASC, id_rel_persona DESC
+         LIMIT 1`,
+        [id_proyecto, idEq]
+      );
+      idOp = perOp.rows[0]?.id_user || null;
+    }
+    if (!idOp) {
+      const despOp = await dbClient.query(
+        `SELECT id_user_chofer FROM tequ_log_desplazamiento
+         WHERE id_proyecto = $1 AND (id_equipo = $2 OR id_equipo IS NULL) AND id_user_chofer IS NOT NULL
+         ORDER BY id_log_desplazamiento DESC LIMIT 1`,
+        [id_proyecto, idEq]
+      );
+      idOp = despOp.rows[0]?.id_user_chofer || null;
+    }
+
+    let maxDiaEq = repsEq.reduce((m, r) => Math.max(m, Number(r.dia_correlativo || 0)), 0);
+    const modCobro = resolverModalidadCobroOT(jf, idEq);
+    const horasMin = resolverPisoMinimoContractualOT(jf, idEq);
+
+    for (const fDia of fechasFaltantes) {
+      maxDiaEq++;
+      const tokenAuto = `REP-${proy.codi_proyecto || id_proyecto}-D${maxDiaEq}-${idEq}-${fDia}`;
+      const ajAuto = {
+        cierre_automatico_sistema: true,
+        omitido_en_terreno: true,
+        requiere_revision_pmo: true,
+        fecha_cierre_auto: new Date().toISOString()
+      };
+      try {
+        const insAuto = await dbClient.query(
+          `INSERT INTO tedp_reporte_avance (
+             id_proyecto, id_equipo, id_user_operador, dia_correlativo, fecha_reporte,
+             unidad_cobro, horas_operadas, horas_facturables, horas_sobretiempo, horas_colacion, horas_minimas,
+             observacion_trabajo, token_report, estado_reporte, estado_jornada, ajustes_analista, fecha_registro
+           )
+           SELECT $1, $2, $3, $4, $5::date,
+                  $6, 0, 0, 0, 0, $7,
+                  'Día cerrado por defecto sin registro en terreno — Pendiente revisión PMO',
+                  $8, 'CERRADO_POR_DEFECTO', 'SIN_REPORTE_TERRENO', $9::jsonb, CURRENT_TIMESTAMP
+           WHERE NOT EXISTS (
+             SELECT 1 FROM tedp_reporte_avance ex
+             WHERE ex.id_proyecto = $1
+               AND ex.id_equipo = $2
+               AND ex.fecha_reporte::date = $5::date
+               AND COALESCE(ex.estado_reporte, '') != 'ANULADO'
+               AND (ex.token_report IS NULL OR ex.token_report NOT LIKE 'FLT-%')
+           )
+           RETURNING id_reporte_avance`,
+          [id_proyecto, idEq, idOp, maxDiaEq, fDia, modCobro, horasMin, tokenAuto, JSON.stringify(ajAuto)]
+        );
+        if (insAuto.rows.length > 0) diasOmitidosInsertados++;
+      } catch (errInsAuto) {
+        console.warn(`[ROLLOVER-OMITIDO] OT ${id_proyecto} eq ${idEq} fecha ${fDia}:`, errInsAuto.message);
+      }
+    }
+  }
+
+  return { cerradas_12h: cerradas12h, dias_omitidos_insertados: diasOmitidosInsertados };
+}
+
+async function ejecutarRolloverJornadasGlobal() {
+  const proyRes = await db.query(`
+    SELECT DISTINCT p.id_proyecto
+    FROM tpry_proyecto p
+    WHERE (
+      p.id_proyecto_estado IN (4, 5)
+      AND (p.json_field->'ejecucion_v1'->>'retorno_concluido')::boolean IS DISTINCT FROM true
+    ) OR EXISTS (
+      SELECT 1 FROM tedp_reporte_avance r
+      WHERE r.id_proyecto = p.id_proyecto
+        AND r.estado_reporte = 'JORNADA_EN_CURSO'
+        AND (r.token_report IS NULL OR r.token_report NOT LIKE 'FLT-%')
+        AND EXTRACT(EPOCH FROM (NOW() - COALESCE(r.fecha_inicio_servicio, r.fecha_registro))) / 3600.0 >= 12.0
+    )
+  `);
+
+  let totalCerradas = 0;
+  let totalOmitidos = 0;
+  for (const row of proyRes.rows) {
+    try {
+      const r = await ejecutarRolloverJornadasProyecto(db, row.id_proyecto);
+      totalCerradas += r.cerradas_12h || 0;
+      totalOmitidos += r.dias_omitidos_insertados || 0;
+    } catch (errProy) {
+      console.warn(`[ROLLOVER-GLOBAL] Error en OT ${row.id_proyecto}:`, errProy.message);
+    }
+  }
+  if (totalCerradas > 0 || totalOmitidos > 0) {
+    console.log(`[WORKER-ROLLOVER] Procesado: ${totalCerradas} jornada(s) >=12h cerradas, ${totalOmitidos} día(s) omitidos registrados.`);
+  }
+  return { total_proyectos: proyRes.rows.length, cerradas_12h: totalCerradas, dias_omitidos_insertados: totalOmitidos };
+}
+
+async function _despacharCopiaMandante({
+  id,
+  rep,
+  idDocPdf,
+  urlPdfView,
+  pdfBuffer,
+  horasFacturables,
+  codigoFes,
+  enviarEmail = false,
+  enviarWhatsapp = false,
+  clienteEmail = '',
+  clienteTelefono = '',
+  usuarioEjecutor = 'Control de Gestión'
+}) {
+  const crmJson = rep.proyecto_json?.crm_v1 || {};
+  const emailClienteRaw = (clienteEmail || rep.cliente_email || crmJson.contacto_obj?.correo || crmJson.contacto_email || crmJson.cliente_email || '').trim();
+  const telClienteRaw = (clienteTelefono || rep.cliente_telefono || crmJson.contacto_obj?.telefono || crmJson.representante_telefono || crmJson.telefono_contacto || '').trim();
+  const codiOT = rep.codi_proyecto || `OT-${rep.id_proyecto}`;
+  const diaNum = rep.dia_correlativo || 1;
+  const folioCanonico = construirFolioReportCanonico(rep.codi_proyecto, rep.id_proyecto, diaNum);
+  const fechaIso = normalizarFechaIso(rep.fecha_reporte);
+  const fechaFormat = fechaIso ? fechaIso.split('-').reverse().join('/') : 'Hoy';
+  const baseUrlApp = process.env.APP_BASE_URL || 'https://servidor.leanglobal.cl';
+  const envPrefix = (process.env.APP_ENV === 'prod') ? '/lg-gsp-prod' : '/lg-gsp-dev';
+  const linkPdfCompleto = idDocPdf ? `${baseUrlApp}${envPrefix}/api/archivo/ver/${idDocPdf}` : (urlPdfView ? `${baseUrlApp}${envPrefix}${urlPdfView}` : '');
+
+  const resultado = {
+    enviado_cliente: false,
+    email: null,
+    whatsapp: null,
+    fecha_despacho: new Date().toISOString(),
+    ejecutado_por: usuarioEjecutor
+  };
+
+  if (enviarEmail && emailClienteRaw) {
+    const emailsDest = emailClienteRaw.split(',').map(e => e.trim()).filter(e => e && e.includes('@'));
+    const enviosEmail = [];
+    for (const emailDest of emailsDest) {
+      try {
+        const resMail = await notificacionService.despacharEmailSmtp({
+          para: emailDest,
+          asunto: `[GSP] Copia Oficial Report Diario de Faena — ${folioCanonico}`,
+          titulo: `Report Diario Oficial de Faena: ${codiOT}`,
+          subtitulo: `${folioCanonico} — Validado y Certificado por Control de Gestión`,
+          contenido: `
+            <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; line-height: 1.5; color: #334155;">
+              <p style="font-size: 14px; margin-bottom: 12px;">
+                Estimado(a) Cliente:<br/>
+                Adjunto a este correo remitimos la copia oficial digital del <strong>Report Diario de Faena</strong> correspondiente al servicio prestado por <strong>Grúas San Pablo S.A.</strong>
+              </p>
+              <ul style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px 24px; font-size: 13px; list-style-type: none; margin: 0 0 16px 0;">
+                <li style="margin-bottom: 4px;">📌 <strong>Folio Report:</strong> <span style="font-family: monospace; color: #0284c7; font-weight: bold;">${folioCanonico}</span></li>
+                <li style="margin-bottom: 4px;">🏢 <strong>Obra / Faena:</strong> ${rep.obra_nombre || 'Faena'}</li>
+                <li style="margin-bottom: 4px;">🚚 <strong>Equipo:</strong> ${rep.equipo_patente || 'S/P'} (${rep.equipo_modelo || ''})</li>
+                <li style="margin-bottom: 4px;">📅 <strong>Fecha Faena:</strong> ${fechaFormat} (Día ${diaNum})</li>
+                <li style="margin-bottom: 4px;">⏱️ <strong>Horas Facturables Validadas:</strong> <strong style="color: #10b981;">${horasFacturables} hrs</strong></li>
+                <li style="margin-bottom: 4px;">🔒 <strong>Certificación FES:</strong> <span style="font-family: monospace; color: #166534;">${codigoFes || folioCanonico}</span></li>
+              </ul>
+              <p style="font-size: 12px; color: #64748b; margin-top: 16px;">
+                Este documento cuenta con validez legal y trazabilidad de acuerdo a los estándares de certificación de Grúas San Pablo S.A.
+              </p>
+            </div>
+          `,
+          botonTexto: 'DESCARGAR REPORTE PDF',
+          botonUrl: linkPdfCompleto,
+          attachments: pdfBuffer ? [{
+            filename: `Report_Diario_${codiOT}_D${diaNum}.pdf`,
+            content: pdfBuffer
+          }] : []
+        });
+        enviosEmail.push({ destinatario: emailDest, exitoso: Boolean(resMail?.success), ...resMail, fecha: new Date().toISOString() });
+        if (typeof notificacionService.registrarLogAuditoria === 'function') {
+          await notificacionService.registrarLogAuditoria({
+            evento: 'REPORT_DIARIO_MANDANTE_EMAIL',
+            canal: 'EMAIL',
+            destinatario: emailDest,
+            payload: { codiOT, folioCanonico, diaNum, linkPdfCompleto, id_reporte_avance: id },
+            resultado: resMail
+          });
+        }
+      } catch (errEmailSingle) {
+        console.warn(`[NOTIF-REPORT-CLIENTE] Error enviando correo a ${emailDest}:`, errEmailSingle.message);
+        enviosEmail.push({ destinatario: emailDest, exitoso: false, error: errEmailSingle.message, fecha: new Date().toISOString() });
+      }
+    }
+    resultado.email = {
+      solicitado: true,
+      destinatarios: emailClienteRaw,
+      envios: enviosEmail,
+      exitoso: enviosEmail.some(e => e.exitoso),
+      fecha: new Date().toISOString(),
+      usuario: usuarioEjecutor
+    };
+  }
+
+  if (enviarWhatsapp && telClienteRaw) {
+    const telE164 = notificacionService.normalizarTelefono(telClienteRaw);
+    if (telE164) {
+      const mensajeWsp = `Estimado(a) Cliente:\nGrúas San Pablo le informa que ha sido validado el Report Diario Oficial de su servicio:\n\n📋 Folio: ${folioCanonico}\n🏢 Obra: ${rep.obra_nombre || 'Faena'}\n🚚 Equipo: ${rep.equipo_patente || 'S/P'} (${rep.equipo_modelo || ''})\n📅 Fecha: ${fechaFormat} (Día ${diaNum})\n⏱️ Horas Facturables: ${horasFacturables} hrs\n\nPuede descargar su copia oficial certificada en el siguiente enlace:\n${linkPdfCompleto}\n\nAtentamente,\nControl de Gestión — Grúas San Pablo S.A.`;
+      try {
+        const resWsp = await notificacionService.despacharWhatsAppHttp({
+          telefono: telE164,
+          mensaje: mensajeWsp
+        });
+        resultado.whatsapp = {
+          solicitado: true,
+          telefono: telE164,
+          exitoso: Boolean(resWsp?.success),
+          fecha: new Date().toISOString(),
+          usuario: usuarioEjecutor,
+          ...resWsp
+        };
+        if (typeof notificacionService.registrarLogAuditoria === 'function') {
+          await notificacionService.registrarLogAuditoria({
+            evento: 'REPORT_DIARIO_MANDANTE_WHATSAPP',
+            canal: 'WHATSAPP',
+            destinatario: telE164,
+            payload: { codiOT, folioCanonico, diaNum, linkPdfCompleto, id_reporte_avance: id },
+            resultado: resWsp
+          });
+        }
+      } catch (errWspSingle) {
+        console.warn(`[NOTIF-REPORT-CLIENTE] Error enviando WhatsApp a ${telE164}:`, errWspSingle.message);
+        resultado.whatsapp = {
+          solicitado: true,
+          telefono: telE164,
+          exitoso: false,
+          error: errWspSingle.message,
+          fecha: new Date().toISOString(),
+          usuario: usuarioEjecutor
+        };
+      }
+    }
+  }
+
+  resultado.enviado_cliente = Boolean(resultado.email || resultado.whatsapp);
+  return resultado;
 }
 
 // Resolvedor ÚNICO de jornada activa (INV-1, INV-2, INV-3). Usado por contexto, pendientes, inicio y guardar.
@@ -581,6 +1390,13 @@ const reportDiarioController = {
 
       if (!id_proyecto) {
         return res.status(400).json({ error: 'id_proyecto es requerido' });
+      }
+
+      // SPEC-088 INV-16 / REQ-1203: Rollover automático de jornadas >= 12h y días previos omitidos
+      try {
+        await ejecutarRolloverJornadasProyecto(db, id_proyecto);
+      } catch (rollErr) {
+        console.warn('[ROLLOVER-CONTEXTO] Aviso:', rollErr.message);
       }
 
       // 1.1 Consultar datos del proyecto / OT con Razón Social real del cliente (tpar_empresas)
@@ -870,6 +1686,7 @@ const reportDiarioController = {
           equipo_corregido: equipoCorregido,
           jornadas_abiertas: (jornadasAbiertas || []).map(a => ({
             id_reporte_avance: a.id_reporte_avance,
+            folio_report: construirFolioReportCanonico(proyecto.codi_proyecto, id_proyecto, a.dia_correlativo),
             id_equipo: a.id_equipo,
             id_user_operador: a.id_user_operador,
             fecha_reporte_str: a.fecha_reporte_str,
@@ -878,13 +1695,24 @@ const reportDiarioController = {
           })),
           fecha_hoy: fechaHoyChile(),
           personas: personas,
-          reports,
-          reports_equipo: reportsDelEquipo,
+          reports: reports.map(r => ({
+            ...r,
+            folio_report: construirFolioReportCanonico(proyecto.codi_proyecto, id_proyecto, r.dia_correlativo)
+          })),
+          reports_equipo: reportsDelEquipo.map(r => ({
+            ...r,
+            folio_report: construirFolioReportCanonico(proyecto.codi_proyecto, id_proyecto, r.dia_correlativo)
+          })),
           dia_sugerido: diaSugerido,
           horometro_sugerido: null,
           odometro_sugerido: odometroSugerido,
           horas_minimas: horasMinimas,
-          jornada_activa: jornadaActiva ? normalizarFotosReportRow(jornadaActiva) : null,
+          jornada_activa: jornadaActiva
+            ? normalizarFotosReportRow({
+                ...jornadaActiva,
+                folio_report: construirFolioReportCanonico(proyecto.codi_proyecto, id_proyecto, jornadaActiva.dia_correlativo)
+              })
+            : null,
           total_dias: totalDiasOT,
           dias_reportados: cantReportesTerminados,
           servicio_concluido: servicioConcluido,
@@ -933,6 +1761,13 @@ const reportDiarioController = {
         });
       }
 
+      // SPEC-088 INV-16 / REQ-1203: Ejecutar rollover 12h antes de evaluar jornada abierta
+      try {
+        await ejecutarRolloverJornadasProyecto(db, id_proyecto);
+      } catch (rollErr) {
+        console.warn('[ROLLOVER-INICIO] Aviso:', rollErr.message);
+      }
+
       const fechaBase = fecha_reporte.split('T')[0];
       const fecha_inicio_servicio = hora_inicio ? `${fechaBase} ${hora_inicio}:00` : null;
 
@@ -972,39 +1807,13 @@ const reportDiarioController = {
         }
       }
 
-      // REQ-1012 / Spec 66: Invariante de Secuencia Cronológica Multi-Día (Fail-Closed)
-      if (Number(dia_correlativo) > 1) {
-        const diaPrevio = Number(dia_correlativo) - 1;
-        const prevSql = `
-          SELECT id_reporte_avance, dia_correlativo, fecha_reporte, estado_reporte, estado_jornada, horometro_termino
-          FROM tedp_reporte_avance
-          WHERE id_proyecto = $1 
-            AND (id_equipo = $2 OR $2 IS NULL)
-            AND COALESCE(estado_reporte, '') != 'ANULADO'
-            AND (token_report IS NULL OR token_report NOT LIKE 'FLT-%')
-          ORDER BY fecha_reporte DESC, id_reporte_avance DESC;
-        `;
-        const prevRes = await db.query(prevSql, [id_proyecto, id_equipo || null]);
-        const cerradosEquipo = prevRes.rows.filter(r => r.estado_reporte !== 'JORNADA_EN_CURSO');
-        const maxDiaCerradoEq = cerradosEquipo.reduce((m, r) => Math.max(m, Number(r.dia_correlativo) || 0), 0);
-        const totalCerradosEq = Math.max(maxDiaCerradoEq, cerradosEquipo.length);
-        const matchDiaPrevio = prevRes.rows.find(r => Number(r.dia_correlativo) === diaPrevio);
-        if (totalCerradosEq < diaPrevio || (matchDiaPrevio && matchDiaPrevio.estado_reporte === 'JORNADA_EN_CURSO')) {
-          return res.status(409).json({
-            success: false,
-            codigo: 'DIA_PREVIO_PENDIENTE',
-            error: `Secuencia cronológica bloqueada: El reporte del Día ${diaPrevio} aún no ha sido concluido y firmado por el cliente mandante. Debe finalizar y sellar el Día ${diaPrevio} antes de iniciar la jornada del Día ${dia_correlativo}.`
-          });
-        }
-      }
-
-      // REQ-1060 / SPEC-088: Resolver jornada abierta con el resolvedor canónico (INV-1, INV-2, INV-6)
+      // REQ-1060 / SPEC-088 INV-16: Resolver jornada abierta sin bloqueo matinal 409
+      const forzarNuevaJornada = req.body.forzar_nueva_jornada === true || req.body.forzar_nueva_jornada === 'true';
       const { jornada: jornadaExistente } = await resolverJornadaActiva(db, id_proyecto, {
         id_equipo,
         id_user: id_user_operador
       });
       if (jornadaExistente && Number(jornadaExistente.id_equipo) !== Number(id_equipo)) {
-        // Hay una jornada abierta de esta OT con otra grúa: se informa en vez de crear una segunda en paralelo silenciosamente
         console.warn(`[REQ-1060][INICIO] OT ${id_proyecto}: jornada ${jornadaExistente.id_reporte_avance} abierta con eq ${jornadaExistente.id_equipo}, inicio solicitado con eq ${id_equipo}.`);
         if (Number(jornadaExistente.id_user_operador) === Number(id_user_operador)) {
           return res.status(409).json({
@@ -1017,19 +1826,32 @@ const reportDiarioController = {
           });
         }
       }
-      const fechaInicioSolicitada = String(fecha_reporte).split('T')[0];
       const existRes = { rows: [] };
       if (jornadaExistente && Number(jornadaExistente.id_equipo) === Number(id_equipo)) {
-        if (jornadaExistente.es_dia_anterior && jornadaExistente.fecha_reporte_str !== fechaInicioSolicitada) {
-          return res.status(409).json({
-            success: false,
-            codigo: 'JORNADA_ANTERIOR_ABIERTA',
-            id_reporte_avance: jornadaExistente.id_reporte_avance,
-            fecha_reporte: jornadaExistente.fecha_reporte_str,
-            error: `Existe una jornada abierta del ${jornadaExistente.fecha_reporte_str} (Día ${jornadaExistente.dia_correlativo}) sin cerrar. Debe registrar su término y firma antes de iniciar una nueva jornada.`
-          });
+        if (forzarNuevaJornada) {
+          const prevAj = typeof jornadaExistente.ajustes_analista === 'string'
+            ? (() => { try { return JSON.parse(jornadaExistente.ajustes_analista || '{}'); } catch (_) { return {}; } })()
+            : (jornadaExistente.ajustes_analista && typeof jornadaExistente.ajustes_analista === 'object' ? jornadaExistente.ajustes_analista : {});
+          const ajCierreVol = {
+            ...prevAj,
+            cierre_automatico_sistema: true,
+            motivo_cierre_auto: 'AVANCE_VOLUNTARIO_TERRENO',
+            sin_firma_mandante: true,
+            requiere_revision_pmo: true,
+            fecha_cierre_auto: new Date().toISOString()
+          };
+          await db.query(
+            `UPDATE tedp_reporte_avance
+             SET estado_reporte = 'CERRADO_POR_DEFECTO',
+                 estado_jornada = 'CONCLUIDO',
+                 fecha_termino_servicio = COALESCE(fecha_termino_servicio, CURRENT_TIMESTAMP),
+                 ajustes_analista = $1::jsonb
+             WHERE id_reporte_avance = $2`,
+            [JSON.stringify(ajCierreVol), jornadaExistente.id_reporte_avance]
+          );
+        } else {
+          existRes.rows.push({ id_reporte_avance: jornadaExistente.id_reporte_avance });
         }
-        existRes.rows.push({ id_reporte_avance: jornadaExistente.id_reporte_avance });
       }
 
       let reportRow;
@@ -1037,7 +1859,7 @@ const reportDiarioController = {
         const updateSql = `
           UPDATE tedp_reporte_avance SET
             id_user_rigger = $1,
-            dia_correlativo = $2,
+            dia_correlativo = COALESCE($2, dia_correlativo),
             fecha_reporte = $3,
             fecha_inicio_servicio = $4,
             horometro_inicio = $5,
@@ -1055,7 +1877,7 @@ const reportDiarioController = {
         `;
         const upRes = await db.query(updateSql, [
           id_user_rigger || null,
-          dia_correlativo || 1,
+          dia_correlativo || null,
           fecha_reporte,
           fecha_inicio_servicio,
           horometro_inicio || null,
@@ -1080,6 +1902,22 @@ const reportDiarioController = {
         const reportesConsumidos = await getReportesConsumidosOT(id_proyecto, db);
         if (reportesConsumidos >= totalDiasPermitidos) {
           console.warn(`[FAIL-OPEN SPEC-133] OT ${id_proyecto} sobrepasando días cotizados (${reportesConsumidos}/${totalDiasPermitidos}). Se autoriza emisión de jornada adicional para captura de firma mandante.`);
+        }
+
+        // Asegurar dia_correlativo libre de colisiones tras posible rollover previo
+        let diaCorrelativoInsert = Number(dia_correlativo) || 1;
+        const diaCheckRes = await db.query(
+          `SELECT COALESCE(MAX(dia_correlativo), 0) AS max_d,
+                  BOOL_OR(dia_correlativo = $3) AS ya_existe
+           FROM tedp_reporte_avance
+           WHERE id_proyecto = $1
+             AND id_equipo = $2
+             AND COALESCE(estado_reporte, '') != 'ANULADO'
+             AND (token_report IS NULL OR token_report NOT LIKE 'FLT-%')`,
+          [id_proyecto, id_equipo, diaCorrelativoInsert]
+        );
+        if (diaCheckRes.rows[0]?.ya_existe) {
+          diaCorrelativoInsert = Number(diaCheckRes.rows[0].max_d || 0) + 1;
         }
 
         const token_report = crypto.randomBytes(24).toString('hex');
@@ -1114,7 +1952,7 @@ const reportDiarioController = {
           id_equipo || null,
           id_user_operador,
           id_user_rigger || null,
-          dia_correlativo || 1,
+          diaCorrelativoInsert,
           fecha_reporte,
           modalidadCobroOT,
           fecha_inicio_servicio,
@@ -1160,6 +1998,13 @@ const reportDiarioController = {
       const { id_proyecto } = req.params;
       if (!id_proyecto) {
         return res.status(400).json({ error: 'id_proyecto es requerido' });
+      }
+
+      // SPEC-088 INV-16 / REQ-1203: Rollover automático de jornadas >= 12h y días previos omitidos
+      try {
+        await ejecutarRolloverJornadasProyecto(db, id_proyecto);
+      } catch (rollErr) {
+        console.warn('[ROLLOVER-CONTEXTO] Aviso:', rollErr.message);
       }
 
       const sql = `
@@ -1259,15 +2104,17 @@ const reportDiarioController = {
           ) AS edps_informativos,
           CASE WHEN edp.id_edp IS NOT NULL AND COALESCE(edp.estado_edp, '') != 'ANULADO' THEN edp.id_edp ELSE NULL END AS edp_id_activo,
           CASE 
-            WHEN (edp.id_edp IS NOT NULL AND COALESCE(edp.estado_edp, '') != 'ANULADO')
+            WHEN (edp.id_edp IS NOT NULL AND COALESCE(edp.estado_edp, '') != 'ANULADO' AND UPPER(COALESCE(edp.naturaleza_edp, 'DE_COBRO')) = 'DE_COBRO')
               OR EXISTS (
                 SELECT 1 FROM tedp_estado_pago_reporte epr_b
                 JOIN tedp_estado_pago ei_b ON epr_b.id_edp = ei_b.id_edp
                 WHERE epr_b.id_reporte_avance = r.id_reporte_avance
                   AND COALESCE(ei_b.estado_edp, '') != 'ANULADO'
+                  AND UPPER(COALESCE(ei_b.naturaleza_edp, 'DE_COBRO')) = 'DE_COBRO'
               ) THEN true
             ELSE false
-          END AS bloqueado_por_edp
+          END AS bloqueado_por_edp,
+          its_rel.estado_its AS estado_its_proyecto
         FROM tedp_reporte_avance r
         JOIN tpry_proyecto p ON r.id_proyecto = p.id_proyecto
         LEFT JOIN tpar_empresas clt ON p.id_empresa_cliente = clt.id_empresa
@@ -1276,6 +2123,13 @@ const reportDiarioController = {
         LEFT JOIN tsec_users u_rig ON r.id_user_rigger = u_rig.id_user
         LEFT JOIN tsec_users u_val ON r.id_user_validador = u_val.id_user
         LEFT JOIN tedp_estado_pago edp ON r.id_edp = edp.id_edp
+        LEFT JOIN LATERAL (
+          SELECT id_its, folio_its, estado_its
+          FROM tits_informe_termino
+          WHERE id_proyecto = r.id_proyecto
+          ORDER BY id_its DESC
+          LIMIT 1
+        ) its_rel ON TRUE
         WHERE r.id_proyecto = $1
           AND COALESCE(r.estado_reporte, '') != 'ANULADO'
         ORDER BY r.fecha_reporte ASC, r.dia_correlativo ASC;
@@ -1287,7 +2141,7 @@ const reportDiarioController = {
       ]);
       const viajesProyecto = viajesRes.rows || [];
       const rowsEnriquecidos = result.rows.map(r => {
-        const { proyecto_json, ...rest } = r;
+        const { proyecto_json, estado_its_proyecto, ...rest } = r;
         const fIso = r.fecha_reporte_iso || (r.fecha_reporte ? new Date(r.fecha_reporte).toISOString().split('T')[0] : '');
         const docsFecha = Array.isArray(proyecto_json?.documentos_por_dia?.[fIso]) ? proyecto_json.documentos_por_dia[fIso] : [];
         const docsRep = Array.isArray(r.ajustes_analista?.documentos_dia) ? r.ajustes_analista.documentos_dia : [];
@@ -1301,8 +2155,13 @@ const reportDiarioController = {
             documentosDia.push(d);
           }
         }
+        const estadoItsNorm = String(estado_its_proyecto || '').toUpperCase();
         return normalizarFotosReportRow({
           ...rest,
+          folio_report: construirFolioReportCanonico(r.codi_proyecto, r.id_proyecto, r.dia_correlativo),
+          estado_its: estado_its_proyecto || null,
+          bloqueado_costos_its: ['CONCLUIDO', 'APROBADO', 'RECIBIDO_CONTABILIDAD'].includes(estadoItsNorm),
+          requiere_revision_pmo: r.estado_reporte === 'CERRADO_POR_DEFECTO' || Boolean(r.ajustes_analista?.requiere_revision_pmo),
           documentos_dia: documentosDia,
           liquidacion_personal_dia: construirLiquidacionPersonalDiaReport({
             rep: r,
@@ -1387,7 +2246,18 @@ const reportDiarioController = {
           edp.tipo_emision AS tipo_emision_edp,
           edp.correlativo_edp,
           CASE WHEN edp.id_edp IS NOT NULL AND COALESCE(edp.estado_edp, '') != 'ANULADO' THEN edp.id_edp ELSE NULL END AS edp_id_activo,
-          CASE WHEN edp.id_edp IS NOT NULL AND COALESCE(edp.estado_edp, '') != 'ANULADO' THEN true ELSE false END AS bloqueado_por_edp
+          CASE 
+            WHEN (edp.id_edp IS NOT NULL AND COALESCE(edp.estado_edp, '') != 'ANULADO' AND UPPER(COALESCE(edp.naturaleza_edp, 'DE_COBRO')) = 'DE_COBRO')
+              OR EXISTS (
+                SELECT 1 FROM tedp_estado_pago_reporte epr_b
+                JOIN tedp_estado_pago ei_b ON epr_b.id_edp = ei_b.id_edp
+                WHERE epr_b.id_reporte_avance = ra.id_reporte_avance
+                  AND COALESCE(ei_b.estado_edp, '') != 'ANULADO'
+                  AND UPPER(COALESCE(ei_b.naturaleza_edp, 'DE_COBRO')) = 'DE_COBRO'
+              ) THEN true
+            ELSE false
+          END AS bloqueado_por_edp,
+          its_rel.estado_its AS estado_its_proyecto
         FROM tedp_reporte_avance ra
         LEFT JOIN tpry_proyecto p ON ra.id_proyecto = p.id_proyecto
         LEFT JOIN tpar_empresas clt ON p.id_empresa_cliente = clt.id_empresa
@@ -1396,10 +2266,17 @@ const reportDiarioController = {
         LEFT JOIN tsec_users u_rig ON ra.id_user_rigger = u_rig.id_user
         LEFT JOIN tsec_users u_val ON ra.id_user_validador = u_val.id_user
         LEFT JOIN tedp_estado_pago edp ON ra.id_edp = edp.id_edp
+        LEFT JOIN LATERAL (
+          SELECT id_its, folio_its, estado_its
+          FROM tits_informe_termino
+          WHERE id_proyecto = ra.id_proyecto
+          ORDER BY id_its DESC
+          LIMIT 1
+        ) its_rel ON TRUE
         WHERE COALESCE(ra.estado_reporte, '') != 'ANULADO'
           AND (ra.token_report IS NULL OR ra.token_report NOT LIKE 'FLT-%')
         ORDER BY 
-          CASE WHEN ra.estado_reporte = 'PENDIENTE_VALIDACION' THEN 0 ELSE 1 END,
+          CASE WHEN ra.estado_reporte IN ('PENDIENTE_VALIDACION', 'CERRADO_POR_DEFECTO') THEN 0 ELSE 1 END,
           ra.fecha_reporte DESC,
           ra.id_reporte_avance DESC
         LIMIT 50;
@@ -1423,9 +2300,14 @@ const reportDiarioController = {
       }
 
       const reportsEnriquecidos = repsRes.rows.map(r => {
-        const { proyecto_json, ...rest } = r;
+        const { proyecto_json, estado_its_proyecto, ...rest } = r;
+        const estadoItsNorm = String(estado_its_proyecto || '').toUpperCase();
         return normalizarFotosReportRow({
           ...rest,
+          folio_report: construirFolioReportCanonico(r.codi_proyecto, r.id_proyecto, r.dia_correlativo),
+          estado_its: estado_its_proyecto || null,
+          bloqueado_costos_its: ['CONCLUIDO', 'APROBADO', 'RECIBIDO_CONTABILIDAD'].includes(estadoItsNorm),
+          requiere_revision_pmo: r.estado_reporte === 'CERRADO_POR_DEFECTO' || Boolean(r.ajustes_analista?.requiere_revision_pmo),
           liquidacion_personal_dia: construirLiquidacionPersonalDiaReport({
             rep: r,
             proyectoJson: proyecto_json,
@@ -1540,7 +2422,7 @@ const reportDiarioController = {
       });
 
       // 3. Métricas y KPIs consolidados (EDP desacoplado de ITS)
-      const pendientesVal = repsRes.rows.filter(r => r.estado_reporte === 'PENDIENTE_VALIDACION').length;
+      const pendientesVal = repsRes.rows.filter(r => ['PENDIENTE_VALIDACION', 'CERRADO_POR_DEFECTO'].includes(r.estado_reporte)).length;
       const conAjustes = repsRes.rows.filter(r => r.ajustes_analista?.modificado).length;
       const otsSinIts = otsEnriquecidas.filter(o => !o.id_its || o.estado_its === 'BORRADOR').length;
       const itsEnAprobacion = otsEnriquecidas.filter(o => ['EN_REVISION_OPERACIONES', 'EN_REVISION_CONTABILIDAD'].includes(o.estado_its)).length;
@@ -1635,6 +2517,13 @@ const reportDiarioController = {
       for (const r of resProy.rows) {
         if (proyectosVistos.has(Number(r.id_proyecto))) continue;
         proyectosVistos.add(Number(r.id_proyecto));
+
+        // SPEC-088 INV-16 / REQ-1203: Rollover automático por tope 12h y días previos omitidos
+        try {
+          await ejecutarRolloverJornadasProyecto(db, r.id_proyecto);
+        } catch (rollErr) {
+          console.warn('[ROLLOVER-PENDIENTES] Aviso:', rollErr.message);
+        }
         const jf = r.json_field || {};
         const crm = jf.crm_v1 || {};
         const lines = crm.lineas_servicio || [];
@@ -1982,12 +2871,14 @@ const reportDiarioController = {
       const deviceTs = req.body.device_timestamp ? new Date(req.body.device_timestamp) : null;
 
       // Validación estricta de cuota de días autorizados fail-closed (Spec 63 / REQ-042)
+      let codiProyectoGuardar = null;
       try {
         const proyDiasRes = await db.query(
-          'SELECT json_field, fecha_plan_ini, fecha_plan_fin FROM tpry_proyecto WHERE id_proyecto = $1',
+          'SELECT codi_proyecto, json_field, fecha_plan_ini, fecha_plan_fin FROM tpry_proyecto WHERE id_proyecto = $1',
           [id_proyecto]
         );
         if (proyDiasRes.rows.length > 0) {
+          codiProyectoGuardar = proyDiasRes.rows[0].codi_proyecto;
           const totalDiasPermitidos = calcularCupoDiasHabiles(proyDiasRes.rows[0]);
           const totalExistentes = await getReportesConsumidosOT(id_proyecto, db);
 
@@ -2068,8 +2959,18 @@ const reportDiarioController = {
       hora_inicio = hora_inicio || req.body.hora_inicio || '08:00';
       hora_termino = hora_termino || req.body.hora_termino || '18:00';
 
-      const fecha_inicio_servicio = hora_inicio ? `${fechaBase} ${hora_inicio}:00` : null;
-      const fecha_termino_servicio = hora_termino ? `${fechaBase} ${hora_termino}:00` : null;
+      const {
+        fecha_inicio_servicio,
+        fecha_termino_servicio,
+        cruza_medianoche: cruzaMedianocheGuardar
+      } = construirTimestampsJornada(fechaBase, hora_inicio, hora_termino);
+
+      // Si cruzó medianoche y horas_operadas no se informó o vino <= 0, calcularla con +24h
+      if (cruzaMedianocheGuardar && (!horas_operadas || Number(horas_operadas) <= 0)) {
+        const spanNoct = calcularDiferenciaHoras(hora_inicio, hora_termino);
+        const colHrsNoct = (horas_colacion !== undefined && horas_colacion !== null && !isNaN(Number(horas_colacion))) ? Number(horas_colacion) : 0;
+        horas_operadas = Math.max(0, Number((spanNoct - colHrsNoct).toFixed(2)));
+      }
 
       // Garantizar coherencia contractual del piso mínimo (lineas_servicio de la OT según Estructurador)
       let regimenOperacionalOT = 'URBANO';
@@ -2566,9 +3467,13 @@ const reportDiarioController = {
         }
       }
 
+      const folioGuardado = construirFolioReportCanonico(codiProyectoGuardar, id_proyecto, reportGuardado.dia_correlativo);
+      reportGuardado.folio_report = folioGuardado;
+
       res.status(201).json({
         success: true,
         message: 'Report Diario guardado y firmado exitosamente',
+        folio_report: folioGuardado,
         data: reportGuardado,
         es_ultimo_report: esUltimoReport,
         token_viaje_retorno: viajeRetorno?.token_viaje || null,
@@ -2580,11 +3485,11 @@ const reportDiarioController = {
     }
   },
 
-  // 4. Validar Report Diario (Analista en Torre de Control) — Con PIN FES, PDF Oficial, Dossier y Correo
+  // 4. Validar Report Diario (Analista en Torre de Control) — Con PIN FES, Doble Candado EDP/ITS, PDF Oficial y Despacho Opt-In
   async validarReportDiario(req, res) {
     try {
       const { id } = req.params;
-      const { id_user_validador, obs_validador, observaciones_cliente, obs_cliente, ajustes } = req.body;
+      const { id_user_validador, obs_validador, ajustes } = req.body;
 
       if (!id) {
         return res.status(400).json({ error: 'id_reporte_avance es requerido' });
@@ -2598,7 +3503,7 @@ const reportDiarioController = {
       }
 
       // 4.2 Validar PIN FES del Analista (Firma Electrónica Simple)
-      const pinRaw = req.body.pin ? String(req.body.pin).trim() : '';
+      const pinRaw = (req.body.pin || req.body.pass_fes) ? String(req.body.pin || req.body.pass_fes).trim() : '';
       const pinHash = (req.body.pin_hash || req.body.pass_hash_fes || '').trim();
 
       if (!pinHash && !pinRaw) {
@@ -2614,7 +3519,7 @@ const reportDiarioController = {
       }
       const validadorUser = validadorUserRes.rows[0];
 
-      const computedHash = pinHash || crypto.createHash('sha256').update(pinRaw).digest('hex');
+      const computedHash = pinHash || crypto.createHash('sha256').update(pinRaw.toLowerCase()).digest('hex');
 
       if (!validadorUser.pass_hash_fes) {
         return res.status(400).json({ error: 'El usuario no tiene un PIN de firma FES enrolado en su cuenta.' });
@@ -2628,6 +3533,9 @@ const reportDiarioController = {
       const repQuery = `
         SELECT 
           r.*,
+          to_char(r.fecha_reporte, 'YYYY-MM-DD') AS fecha_reporte_iso,
+          to_char(r.fecha_inicio_servicio AT TIME ZONE 'America/Santiago', 'HH24:MI') AS hora_inicio,
+          to_char(r.fecha_termino_servicio AT TIME ZONE 'America/Santiago', 'HH24:MI') AS hora_termino,
           p.codi_proyecto,
           p.json_field as proyecto_json,
           COALESCE(p.nombre_proyecto, 'Servicio de Izaje') as nombre_proyecto,
@@ -2635,6 +3543,8 @@ const reportDiarioController = {
           COALESCE(clt.rut_empresa, r.cliente_rut, '') as cliente_rut_empresa,
           COALESCE(p.json_field->'crm_v1'->>'obra_nombre', p.json_field->>'obra_nombre', 'Faena') as obra_nombre,
           COALESCE(p.json_field->'crm_v1'->>'obra_direccion', p.json_field->>'obra_direccion', 'Terreno en Faena') as obra_direccion,
+          COALESCE(p.json_field->'crm_v1'->'contacto_obj'->>'correo', p.json_field->'crm_v1'->>'contacto_email', p.json_field->'crm_v1'->>'cliente_email', p.json_field->>'cliente_email', '') as cliente_email,
+          COALESCE(p.json_field->'crm_v1'->'contacto_obj'->>'telefono', p.json_field->'crm_v1'->>'representante_telefono', p.json_field->'crm_v1'->>'telefono_contacto', p.json_field->'cliente'->>'telefono', '') as cliente_telefono,
           COALESCE(e.patente, 'S/P') as equipo_patente,
           COALESCE(e.modelo, '') as equipo_modelo,
           u_op.name_frst as op_nombre,
@@ -2663,22 +3573,42 @@ const reportDiarioController = {
 
       const rep = repRes.rows[0];
 
-      // Candado duro de inmutabilidad EDP (SPEC-139 / REQ-1190)
-      if (rep.id_edp) {
-        const edpCheck = await db.query(`
-          SELECT id_edp, numero_edp, estado_edp 
-          FROM tedp_estado_pago 
-          WHERE id_edp = $1 AND COALESCE(estado_edp, '') != 'ANULADO';
-        `, [rep.id_edp]);
-        if (edpCheck.rows.length > 0 && ['BORRADOR', 'OBSERVADO_CONTABILIDAD', 'EN_CONTABILIDAD', 'FACTURACION_PARCIAL', 'FACTURADO_CONFORME'].includes(edpCheck.rows[0].estado_edp)) {
-          return res.status(409).json({
-            success: false,
-            error: `INMUTABILIDAD_EDP: Este reporte se encuentra liquidado en el Estado de Pago ${edpCheck.rows[0].numero_edp} (Estado: ${edpCheck.rows[0].estado_edp}) y no puede ser modificado. Para editarlo, anule el borrador del EDP en Control de Gestión.`
-          });
-        }
-      }
+      // 4.3.B SPEC-088 INV-14 / REQ-1203: Evaluación independiente de Doble Candado (EDP Comercial vs ITS Costos)
+      const edpLockRes = await db.query(`
+        SELECT ep.id_edp, ep.numero_edp, ep.estado_edp, ep.naturaleza_edp
+        FROM (
+          SELECT e1.id_edp, e1.numero_edp, e1.estado_edp, COALESCE(e1.naturaleza_edp, 'DE_COBRO') AS naturaleza_edp, 1 AS prioridad
+          FROM tedp_estado_pago e1
+          WHERE e1.id_edp = $1
+            AND COALESCE(e1.estado_edp, '') != 'ANULADO'
+            AND UPPER(COALESCE(e1.naturaleza_edp, 'DE_COBRO')) = 'DE_COBRO'
+          UNION ALL
+          SELECT e2.id_edp, e2.numero_edp, e2.estado_edp, COALESCE(e2.naturaleza_edp, 'DE_COBRO') AS naturaleza_edp, 2 AS prioridad
+          FROM tedp_estado_pago_reporte epr
+          JOIN tedp_estado_pago e2 ON epr.id_edp = e2.id_edp
+          WHERE epr.id_reporte_avance = $2
+            AND COALESCE(e2.estado_edp, '') != 'ANULADO'
+            AND UPPER(COALESCE(e2.naturaleza_edp, 'DE_COBRO')) = 'DE_COBRO'
+        ) ep
+        ORDER BY ep.prioridad ASC, ep.id_edp DESC
+        LIMIT 1
+      `, [rep.id_edp || null, id]);
+      const edpActivoRow = edpLockRes.rows[0] || null;
+      const candadoComercialEdp = Boolean(edpActivoRow);
 
-      // 4.4 Evaluar si el analista realizó ajustes numéricos
+      const itsLockRes = await db.query(
+        `SELECT id_its, folio_its, estado_its
+         FROM tits_informe_termino
+         WHERE id_proyecto = $1
+         ORDER BY id_its DESC
+         LIMIT 1`,
+        [rep.id_proyecto]
+      );
+      const itsProyectoRow = itsLockRes.rows[0] || null;
+      const estadoItsProyecto = String(itsProyectoRow?.estado_its || '').toUpperCase();
+      const candadoCostosIts = ['CONCLUIDO', 'APROBADO', 'RECIBIDO_CONTABILIDAD'].includes(estadoItsProyecto);
+
+      // 4.4 Evaluar si el analista realizó ajustes comerciales o de fecha (INV-15)
       let huboAjustes = false;
       let nuevoHorasOperadas = parseFloat(rep.horas_operadas || 0);
       let nuevoHorasFacturables = parseFloat(rep.horas_facturables || nuevoHorasOperadas);
@@ -2704,187 +3634,263 @@ const reportDiarioController = {
       let nuevoRigApellido = rep.rig_apellido || '';
       let payloadAjustes = rep.ajustes_analista || null;
 
+      const origFechaReporte = rep.fecha_reporte_iso || normalizarFechaIso(rep.fecha_reporte) || fechaHoyChile();
+      let nuevaFechaReporte = origFechaReporte;
+
       const obsCliReq = req.body.observaciones_cliente !== undefined 
         ? req.body.observaciones_cliente 
         : (req.body.obs_cliente !== undefined ? req.body.obs_cliente : (ajustes && typeof ajustes === 'object' ? (ajustes.observaciones_cliente !== undefined ? ajustes.observaciones_cliente : (ajustes.obs_cliente ?? null)) : null));
       const origObsCliente = rep.observaciones_cliente || rep.ajustes_analista?.observaciones_cliente || '';
       const difObsCliente = obsCliReq !== null && String(obsCliReq).trim() !== String(origObsCliente).trim();
 
+      const parseHHMM = (val, def) => {
+        if (!val) return def;
+        try {
+          const s = String(val).trim();
+          if (/^\d{2}:\d{2}$/.test(s)) return s;
+          const d = new Date(val);
+          if (!isNaN(d.getTime())) {
+            return d.toLocaleTimeString('es-CL', {
+              timeZone: 'America/Santiago',
+              hour: '2-digit',
+              minute: '2-digit',
+              hour12: false
+            });
+          }
+        } catch (e) {}
+        return def;
+      };
+
+      const origHInicio = rep.hora_inicio || parseHHMM(rep.fecha_inicio_servicio, '08:00');
+      const origHTermino = rep.hora_termino || parseHHMM(rep.fecha_termino_servicio, '18:00');
+
+      let hInicio = null;
+      let hTermino = null;
+      let hCol = null;
+      let horoIni = null;
+      let horoFin = null;
+      let odoIni = null;
+      let odoFin = null;
+      let hFact = null;
+      let hOper = null;
+      let reqOpId = null;
+      let reqEqId = null;
+      let reqRigId = null;
+      let difFechaReporte = false;
+      let difHInicio = false;
+      let difHTermino = false;
+      let difCol = false;
+      let difHoroIni = false;
+      let difHoroFin = false;
+      let difOdoIni = false;
+      let difOdoFin = false;
+      let difFact = false;
+      let difOper = false;
+      let difOperador = false;
+      let difRigger = false;
+      let difEquipo = false;
+
       if (ajustes && typeof ajustes === 'object') {
-        const hInicio = ajustes.hora_inicio || null;
-        const hTermino = ajustes.hora_termino || null;
-        const hCol = ajustes.horas_colacion !== undefined && ajustes.horas_colacion !== null ? parseFloat(ajustes.horas_colacion) : null;
-        const horoIni = ajustes.horometro_inicio !== undefined && ajustes.horometro_inicio !== null ? parseFloat(ajustes.horometro_inicio) : null;
-        const horoFin = ajustes.horometro_termino !== undefined && ajustes.horometro_termino !== null ? parseFloat(ajustes.horometro_termino) : null;
-        const odoIni = ajustes.odometro_inicio !== undefined && ajustes.odometro_inicio !== null ? parseFloat(ajustes.odometro_inicio) : null;
-        const odoFin = ajustes.odometro_termino !== undefined && ajustes.odometro_termino !== null ? parseFloat(ajustes.odometro_termino) : null;
-        const hFact = ajustes.horas_facturables !== undefined && ajustes.horas_facturables !== null ? parseFloat(ajustes.horas_facturables) : null;
-        const hOper = ajustes.horas_operadas !== undefined && ajustes.horas_operadas !== null ? parseFloat(ajustes.horas_operadas) : null;
-        const reqOpId = ajustes.id_user_operador !== undefined && ajustes.id_user_operador !== null && ajustes.id_user_operador !== ''
+        const reqFechaRepRaw = ajustes.fecha_reporte ? String(ajustes.fecha_reporte).trim().slice(0, 10) : null;
+        if (reqFechaRepRaw && /^\d{4}-\d{2}-\d{2}$/.test(reqFechaRepRaw) && !isNaN(new Date(`${reqFechaRepRaw}T12:00:00Z`).getTime())) {
+          difFechaReporte = reqFechaRepRaw !== origFechaReporte;
+          if (difFechaReporte) nuevaFechaReporte = reqFechaRepRaw;
+        }
+        hInicio = ajustes.hora_inicio || null;
+        hTermino = ajustes.hora_termino || null;
+        hCol = ajustes.horas_colacion !== undefined && ajustes.horas_colacion !== null ? parseFloat(ajustes.horas_colacion) : null;
+        horoIni = ajustes.horometro_inicio !== undefined && ajustes.horometro_inicio !== null ? parseFloat(ajustes.horometro_inicio) : null;
+        horoFin = ajustes.horometro_termino !== undefined && ajustes.horometro_termino !== null ? parseFloat(ajustes.horometro_termino) : null;
+        odoIni = ajustes.odometro_inicio !== undefined && ajustes.odometro_inicio !== null ? parseFloat(ajustes.odometro_inicio) : null;
+        odoFin = ajustes.odometro_termino !== undefined && ajustes.odometro_termino !== null ? parseFloat(ajustes.odometro_termino) : null;
+        hFact = ajustes.horas_facturables !== undefined && ajustes.horas_facturables !== null ? parseFloat(ajustes.horas_facturables) : null;
+        hOper = ajustes.horas_operadas !== undefined && ajustes.horas_operadas !== null ? parseFloat(ajustes.horas_operadas) : null;
+        reqOpId = ajustes.id_user_operador !== undefined && ajustes.id_user_operador !== null && ajustes.id_user_operador !== ''
           ? Number(ajustes.id_user_operador)
           : null;
-        const reqEqId = ajustes.id_equipo !== undefined && ajustes.id_equipo !== null && ajustes.id_equipo !== ''
+        reqEqId = ajustes.id_equipo !== undefined && ajustes.id_equipo !== null && ajustes.id_equipo !== ''
           ? Number(ajustes.id_equipo)
           : null;
-        const difEquipo = reqEqId !== null && reqEqId > 0 && reqEqId !== nuevoIdEquipo;
+        difEquipo = reqEqId !== null && reqEqId > 0 && reqEqId !== nuevoIdEquipo;
         const tieneAjusteRigger = Object.prototype.hasOwnProperty.call(ajustes, 'id_user_rigger');
-        const reqRigId = tieneAjusteRigger && ajustes.id_user_rigger !== null && ajustes.id_user_rigger !== ''
+        reqRigId = tieneAjusteRigger && ajustes.id_user_rigger !== null && ajustes.id_user_rigger !== ''
           ? Number(ajustes.id_user_rigger)
           : null;
 
-        const parseHHMM = (val, def) => {
-          if (!val) return def;
-          try {
-            const s = String(val).trim();
-            if (/^\d{2}:\d{2}$/.test(s)) return s;
-            const d = new Date(val);
-            if (!isNaN(d.getTime())) {
-              return d.toLocaleTimeString('es-CL', {
-                timeZone: 'America/Santiago',
-                hour: '2-digit',
-                minute: '2-digit',
-                hour12: false
-              });
-            }
-          } catch (e) {}
-          return def;
-        };
+        difHInicio = Boolean(hInicio && hInicio !== origHInicio);
+        difHTermino = Boolean(hTermino && hTermino !== origHTermino);
+        difCol = hCol !== null && Math.abs(hCol - nuevoHorasColacion) > 0.01;
+        difHoroIni = horoIni !== null && Math.abs(horoIni - nuevoHorometroInicio) > 0.01;
+        difHoroFin = horoFin !== null && Math.abs(horoFin - nuevoHorometroTermino) > 0.01;
+        difOdoIni = odoIni !== null && Math.abs(odoIni - nuevoOdometroInicio) > 0.1;
+        difOdoFin = odoFin !== null && Math.abs(odoFin - nuevoOdometroTermino) > 0.1;
+        difFact = hFact !== null && Math.abs(hFact - nuevoHorasFacturables) > 0.01;
+        difOper = hOper !== null && Math.abs(hOper - nuevoHorasOperadas) > 0.01;
+        difOperador = reqOpId !== null && reqOpId !== nuevoIdOperador;
+        difRigger = tieneAjusteRigger && reqRigId !== nuevoIdRigger;
+      }
 
-        const origHInicio = rep.hora_inicio || parseHHMM(rep.fecha_inicio_servicio, '08:00');
-        const origHTermino = rep.hora_termino || parseHHMM(rep.fecha_termino_servicio, '18:00');
+      const hayAjustesComerciales = Boolean(
+        difFechaReporte || difHInicio || difHTermino || difCol || difHoroIni || difHoroFin ||
+        difOdoIni || difOdoFin || difFact || difOper || difOperador || difRigger || difEquipo || difObsCliente
+      );
+      const reqLiq = req.body.liquidacion_personal_dia || ajustes?.liquidacion_personal_dia || null;
+      const esSoloLiquidacionRrhh = req.body.solo_liquidacion_rrhh === true ||
+        (candadoComercialEdp === true && Boolean(reqLiq) && !hayAjustesComerciales);
 
-        const difHInicio = hInicio && hInicio !== origHInicio;
-        const difHTermino = hTermino && hTermino !== origHTermino;
-        const difCol = hCol !== null && Math.abs(hCol - nuevoHorasColacion) > 0.01;
-        const difHoroIni = horoIni !== null && Math.abs(horoIni - nuevoHorometroInicio) > 0.01;
-        const difHoroFin = horoFin !== null && Math.abs(horoFin - nuevoHorometroTermino) > 0.01;
-        const difOdoIni = odoIni !== null && Math.abs(odoIni - nuevoOdometroInicio) > 0.1;
-        const difOdoFin = odoFin !== null && Math.abs(odoFin - nuevoOdometroTermino) > 0.1;
-        const difFact = hFact !== null && Math.abs(hFact - nuevoHorasFacturables) > 0.01;
-        const difOper = hOper !== null && Math.abs(hOper - nuevoHorasOperadas) > 0.01;
-        const difOperador = reqOpId !== null && reqOpId !== nuevoIdOperador;
-        const difRigger = tieneAjusteRigger && reqRigId !== nuevoIdRigger;
+      // Bloqueo comercial por EDP si no es únicamente liquidación RRHH
+      if (candadoComercialEdp && !esSoloLiquidacionRrhh) {
+        return res.status(409).json({
+          success: false,
+          codigo: 'INMUTABILIDAD_COMERCIAL_EDP',
+          error: `INMUTABILIDAD_COMERCIAL_EDP: Este reporte se encuentra liquidado en el Estado de Pago ${edpActivoRow.numero_edp || ('#' + edpActivoRow.id_edp)} (Estado: ${edpActivoRow.estado_edp}) y sus datos comerciales no pueden ser modificados.`
+        });
+      }
 
-        if (difHInicio || difHTermino || difCol || difHoroIni || difHoroFin || difOdoIni || difOdoFin || difFact || difOper || difOperador || difRigger || difEquipo || difObsCliente) {
-          huboAjustes = true;
+      // Evaluar si hubo cambios en liquidación RRHH para aplicar candado ITS
+      const prevLiqActual = rep.ajustes_analista?.liquidacion_personal_dia || null;
+      const cambioLiquidacionRrhh = Boolean(reqLiq) && (
+        !prevLiqActual ||
+        (reqLiq.horas_faena_pagar !== undefined && Math.abs(Number(reqLiq.horas_faena_pagar) - Number(prevLiqActual.horas_faena_pagar || 0)) > 0.01) ||
+        (reqLiq.horas_flete_pagar !== undefined && Math.abs(Number(reqLiq.horas_flete_pagar) - Number(prevLiqActual.horas_flete_pagar || 0)) > 0.01) ||
+        (reqLiq.horas_totales_pagar !== undefined && Math.abs(Number(reqLiq.horas_totales_pagar) - Number(prevLiqActual.horas_totales_pagar || 0)) > 0.01) ||
+        (reqLiq.precio_unitario !== undefined && Math.abs(Number(reqLiq.precio_unitario) - Number(prevLiqActual.precio_unitario || 0)) > 1) ||
+        (reqLiq.monto_viatico_operador !== undefined && Math.abs(Number(reqLiq.monto_viatico_operador) - Number(prevLiqActual.monto_viatico_operador || 0)) > 1) ||
+        (reqLiq.horas_totales_rigger !== undefined && Math.abs(Number(reqLiq.horas_totales_rigger) - Number(prevLiqActual.horas_totales_rigger || 0)) > 0.01) ||
+        (reqLiq.monto_viatico_rigger !== undefined && Math.abs(Number(reqLiq.monto_viatico_rigger) - Number(prevLiqActual.monto_viatico_rigger || 0)) > 1)
+      );
 
-          const fechaBase = rep.fecha_reporte ? (new Date(rep.fecha_reporte).toISOString().split('T')[0]) : (new Date().toISOString().split('T')[0]);
-          if (hInicio) nuevaFechaInicio = `${fechaBase} ${hInicio}:00`;
-          if (hTermino) nuevaFechaTermino = `${fechaBase} ${hTermino}:00`;
+      if (candadoCostosIts && (cambioLiquidacionRrhh || esSoloLiquidacionRrhh)) {
+        return res.status(409).json({
+          success: false,
+          codigo: 'INMUTABILIDAD_COSTOS_ITS',
+          error: 'INMUTABILIDAD_COSTOS_ITS: El Informe de Término de Servicio (ITS) ya fue cerrado por Contabilidad y los costos/viáticos no pueden modificarse.'
+        });
+      }
 
-          const origOperadorNombre = `${rep.op_nombre || ''} ${rep.op_apellido || ''}`.trim() || 'Sin Operador';
-          const origRiggerNombre = rep.id_user_rigger ? (`${rep.rig_nombre || ''} ${rep.rig_apellido || ''}`.trim() || 'Rigger') : 'Sin Rigger';
-          const origEquipoPatente = rep.equipo_patente || 'S/P';
-          const origEquipoModelo = rep.equipo_modelo || '';
+      if (!esSoloLiquidacionRrhh && hayAjustesComerciales) {
+        huboAjustes = true;
 
-          if (difEquipo && reqEqId) {
-            const uEqRes = await db.query('SELECT id_equipo, patente, modelo, marca FROM tequ_equipo WHERE id_equipo = $1', [reqEqId]);
-            if (uEqRes.rows.length > 0) {
-              nuevoIdEquipo = uEqRes.rows[0].id_equipo;
-              nuevoEquipoPatente = uEqRes.rows[0].patente || '';
-              nuevoEquipoModelo = uEqRes.rows[0].modelo || '';
-              // SPEC-022: Asegurar vinculación relacional en tpry_rel_equipo
-              const relCheck = await db.query(
-                'SELECT id_rel_equipo FROM tpry_rel_equipo WHERE id_proyecto = $1 AND id_equipo = $2',
+        const fechaBase = nuevaFechaReporte || origFechaReporte || fechaHoyChile();
+        if (difFechaReporte || difHInicio || difHTermino) {
+          const tsCalc = construirTimestampsJornada(fechaBase, hInicio || origHInicio, hTermino || origHTermino);
+          if (tsCalc.fecha_inicio_servicio) nuevaFechaInicio = tsCalc.fecha_inicio_servicio;
+          if (tsCalc.fecha_termino_servicio) nuevaFechaTermino = tsCalc.fecha_termino_servicio;
+        }
+
+        const origOperadorNombre = `${rep.op_nombre || ''} ${rep.op_apellido || ''}`.trim() || 'Sin Operador';
+        const origRiggerNombre = rep.id_user_rigger ? (`${rep.rig_nombre || ''} ${rep.rig_apellido || ''}`.trim() || 'Rigger') : 'Sin Rigger';
+        const origEquipoPatente = rep.equipo_patente || 'S/P';
+        const origEquipoModelo = rep.equipo_modelo || '';
+
+        if (difEquipo && reqEqId) {
+          const uEqRes = await db.query('SELECT id_equipo, patente, modelo, marca FROM tequ_equipo WHERE id_equipo = $1', [reqEqId]);
+          if (uEqRes.rows.length > 0) {
+            nuevoIdEquipo = uEqRes.rows[0].id_equipo;
+            nuevoEquipoPatente = uEqRes.rows[0].patente || '';
+            nuevoEquipoModelo = uEqRes.rows[0].modelo || '';
+            const relCheck = await db.query(
+              'SELECT id_rel_equipo FROM tpry_rel_equipo WHERE id_proyecto = $1 AND id_equipo = $2',
+              [rep.id_proyecto, nuevoIdEquipo]
+            );
+            if (relCheck.rows.length === 0) {
+              await db.query(
+                `INSERT INTO tpry_rel_equipo (id_proyecto, id_equipo, activo, estado_real, fecha_registro)
+                 VALUES ($1, $2, true, 'CONFIRMADO', CURRENT_TIMESTAMP)`,
                 [rep.id_proyecto, nuevoIdEquipo]
               );
-              if (relCheck.rows.length === 0) {
-                await db.query(
-                  `INSERT INTO tpry_rel_equipo (id_proyecto, id_equipo, activo, estado_real, fecha_registro)
-                   VALUES ($1, $2, true, 'CONFIRMADO', CURRENT_TIMESTAMP)`,
-                  [rep.id_proyecto, nuevoIdEquipo]
-                );
-              }
             }
           }
-
-          if (difOperador && reqOpId) {
-            const uOpRes = await db.query('SELECT id_user, name_frst, apellido_pat, email FROM tsec_users WHERE id_user = $1', [reqOpId]);
-            if (uOpRes.rows.length > 0) {
-              nuevoIdOperador = uOpRes.rows[0].id_user;
-              nuevoOpNombre = uOpRes.rows[0].name_frst || '';
-              nuevoOpApellido = uOpRes.rows[0].apellido_pat || '';
-              nuevoOpEmail = uOpRes.rows[0].email || '';
-            }
-          }
-          if (difRigger) {
-            if (reqRigId) {
-              const uRigRes = await db.query('SELECT id_user, name_frst, apellido_pat FROM tsec_users WHERE id_user = $1', [reqRigId]);
-              if (uRigRes.rows.length > 0) {
-                nuevoIdRigger = uRigRes.rows[0].id_user;
-                nuevoRigNombre = uRigRes.rows[0].name_frst || '';
-                nuevoRigApellido = uRigRes.rows[0].apellido_pat || '';
-              }
-            } else {
-              nuevoIdRigger = null;
-              nuevoRigNombre = '';
-              nuevoRigApellido = '';
-            }
-          }
-
-          const ajustadoOperadorNombre = `${nuevoOpNombre || ''} ${nuevoOpApellido || ''}`.trim() || 'Sin Operador';
-          const ajustadoRiggerNombre = nuevoIdRigger ? (`${nuevoRigNombre || ''} ${nuevoRigApellido || ''}`.trim() || 'Rigger') : 'Sin Rigger';
-
-          payloadAjustes = {
-            modificado: true,
-            fecha_ajuste: new Date().toISOString(),
-            id_user_analista: validValidadorId,
-            nombre_analista: `${validadorUser.name_frst} ${validadorUser.apellido_pat || ''}`.trim(),
-            observaciones_cliente: obsCliReq !== null ? String(obsCliReq).trim() : origObsCliente,
-            valores_originales: {
-              hora_inicio: origHInicio,
-              hora_termino: origHTermino,
-              horas_operadas: nuevoHorasOperadas,
-              horas_facturables: nuevoHorasFacturables,
-              horas_colacion: nuevoHorasColacion,
-              horometro_inicio: nuevoHorometroInicio,
-              horometro_termino: nuevoHorometroTermino,
-              odometro_inicio: nuevoOdometroInicio,
-              odometro_termino: nuevoOdometroTermino,
-              id_user_operador: rep.id_user_operador ? Number(rep.id_user_operador) : null,
-              operador_nombre: origOperadorNombre,
-              id_user_rigger: rep.id_user_rigger ? Number(rep.id_user_rigger) : null,
-              rigger_nombre: origRiggerNombre,
-              id_equipo: rep.id_equipo ? Number(rep.id_equipo) : null,
-              equipo_patente: origEquipoPatente,
-              equipo_modelo: origEquipoModelo,
-              observaciones_cliente: origObsCliente
-            },
-            valores_ajustados: {
-              hora_inicio: hInicio || origHInicio,
-              hora_termino: hTermino || origHTermino,
-              horas_operadas: hOper !== null ? hOper : nuevoHorasOperadas,
-              horas_facturables: hFact !== null ? hFact : nuevoHorasFacturables,
-              horas_colacion: hCol !== null ? hCol : nuevoHorasColacion,
-              horometro_inicio: horoIni !== null ? horoIni : nuevoHorometroInicio,
-              horometro_termino: horoFin !== null ? horoFin : nuevoHorometroTermino,
-              odometro_inicio: odoIni !== null ? odoIni : nuevoOdometroInicio,
-              odometro_termino: odoFin !== null ? odoFin : nuevoOdometroTermino,
-              id_user_operador: nuevoIdOperador,
-              operador_nombre: ajustadoOperadorNombre,
-              id_user_rigger: nuevoIdRigger,
-              rigger_nombre: ajustadoRiggerNombre,
-              id_equipo: nuevoIdEquipo,
-              equipo_patente: nuevoEquipoPatente,
-              equipo_modelo: nuevoEquipoModelo,
-              observaciones_cliente: obsCliReq !== null ? String(obsCliReq).trim() : origObsCliente
-            },
-            observacion_ajuste: obs_validador || 'Ajustes validados por Control de Gestión'
-          };
-
-          if (hFact !== null) nuevoHorasFacturables = hFact;
-          if (hOper !== null) nuevoHorasOperadas = hOper;
-          if (hCol !== null) nuevoHorasColacion = hCol;
-          if (horoIni !== null) nuevoHorometroInicio = horoIni;
-          if (horoFin !== null) nuevoHorometroTermino = horoFin;
-          if (odoIni !== null) nuevoOdometroInicio = odoIni;
-          if (odoFin !== null) nuevoOdometroTermino = odoFin;
-
-          const baseMin = (rep.horas_minimas !== undefined && rep.horas_minimas !== null && String(rep.horas_minimas).trim() !== '')
-            ? parseFloat(rep.horas_minimas)
-            : 4.0;
-          nuevoSobretiempo = baseMin > 0 ? Math.max(0, nuevoHorasFacturables - baseMin) : 0;
         }
+
+        if (difOperador && reqOpId) {
+          const uOpRes = await db.query('SELECT id_user, name_frst, apellido_pat, email FROM tsec_users WHERE id_user = $1', [reqOpId]);
+          if (uOpRes.rows.length > 0) {
+            nuevoIdOperador = uOpRes.rows[0].id_user;
+            nuevoOpNombre = uOpRes.rows[0].name_frst || '';
+            nuevoOpApellido = uOpRes.rows[0].apellido_pat || '';
+            nuevoOpEmail = uOpRes.rows[0].email || '';
+          }
+        }
+        if (difRigger) {
+          if (reqRigId) {
+            const uRigRes = await db.query('SELECT id_user, name_frst, apellido_pat FROM tsec_users WHERE id_user = $1', [reqRigId]);
+            if (uRigRes.rows.length > 0) {
+              nuevoIdRigger = uRigRes.rows[0].id_user;
+              nuevoRigNombre = uRigRes.rows[0].name_frst || '';
+              nuevoRigApellido = uRigRes.rows[0].apellido_pat || '';
+            }
+          } else {
+            nuevoIdRigger = null;
+            nuevoRigNombre = '';
+            nuevoRigApellido = '';
+          }
+        }
+
+        const ajustadoOperadorNombre = `${nuevoOpNombre || ''} ${nuevoOpApellido || ''}`.trim() || 'Sin Operador';
+        const ajustadoRiggerNombre = nuevoIdRigger ? (`${nuevoRigNombre || ''} ${nuevoRigApellido || ''}`.trim() || 'Rigger') : 'Sin Rigger';
+
+        payloadAjustes = {
+          modificado: true,
+          fecha_ajuste: new Date().toISOString(),
+          id_user_analista: validValidadorId,
+          nombre_analista: `${validadorUser.name_frst} ${validadorUser.apellido_pat || ''}`.trim(),
+          observaciones_cliente: obsCliReq !== null ? String(obsCliReq).trim() : origObsCliente,
+          valores_originales: {
+            fecha_reporte: origFechaReporte,
+            hora_inicio: origHInicio,
+            hora_termino: origHTermino,
+            horas_operadas: nuevoHorasOperadas,
+            horas_facturables: nuevoHorasFacturables,
+            horas_colacion: nuevoHorasColacion,
+            horometro_inicio: nuevoHorometroInicio,
+            horometro_termino: nuevoHorometroTermino,
+            odometro_inicio: nuevoOdometroInicio,
+            odometro_termino: nuevoOdometroTermino,
+            id_user_operador: rep.id_user_operador ? Number(rep.id_user_operador) : null,
+            operador_nombre: origOperadorNombre,
+            id_user_rigger: rep.id_user_rigger ? Number(rep.id_user_rigger) : null,
+            rigger_nombre: origRiggerNombre,
+            id_equipo: rep.id_equipo ? Number(rep.id_equipo) : null,
+            equipo_patente: origEquipoPatente,
+            equipo_modelo: origEquipoModelo,
+            observaciones_cliente: origObsCliente
+          },
+          valores_ajustados: {
+            fecha_reporte: nuevaFechaReporte,
+            hora_inicio: hInicio || origHInicio,
+            hora_termino: hTermino || origHTermino,
+            horas_operadas: hOper !== null ? hOper : nuevoHorasOperadas,
+            horas_facturables: hFact !== null ? hFact : nuevoHorasFacturables,
+            horas_colacion: hCol !== null ? hCol : nuevoHorasColacion,
+            horometro_inicio: horoIni !== null ? horoIni : nuevoHorometroInicio,
+            horometro_termino: horoFin !== null ? horoFin : nuevoHorometroTermino,
+            odometro_inicio: odoIni !== null ? odoIni : nuevoOdometroInicio,
+            odometro_termino: odoFin !== null ? odoFin : nuevoOdometroTermino,
+            id_user_operador: nuevoIdOperador,
+            operador_nombre: ajustadoOperadorNombre,
+            id_user_rigger: nuevoIdRigger,
+            rigger_nombre: ajustadoRiggerNombre,
+            id_equipo: nuevoIdEquipo,
+            equipo_patente: nuevoEquipoPatente,
+            equipo_modelo: nuevoEquipoModelo,
+            observaciones_cliente: obsCliReq !== null ? String(obsCliReq).trim() : origObsCliente
+          },
+          observacion_ajuste: obs_validador || 'Ajustes validados por Control de Gestión'
+        };
+
+        if (hFact !== null) nuevoHorasFacturables = hFact;
+        if (hOper !== null) nuevoHorasOperadas = hOper;
+        if (hCol !== null) nuevoHorasColacion = hCol;
+        if (horoIni !== null) nuevoHorometroInicio = horoIni;
+        if (horoFin !== null) nuevoHorometroTermino = horoFin;
+        if (odoIni !== null) nuevoOdometroInicio = odoIni;
+        if (odoFin !== null) nuevoOdometroTermino = odoFin;
+
+        const baseMin = (rep.horas_minimas !== undefined && rep.horas_minimas !== null && String(rep.horas_minimas).trim() !== '')
+          ? parseFloat(rep.horas_minimas)
+          : 4.0;
+        nuevoSobretiempo = baseMin > 0 ? Math.max(0, nuevoHorasFacturables - baseMin) : 0;
       }
 
       // 4.4.B SPEC-106: Calcular y persistir Liquidación Diaria de Personal y Viáticos (RRHH / Control de Gestión)
@@ -2895,6 +3901,7 @@ const reportDiarioController = {
       const liqBase = construirLiquidacionPersonalDiaReport({
         rep: {
           ...rep,
+          fecha_reporte_fmt: nuevaFechaReporte,
           id_user_operador: nuevoIdOperador,
           operador_nombre: `${nuevoOpNombre || ''} ${nuevoOpApellido || ''}`.trim() || 'Operador',
           id_user_rigger: nuevoIdRigger,
@@ -2904,14 +3911,13 @@ const reportDiarioController = {
           horas_colacion: nuevoHorasColacion,
           fecha_inicio_servicio: nuevaFechaInicio,
           fecha_termino_servicio: nuevaFechaTermino,
-          ajustes_analista: null // Recalcular base fresca con las horas/fechas vigentes
+          ajustes_analista: null
         },
         proyectoJson: rep.proyecto_json,
         viajesProyecto: viajesResVal.rows || [],
         catalogoTarifas: catalogoTarifasVal
       });
 
-      const reqLiq = req.body.liquidacion_personal_dia || ajustes?.liquidacion_personal_dia || null;
       const horasFaenaFinal = reqLiq?.horas_faena_pagar !== undefined && reqLiq?.horas_faena_pagar !== null
         ? Number(reqLiq.horas_faena_pagar)
         : Number(liqBase.horas_faena_pagar || 0);
@@ -2925,7 +3931,6 @@ const reportDiarioController = {
       const tarifaModificada = Math.abs(precioUnitarioFinal - Number(liqBase.tarifa_sugerida || 0)) > 1;
       const montoTotalHoraOpFinal = Math.round(horasTotalesFinal * precioUnitarioFinal);
 
-      // Si el analista no envió un viático manual distinto, o si envió monto_viatico_operador, evaluamos
       const viaticoSugeridoBase = Math.round(Number(liqBase.viatico_sugerido || 0));
       const montoViaticoOpFinal = reqLiq?.monto_viatico_operador !== undefined && reqLiq?.monto_viatico_operador !== null
         ? Math.round(Number(reqLiq.monto_viatico_operador))
@@ -2975,6 +3980,68 @@ const reportDiarioController = {
         nombre_validador_rrhh: `${validadorUser.name_frst} ${validadorUser.apellido_pat || ''}`.trim()
       };
 
+      // 4.4.C RAMA SOLO LIQUIDACIÓN RRHH (Report bloqueado en EDP, ITS abierto) — SPEC-088 INV-14
+      if (esSoloLiquidacionRrhh) {
+        const codigoFesRrhh = `FES-RRHH-${id}-${Date.now().toString(36).toUpperCase()}`;
+        const prevAj = typeof rep.ajustes_analista === 'string'
+          ? (() => { try { return JSON.parse(rep.ajustes_analista || '{}'); } catch (_) { return {}; } })()
+          : (rep.ajustes_analista && typeof rep.ajustes_analista === 'object' ? rep.ajustes_analista : {});
+        const histRrhh = Array.isArray(prevAj.historial_rrhh_fes) ? [...prevAj.historial_rrhh_fes] : [];
+        histRrhh.push({
+          codigo_fes_rrhh: codigoFesRrhh,
+          fecha: new Date().toISOString(),
+          id_user_validador: validValidadorId,
+          validador: liqFinal.nombre_validador_rrhh,
+          valores_previos: prevAj.liquidacion_personal_dia || null,
+          valores_nuevos: liqFinal
+        });
+        const nuevoAjRrhh = {
+          ...prevAj,
+          modificado: Boolean(prevAj.modificado || tarifaModificada || viaticoModificado || viaticoRiggerModificado || cambioLiquidacionRrhh),
+          liquidacion_personal_dia: { ...liqFinal, codigo_fes_rrhh: codigoFesRrhh },
+          historial_rrhh_fes: histRrhh
+        };
+
+        const clientRrhh = await db.connect();
+        let reportRrhhActualizado = null;
+        try {
+          await clientRrhh.query('BEGIN');
+          const upRrhhRes = await clientRrhh.query(
+            `UPDATE tedp_reporte_avance
+             SET ajustes_analista = $1::jsonb
+             WHERE id_reporte_avance = $2
+             RETURNING *`,
+            [JSON.stringify(nuevoAjRrhh), id]
+          );
+          reportRrhhActualizado = upRrhhRes.rows[0];
+          await sincronizarLiquidacionReportEnIts(clientRrhh, {
+            id_proyecto: rep.id_proyecto,
+            fecha_reporte: origFechaReporte,
+            id_reporte_avance: Number(id),
+            liqFinal,
+            nombreValidador: liqFinal.nombre_validador_rrhh,
+            repMeta: rep
+          });
+          await clientRrhh.query('COMMIT');
+        } catch (rrhhTxErr) {
+          await clientRrhh.query('ROLLBACK').catch(() => {});
+          throw rrhhTxErr;
+        } finally {
+          clientRrhh.release();
+        }
+
+        reportRrhhActualizado.folio_report = construirFolioReportCanonico(rep.codi_proyecto, rep.id_proyecto, reportRrhhActualizado.dia_correlativo);
+        reportRrhhActualizado.liquidacion_personal_dia = nuevoAjRrhh.liquidacion_personal_dia;
+
+        return res.json({
+          success: true,
+          modo: 'SOLO_LIQUIDACION_RRHH',
+          codigo_fes_rrhh: codigoFesRrhh,
+          message: 'Liquidación RRHH/ITS guardada y sellada con PIN FES sin alterar el cobro comercial del EDP.',
+          data: reportRrhhActualizado
+        });
+      }
+
       // SPEC-098 v1.1.0 / REQ-1147: Filtro de privacidad de fotos y anexos para PDF de cliente
       const reqPrivacidad = req.body.privacidad_pdf || (ajustes && ajustes.privacidad_pdf) || null;
       const privacidadFinal = {
@@ -2989,10 +4056,16 @@ const reportDiarioController = {
         ? String(obsCliReq).trim()
         : (payloadAjustes?.observaciones_cliente || rep.ajustes_analista?.observaciones_cliente || rep.observaciones_cliente || '');
 
+      const prevAjNorm = typeof rep.ajustes_analista === 'string'
+        ? (() => { try { return JSON.parse(rep.ajustes_analista || '{}'); } catch (_) { return {}; } })()
+        : (rep.ajustes_analista && typeof rep.ajustes_analista === 'object' ? rep.ajustes_analista : {});
+
       payloadAjustes = {
+        ...prevAjNorm,
         ...(payloadAjustes && typeof payloadAjustes === 'object' ? payloadAjustes : {}),
         observaciones_cliente: finalObsCliente,
         modificado: Boolean(huboAjustes || payloadAjustes?.modificado || tarifaModificada || viaticoModificado || viaticoRiggerModificado),
+        requiere_revision_pmo: false,
         privacidad_pdf: privacidadFinal,
         liquidacion_personal_dia: liqFinal
       };
@@ -3014,7 +4087,8 @@ const reportDiarioController = {
         nuevoSobretiempo = 0;
       }
 
-      // 4.5 Actualizar en BD el estado y firma FES
+      // 4.5 Actualizar en BD el estado, fecha_reporte (INV-15) y firma FES
+      const requiereReenum = Boolean(difFechaReporte || difEquipo);
       const updateSql = `
         UPDATE tedp_reporte_avance
         SET 
@@ -3039,7 +4113,9 @@ const reportDiarioController = {
           id_user_rigger = $16,
           id_equipo = COALESCE($17, id_equipo),
           horas_minimas = CASE WHEN $18 = 'VALOR_FIJO' THEN 0.00 ELSE horas_minimas END,
-          unidad_cobro = CASE WHEN $18 = 'VALOR_FIJO' THEN 'VALOR_FIJO' ELSE unidad_cobro END
+          unidad_cobro = CASE WHEN $18 = 'VALOR_FIJO' THEN 'VALOR_FIJO' ELSE unidad_cobro END,
+          fecha_reporte = COALESCE($20::date, fecha_reporte),
+          dia_correlativo = CASE WHEN $21::boolean THEN -id_reporte_avance ELSE dia_correlativo END
         WHERE id_reporte_avance = $19
         RETURNING *;
       `;
@@ -3063,10 +4139,92 @@ const reportDiarioController = {
         nuevoIdRigger,
         nuevoIdEquipo,
         modalidadCobroOT,
-        id
+        id,
+        nuevaFechaReporte,
+        requiereReenum
       ]);
 
       const reportActualizado = result.rows[0];
+
+      // 4.5.B Reenumeración segura 1..N si cambió fecha_reporte o equipo (SPEC-088 INV-15)
+      if (requiereReenum) {
+        const clientReenum = await db.connect();
+        try {
+          await clientReenum.query('BEGIN');
+          await clientReenum.query(`
+            UPDATE tedp_reporte_avance
+            SET dia_correlativo = -id_reporte_avance
+            WHERE id_proyecto = $1
+              AND COALESCE(estado_reporte, '') != 'ANULADO'
+              AND (token_report IS NULL OR token_report NOT LIKE 'FLT-%')
+          `, [rep.id_proyecto]);
+
+          const reenumRes = await clientReenum.query(`
+            WITH renum AS (
+              SELECT id_reporte_avance,
+                     ROW_NUMBER() OVER (
+                       PARTITION BY COALESCE(id_equipo, 0)
+                       ORDER BY fecha_reporte::date ASC, id_reporte_avance ASC
+                     ) AS nuevo_correlativo
+              FROM tedp_reporte_avance
+              WHERE id_proyecto = $1
+                AND COALESCE(estado_reporte, '') != 'ANULADO'
+                AND (token_report IS NULL OR token_report NOT LIKE 'FLT-%')
+            )
+            UPDATE tedp_reporte_avance r
+            SET dia_correlativo = renum.nuevo_correlativo
+            FROM renum
+            WHERE r.id_reporte_avance = renum.id_reporte_avance
+            RETURNING r.id_reporte_avance, r.dia_correlativo, to_char(r.fecha_reporte, 'YYYY-MM-DD') AS fecha_reporte_iso
+          `, [rep.id_proyecto]);
+
+          for (const rRen of reenumRes.rows) {
+            const folioRen = construirFolioReportCanonico(rep.codi_proyecto, rep.id_proyecto, rRen.dia_correlativo);
+            await clientReenum.query(`
+              UPDATE tits_jornada_detalle jd
+              SET fecha = $1::date,
+                  numero_report = $2
+              FROM tits_informe_termino i
+              WHERE jd.id_its = i.id_its
+                AND i.id_proyecto = $3
+                AND UPPER(COALESCE(i.estado_its, 'BORRADOR')) NOT IN ('CONCLUIDO', 'APROBADO', 'RECIBIDO_CONTABILIDAD')
+                AND jd.id_reporte_avance = $4
+            `, [rRen.fecha_reporte_iso, folioRen, rep.id_proyecto, rRen.id_reporte_avance]);
+          }
+          await clientReenum.query('COMMIT');
+
+          const matchSelf = reenumRes.rows.find(x => Number(x.id_reporte_avance) === Number(id));
+          if (matchSelf) {
+            reportActualizado.dia_correlativo = matchSelf.dia_correlativo;
+            rep.dia_correlativo = matchSelf.dia_correlativo;
+          }
+        } catch (reenumErr) {
+          await clientReenum.query('ROLLBACK').catch(() => {});
+          throw reenumErr;
+        } finally {
+          clientReenum.release();
+        }
+      }
+
+      rep.fecha_reporte = reportActualizado.fecha_reporte;
+      rep.equipo_patente = nuevoEquipoPatente || rep.equipo_patente;
+      rep.equipo_modelo = nuevoEquipoModelo || rep.equipo_modelo;
+
+      // Sincronizar liquidación RRHH hacia ITS abierto si existe
+      try {
+        await sincronizarLiquidacionReportEnIts(db, {
+          id_proyecto: rep.id_proyecto,
+          fecha_reporte: nuevaFechaReporte,
+          id_reporte_avance: Number(id),
+          liqFinal,
+          nombreValidador: liqFinal.nombre_validador_rrhh,
+          repMeta: rep
+        });
+      } catch (errItsSync) {
+        console.warn('[ITS-SYNC] Aviso sincronizando liquidación tras validación:', errItsSync.message);
+      }
+
+      reportActualizado.folio_report = construirFolioReportCanonico(rep.codi_proyecto, rep.id_proyecto, reportActualizado.dia_correlativo);
       reportActualizado.operador_nombre = `${nuevoOpNombre || ''} ${nuevoOpApellido || ''}`.trim() || 'Operador';
       reportActualizado.rigger_nombre = nuevoIdRigger ? (`${nuevoRigNombre || ''} ${nuevoRigApellido || ''}`.trim() || null) : null;
       reportActualizado.liquidacion_personal_dia = liqFinal;
@@ -3116,7 +4274,7 @@ const reportDiarioController = {
           fs.mkdirSync(targetDir, { recursive: true });
         }
 
-        const fileName = `Report_Diario_OT_${rep.codi_proyecto || rep.id_proyecto}_D${rep.dia_correlativo || 1}_${Date.now()}.pdf`;
+        const fileName = `Report_Diario_OT_${rep.codi_proyecto || rep.id_proyecto}_D${reportActualizado.dia_correlativo || 1}_${Date.now()}.pdf`;
         const filePath = path.join(targetDir, fileName);
         fs.writeFileSync(filePath, pdfBuffer);
 
@@ -3125,7 +4283,7 @@ const reportDiarioController = {
         const docFile = await archivoM.insertarTfmgFile(
           'REPORT_DIARIO',
           'application/pdf',
-          `Report_Diario_OT_${rep.codi_proyecto || rep.id_proyecto}_D${rep.dia_correlativo || 1}.pdf`,
+          `Report_Diario_OT_${rep.codi_proyecto || rep.id_proyecto}_D${reportActualizado.dia_correlativo || 1}.pdf`,
           fileName,
           path_relativo,
           validValidadorId,
@@ -3156,12 +4314,12 @@ const reportDiarioController = {
               id_doc: idDocPdf,
               tipo_documento: 'REPORT_DIARIO',
               categoria: 'REPORTES_OPERACIONALES',
-              nombre: `Report Diario Digital — Día ${rep.dia_correlativo || 1}`,
-              folio: `REP-${rep.codi_proyecto || rep.id_proyecto}-D${rep.dia_correlativo || 1}`,
+              nombre: `Report Diario Digital — Día ${reportActualizado.dia_correlativo || 1}`,
+              folio: construirFolioReportCanonico(rep.codi_proyecto, rep.id_proyecto, reportActualizado.dia_correlativo),
               fecha_emision: new Date().toISOString(),
-              fecha_servicio: rep.fecha_reporte,
+              fecha_servicio: reportActualizado.fecha_reporte,
               id_reporte_avance: Number(id),
-              dia_correlativo: rep.dia_correlativo || 1,
+              dia_correlativo: reportActualizado.dia_correlativo || 1,
               codigo_fes: codigoFes,
               firmado_por: `${validadorUser.name_frst} ${validadorUser.apellido_pat || ''}`.trim(),
               url_view: urlPdfView,
@@ -3182,14 +4340,13 @@ const reportDiarioController = {
         console.error('[PDF-REPORT] Error al compilar o almacenar PDF del report diario:', errPdf);
       }
 
-      // 4.9 Notificación por CORREO con enlace de descarga del PDF y sello FES
+      // 4.9 Notificación interna por CORREO con enlace de descarga del PDF y sello FES
       try {
         const nombreAnalista = `${validadorUser.name_frst} ${validadorUser.apellido_pat || ''}`.trim() || 'Control de Gestión';
-        const rutAnalista = validadorUser.rut || '---';
-        const nombreOperador = `${rep.op_nombre || ''} ${rep.op_apellido || ''}`.trim() || 'Operador en Terreno';
-        const diaNum = rep.dia_correlativo || 1;
+        const nombreOperador = `${nuevoOpNombre || rep.op_nombre || ''} ${nuevoOpApellido || rep.op_apellido || ''}`.trim() || 'Operador en Terreno';
+        const diaNum = reportActualizado.dia_correlativo || 1;
         const codiOT = rep.codi_proyecto || `OT-${rep.id_proyecto}`;
-        const fechaFormat = rep.fecha_reporte ? new Date(rep.fecha_reporte).toLocaleDateString('es-CL', { timeZone: 'UTC' }) : 'Hoy';
+        const fechaFormat = nuevaFechaReporte ? nuevaFechaReporte.split('-').reverse().join('/') : 'Hoy';
 
         const asunto = huboAjustes
           ? `[GSP] ⚠️ Report Diario Validado CON AJUSTES — ${codiOT} (Día ${diaNum})`
@@ -3255,7 +4412,7 @@ const reportDiarioController = {
               El Analista de Control de Gestión <strong>${nombreAnalista}</strong> ha validado y firmado electrónicamente con su clave PIN el report diario de faena:
             </p>
             <ul style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px 24px; font-size: 13px; list-style-type: none; margin: 0 0 16px 0;">
-              <li style="margin-bottom: 4px;">📌 <strong>Orden de Trabajo:</strong> <span style="font-family: monospace; color: #0284c7; font-weight: bold;">${codiOT}</span></li>
+              <li style="margin-bottom: 4px;">📌 <strong>Folio Report:</strong> <span style="font-family: monospace; color: #0284c7; font-weight: bold;">${reportActualizado.folio_report}</span></li>
               <li style="margin-bottom: 4px;">🏢 <strong>Faena / Obra:</strong> ${rep.obra_nombre}</li>
               <li style="margin-bottom: 4px;">🚚 <strong>Grúa / Patente:</strong> ${rep.equipo_patente} (${rep.equipo_modelo})</li>
               <li style="margin-bottom: 4px;">👷 <strong>Operador:</strong> ${nombreOperador}</li>
@@ -3288,10 +4445,9 @@ const reportDiarioController = {
           </div>
         `;
 
-        // Destinatarios: Jefatura de Operaciones + Analista + Operador si tiene email
         const destinatariosSet = new Set(['logistica@arriendosanpablo.cl', 'j.poncenavarrete@gmail.com']);
         if (validadorUser.email) destinatariosSet.add(validadorUser.email);
-        if (rep.op_email && rep.op_email.includes('@')) destinatariosSet.add(rep.op_email);
+        if (nuevoOpEmail && nuevoOpEmail.includes('@')) destinatariosSet.add(nuevoOpEmail);
 
         for (const emailDest of destinatariosSet) {
           notificacionService.despacharEmailSmtp({
@@ -3312,135 +4468,46 @@ const reportDiarioController = {
         console.warn('[NOTIF-REPORT] Aviso: Fallo en envío de correo de validación:', errNotif.message);
       }
 
-      // 4.9.1 Despacho Omnicanal Gestionable al Mandante (REQ-1191 / SPEC-140)
-      const resultadoDespachoCliente = {
+      // 4.9.1 Despacho Omnicanal Discrecional Opt-In Estricto al Mandante (SPEC-140 v2.0 / REQ-1203)
+      let resultadoDespachoCliente = {
         enviado_cliente: false,
         email: null,
         whatsapp: null
       };
 
       try {
-        const enviarCopiaCliente = req.body.enviar_copia_cliente === true;
-        const crmJson = rep.proyecto_json?.crm_v1 || {};
-        const emailClienteRaw = (req.body.cliente_email || rep.cliente_email || crmJson.contacto_obj?.correo || crmJson.contacto_email || '').trim();
-        const telClienteRaw = (req.body.cliente_telefono || rep.cliente_telefono || crmJson.contacto_obj?.telefono || crmJson.representante_telefono || crmJson.telefono_contacto || '').trim();
-        const codiOT = rep.codi_proyecto || `OT-${rep.id_proyecto}`;
-        const diaNum = rep.dia_correlativo || 1;
-        const fechaFormat = rep.fecha_reporte ? new Date(rep.fecha_reporte).toLocaleDateString('es-CL', { timeZone: 'UTC' }) : 'Hoy';
-        const baseUrlApp = process.env.APP_BASE_URL || 'https://servidor.leanglobal.cl';
-        const envPrefix = (process.env.APP_ENV === 'prod') ? '/lg-gsp-prod' : '/lg-gsp-dev';
-        const linkPdfCompleto = idDocPdf ? `${baseUrlApp}${envPrefix}/api/archivo/ver/${idDocPdf}` : (urlPdfView ? `${baseUrlApp}${envPrefix}${urlPdfView}` : '');
+        const enviarEmailCliente = req.body.enviar_email_cliente === true ||
+          (req.body.enviar_email_cliente === undefined && req.body.enviar_copia_cliente === true && req.body.canal_legacy_explicito === true);
+        const enviarWspCliente = req.body.enviar_wsp_cliente === true ||
+          (req.body.enviar_wsp_cliente === undefined && req.body.enviar_copia_cliente === true && req.body.canal_legacy_explicito === true);
 
-        if (enviarCopiaCliente && emailClienteRaw) {
-          const emailsDest = emailClienteRaw.split(',').map(e => e.trim()).filter(e => e && e.includes('@'));
-          const enviosEmail = [];
-          for (const emailDest of emailsDest) {
-            try {
-              const resMail = await notificacionService.despacharEmailSmtp({
-                para: emailDest,
-                asunto: `[GSP] Copia Oficial Report Diario de Faena — ${codiOT} (Día ${diaNum})`,
-                titulo: `Report Diario Oficial de Faena: ${codiOT}`,
-                subtitulo: `Día ${diaNum} — Validado y Certificado por Control de Gestión`,
-                contenido: `
-                  <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; line-height: 1.5; color: #334155;">
-                    <p style="font-size: 14px; margin-bottom: 12px;">
-                      Estimado(a) Cliente:<br/>
-                      Adjunto a este correo remitimos la copia oficial digital del <strong>Report Diario de Faena</strong> correspondiente al servicio prestado por <strong>Grúas San Pablo S.A.</strong>
-                    </p>
-                    <ul style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px 24px; font-size: 13px; list-style-type: none; margin: 0 0 16px 0;">
-                      <li style="margin-bottom: 4px;">📌 <strong>Orden de Trabajo:</strong> <span style="font-family: monospace; color: #0284c7; font-weight: bold;">${codiOT}</span></li>
-                      <li style="margin-bottom: 4px;">🏢 <strong>Obra / Faena:</strong> ${rep.obra_nombre}</li>
-                      <li style="margin-bottom: 4px;">🚚 <strong>Equipo:</strong> ${rep.equipo_patente} (${rep.equipo_modelo})</li>
-                      <li style="margin-bottom: 4px;">📅 <strong>Fecha Faena:</strong> ${fechaFormat} (Día ${diaNum})</li>
-                      <li style="margin-bottom: 4px;">⏱️ <strong>Horas Facturables Validadas:</strong> <strong style="color: #10b981;">${nuevoHorasFacturables} hrs</strong></li>
-                      <li style="margin-bottom: 4px;">🔒 <strong>Certificación FES:</strong> <span style="font-family: monospace; color: #166534;">${codigoFes}</span></li>
-                    </ul>
-                    <p style="font-size: 12px; color: #64748b; margin-top: 16px;">
-                      Este documento cuenta con validez legal y trazabilidad de acuerdo a los estándares de certificación de Grúas San Pablo S.A.
-                    </p>
-                  </div>
-                `,
-                botonTexto: 'DESCARGAR REPORTE PDF',
-                botonUrl: linkPdfCompleto,
-                attachments: pdfBuffer ? [{
-                  filename: `Report_Diario_${codiOT}_D${diaNum}.pdf`,
-                  content: pdfBuffer
-                }] : []
-              });
-              enviosEmail.push({ destinatario: emailDest, exitoso: Boolean(resMail?.success), ...resMail, fecha: new Date().toISOString() });
-              if (typeof notificacionService.registrarLogAuditoria === 'function') {
-                await notificacionService.registrarLogAuditoria({
-                  evento: 'REPORT_DIARIO_MANDANTE_EMAIL',
-                  canal: 'EMAIL',
-                  destinatario: emailDest,
-                  payload: { codiOT, diaNum, linkPdfCompleto, id_reporte_avance: id },
-                  resultado: resMail
-                });
-              }
-            } catch (errEmailSingle) {
-              console.warn(`[NOTIF-REPORT-CLIENTE] Error enviando correo a ${emailDest}:`, errEmailSingle.message);
-              enviosEmail.push({ destinatario: emailDest, exitoso: false, error: errEmailSingle.message, fecha: new Date().toISOString() });
-            }
+        if (enviarEmailCliente || enviarWspCliente) {
+          resultadoDespachoCliente = await _despacharCopiaMandante({
+            id,
+            rep: { ...rep, ...reportActualizado },
+            idDocPdf,
+            urlPdfView,
+            pdfBuffer,
+            horasFacturables: nuevoHorasFacturables,
+            codigoFes,
+            enviarEmail: enviarEmailCliente,
+            enviarWhatsapp: enviarWspCliente,
+            clienteEmail: req.body.cliente_email || '',
+            clienteTelefono: req.body.cliente_telefono || '',
+            usuarioEjecutor: `${validadorUser.name_frst} ${validadorUser.apellido_pat || ''}`.trim() || 'Control de Gestión'
+          });
+
+          if (resultadoDespachoCliente.email || resultadoDespachoCliente.whatsapp) {
+            payloadAjustes = {
+              ...(payloadAjustes || {}),
+              despacho_mandante: resultadoDespachoCliente
+            };
+            await db.query(
+              'UPDATE tedp_reporte_avance SET ajustes_analista = $1 WHERE id_reporte_avance = $2',
+              [JSON.stringify(payloadAjustes), id]
+            );
+            reportActualizado.ajustes_analista = payloadAjustes;
           }
-          resultadoDespachoCliente.email = {
-            solicitado: true,
-            destinatarios: emailClienteRaw,
-            envios: enviosEmail,
-            exitoso: enviosEmail.some(e => e.exitoso)
-          };
-        }
-
-        if (enviarCopiaCliente && telClienteRaw) {
-          const telE164 = notificacionService.normalizarTelefono(telClienteRaw);
-          if (telE164) {
-            const mensajeWsp = `Estimado(a) Cliente:\nGrúas San Pablo le informa que ha sido validado el Report Diario Oficial de su servicio:\n\n📋 OT: ${codiOT}\n🏢 Obra: ${rep.obra_nombre}\n🚚 Equipo: ${rep.equipo_patente} (${rep.equipo_modelo})\n📅 Fecha: ${fechaFormat} (Día ${diaNum})\n⏱️ Horas Facturables: ${nuevoHorasFacturables} hrs\n\nPuede descargar su copia oficial certificada en el siguiente enlace:\n${linkPdfCompleto}\n\nAtentamente,\nControl de Gestión — Grúas San Pablo S.A.`;
-            try {
-              const resWsp = await notificacionService.despacharWhatsAppHttp({
-                telefono: telE164,
-                mensaje: mensajeWsp
-              });
-              resultadoDespachoCliente.whatsapp = {
-                solicitado: true,
-                telefono: telE164,
-                exitoso: Boolean(resWsp?.success),
-                fecha: new Date().toISOString(),
-                ...resWsp
-              };
-              if (typeof notificacionService.registrarLogAuditoria === 'function') {
-                await notificacionService.registrarLogAuditoria({
-                  evento: 'REPORT_DIARIO_MANDANTE_WHATSAPP',
-                  canal: 'WHATSAPP',
-                  destinatario: telE164,
-                  payload: { codiOT, diaNum, linkPdfCompleto, id_reporte_avance: id },
-                  resultado: resWsp
-                });
-              }
-            } catch (errWspSingle) {
-              console.warn(`[NOTIF-REPORT-CLIENTE] Error enviando WhatsApp a ${telE164}:`, errWspSingle.message);
-              resultadoDespachoCliente.whatsapp = {
-                solicitado: true,
-                telefono: telE164,
-                exitoso: false,
-                error: errWspSingle.message,
-                fecha: new Date().toISOString()
-              };
-            }
-          }
-        }
-
-        resultadoDespachoCliente.enviado_cliente = enviarCopiaCliente;
-
-        // Persistir trazabilidad de despacho en ajustes_analista del reporte
-        if (enviarCopiaCliente && (resultadoDespachoCliente.email || resultadoDespachoCliente.whatsapp)) {
-          payloadAjustes = {
-            ...(payloadAjustes || {}),
-            despacho_mandante: resultadoDespachoCliente
-          };
-          await db.query(
-            'UPDATE tedp_reporte_avance SET ajustes_analista = $1 WHERE id_reporte_avance = $2',
-            [JSON.stringify(payloadAjustes), id]
-          );
-          reportActualizado.ajustes_analista = payloadAjustes;
         }
       } catch (errCli) {
         console.warn('[NOTIF-REPORT-CLIENTE] Aviso: Error en bloque de despacho a mandante:', errCli.message);
@@ -3452,6 +4519,7 @@ const reportDiarioController = {
           ? 'Report diario validado con firma electrónica FES y ajustes del Analista' 
           : 'Report diario validado y firmado electrónicamente con éxito',
         hubo_ajustes: huboAjustes,
+        folio_report: reportActualizado.folio_report,
         codigo_fes: codigoFes,
         id_doc_pdf: idDocPdf,
         url_pdf_view: urlPdfView,
@@ -3462,6 +4530,193 @@ const reportDiarioController = {
     } catch (err) {
       console.error('Error al validar report diario:', err);
       res.status(500).json({ error: err.message });
+    }
+  },
+
+  // 4.B Despacho Manual Diferido de Copia Oficial al Cliente Mandante (SPEC-140 v2.0 / REQ-1203)
+  async despacharCopiaClienteReport(req, res) {
+    try {
+      const { id } = req.params;
+      const { enviar_email, enviar_whatsapp, cliente_email, cliente_telefono } = req.body || {};
+
+      if (!id) {
+        return res.status(400).json({ success: false, error: 'id_reporte_avance es requerido' });
+      }
+      if (enviar_email !== true && enviar_whatsapp !== true) {
+        return res.status(400).json({
+          success: false,
+          error: 'Debe habilitar explícitamente al menos un canal (enviar_email o enviar_whatsapp).'
+        });
+      }
+
+      const repRes = await db.query(`
+        SELECT 
+          r.*,
+          to_char(r.fecha_reporte, 'YYYY-MM-DD') AS fecha_reporte_iso,
+          p.codi_proyecto,
+          p.json_field as proyecto_json,
+          COALESCE(p.nombre_proyecto, 'Servicio de Izaje') as nombre_proyecto,
+          COALESCE(clt.razon_social, clt.name_empresa, r.cliente_nombre, 'Cliente Mandante') as cliente_nombre_empresa,
+          COALESCE(clt.rut_empresa, r.cliente_rut, '') as cliente_rut_empresa,
+          COALESCE(p.json_field->'crm_v1'->>'obra_nombre', p.json_field->>'obra_nombre', 'Faena') as obra_nombre,
+          COALESCE(p.json_field->'crm_v1'->>'obra_direccion', p.json_field->>'obra_direccion', 'Terreno en Faena') as obra_direccion,
+          COALESCE(p.json_field->'crm_v1'->'contacto_obj'->>'correo', p.json_field->'crm_v1'->>'contacto_email', p.json_field->'crm_v1'->>'cliente_email', p.json_field->>'cliente_email', '') as cliente_email,
+          COALESCE(p.json_field->'crm_v1'->'contacto_obj'->>'telefono', p.json_field->'crm_v1'->>'representante_telefono', p.json_field->'crm_v1'->>'telefono_contacto', p.json_field->'cliente'->>'telefono', '') as cliente_telefono,
+          COALESCE(e.patente, 'S/P') as equipo_patente,
+          COALESCE(e.modelo, '') as equipo_modelo,
+          u_op.name_frst as op_nombre,
+          u_op.apellido_pat as op_apellido,
+          u_rig.name_frst as rig_nombre,
+          u_rig.apellido_pat as rig_apellido,
+          u_val.name_frst as val_nombre,
+          u_val.apellido_pat as val_apellido,
+          u_val.rut as val_rut
+        FROM tedp_reporte_avance r
+        LEFT JOIN tpry_proyecto p ON r.id_proyecto = p.id_proyecto
+        LEFT JOIN tpar_empresas clt ON p.id_empresa_cliente = clt.id_empresa
+        LEFT JOIN tequ_equipo e ON r.id_equipo = e.id_equipo
+        LEFT JOIN tsec_users u_op ON r.id_user_operador = u_op.id_user
+        LEFT JOIN tsec_users u_rig ON r.id_user_rigger = u_rig.id_user
+        LEFT JOIN tsec_users u_val ON r.id_user_validador = u_val.id_user
+        WHERE r.id_reporte_avance = $1
+      `, [id]);
+
+      if (repRes.rows.length === 0) {
+        return res.status(404).json({ success: false, error: 'Report no encontrado' });
+      }
+
+      const rep = repRes.rows[0];
+      let idDocPdf = rep.id_doc_pdf || null;
+      let pdfBuffer = null;
+
+      if (idDocPdf) {
+        try {
+          const fRes = await db.query('SELECT name_doc_interno, name_doc_orig, path_doc FROM tfmg_file WHERE id_doc = $1', [idDocPdf]);
+          if (fRes.rows.length > 0) {
+            const fRow = fRes.rows[0];
+            const candNames = [fRow.name_doc_interno, fRow.name_doc_orig].filter(Boolean);
+            for (const nm of candNames) {
+              const p1 = resolveStoragePath(fRow.path_doc || '', nm);
+              const p2 = path.join(STORAGE_ROOT, fRow.path_doc || '', nm);
+              if (p1 && fs.existsSync(p1) && fs.statSync(p1).isFile()) {
+                pdfBuffer = fs.readFileSync(p1);
+                break;
+              }
+              if (fs.existsSync(p2) && fs.statSync(p2).isFile()) {
+                pdfBuffer = fs.readFileSync(p2);
+                break;
+              }
+            }
+          }
+        } catch (errDisk) {
+          console.warn('[despacharCopiaClienteReport] Error leyendo PDF existente en disco:', errDisk.message);
+        }
+      }
+
+      // Si no tiene PDF en disco, compilarlo sin alterar firma FES existente
+      if (!pdfBuffer) {
+        const ajRep = typeof rep.ajustes_analista === 'string'
+          ? (() => { try { return JSON.parse(rep.ajustes_analista || '{}'); } catch (_) { return {}; } })()
+          : (rep.ajustes_analista || {});
+        const valUserObj = rep.val_nombre
+          ? { name_frst: rep.val_nombre, apellido_pat: rep.val_apellido || '', rut: rep.val_rut || '' }
+          : null;
+        pdfBuffer = await generarPdfReportDiario({
+          report: rep,
+          privacidad_pdf: ajRep.privacidad_pdf || null,
+          proyecto: {
+            codi_proyecto: rep.codi_proyecto,
+            cliente_nombre: rep.cliente_nombre_empresa || rep.cliente_nombre,
+            cliente_rut: rep.cliente_rut_empresa || rep.cliente_rut,
+            obra_nombre: rep.obra_nombre,
+            obra_direccion: rep.obra_direccion
+          },
+          validador: valUserObj,
+          codigoFes: rep.codigo_validacion_fes || null,
+          validacionUrl: `${process.env.APP_BASE_URL || 'https://servidor.leanglobal.cl'}/${(process.env.APP_ENV === 'prod') ? 'lg-gsp-prod' : 'lg-gsp-dev'}/validador-doc`
+        });
+
+        const path_relativo = buildStoragePath('GSP', 'reports');
+        const targetDir = path.join(STORAGE_ROOT, path_relativo);
+        if (!fs.existsSync(targetDir)) fs.mkdirSync(targetDir, { recursive: true });
+        const fileName = `Report_Diario_OT_${rep.codi_proyecto || rep.id_proyecto}_D${rep.dia_correlativo || 1}_${Date.now()}.pdf`;
+        fs.writeFileSync(path.join(targetDir, fileName), pdfBuffer);
+        const archivoM = new archivoModel();
+        const docFile = await archivoM.insertarTfmgFile(
+          'REPORT_DIARIO',
+          'application/pdf',
+          `Report_Diario_OT_${rep.codi_proyecto || rep.id_proyecto}_D${rep.dia_correlativo || 1}.pdf`,
+          fileName,
+          path_relativo,
+          req.user?.id_user || rep.id_user_validador || 1,
+          'A'
+        );
+        if (docFile?.id_doc) {
+          idDocPdf = docFile.id_doc;
+          await db.query('UPDATE tedp_reporte_avance SET id_doc_pdf = $1 WHERE id_reporte_avance = $2', [idDocPdf, id]);
+        }
+      }
+
+      const urlPdfView = idDocPdf ? `/api/v1/storage/view/${idDocPdf}` : '';
+      const usuarioEjecutor = req.user?.name_frst
+        ? `${req.user.name_frst} ${req.user.apellido_pat || ''}`.trim()
+        : (req.user?.email || 'Control de Gestión');
+
+      const despachoActual = await _despacharCopiaMandante({
+        id,
+        rep,
+        idDocPdf,
+        urlPdfView,
+        pdfBuffer,
+        horasFacturables: Number(rep.horas_facturables || rep.horas_operadas || 0).toFixed(1),
+        codigoFes: rep.codigo_validacion_fes || null,
+        enviarEmail: enviar_email === true,
+        enviarWhatsapp: enviar_whatsapp === true,
+        clienteEmail: cliente_email || '',
+        clienteTelefono: cliente_telefono || '',
+        usuarioEjecutor
+      });
+
+      const prevAj = typeof rep.ajustes_analista === 'string'
+        ? (() => { try { return JSON.parse(rep.ajustes_analista || '{}'); } catch (_) { return {}; } })()
+        : (rep.ajustes_analista && typeof rep.ajustes_analista === 'object' ? rep.ajustes_analista : {});
+      const prevDesp = prevAj.despacho_mandante || {};
+      const historialEnvios = Array.isArray(prevDesp.historial_envios) ? [...prevDesp.historial_envios] : [];
+      historialEnvios.push({
+        fecha: despachoActual.fecha_despacho,
+        ejecutado_por: usuarioEjecutor,
+        email: despachoActual.email,
+        whatsapp: despachoActual.whatsapp
+      });
+
+      const despachoConsolidado = {
+        enviado_cliente: Boolean(despachoActual.email || despachoActual.whatsapp || prevDesp.enviado_cliente),
+        email: despachoActual.email || prevDesp.email || null,
+        whatsapp: despachoActual.whatsapp || prevDesp.whatsapp || null,
+        ultimo_envio_fecha: despachoActual.fecha_despacho,
+        ultimo_envio_por: usuarioEjecutor,
+        historial_envios: historialEnvios
+      };
+
+      const nuevoAj = {
+        ...prevAj,
+        despacho_mandante: despachoConsolidado
+      };
+
+      await db.query(
+        'UPDATE tedp_reporte_avance SET ajustes_analista = $1::jsonb WHERE id_reporte_avance = $2',
+        [JSON.stringify(nuevoAj), id]
+      );
+
+      return res.json({
+        success: true,
+        folio_report: construirFolioReportCanonico(rep.codi_proyecto, rep.id_proyecto, rep.dia_correlativo),
+        id_doc_pdf: idDocPdf,
+        despacho_mandante: despachoConsolidado
+      });
+    } catch (err) {
+      console.error('[despacharCopiaClienteReport] Error:', err);
+      return res.status(500).json({ success: false, error: err.message });
     }
   },
 
@@ -4408,10 +5663,15 @@ const reportDiarioController = {
       );
 
       const hIni = hora_inicio || '08:00';
-      const tsIni = `${fecha_reporte} ${hIni}:00`;
-      const tsFin = tieneTerminoReal ? `${fecha_reporte} ${hora_termino || '18:00'}:00` : null;
+      const { fecha_inicio_servicio: tsIni, fecha_termino_servicio: tsFin } = construirTimestampsJornada(
+        fecha_reporte,
+        hIni,
+        tieneTerminoReal ? (hora_termino || '18:00') : null
+      );
 
-      const diffMin = tsFin ? Math.max(0, (new Date(tsFin) - new Date(tsIni)) / 60000) : 0;
+      let diffMin = tsFin ? (new Date(tsFin) - new Date(tsIni)) / 60000 : 0;
+      if (tsFin && diffMin < 0) diffMin += 24 * 60;
+      diffMin = Math.max(0, diffMin);
       const colac = tieneTerminoReal
         ? ((horas_colacion !== undefined && horas_colacion !== null && !isNaN(parseFloat(horas_colacion)))
             ? parseFloat(horas_colacion)
@@ -4431,7 +5691,7 @@ const reportDiarioController = {
         ? 'JORNADA_EN_CURSO'
         : (tieneDoc ? 'VALIDADO_ANALISTA' : 'REGULARIZADO_MANUAL');
       const estadoJornada = !tieneTerminoReal ? 'JORNADA_EN_CURSO' : 'CONCLUIDO';
-      const tokenReport = `REG-${id_proyecto}-D${diaCorr}-${Date.now().toString().slice(-4)}`;
+      const tokenReport = `REP-${proyecto.codi_proyecto || id_proyecto}-D${diaCorr}-${finalEqId || 0}-${Date.now().toString().slice(-4)}`;
 
       const ajustesAnalista = {
         origen: 'REGULARIZACION_MANUAL_PMO',
@@ -4549,11 +5809,13 @@ const reportDiarioController = {
           repExistente.id_reporte_avance
         ]);
 
+        const folioUpd = construirFolioReportCanonico(proyecto.codi_proyecto, id_proyecto, updRes.rows[0].dia_correlativo);
         return res.status(200).json({
           success: true,
           action: 'UPDATED',
+          folio_report: folioUpd,
           message: `Día ${diaCorr} regularizado exitosamente sobre reporte existente #${repExistente.id_reporte_avance}`,
-          data: updRes.rows[0]
+          data: { ...updRes.rows[0], folio_report: folioUpd }
         });
       }
 
@@ -4622,10 +5884,12 @@ const reportDiarioController = {
         tieneDoc ? new Date().toISOString() : null
       ]);
 
+      const folioIns = construirFolioReportCanonico(proyecto.codi_proyecto, id_proyecto, result.rows[0].dia_correlativo);
       res.status(201).json({
         success: true,
+        folio_report: folioIns,
         message: 'Reporte diario regularizado exitosamente',
-        data: result.rows[0]
+        data: { ...result.rows[0], folio_report: folioIns }
       });
     } catch (err) {
       console.error('[Regularizar Reporte Manual] Error:', err);
@@ -5184,6 +6448,10 @@ const reportDiarioController = {
 reportDiarioController.esModalidadValorFijoOT = esModalidadValorFijoOT;
 reportDiarioController.resolverModalidadCobroOT = resolverModalidadCobroOT;
 reportDiarioController.resolverPisoMinimoContractualOT = resolverPisoMinimoContractualOT;
+reportDiarioController.construirFolioReportCanonico = construirFolioReportCanonico;
+reportDiarioController.ejecutarRolloverJornadasProyecto = ejecutarRolloverJornadasProyecto;
+reportDiarioController.ejecutarRolloverJornadasGlobal = ejecutarRolloverJornadasGlobal;
+reportDiarioController.sincronizarLiquidacionReportEnIts = sincronizarLiquidacionReportEnIts;
 
 module.exports = reportDiarioController;
 

@@ -1386,11 +1386,13 @@ function conciliarEdpProyectoCanonica({
           const sinPisoMensual = (modoEdp === 'PARCIAL_AVANCE' || modoEdp === 'TERMINO_ANTICIPADO' || Boolean(excepcionPisoMinimo));
           if (sinPisoMensual) {
             const horasFacturablesBolsa = horasEq;
-            cantMostrar = `${horasFacturablesBolsa.toFixed(1)} hrs (Parcial)`;
+            cantMostrar = `${horasFacturablesBolsa.toFixed(1)} hrs`;
+            horasAplicadas = horasFacturablesBolsa;
             sub = Math.round(horasFacturablesBolsa * valUnit);
           } else {
             const horasFacturablesBolsa = Math.max(bolsaTotal, horasEq);
             cantMostrar = `${horasFacturablesBolsa.toFixed(1)} hrs`;
+            horasAplicadas = horasFacturablesBolsa;
             sub = Math.round(horasFacturablesBolsa * valUnit);
           }
         } else {
@@ -1402,9 +1404,9 @@ function conciliarEdpProyectoCanonica({
           sub = (valUnit * meses) + extraHoras;
           cantMostrar = meses;
         }
-        unidadMostrar = unidRaw || 'Mensual';
-        horasAplicadas = horasEq;
-        sumaHorasEquiposConciliadas += horasEq;
+        unidadMostrar = esBolsa ? 'Horas' : (unidRaw || 'Mensual');
+        horasAplicadas = esBolsa ? horasAplicadas : horasEq;
+        sumaHorasEquiposConciliadas += esBolsa ? horasAplicadas : horasEq;
         subtotalEquiposNeto += sub;
       } else if (esDiario) {
         eqIdResuelto = esLineaEq ? resolverEquipoParaLinea(l) : null;
@@ -1493,11 +1495,15 @@ function conciliarEdpProyectoCanonica({
         subtotal_calculado: subRedondeado
       });
 
+      const conceptoLinea = (l.tipo || l.categoria || l.subcategoria)
+        ? `${l.tipo || l.categoria || 'Servicio'}${l.subcategoria ? ' — ' + l.subcategoria : ''}`
+        : (l.concepto || l.descripcion || 'Servicio de Izaje');
       detalles_pdf.push({
-        concepto: `${l.tipo || 'Servicio'}${l.subcategoria ? ' — ' + l.subcategoria : ''}`,
+        concepto: conceptoLinea,
         subtitulo: l.descripcion || '',
         unidad_cobro: unidadMostrar,
         cantidad: cantMostrar,
+        cantidad_numerica: horasAplicadas > 0 ? Number(horasAplicadas) : (esValorFijoPlano ? 1 : cant),
         precio_unitario: valUnit,
         monto_subtotal: subRedondeado
       });
@@ -1846,9 +1852,10 @@ async function calcularLiquidacionProyecto(idProyecto, dbPool, options = {}) {
       SELECT 
         e.id_edp, e.id_proyecto, e.numero_edp, e.correlativo_edp, e.tipo_emision,
         e.cerrar_ot_al_facturar, e.excepcion_piso_minimo, e.motivo_excepcion,
+        e.monto_subtotal_base, e.descuento_tesoreria, e.motivo_descuento,
         e.monto_neto, e.monto_total, e.monto_acumulado_obra_neto, e.monto_descuento_edp_anteriores,
         e.edps_anteriores_json, e.fecha_corte_inicio, e.fecha_corte_fin,
-        e.folio_factura_erp, e.estado_edp, e.incluir_traslado,
+        e.folio_factura_erp, e.estado_edp, e.incluir_traslado, e.snapshot_conciliacion_json,
         COALESCE(e.incluir_anexos_dossier, false) AS incluir_anexos_dossier
       FROM tedp_estado_pago e
       WHERE e.id_proyecto = $1 AND COALESCE(e.estado_edp, '') != 'ANULADO'
@@ -1861,9 +1868,10 @@ async function calcularLiquidacionProyecto(idProyecto, dbPool, options = {}) {
         SELECT 
           e.id_edp, e.id_proyecto, e.numero_edp, e.correlativo_edp, e.tipo_emision,
           e.cerrar_ot_al_facturar, e.excepcion_piso_minimo, e.motivo_excepcion,
+          e.monto_subtotal_base, e.descuento_tesoreria, e.motivo_descuento,
           e.monto_neto, e.monto_total, e.monto_acumulado_obra_neto, e.monto_descuento_edp_anteriores,
           e.edps_anteriores_json, e.fecha_corte_inicio, e.fecha_corte_fin,
-          e.folio_factura_erp, e.estado_edp, e.incluir_traslado,
+          e.folio_factura_erp, e.estado_edp, e.incluir_traslado, e.snapshot_conciliacion_json,
           false AS incluir_anexos_dossier
         FROM tedp_estado_pago e
         WHERE e.id_proyecto = $1 AND COALESCE(e.estado_edp, '') != 'ANULADO'
@@ -1951,6 +1959,31 @@ async function calcularLiquidacionProyecto(idProyecto, dbPool, options = {}) {
 
   const ajustesTesoreria = options.ajustesTesoreria || jf.edp_ajustes_v1 || null;
 
+  // SPEC-038 INV-EDP-14: Leer líneas persistidas de tedp_estado_pago_detalle solo cuando exista edicion_manual_lineas === true;
+  // ignorar filas sintéticas placeholder ('Servicio Operacional y Arriendo de Grúa según liquidación aprobada').
+  let detallesPersistidosManuales = [];
+  const tieneEdicionManualTarget = Boolean(targetEdp?.snapshot_conciliacion_json?.edicion_manual_lineas === true);
+  if (targetEdp?.id_edp) {
+    try {
+      const detPersRes = await dbPool.query(
+        `SELECT * FROM tedp_estado_pago_detalle WHERE id_edp = $1 ORDER BY orden_linea ASC, id_edp_detalle ASC;`,
+        [targetEdp.id_edp]
+      );
+      const rawDetPers = detPersRes.rows || [];
+      const esPlaceholderRow = (r) => {
+        const cLow = String(r?.concepto || '').toLowerCase();
+        return cLow.includes('servicio operacional y arriendo de grúa según liquidación aprobada') ||
+          cLow.includes('servicio operacional y arriendo de grua segun liquidacion aprobada');
+      };
+      const detSinPlaceholder = tieneEdicionManualTarget
+        ? rawDetPers
+        : rawDetPers.filter(r => !esPlaceholderRow(r));
+      if (tieneEdicionManualTarget && detSinPlaceholder.length > 0) {
+        detallesPersistidosManuales = detSinPlaceholder;
+      }
+    } catch (_) {}
+  }
+
   const conciliacion = conciliarEdpProyectoCanonica({
     lineasRaw,
     reports: reportsParaConciliar,
@@ -1971,6 +2004,37 @@ async function calcularLiquidacionProyecto(idProyecto, dbPool, options = {}) {
       ? Boolean(options.incluirTraslado)
       : (targetEdp?.incluir_traslado !== undefined ? Boolean(targetEdp.incluir_traslado) : true)
   });
+
+  if (detallesPersistidosManuales.length > 0) {
+    const detallesManualPdf = detallesPersistidosManuales.map(d => {
+      const unid = String(d.unidad_cobro || 'Horas').trim();
+      const cantNum = Number(parseFloat(String(d.cantidad ?? 1).replace(',', '.')) || 0);
+      const esHrs = unid.toUpperCase().includes('HORA');
+      return {
+        concepto: d.concepto || 'Servicio de Izaje',
+        subtitulo: d.subtitulo || '',
+        unidad_cobro: unid,
+        cantidad: esHrs ? `${cantNum.toFixed(1)} hrs` : cantNum,
+        cantidad_numerica: cantNum,
+        precio_unitario: Number(d.precio_unitario || 0),
+        monto_subtotal: Math.round(Number(d.monto_subtotal || 0))
+      };
+    });
+    const subtotalManual = detallesManualPdf.reduce((acc, d) => acc + Number(d.monto_subtotal || 0), 0);
+    const descManual = Math.max(0, Math.round(Number(targetEdp?.descuento_tesoreria ?? conciliacion.descuento_monto ?? 0)));
+    const netoManual = Math.max(0, subtotalManual - descManual);
+    const ivaManual = Math.round(netoManual * 0.19);
+    const totalManual = netoManual + ivaManual;
+    conciliacion.detalles_pdf = detallesManualPdf;
+    conciliacion.resumen_financiero.subtotal_base = subtotalManual;
+    conciliacion.resumen_financiero.descuento_tesoreria = descManual;
+    conciliacion.resumen_financiero.total_neto = netoManual;
+    conciliacion.resumen_financiero.monto_neto = netoManual;
+    conciliacion.resumen_financiero.iva_19 = ivaManual;
+    conciliacion.resumen_financiero.monto_iva = ivaManual;
+    conciliacion.resumen_financiero.total_bruto = totalManual;
+    conciliacion.resumen_financiero.monto_total = totalManual;
+  }
 
   return {
     id_proyecto: idProy,

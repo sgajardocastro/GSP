@@ -25,6 +25,17 @@ app.listen(PORT, ()=> {
     const isProd = process.env.APP_ENV === 'prod' || process.env.NODE_ENV === 'production' || process.env.DB_SCHEMA === 'sch_leangsp_prod';
     const enableWorkers = isProd || process.env.ENABLE_BACKGROUND_WORKERS === 'true';
 
+    // Worker de Rollover Automático de Jornadas 12h y Días Omitidos (SPEC-088 INV-16 / REQ-1203)
+    // Solo mantiene al día el estado en BD sin emitir alertas externas a clientes.
+    const reportDiarioController = require('./src/controllers/reportDiarioController');
+    const INTERVALO_ROLLOVER_MS = 15 * 60 * 1000;
+    setInterval(() => {
+        reportDiarioController.ejecutarRolloverJornadasGlobal().catch((e) => {
+            console.warn('[WORKER-ROLLOVER] Error en ejecución periódica:', e.message);
+        });
+    }, INTERVALO_ROLLOVER_MS);
+    console.log("[WORKER-ROLLOVER] Worker de rollover automático 12h iniciado (intervalo: 15 min).");
+
     if (!enableWorkers) {
         console.log("[WORKERS] Ambiente DEV detectado: Workers automáticos de alertas (SLA 13:00 hrs y Mantenimiento) desactivados para evitar envíos programados de prueba a usuarios reales.");
         return;

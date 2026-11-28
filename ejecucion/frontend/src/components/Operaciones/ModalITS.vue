@@ -815,7 +815,7 @@
                       >
                         🟢 FES
                       </span>
-                      <input type="text" v-model="j.numero_report" placeholder="REP-101" class="w-24 bg-slate-950 border border-white/10 rounded px-1.5 py-1 text-xs text-slate-300 font-mono" />
+                      <input type="text" v-model="j.numero_report" placeholder="REP-OT-D1" class="w-28 bg-slate-950 border border-white/10 rounded px-1.5 py-1 text-xs text-slate-300 font-mono" />
                     </div>
                   </td>
 
@@ -2547,6 +2547,23 @@ const esPasoPendiente = (orden) => {
 };
 
 // Métodos de Carga y Guardado
+const normalizarFolioReportIts = (j, idx = 0) => {
+  const ot = j?.numero_ot || proyecto.value?.codi_proyecto || 'OT';
+  const dia = j?.dia_correlativo || (idx + 1);
+  if (j?.folio_report && !/^(REG-|DOC-FIS-|REP-OPERATIVO-)/i.test(String(j.folio_report).trim())) {
+    return String(j.folio_report).trim();
+  }
+  const num = String(j?.numero_report || '').trim();
+  if (j?.id_reporte_avance) {
+    if (!num || /^(REG-|DOC-FIS-|REP-OPERATIVO-)/i.test(num)) {
+      return `REP-${ot}-D${dia}`;
+    }
+  } else if (/^REG-/i.test(num)) {
+    return `REP-${ot}-D${dia}`;
+  }
+  return num || (j?.id_reporte_avance ? `REP-${ot}-D${dia}` : '');
+};
+
 const cargarITS = async () => {
   const id = resolvedIdProyecto.value;
   if (!id) return;
@@ -2590,7 +2607,7 @@ const cargarITS = async () => {
       categoriasSinCosto.value = res.data.data.its?.categorias_sin_costo || {};
       tarifaOperadorComercial.value = res.data.data.tarifa_operador_comercial || null;
       let valorFijoAsignadoLoad = false;
-      jornadas.value = rawJornadas.map(j => {
+      jornadas.value = rawJornadas.map((j, idx) => {
         const f = normalizarFechaYYYYMMDD(j.fecha);
         const tarifa = parseFloat(j.tarifa_hora !== undefined && j.tarifa_hora !== null ? j.tarifa_hora : (res.data.data.its?.valor_hora_pactado || 0));
         const hrs = parseFloat(j.horas_report || 0);
@@ -2653,6 +2670,7 @@ const cargarITS = async () => {
 
         return {
           ...j,
+          numero_report: normalizarFolioReportIts(j, idx),
           tipo_servicio: tipoServicioNorm,
           tipo_viaje: j.tipo_viaje || (esViajeOTraslado ? 'IDA Y VUELTA' : ''),
           comentario_viaje: j.comentario_viaje || '',

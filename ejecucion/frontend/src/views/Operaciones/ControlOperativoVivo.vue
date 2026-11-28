@@ -389,8 +389,14 @@
                 <!-- Contenido Día Laboral (D1, D2... o FDS habilitado) -->
                 <template v-else>
                   <div class="flex items-center gap-1">
+                    <span
+                      v-if="d.estado_reporte === 'CERRADO_POR_DEFECTO'"
+                      @click.stop="abrirVisorReportDirecto(s, d)"
+                      class="text-amber-400 font-black hover:scale-125 transition-transform"
+                      title="Cierre Auto (Revisar PMO) — Clic para auditar en Report Diario"
+                    >⚠️</span>
                     <span 
-                      v-if="d.tiene_report" 
+                      v-else-if="d.tiene_report" 
                       @click.stop="abrirVisorReportDirecto(s, d)"
                       class="text-emerald-400 font-black hover:scale-125 transition-transform" 
                       title="Abrir Report Diario emitido de este día"
@@ -399,6 +405,11 @@
                     <span>D{{ d.dia }}</span>
                     <span v-if="d.es_fds_o_feriado" class="text-[7px] px-1 py-0.2 rounded bg-amber-500/30 text-amber-200">FDS</span>
                     <span v-if="d.es_fin" class="text-[8px] px-1 py-0.2 rounded bg-purple-500/30 text-purple-200">FIN</span>
+                  </div>
+                  <div v-if="d.estado_reporte === 'CERRADO_POR_DEFECTO'" class="mt-0.5">
+                    <span class="px-1 py-0.2 rounded bg-amber-500/25 text-amber-300 border border-amber-500/50 text-[7px] font-bold uppercase whitespace-nowrap">
+                      ⚠️ Cierre Auto (Revisar PMO)
+                    </span>
                   </div>
                   <div class="text-[8px] opacity-80 mt-0.5 flex items-center gap-1 font-normal">
                     <span>{{ formatearFechaCorta(d.fecha) }}</span>
@@ -466,6 +477,12 @@
                 :class="getJornadaSeleccionada(s)?.es_hoy ? 'bg-amber-500/20 text-amber-300 border-amber-500/30' : 'bg-blue-500/20 text-blue-300 border-blue-500/30'"
               >
                 {{ getJornadaSeleccionada(s)?.es_hoy ? `▶ DÍA ${getDiaSeleccionado(s)} (HOY)` : `DÍA ${getDiaSeleccionado(s)} • ${formatearFechaCorta(getJornadaSeleccionada(s)?.fecha)}` }}
+              </span>
+              <span
+                v-if="getJornadaSeleccionada(s)?.estado_reporte === 'CERRADO_POR_DEFECTO'"
+                class="px-1.5 py-0.2 rounded text-[9px] font-mono font-bold border bg-amber-500/20 text-amber-300 border-amber-500/50"
+              >
+                ⚠️ Cierre Auto (Revisar PMO)
               </span>
             </span>
             <div class="flex items-center gap-1.5">
@@ -2383,6 +2400,7 @@ const getEtiquetaSemaforo = (estado) => {
 }
 
 const getClaseFranjaDia = (d) => {
+  if (d.estado_reporte === 'CERRADO_POR_DEFECTO') return 'bg-amber-500/20 text-amber-200 border-amber-500/60'
   if (d.tiene_report) return 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
   if (d.es_hoy) {
     if (d.estado === 'rojo') return 'bg-red-500/20 text-red-300 border-red-500/50 font-bold'

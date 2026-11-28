@@ -28,6 +28,16 @@ router.post('/retorno-autonomo', reportDiarioController.iniciarRetornoAutonomo);
 router.post('/:id/validar', reportDiarioController.validarReportDiario);
 router.put('/:id/validar', reportDiarioController.validarReportDiario);
 
+// 4.0.1 Solo liquidación interna RRHH / ITS con PIN FES (SPEC-088 INV-14 / REQ-1203)
+router.post('/:id/liquidacion-rrhh', (req, res, next) => {
+  req.body = req.body || {};
+  req.body.solo_liquidacion_rrhh = true;
+  return reportDiarioController.validarReportDiario(req, res, next);
+});
+
+// 4.0.2 Despacho discrecional Opt-In diferido de copia al cliente mandante (SPEC-140 v2.0 / REQ-1203)
+router.post('/:id/despachar-cliente', reportDiarioController.despacharCopiaClienteReport);
+
 // 4.1 Obtener PDF Oficial de Faena o Streaming Auto-Reparable (SPEC-098)
 router.get('/:id/pdf', reportDiarioController.obtenerPdfReportDiario);
 

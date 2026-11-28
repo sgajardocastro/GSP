@@ -1026,7 +1026,9 @@ const controlVivoController = {
             }
 
             let stDia = 'verde';
-            if (candadoActivoEq && (diaNum === totalDiasOTEq)) {
+            if (rDia && rDia.estado_reporte === 'CERRADO_POR_DEFECTO') {
+              stDia = 'amarillo';
+            } else if (candadoActivoEq && (diaNum === totalDiasOTEq)) {
               stDia = 'terminado';
             } else if (!fSalidaPlan) {
               stDia = 'sinplan';
@@ -1116,7 +1118,10 @@ const controlVivoController = {
                 tiene_report: !!rPrev || tieneHitoReportOvr,
                 report_firmado: !!rPrev && ['EMITIDO_SELLADO', 'VALIDADO_ANALISTA', 'REGULARIZADO_MANUAL', 'CERRADO', 'REPORT_FIRMADO'].includes(rPrev.estado_reporte),
                 id_reporte_avance: rPrev ? rPrev.id_reporte_avance : null,
+                folio_report: rPrev ? `REP-${p.codi_proyecto || ('OT-' + p.id_proyecto)}-D${rPrev.dia_correlativo || diaNum}` : null,
                 estado_reporte: rPrev ? rPrev.estado_reporte : null,
+                cierre_por_defecto: Boolean(rPrev && rPrev.estado_reporte === 'CERRADO_POR_DEFECTO'),
+                etiqueta_estado_ribbon: (rPrev && rPrev.estado_reporte === 'CERRADO_POR_DEFECTO') ? 'Cierre Auto — Revisar PMO' : null,
                 horas_operadas_report: rPrev ? Number(rPrev.horas_operadas || 0) : 0,
                 horas_facturables_report: rPrev ? Number(rPrev.horas_facturables || 0) : 0,
                 tiene_termino_report: Boolean(rPrev && rPrev.fecha_termino_servicio),
@@ -1180,7 +1185,10 @@ const controlVivoController = {
                 tiene_report: !!rPrev || tieneHitoReportOvr,
                 report_firmado: !!rPrev && ['EMITIDO_SELLADO', 'VALIDADO_ANALISTA', 'REGULARIZADO_MANUAL', 'CERRADO', 'REPORT_FIRMADO'].includes(rPrev.estado_reporte),
                 id_reporte_avance: rPrev ? rPrev.id_reporte_avance : null,
+                folio_report: rPrev ? `REP-${p.codi_proyecto || ('OT-' + p.id_proyecto)}-D${rPrev.dia_correlativo || diaNum}` : null,
                 estado_reporte: rPrev ? rPrev.estado_reporte : null,
+                cierre_por_defecto: Boolean(rPrev && rPrev.estado_reporte === 'CERRADO_POR_DEFECTO'),
+                etiqueta_estado_ribbon: (rPrev && rPrev.estado_reporte === 'CERRADO_POR_DEFECTO') ? 'Cierre Auto — Revisar PMO' : null,
                 horas_operadas_report: rPrev ? Number(rPrev.horas_operadas || 0) : 0,
                 horas_facturables_report: rPrev ? Number(rPrev.horas_facturables || 0) : 0,
                 tiene_termino_report: Boolean(rPrev && rPrev.fecha_termino_servicio),
@@ -2368,7 +2376,7 @@ const controlVivoController = {
           const docsFecha = Array.isArray(jsonField.documentos_por_dia?.[fechaOperativa]) ? jsonField.documentos_por_dia[fechaOperativa] : [];
           const idDocInicial = docsFecha[0]?.id_doc || null;
 
-          const tokenReport = `REG-${id_proyecto}-D${diaCorr}-${Date.now().toString().slice(-4)}`;
+          const tokenReport = `REP-${pRow.codi_proyecto || id_proyecto}-D${diaCorr}-${finalEqId || 0}-${Date.now().toString().slice(-4)}`;
           const ajustesJson = {
             origen: 'TORRE_CONTROL',
             regularizado_manual: true,
