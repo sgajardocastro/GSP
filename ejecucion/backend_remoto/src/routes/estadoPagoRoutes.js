@@ -10,8 +10,10 @@ router.post('/telemetria/ping', estadoPagoController.registrarPingDesplazamiento
 router.post('/reportes-diarios', estadoPagoController.crearReporteDiario);
 router.get('/proyectos/:id/reportes-diarios', estadoPagoController.getReportesDiariosPorProyecto);
 
-// 3. Estados de Pago (EDP) Periódicos y Perspectiva Contabilidad (Spec 100 / REQ-1069)
+// 3. Estados de Pago (EDP) Periódicos y Perspectiva Contabilidad (Spec 100 / REQ-1069 / SPEC-139 / REQ-1190)
 router.get('/perspectiva-contabilidad', estadoPagoController.getPerspectivaContabilidad);
+router.post('/emitir-corte', estadoPagoController.emitirCorteEdp);
+router.post('/:id_edp/anular-borrador', estadoPagoController.anularBorradorEdp);
 router.post('/', estadoPagoController.crearEstadoPago);
 router.post('/crear', estadoPagoController.crearEstadoPago);
 router.get('/proyecto/:id_proyecto/resumen', reportDiarioController.getResumenEDP);
@@ -25,6 +27,10 @@ router.get('/:id_edp/pdf', estadoPagoController.generarPdfEdp);
 
 // 5. Cierre, Facturación y Estado
 router.post('/:id_edp/estado', estadoPagoController.actualizarEstadoEdp);
+router.put('/:id_edp/config-dossier', estadoPagoController.actualizarConfigDossierEdp);
+router.post('/:id_edp/config-dossier', estadoPagoController.actualizarConfigDossierEdp);
+router.put('/:id_edp/observaciones', estadoPagoController.actualizarObservacionesEdp);
+router.post('/:id_edp/observaciones', estadoPagoController.actualizarObservacionesEdp);
 router.post('/:id/factura-erp', estadoPagoController.adjuntarFacturaErp);
 
 // 6. Imputación Costos Operacionales Reales
@@ -50,6 +56,7 @@ router.post('/parsear-oc-pdf', estadoPagoController.parsearOcPdfEndpoint);
 router.post('/soporte-documental', estadoPagoController.guardarSoporteDocumentalEDP);
 router.post('/proyecto/:id_proyecto/soporte-documental', estadoPagoController.guardarSoporteDocumentalEDP);
 router.delete('/proyecto/:id_proyecto/dte/:id_dte', estadoPagoController.eliminarFacturaDteEDP);
+router.delete('/:id_edp/dte/:id_factura_dte', estadoPagoController.eliminarFacturaDteEdp);
 router.get('/proyecto/:id_proyecto/cotizacion-pdf', estadoPagoController.descargarPdfCotizacionProyecto);
 router.get('/dte-pdf/:filename', estadoPagoController.verPdfFacturaDte);
 router.get('/oc-pdf/:filename', estadoPagoController.verPdfOcCliente);

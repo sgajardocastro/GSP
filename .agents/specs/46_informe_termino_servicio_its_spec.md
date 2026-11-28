@@ -6,7 +6,7 @@
 **Subpestaña Asociada:** Subpestaña 7: `7. Valorización, ITS & Facturación` (Paso 1 del Pipeline Canónico)  
 **Fase de Dominio:** Fases 5 & 6 - Cierre Técnico, Liquidación Interna de Costos y Determinación de Margen (`id_proyecto_estado = 6`)  
 **Estado:** `CANÓNICO VIGENTE`  
-**Última Actualización:** 8 de Septiembre de 2026 (Creación e integración del análisis de maqueta Jorge Ponce)  
+**Última Actualización:** 28 de Noviembre de 2026 (`REQ-1203`: Paridad 1:1 de Personal Multi-Operador en PDF ITS y Sincronización Transaccional desde Doble Candado RRHH del Report Diario)  
 
 ---
 
@@ -472,3 +472,118 @@ Feature: Liquidación Técnico-Económica del Servicio (Informe de Término de S
 6. **[SPEC-121](file:///d:/SGajardo/Google%20Drive/Antigravity/Gr%C3%BAas%20San%20Pablo/Propuesta%20Gesti%C3%B3n%20Operaci%C3%B3n%20Gr%C3%BAas/.agents/specs/121_reimplementacion_its_transicion_con_viaticos_y_datos_produccion_spec.md):** Cuadro resumen de los 10 puntos conceptuales (incluyendo partidas en `$0`) e historial cronológico de rechazos FES.
 7. **[SPEC-125](file:///d:/SGajardo/Google%20Drive/Antigravity/Gr%C3%BAas%20San%20Pablo/Propuesta%20Gesti%C3%B3n%20Operaci%C3%B3n%20Gr%C3%BAas/.agents/specs/125_its_servicios_valor_fijo_registro_viaje_y_glosas_operacionales_spec.md):** Gobernanza integral para servicios a Valor Fijo (Suma Alzada sin mínimo de horas ni líneas fantasma de Rigger a `$0`), regla determinista de despliegue de flota (exclusivamente vehículos motorizados con Report Diario o Registro de Viaje, excluyendo semirremolques sin motor), campos `tipo_viaje` y `comentario_viaje` en Registros de Viaje, persistencia simultánea de `tipo_movilizacion — ruta_detalle`, condición editable de movimiento diario en viáticos de alimentación, preservación del rol `RIGGER` (`$0` sueldo fijo) y formato reloj `hh:mm`.
 
+---
+
+## 9. 🔓 `REQ-1202` (27-Nov-2026): Edición Manual Libre Integral de ITS, Servicios Híbridos Multi-Ítem y Paridad Matemática 100% (`Web = BD = PDF = EDP`)
+
+> **Origen Contractual:** [Minuta Reunión 27-Nov-2026 (Jorge Ponce & Sergio Gajardo)](file:///d:/SGajardo/Google%20Drive/Antigravity/Gr%C3%BAas%20San%20Pablo/Propuesta%20Gesti%C3%B3n%20Operaci%C3%B3n%20Gr%C3%BAas/antecedentes_reuniones/reuniones/2026-11-27_edicion_libre_its_y_sincronizacion_edp.md). Reemplaza toda restricción previa de exclusión binaria `Hora vs Valor Fijo` o reseteo forzoso a `$0` en filas de camiones/viajes/traslados.
+
+### 9.1. Eslabón 1 — Captura en Interfaz Web (`ModalITS.vue`) y Gobernanza RBAC
+1. **Roles Autorizados para Edición Libre (mientras `estado_its !== 'CONCLUIDO'`):**
+   - **Control de Gestión / PMO:** Yiara Mendoza (`controlflota@arriendosanpablo.cl`, `GSP_PMO`, `id_user = 65`).
+   - **Jefatura de Operaciones:** Jorge Ponce (`jponce@arriendosanpablo.cl`, `OPERACIONES`).
+   - **Contabilidad y Tesorería:** Maritza Seguel / Pamela Seguel (`mseguel@`, `pamela`, `GSP_CONTA`).
+   - **Administración:** Sergio Gajardo (`sgajardoc@`, `ADMIN`, `id_rol = 1`).
+   - Si el ITS se encuentra en Paso 2 o Paso 3 de revisión ejecutiva (visor PDF lateral), los roles autorizados disponen de un botón **`[ ✏️ Editar Datos del ITS ]`** en la barra superior que conmuta al formulario editable completo para corregir montos/glosas y regenerar el PDF en caliente antes de firmar FES.
+2. **Sección 1 — Parámetros Comerciales Simultáneos y Subtabla Editable de Equipos:**
+   - Se elimina el `v-if="esServicioValorFijo"` excluyente en las tarjetas superiores: se muestran **simultáneamente** los 4 inputs editables:
+     1. `Horas Mínimas Pactadas (hrs)`
+     2. `Valor Hora Pactado ($/hr)`
+     3. `Valor Servicio Fijo / Suma Alzada ($)` (`its.valor_fijo_pactado`)
+     4. `Valor Flete / Traslado ($)` (`its.valor_flete_pactado`)
+   - **Subtabla Editable de Recursos y Equipos (`equiposEditables`):** Debajo de los parámetros comerciales, la lista de equipos permite **editar en línea, agregar (`+ Agregar Equipo / Recurso`) y eliminar filas** con los campos: `Patente`, `Equipo / Subcategoría`, `Glosa Comercial`, `Hrs Mínimas` (texto libre ej. `8 HORAS DIARIAS` o `VALOR FIJO`), `Valor Hora / Monto ($)` y `Personal y Cargo Asignado`, reflejándose 1:1 en la tabla `1. DATOS DEL SERVICIO INTEGRAL` del PDF oficial.
+3. **Sección 2 — Edición Libre Fila a Fila en Jornadas, Camiones y Fletes (Cero Reseteo a `$0`):**
+   - **Selector `tipo_servicio` ampliado en UI:** Incluye `'Hora'`, `'Mensual'`, `'Valor Fijo'`, `'Camión / Apoyo'`, `'Traslado'`, `'Flete Ida y Retorno'`, `'Flete Solo Ida'`, `'Flete Solo Retorno'`, `'Registro de Viaje'`, `'Visita Terreno'`, `'Interno'`, más un input opcional compacto `glosa_fila` (ej. *"Movimiento contenedores"*, *"Camión plano apoyo"*) visible debajo del selector.
+   - **Columna `Subtotal ($)` Editable Directamente:** Se reemplaza el texto estático `{{ formatMoneda(j.subtotal) }}` por un `<input type="number" v-model.number="j.subtotal" @input="onSubtotalManualInput(j)" />`.
+   - **Erradicación Total de Sobreescrituras Destructivas en `recalcularTotales()` y `calcularHorasReales(j)`:**
+     - **PROHIBIDO** ejecutar `j.tarifa_hora = 0; j.subtotal = 0;` cuando `tipo_servicio` sea `'Registro de Viaje'`, `'Traslado'` o `'Camión / Apoyo'`. Si el usuario ingresa `$200.000` en un camión o viaje, ese monto se conserva intacto.
+     - **PROHIBIDO** poner `j.subtotal = 0` en la 2ª o $N$-ésima fila cuando exista `valor_fijo_pactado > 0`. Cada fila conserva su propio `j.subtotal` (`j.subtotal_manual ? Number(j.subtotal) : Math.round(hrs * tarifa)` para filas por hora, o `Number(j.subtotal ?? j.tarifa_hora ?? 0)` para filas fijas/fletes/camiones).
+4. **Sección 4 — Cuadro `A. Resumen de Ingresos Totales (Venta)` con 3 Bolsas Exactas (Suma = `100.0%`):**
+   - Muestra exactamente las **3 líneas canónicas** (idénticas al PDF):
+     1. **`1. Ingresos Horas / Operación Equipos ($)`** (`its.total_ingresos_horas`)
+     2. **`2. Ingreso por Servicio / Valor Fijo ($)`** (`its.total_ingresos_fijo`)
+     3. **`3. Ingreso por Fletes / Traslados ($)`** (`its.total_ingresos_fletes`)
+   - **Regla de Clasificación Automática por Fila Activa (`!j.es_oculta`):**
+     - Filas con `tipo_servicio` en `['Flete Ida y Retorno', 'Flete Solo Ida', 'Flete Solo Retorno', 'Traslado']` $\to$ suman a **`total_ingresos_fletes`** (si la suma de filas de flete es `0` y no se ocultaron fletes explícitamente, usa `valor_flete_pactado` salvo override manual).
+     - Filas con `tipo_servicio` en `['Valor Fijo', 'Fijo']` $\to$ suman a **`total_ingresos_fijo`** (si no hay filas marcadas como `Valor Fijo` pero `its.valor_fijo_pactado > 0`, usa `its.valor_fijo_pactado` salvo override manual).
+     - Resto de filas operativas con cobro (`'Hora'`, `'Mensual'`, `'Camión / Apoyo'`, `'Registro de Viaje'` con cobro $> 0$, `'Visita Terreno'`) $\to$ suman a **`total_ingresos_horas`**.
+   - **Override Manual Directo en Resumen:** Incluye un toggle **`[ ✏️ Ajustar montos de resumen manualmente ]`** que habilita inputs numéricos directos sobre las 3 bolsas (`ingreso_horas_manual`, `ingreso_fijo_manual`, `ingreso_fletes_manual`).
+   - **Invariante Inquebrantable de Cuadratura (`INV-ITS-100PCT`):**
+     $$\text{total\_ingresos\_facturables} = \text{total\_ingresos\_horas} + \text{total\_ingresos\_fijo} + \text{total\_ingresos\_fletes}$$
+     Jamás una bolsa puede contener montos de otra ni sumar más de `100.0%` en porcentajes sobre venta.
+
+### 9.2. Eslabón 2 y 3 — Contrato API y Persistencia Segura en PostgreSQL (`itsController.js`)
+1. **Persistencia Sin Riesgo de Violación `CHECK` (`23514`) ni DDL:**
+   - En `POST /api/operaciones/its/guardar` (`itsController.guardarITS`):
+     - Se guarda en `tits_informe_termino.categorias_sin_costo` (columna `JSONB` existente en `sch_leangsp` y `sch_leangsp_prod`) el nodo estructurado **`edicion_libre_v1`**:
+       ```json
+       {
+         "modo_edicion_libre": true,
+         "es_valor_fijo": false,
+         "valor_fijo_pactado": 250000,
+         "total_ingresos_horas": 200000,
+         "total_ingresos_fijo": 250000,
+         "total_ingresos_fletes": 200000,
+         "resumen_manual_activo": false,
+         "equipos_override": [ ... ],
+         "lineas_edp_sugeridas": [ ... ],
+         "jornadas_meta": [
+           {
+             "orden": 1,
+             "tipo_servicio_ui": "Camión / Apoyo",
+             "glosa_fila": "Camión plano traslado apoyo",
+             "tarifa_manual": true,
+             "subtotal_manual": true,
+             "subtotal_exacto": 200000,
+             "tipo_viaje": "IDA Y VUELTA",
+             "comentario_viaje": "",
+             "conductor_nombre": "OMAR FUENTES",
+             "operador_nombre": ""
+           }
+         ]
+       }
+       ```
+     - Al insertar en `tits_jornada_detalle`, la columna física `tipo_servicio` mapea `'Camión / Apoyo'` $\to$ `'Hora'` (o `'Valor Fijo'` si no es horario) dentro de los valores permitidos por el `CHECK` de PostgreSQL, mientras que `tipo_servicio_ui`, `glosa_fila` y `subtotal_exacto` se restauran íntegramente desde `edicion_libre_v1.jornadas_meta` por `orden`.
+     - En `tits_informe_termino`, `total_ingresos_horas` almacena `total_ingresos_horas` (o `horas + fijo` solo como respaldo legacy, pero `edicion_libre_v1.total_ingresos_horas` y `edicion_libre_v1.total_ingresos_fijo` gobiernan con precisión exacta), `total_ingresos_fletes` almacena la bolsa 3 y `total_ingresos_facturables` almacena la suma exacta de las 3 bolsas.
+2. **Prohibición de Sobreescritura al Recargar (`GET /api/operaciones/its/:id_proyecto`):**
+   - En `itsController.getITS` (líneas `1104-1283` y `1457-1516`):
+     - **REGLA DE ORO:** Cuando `yaGuardadoEnBD === true` (y especialmente si existe `its.categorias_sin_costo?.edicion_libre_v1`), **`getITS` TIENE ESTRICTAMENTE PROHIBIDO**:
+       1. Sobreescribir `j.tarifa_hora` o `j.subtotal` con valores de `crm_v1` o `valorFijoPactado`.
+       2. Ejecutar el bucle destructivo `if (esValorFijoComercial ...)` que forzaba `j.tipo_servicio = 'Valor Fijo'; j.tarifa_hora = 0; j.subtotal = 0;` en las filas guardadas.
+       3. Recalcular y pisar `its.total_ingresos_horas`, `its.total_ingresos_fijo`, `its.total_ingresos_fletes` o `its.total_ingresos_facturables` ignorando lo guardado por el usuario en la BD.
+     - Si `edicion_libre_v1.equipos_override` contiene elementos, `asignaciones.equipos` retorna `equipos_override` tal cual fue editado por el usuario.
+
+### 9.3. Eslabón 4 y 5 — Paridad Visual y Matemática en Consola Web y PDF Oficial (`itsPdfService.js`)
+1. En `itsPdfService.js` (`buildItsHtml`):
+   - **Sección 1 (Tabla de Equipos):** Si `its?.categorias_sin_costo?.edicion_libre_v1?.equipos_override?.length > 0`, renderiza exactamente esas filas editadas (`patente`, `subcategoria`, `glosa_comercial`, `horas_minimas`, `valor_hora_display`, `ots_asociadas`, `personal_tripulacion`) sin filtrar ni alterar textos. En la barra amarilla superior muestra `VALOR SERVICIO FIJO: $X` y `VALOR FLETE / TRASLADO: $Y` desde `its`.
+   - **Sección 2 (Tabla de Jornadas):** Muestra `j.tipo_servicio_ui || j.tipo_servicio` más `j.glosa_fila` (si existe, en subtítulo compacto bajo el tipo de servicio).
+   - **Sección 4 (`A. RESUMEN DE INGRESOS TOTALES (VENTA)`):**
+     - Lee directamente de `edicion_libre_v1` (o campos homologados de `its`):
+       - `ingresoHoras = Number(edLibre?.total_ingresos_horas ?? its?.total_ingresos_horas ?? 0)`
+       - `ingresoFijo = Number(edLibre?.total_ingresos_fijo ?? (its?.es_valor_fijo ? 0 : 0))` *(sin volver a sumar `valorFijo` de `crm_v1` cuando ya está contenido o editado)*
+       - `ingresoFletes = Number(edLibre?.total_ingresos_fletes ?? its?.total_ingresos_fletes ?? 0)`
+       - `totalVenta = ingresoHoras + ingresoFijo + ingresoFletes`
+     - Renderiza siempre las 3 filas (`1. Ingresos Horas / Equipos`, `2. Ingreso por Servicio Fijo`, `3. Ingreso por Fletes / Traslados`) garantizando que la suma de montos sea `totalVenta` y la suma de porcentajes sea exactamente **`100.0%`** (cero duplicidad `>100%`).
+
+
+---
+
+## 10. 👥 `REQ-1203` (28-Nov-2026): Paridad 1:1 de Dotación Completa en PDF Oficial ITS, Folio Canónico de Reports y Sincronización Transaccional desde Doble Candado RRHH
+
+### 10.1. Invariante `INV-ITS-TRIPULACION-COMPLETA` (Paridad Modal Web = PDF Oficial en Personal Asignado)
+1. **Eslabón 1 — Captura y Visualización en UI (`ModalITS.vue`):**
+   - La franja `Recursos Asignados en Faena` muestra `asignaciones.equipos` y la totalidad de `asignaciones.personal` (operadores titulares, operadores de relevo, conductores de apoyo, riggers y personal agregado manualmente por PMO).
+2. **Eslabón 2 y 3 — Contrato API y Consolidación Relacional (`itsController.js`):**
+   - En `getITS` (`GET /api/operaciones/its/:id_proyecto`), `guardarITS` (`POST /api/operaciones/its/guardar`) y `generarPdfITS` (`GET /api/operaciones/its/:id_proyecto/pdf`):
+     - **Queda terminantemente prohibido** usar variables escalares singulares (`let operadorNombre = ''`, `let conductorNombre = ''`, `let riggerNombre = ''`) ni búsquedas `.find(...)` que descarten al 2° o $N$-ésimo operador/conductor/rigger cuando un equipo tuvo relevo o múltiples operadores asignados (ej. casos `OT GSP-2611-00061` con `HARDY CARES` + `OSVALDO BALBOA` + `DIEGO OPAZO`, y `OT GSP-2611-00088` con `HUMBERTO CONTRERAS` + `NICOLAS CEBALLOS` + `DIEGO OPAZO`).
+     - Se recolectan mediante `.filter(...)` (deduplicados por `id_user` y nombre normalizado) **todos** los operadores, conductores y riggers asociados a cada equipo desde `reports`, `tequ_log_desplazamiento`, `tpry_rel_persona` y `personal_manual_v1`.
+     - **Regla de Cero Huérfanos de Dotación:** Cualquier integrante presente en `asignaciones.personal` que no haya quedado asociado a una patente específica se anexa automáticamente a la tripulación de la unidad principal (o fila de dotación general de faena si es servicio solo-personal), garantizando que **100% de los nombres visibles en el Modal ITS viajen al payload del PDF**.
+3. **Eslabón 4 y 5 — Salida en PDF Oficial (`itsPdfService.js`) y Folio Canónico de Report (`INV-13`):**
+   - En `itsPdfService.js` (`buildItsHtml`), la columna `PERSONAL Y CARGO ASIGNADO` de la Sección 1 renderiza la lista completa deduplicada `NOMBRE COMPLETO (CARGO)` de todos los integrantes de `asignaciones.personal` vinculados al equipo/faena, sin truncar a 1 persona por cargo.
+   - En la Sección 2 (`CONTROL DE FLOTA Y VALIDACIÓN DE HORAS`), la columna `N° REPORT` muestra exclusivamente el folio canónico único **`REP-{codi_proyecto}-D{dia_correlativo}`** (definido en `SPEC-088 INV-13`), erradicando formatos `REG-{id}-D{dia}-{rand}` o `DOC-FIS-{id}`.
+
+### 10.2. Recepción Transaccional de Ajustes RRHH desde Report Diario y `candado_costos_its` (`SPEC-088 INV-14`)
+1. **Sincronización Automática Report Diario $\to$ ITS Abierto:**
+   - Mientras el ITS de la OT **no** se encuentre cerrado definitivamente por Contabilidad (`estado_its NOT IN ('CONCLUIDO', 'APROBADO', 'RECIBIDO_CONTABILIDAD')`), todo ajuste de horas faena/flete de operador o viáticos de alimentación firmado con PIN FES en la Sección 3 de `ModalVisorReport.vue` propaga transaccionalmente los nuevos montos hacia el ITS activo de la OT (`tits_jornada_detalle` / `tits_costo_operacional` / recálculo de `total_costos_operacionales`, `utilidad_bruta` y `margen_porcentaje` en `tits_informe_termino`), manteniendo cuadratura inmediata para Contabilidad y RRHH.
+2. **Activación del Candado de Costos (`candado_costos_its`):**
+   - Una vez que Contabilidad aprueba/cierra el Hito 3 del ITS (`estado_its IN ('CONCLUIDO', 'APROBADO', 'RECIBIDO_CONTABILIDAD')`), quedan bloqueadas tanto la edición del ITS como la edición de la Sección 3 RRHH/Viáticos de todos los Reports Diarios de esa OT (`HTTP 409 INMUTABILIDAD_COSTOS_ITS`).

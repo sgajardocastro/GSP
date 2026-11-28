@@ -12,6 +12,7 @@ const {
 } = require('../services/tarifasOperadorService');
 const MessageModel = require('../models/messageModel');
 const notificacionService = require('../services/notificacionService');
+const viajeModel = require('../models/viajeModel');
 const crypto = require('crypto');
 const messageModel = new MessageModel();
 
@@ -569,6 +570,7 @@ const itsController = {
         LEFT JOIN tequ_equipo e ON ld.id_equipo = e.id_equipo
         LEFT JOIN tsec_users uch ON ld.id_user_chofer = uch.id_user
         WHERE ld.id_proyecto = $1
+          AND COALESCE(ld.estado_trayecto, 'CONFIRMADO') NOT IN ('CANCELADO', 'ANULADO')
           AND (ld.fecha_salida_patio IS NOT NULL OR (ld.km_inicial IS NOT NULL AND ld.km_inicial > 0) OR ld.fecha_salida_faena IS NOT NULL)
         ORDER BY COALESCE(ld.fecha_salida_patio, ld.fecha_programada) ASC, ld.id_log_desplazamiento ASC;
       `, [id_proyecto]);
@@ -815,6 +817,13 @@ const itsController = {
       viajesRows.forEach(v => {
         if (!v.fecha_viaje_fmt) return;
         if (esAccesorioSinMotor(v)) return; // Excluir ramplas/semirremolques accesorios sin motor
+
+        // SPEC-125 / SPEC-022: Si el equipo fue cancelado o reemplazado en la OT, no generar jornada huérfana en ITS
+        if (v.id_equipo) {
+          const eqAsignado = (eqAsigRes.rows || []).some(e => Number(e.id_equipo) === Number(v.id_equipo));
+          if (!eqAsignado) return;
+        }
+
         const yaConsolidado = movimientosDiarios.some(m => m.fecha === v.fecha_viaje_fmt && m.id_equipo && v.id_equipo && Number(m.id_equipo) === Number(v.id_equipo));
         if (!yaConsolidado) {
           let hrsViajeCalc = 0;
@@ -999,6 +1008,34 @@ const itsController = {
             }
           }
         });
+
+        // REQ-1202 (Camino B): Hidratar metadata de edición libre (glosas personalizadas por fila)
+        const edicionLibreMeta = its.categorias_sin_costo?.edicion_libre_v1;
+        if (edicionLibreMeta?.glosas_filas) {
+          jornadas.forEach((j, idx) => {
+            const glosa = edicionLibreMeta.glosas_filas[j.id_jornada] ||
+              edicionLibreMeta.glosas_filas[j.orden] ||
+              edicionLibreMeta.glosas_filas[idx + 1] ||
+              edicionLibreMeta.glosas_filas[String(j.orden)] ||
+              edicionLibreMeta.glosas_filas[String(idx + 1)];
+            if (glosa) {
+              j.glosa_fila = glosa;
+            }
+          });
+        }
+        if (edicionLibreMeta?.conductores) {
+          jornadas.forEach((j, idx) => {
+            const cond = edicionLibreMeta.conductores[j.id_jornada] ||
+              edicionLibreMeta.conductores[j.orden] ||
+              edicionLibreMeta.conductores[idx + 1] ||
+              edicionLibreMeta.conductores[String(j.orden)] ||
+              edicionLibreMeta.conductores[String(idx + 1)] ||
+              (j.patente && edicionLibreMeta.conductores[j.patente]);
+            if (cond) {
+              j.conductor_nombre = cond;
+            }
+          });
+        }
 
         // Cargar costos relacionales con fechas formateadas en YYYY-MM-DD
         cosRes = await pool.query(`
@@ -1253,23 +1290,26 @@ const itsController = {
               its.horas_minimas_pactadas = 0;
               its.valor_hora_pactado = 0;
             }
-            let fijadoPrimero = false;
-            jornadas.forEach(j => {
-              const esFlete = j.tipo_servicio && j.tipo_servicio.toLowerCase().includes('flete');
-              const esViaje = j.tipo_servicio === 'Registro de Viaje';
-              if (!esFlete && !esViaje) {
-                j.tipo_servicio = 'Valor Fijo';
-                j.tarifa_hora = 0;
-                const hReal = parseFloat(j.horas_reales || 0);
-                if (hReal > 0) j.horas_report = hReal;
-                if (!fijadoPrimero) {
-                  j.subtotal = its.valor_fijo_pactado;
-                  fijadoPrimero = true;
-                } else {
-                  j.subtotal = 0;
+            // REQ-1202: No resetear subtotales a 0 si el ITS ya fue guardado o tiene edición libre activa
+            if (!yaGuardadoEnBD && !its.categorias_sin_costo?.edicion_libre_v1) {
+              let fijadoPrimero = false;
+              jornadas.forEach(j => {
+                const esFlete = j.tipo_servicio && j.tipo_servicio.toLowerCase().includes('flete');
+                const esViaje = j.tipo_servicio === 'Registro de Viaje';
+                if (!esFlete && !esViaje) {
+                  j.tipo_servicio = 'Valor Fijo';
+                  j.tarifa_hora = 0;
+                  const hReal = parseFloat(j.horas_reales || 0);
+                  if (hReal > 0) j.horas_report = hReal;
+                  if (!fijadoPrimero) {
+                    j.subtotal = its.valor_fijo_pactado;
+                    fijadoPrimero = true;
+                  } else {
+                    j.subtotal = 0;
+                  }
                 }
-              }
-            });
+              });
+            }
           }
 
           // Incorporar registros de viaje (Control de Flota) solo en creación inicial del ITS (evita resucitar eliminados)
@@ -1372,6 +1412,20 @@ const itsController = {
             }
           });
 
+          if (edicionLibreMeta?.conductores) {
+            jornadas.forEach((j, idx) => {
+              const cond = edicionLibreMeta.conductores[j.id_jornada] ||
+                edicionLibreMeta.conductores[j.orden] ||
+                edicionLibreMeta.conductores[idx + 1] ||
+                edicionLibreMeta.conductores[String(j.orden)] ||
+                edicionLibreMeta.conductores[String(idx + 1)] ||
+                (j.patente && edicionLibreMeta.conductores[j.patente]);
+              if (cond) {
+                j.conductor_nombre = cond;
+              }
+            });
+          }
+
           // 3. Incorporar filas de traslado físico en la tabla solo cuando el tramo exista realmente
           const tieneViajeIdaReal = viajesRows.some(v => v.tipo_trayecto === 'IDA' || v.tipo_trayecto === 'IDA_Y_VUELTA' || Boolean(v.hora_salida_patio || v.hora_llegada_faena)) || movimientosDiarios.length > 0;
           const tieneViajeRetornoReal = viajesRows.some(v => v.tipo_trayecto === 'RETORNO' || v.tipo_trayecto === 'IDA_Y_VUELTA' || Boolean(v.hora_salida_faena || v.hora_llegada_patio)) || movimientosDiarios.some(m => Boolean(m.hora_retorno));
@@ -1470,27 +1524,36 @@ const itsController = {
               return acc + s;
             }, 0);
 
-          its.total_horas_report = sumHrsGrua;
-          its.total_ingresos_horas = sumIngresosHoras;
-          its.total_ingresos_fletes = sumIngresosFletes > 0 ? sumIngresosFletes : parseFloat(its.valor_flete_pactado || valorFletePactado || 0);
-          its.valor_flete_pactado = (its.valor_flete_pactado !== null && its.valor_flete_pactado !== undefined && !isNaN(parseFloat(its.valor_flete_pactado)) && parseFloat(its.valor_flete_pactado) > 0)
-            ? parseFloat(its.valor_flete_pactado)
-            : (valorFletePactado > 0 ? valorFletePactado : 0);
-          its.unidad_flete_pactado = unidadFletePactado;
-          its.venta_neta_proyectada_comercial = ventaNetaProyectadaComercial;
-          const adicionalesYaEnJornadas = jornadas
-            .filter(j => !j.es_oculta && !esJornadaTraslado(j) && j.tipo_servicio !== 'Registro de Viaje' && (
-              String(j.patente || '').toUpperCase() === 'PERSONAL' ||
-              String(j.tipo_servicio || '').toUpperCase().includes('FIJO') ||
-              String(j.tipo_servicio || '').toUpperCase().includes('PERSONAL') ||
-              String(j.tipo_servicio || '').toUpperCase().includes('RIGGER') ||
-              String(j.equipo_modelo || '').toUpperCase().includes('RIGGER')
-            ))
-            .reduce((acc, j) => acc + (parseFloat(j.subtotal) || 0), 0);
-          const adicionalesFijosIts = its.es_valor_fijo
-            ? 0
-            : Math.max(0, Number(its.valor_fijo_pactado || valorAdicionalesFijosPactados || 0) - adicionalesYaEnJornadas);
-          its.total_ingresos_facturables = its.total_ingresos_horas + adicionalesFijosIts + its.total_ingresos_fletes;
+          // REQ-1202: Respetar 3 buckets financieros ingresados en edición libre si existen
+          if (edicionLibreMeta && edicionLibreMeta.total_ingresos_facturables !== undefined) {
+            its.total_horas_report = sumHrsGrua;
+            its.total_ingresos_horas = Number(edicionLibreMeta.total_ingresos_horas) || 0;
+            its.total_ingresos_fletes = Number(edicionLibreMeta.total_ingresos_fletes) || 0;
+            its.valor_fijo_pactado = Number(edicionLibreMeta.total_ingresos_fijo) || 0;
+            its.total_ingresos_facturables = Number(edicionLibreMeta.total_ingresos_facturables) || (its.total_ingresos_horas + its.valor_fijo_pactado + its.total_ingresos_fletes);
+          } else {
+            its.total_horas_report = sumHrsGrua;
+            its.total_ingresos_horas = sumIngresosHoras;
+            its.total_ingresos_fletes = sumIngresosFletes > 0 ? sumIngresosFletes : parseFloat(its.valor_flete_pactado || valorFletePactado || 0);
+            its.valor_flete_pactado = (its.valor_flete_pactado !== null && its.valor_flete_pactado !== undefined && !isNaN(parseFloat(its.valor_flete_pactado)) && parseFloat(its.valor_flete_pactado) > 0)
+              ? parseFloat(its.valor_flete_pactado)
+              : (valorFletePactado > 0 ? valorFletePactado : 0);
+            its.unidad_flete_pactado = unidadFletePactado;
+            its.venta_neta_proyectada_comercial = ventaNetaProyectadaComercial;
+            const adicionalesYaEnJornadas = jornadas
+              .filter(j => !j.es_oculta && !esJornadaTraslado(j) && j.tipo_servicio !== 'Registro de Viaje' && (
+                String(j.patente || '').toUpperCase() === 'PERSONAL' ||
+                String(j.tipo_servicio || '').toUpperCase().includes('FIJO') ||
+                String(j.tipo_servicio || '').toUpperCase().includes('PERSONAL') ||
+                String(j.tipo_servicio || '').toUpperCase().includes('RIGGER') ||
+                String(j.equipo_modelo || '').toUpperCase().includes('RIGGER')
+              ))
+              .reduce((acc, j) => acc + (parseFloat(j.subtotal) || 0), 0);
+            const adicionalesFijosIts = its.es_valor_fijo
+              ? 0
+              : Math.max(0, Number(its.valor_fijo_pactado || valorAdicionalesFijosPactados || 0) - adicionalesYaEnJornadas);
+            its.total_ingresos_facturables = its.total_ingresos_horas + adicionalesFijosIts + its.total_ingresos_fletes;
+          }
 
           // Costos totales de las categorías
           let sumCostos = 0;
@@ -1877,6 +1940,13 @@ const itsController = {
         const viajeEfectivo = Boolean(v.fecha_salida_patio || (v.km_inicial && Number(v.km_inicial) > 0) || v.fecha_salida_faena);
         if (!viajeEfectivo) return;
 
+        // SPEC-125 / SPEC-022: Si el equipo fue reemplazado o cancelado en la OT, excluir de la cabecera del ITS
+        if (v.id_equipo) {
+          const eqAsignado = (eqAsigRes.rows || []).some(e => Number(e.id_equipo) === Number(v.id_equipo));
+          const tieneReport = (reportsRows || []).some(r => Number(r.id_equipo) === Number(v.id_equipo));
+          if (!eqAsignado && !tieneReport) return;
+        }
+
         const idKey = String(v.id_equipo || v.patente);
         if (!equiposMap.has(idKey)) {
           equiposMap.set(idKey, {
@@ -2110,6 +2180,28 @@ const itsController = {
         ...(cabecera.categorias_sin_costo || {}),
         costos_guardados_usuario: true
       };
+      // REQ-1202: Persistir payload de edición libre v1 (glosas, conductores y buckets)
+      if (!categoriasSinCostoObj.edicion_libre_v1) categoriasSinCostoObj.edicion_libre_v1 = {};
+      if (req.body.edicion_libre_v1 || cabecera.edicion_libre_v1) {
+        Object.assign(categoriasSinCostoObj.edicion_libre_v1, req.body.edicion_libre_v1 || cabecera.edicion_libre_v1);
+      }
+      if (!categoriasSinCostoObj.edicion_libre_v1.glosas_filas) categoriasSinCostoObj.edicion_libre_v1.glosas_filas = {};
+      if (!categoriasSinCostoObj.edicion_libre_v1.conductores) categoriasSinCostoObj.edicion_libre_v1.conductores = {};
+
+      if (Array.isArray(jornadas)) {
+        jornadas.forEach((j, idx) => {
+          const oIdx = idx + 1;
+          if (j.glosa_fila) {
+            categoriasSinCostoObj.edicion_libre_v1.glosas_filas[oIdx] = j.glosa_fila;
+            if (j.id_jornada) categoriasSinCostoObj.edicion_libre_v1.glosas_filas[j.id_jornada] = j.glosa_fila;
+          }
+          if (j.conductor_nombre) {
+            categoriasSinCostoObj.edicion_libre_v1.conductores[oIdx] = j.conductor_nombre;
+            if (j.id_jornada) categoriasSinCostoObj.edicion_libre_v1.conductores[j.id_jornada] = j.conductor_nombre;
+            if (j.patente) categoriasSinCostoObj.edicion_libre_v1.conductores[j.patente] = j.conductor_nombre;
+          }
+        });
+      }
 
       if (idIts) {
         await client.query(`
@@ -2188,8 +2280,26 @@ const itsController = {
       await client.query('DELETE FROM tits_jornada_detalle WHERE id_its = $1', [idIts]);
 
       if (Array.isArray(jornadas) && jornadas.length > 0) {
+        if (!categoriasSinCostoObj.edicion_libre_v1) categoriasSinCostoObj.edicion_libre_v1 = {};
+        if (!categoriasSinCostoObj.edicion_libre_v1.glosas_filas) categoriasSinCostoObj.edicion_libre_v1.glosas_filas = {};
+        if (!categoriasSinCostoObj.edicion_libre_v1.conductores) categoriasSinCostoObj.edicion_libre_v1.conductores = {};
         let oIdx = 1;
         for (const j of jornadas) {
+          if (j.glosa_fila) {
+            categoriasSinCostoObj.edicion_libre_v1.glosas_filas[oIdx] = j.glosa_fila;
+            if (j.id_jornada) {
+              categoriasSinCostoObj.edicion_libre_v1.glosas_filas[j.id_jornada] = j.glosa_fila;
+            }
+          }
+          if (j.conductor_nombre) {
+            categoriasSinCostoObj.edicion_libre_v1.conductores[oIdx] = j.conductor_nombre;
+            if (j.id_jornada) {
+              categoriasSinCostoObj.edicion_libre_v1.conductores[j.id_jornada] = j.conductor_nombre;
+            }
+            if (j.patente) {
+              categoriasSinCostoObj.edicion_libre_v1.conductores[j.patente] = j.conductor_nombre;
+            }
+          }
           const tarifa = parseFloat(j.tarifa_hora !== undefined && j.tarifa_hora !== null ? j.tarifa_hora : (cabecera.valor_hora_pactado || 0));
           const subtotal = parseFloat(j.subtotal !== undefined && j.subtotal !== null ? j.subtotal : ((j.horas_report || 0) * tarifa));
           let tipoServicioFila = String(j.tipo_servicio || 'Hora').trim();
@@ -3957,10 +4067,9 @@ const itsController = {
             WHERE id_its = $4;
           `, [nuevoEstadoIts, id_user, codigoValidacionFmt, id_its]);
 
-          // Sincronizar estado en tpry_proyecto: Si está < 6, elevar a 6 (Cierre Operacional / Liquidación) y actualizar snapshot
+          // Sincronizar estado en tpry_proyecto: Actualizar snapshot its_v1 (concluido: false) sin elevar id_proyecto_estado antes de conclusión definitiva
           await client.query(`
             UPDATE tpry_proyecto SET
-              id_proyecto_estado = GREATEST(id_proyecto_estado, 6),
               json_field = jsonb_set(
                 jsonb_set(
                   COALESCE(json_field, '{}'::jsonb),
@@ -3972,7 +4081,7 @@ const itsController = {
               )
             WHERE id_proyecto = $3;
           `, [
-            JSON.stringify({ id_its, folio_its: its.folio_its, estado: nuevoEstadoIts, fecha_aprobado_operaciones: new Date().toISOString() }),
+            JSON.stringify({ id_its, folio_its: its.folio_its, estado: nuevoEstadoIts, concluido: false, fecha_aprobado_operaciones: new Date().toISOString() }),
             nuevoEstadoIts,
             id_proyecto
           ]);
@@ -4074,10 +4183,24 @@ const itsController = {
               )
             WHERE id_proyecto = $3;
           `, [
-            JSON.stringify({ id_its, folio_its: its.folio_its, estado: nuevoEstadoIts, fecha_recibido_contabilidad: new Date().toISOString() }),
+            JSON.stringify({ id_its, folio_its: its.folio_its, estado: nuevoEstadoIts, concluido: true, fecha_recibido_contabilidad: new Date().toISOString() }),
             nuevoEstadoIts,
             id_proyecto
           ]);
+
+          // REQ-1201: Cerrar automáticamente cualquier viaje pendiente (ASIGNADO / EN_RUTA) al concluir ITS
+          await client.query('SAVEPOINT sp_cierre_viajes_its');
+          try {
+            await viajeModel.cerrarViajesPendientesPorProyecto(id_proyecto, {
+              id_user_cierre: id_user,
+              motivo: 'CIERRE_AUTOMATICO_FIRMA_ITS',
+              dbClient: client
+            });
+            await client.query('RELEASE SAVEPOINT sp_cierre_viajes_its');
+          } catch (eViajes) {
+            await client.query('ROLLBACK TO SAVEPOINT sp_cierre_viajes_its').catch(() => {});
+            console.warn('[ITS] Advertencia cerrando viajes pendientes al concluir ITS:', eViajes.message);
+          }
 
           // Notificar únicamente a los 4 roles canónicos definidos:
           // 1. Analista elaborador (its.id_user_elaborado)
@@ -4188,6 +4311,27 @@ const itsController = {
             fecha_actualizacion = CURRENT_TIMESTAMP
           WHERE id_its = $1;
         `, [id_its]);
+
+        // Sincronizar estado en tpry_proyecto (estado_its = 'EN_CORRECCION', its_v1.concluido = false) para evitar estados fantasma
+        await client.query(`
+          UPDATE tpry_proyecto SET
+            json_field = jsonb_set(
+              jsonb_set(
+                COALESCE(json_field, '{}'::jsonb),
+                '{its_v1}',
+                jsonb_build_object(
+                  'id_its', $1::integer,
+                  'folio_its', $2::text,
+                  'estado', 'EN_CORRECCION',
+                  'concluido', false,
+                  'fecha_rechazo', CURRENT_TIMESTAMP
+                )
+              ),
+              '{estado_its}',
+              to_jsonb('EN_CORRECCION'::text)
+            )
+          WHERE id_proyecto = $3;
+        `, [id_its, its.folio_its, id_proyecto]);
 
         // Reabrir Paso 1 para el analista
         await client.query(`

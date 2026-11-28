@@ -13,7 +13,7 @@
       <v-list-item v-for="(archivo, index) in archivos" :key="index">
         <div class="d-flex align-center justify-space-between">
           <div class="flex-grow-1">
-            <a :href="archivo.url" target="_blank" rel="noopener noreferrer">
+            <a :href="resolverFotoUrl(archivo.url)" target="_blank" rel="noopener noreferrer">
               {{ archivo.nombre || archivo.name }}
             </a>
 
@@ -38,8 +38,7 @@
 <script setup>
 import { ref, watch } from 'vue'
 import apiAxios from '@/services/api'
-
-const API_BASE = (process.env.VUE_APP_API_BASE_URL || '').replace(/\/$/, '')
+import { getStorageUrl, resolverFotoUrl } from '@/utils/storage'
 
 const props = defineProps({
   maxArchivos: { type: Number, default: 5 },
@@ -76,10 +75,16 @@ async function onFileChange(event) {
 
     // ✅ Subimos el archivo
     const dataArchivo = await uploadFile(file)
-    if (!dataArchivo?.archivo) continue
+    const fileObj = dataArchivo?.data || dataArchivo?.archivo
+    if (!fileObj) continue
 
-    const interno = dataArchivo.archivo.name_doc_interno || ''
-    const url = interno ? `${API_BASE}/archivo/transmac/${interno}` : ''
+    const interno = fileObj.name_doc_interno || ''
+    const idDoc = fileObj.id_doc ?? fileObj.id_archivo ?? null
+    const url = idDoc
+      ? getStorageUrl(idDoc)
+      : (fileObj.url_view
+        ? resolverFotoUrl(fileObj.url_view)
+        : (interno ? resolverFotoUrl(`/archivo/gsp/${interno}`) : ''))
 
     // ✅ Hora del servidor (viene del controller)
     const serverUploadedAt = dataArchivo.server_uploaded_at || null
@@ -92,13 +97,13 @@ async function onFileChange(event) {
     const nuevoObjeto = {
       // Mantengo compatibilidad con tu UI
       name: file.name,
-      name_doc_orig: dataArchivo.archivo.name_doc_orig || file.name,
-      nombre: dataArchivo.archivo.name_doc_interno || file.name,
+      name_doc_orig: fileObj.name_doc_orig || file.name,
+      nombre: interno || file.name,
       url,
 
       mimetype: file.type,
       size: file.size,
-      id_doc: dataArchivo.archivo.id_doc ?? dataArchivo.archivo.id_archivo ?? null,
+      id_doc: idDoc,
 
       // ✅ NUEVO: guardados junto al archivo
       device_uploaded_at: deviceUploadedAt,

@@ -37,7 +37,7 @@
             <!-- DERECHA: Imagen -->
             <v-col cols="4" class="d-flex flex-column align-center justify-center">
               <template v-if="getImageCell(attr, rIdx)?.galeria?.length">
-                <v-img :src="getImageCell(attr, rIdx).galeria[0].url || getImageCell(attr, rIdx).galeria[0].base64"
+                <v-img :src="resolverFotoUrl(getImageCell(attr, rIdx).galeria[0].url || getImageCell(attr, rIdx).galeria[0].base64)"
                   aspect-ratio="1" cover class="rounded-lg" style="width: 110px; height: 110px;">
                   <template #default>
                     <v-btn icon size="small" color="red" class="ma-2" style="position:absolute;top:0;right:0;z-index:2;"
@@ -101,14 +101,11 @@
 <script setup>
 import { toRef, onMounted, toRaw } from 'vue'
 import apiAxios from '@/services/api'
+import { getStorageUrl, resolverFotoUrl } from '@/utils/storage'
 
 const uniqueId = Math.random().toString(36).slice(2)
 
 /* eslint-disable */
-
-// ✅ Base de la API (misma que usa axios)
-const API_BASE = (apiAxios.defaults?.baseURL || '').replace(/\/$/, '')
-console.log('[MatrizCheck] API_BASE =', API_BASE)
 
 /* ===== Props ===== */
 const props = defineProps({
@@ -256,15 +253,22 @@ async function onPickImageMatriz(event, localAttr, rIdx, cIdx) {
   try {
     const dataUrl = await compressImageToDataURL(file, quality, 800, 800)
     const dataArchivo = await uploadFileFromBase64(dataUrl, file.name, file.type)
-    if (dataArchivo?.archivo?.name_doc_interno) {
-      const interno = dataArchivo.archivo.name_doc_interno
+    const fileObj = dataArchivo?.data || dataArchivo?.archivo
+    if (fileObj) {
+      const idDoc = fileObj.id_doc ?? fileObj.id_archivo ?? null
+      const interno = fileObj.name_doc_interno || ''
 
       const obj = {
         // 🔹 guardamos el base64 por si la URL externa falla o para mostrar altiro
         base64: dataUrl,
-        // 🔹 URL absoluta usando el mismo backend que apiAxios
-        url: `${API_BASE}/archivo/transmac/${interno}`,
-        nombre: interno
+        id_doc: idDoc,
+        // 🔹 URL absoluta usando helper multi-ambiente
+        url: idDoc
+          ? getStorageUrl(idDoc)
+          : (fileObj.url_view
+            ? resolverFotoUrl(fileObj.url_view)
+            : (interno ? resolverFotoUrl(`/archivo/gsp/${interno}`) : dataUrl)),
+        nombre: interno || file.name
       }
 
       console.log('[MatrizCheck] URL FINAL FOTO =', obj.url)

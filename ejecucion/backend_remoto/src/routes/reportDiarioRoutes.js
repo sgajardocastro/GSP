@@ -31,8 +31,14 @@ router.put('/:id/validar', reportDiarioController.validarReportDiario);
 // 4.1 Obtener PDF Oficial de Faena o Streaming Auto-Reparable (SPEC-098)
 router.get('/:id/pdf', reportDiarioController.obtenerPdfReportDiario);
 
+// 4.2 Anular report diario y reenumerar correlativos 1..N (SPEC-142)
+router.post('/:id/anular', reportDiarioController.anularReportDiario);
+
 // 5. Resumen de Estado de Pago (EDP) y Conciliación Financiera (Spec 38)
 router.get('/edp/resumen/:id_proyecto', reportDiarioController.getResumenEDP);
+
+// 5.1 Simulación rápida de opciones de corte EDP (SPEC-139 / REQ-1190)
+router.post('/edp/simular-opciones', reportDiarioController.simularOpcionesCorte);
 
 // 6. Registro de Facturación y Cierre de Servicio (Spec 38)
 router.post('/edp/cerrar-facturacion', reportDiarioController.cerrarFacturacion);

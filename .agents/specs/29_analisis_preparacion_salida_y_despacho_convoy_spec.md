@@ -272,3 +272,36 @@ A partir de los acuerdos operativos del 11 de septiembre de 2026, se elimina for
    - Despacho del enlace web móvil al conductor (`/viaje/:token`).
 3. **Liberación a Terreno (Pase Liberado):**
    - Requiere cumplimiento estricto del 2/2 (Inspección Patio Conforme 🟢 y Despacho GPS Habilitado 🟢) para habilitar el botón final de liberación de flota hacia faena.
+
+---
+
+## 9. Invariante de Robustez y Fail-Safe en Resolución de Choferes de Convoy (INV-DESPACHO-09)
+
+### 9.1 Regla de Negocio e Integridad de Render
+En el Paso 5 (Control de Flota & Despacho), la grilla de inspecciones de patio y el listado de convoy deben soportar de forma determinista asignaciones parciales o asíncronas de personal (por ejemplo, cuando se asigna un equipo auxiliar como Cama Baja o Camión de Apoyo pero aún no se define el chofer en el Paso 3).
+
+### 9.2 Invariantes Obligatorias (Checklist E2E):
+1. **Captura y Resolución en UI:** La función resolutora `getOperadorAsignadoAEquipo(eqId)` debe retornar `null` limpiamente si el equipo auxiliar no tiene chofer asignado, mostrando la etiqueta *"Sin Operador Asignado"* en su tarjeta sin detener el ciclo de renderizado de Vue.
+2. **Prohibición de Identificadores No Declarados:** Queda estrictamente prohibido evaluar identificadores no declarados en el scope del componente (erradicación de `ReferenceError: esCasoSoloPlataformas`). La verificación de plataformas dry lease debe consumir exclusivamente el helper canónico `esLineaPlataforma()`.
+3. **Aislamiento de Asignación por Equipo:** Un equipo auxiliar de transporte (Cama Baja, Escolta) jamás debe heredar por fallback el ID del operador de la grúa telescópica principal (`operacionesAssignment.operador_id`). El fallback solo aplica si el equipo evaluado coincide unívocamente con la maquinaria principal de la OT.
+4. **Resiliencia en Convoy:** Si un vehículo del convoy no tiene conductor asignado, el despacho por WhatsApp debe mostrar el botón reactivo en advertencia ámbar (*"⚠️ Sin Fono (Ingresar)"*) solicitando el número al despachador sin colapsar la vista.
+
+---
+
+## 10. Cola de Viajes PWA, Precedencia Cronológica y Cierre Administrativo PMO (`INV-VIAJE-01..04` — `REQ-1201`)
+
+Con el fin de erradicar viajes pendientes ("zombies") en la pantalla de inicio de conductores/operadores en la PWA (`Surveys.vue` / `ViajeConductor.vue`) y evitar que retornos antiguos o de OTs ya concluidas bloqueen el despacho del día en curso:
+
+1. **`INV-VIAJE-01` — Cierre Administrativo Automático por Término de OT / ITS:**
+   - Cuando una OT concluye operacionalmente (`tpry_proyecto.id_proyecto_estado >= 6`) o se firma el cierre definitivo de su Informe de Término de Servicio (`tits_informe_termino.estado_its = 'CONCLUIDO'`), todo registro pendiente (`estado_trayecto IN ('ASIGNADO', 'EN_RUTA')`) en `tequ_log_desplazamiento` perteneciente a dicha OT debe transicionar automáticamente a `estado_trayecto = 'FINALIZADO'` (dejando constancia en `obs_termino`: `CIERRE_ADMIN_AUTOMATICO_OT_CONCLUIDA`).
+   - Queda estrictamente prohibido mantener viajes en estado `ASIGNADO` o `EN_RUTA` para proyectos ya finalizados o facturados (`id_proyecto_estado >= 6`).
+2. **`INV-VIAJE-02` — Filtro Contextual Estricto por OT Activa Asignada:**
+   - En la PWA (`Surveys.vue`), al consultar el viaje activo del conductor (`GET /api/operaciones/viajes/usuario/activo`), se debe enviar obligatoriamente el contexto de la OT seleccionada (`?id_proyecto={id_proyecto}`) cuando el operador accede desde la tarjeta de un servicio específico.
+   - El endpoint `/viajes/usuario/activo` filtra por `id_proyecto` cuando este viene informado, impidiendo que la cola retorne un viaje de otra OT no relacionada.
+3. **`INV-VIAJE-03` — Precedencia Cronológica Absoluta de Salida Diaria (`IDA` Hoy > Retornos Antiguos):**
+   - En la resolución de prioridad del viaje activo en `viajeModel.getViajeActivoPorUsuario`, los trayectos `IDA` programados o registrados para el día actual en zona horaria local (`America/Santiago`) tienen **precedencia cronológica absoluta** sobre cualquier viaje `RETORNO` abierto de días anteriores u OTs pasadas, salvo que el conductor esté operando explícitamente un `RETORNO` dentro de la misma OT seleccionada (`?id_proyecto=`).
+   - Además, los viajes asociados a OTs concluidas (`id_proyecto_estado >= 6` o `estado_its = 'CONCLUIDO'`) quedan excluidos de la bandeja activa del conductor.
+4. **`INV-VIAJE-04` — Acción Manual de Cierre Administrativo en 1 Clic (PMO / Control de Gestión):**
+   - Se habilita el endpoint `POST /api/operaciones/viaje/cerrar-administrativo/:id_log` (autorizado para `CONTROL_GESTION` / `PMO` / `OPERACIONES` / `ADMIN` — Yiara Mendoza), accesible en 1 clic desde **Torre de Control / Visor de Viajes y Reports**.
+   - Permite cerrar administrativamente (`estado_trayecto = 'FINALIZADO'`) cualquier trayecto huérfano o interrumpido, registrando usuario, timestamp (`America/Santiago`) y motivo en `obs_termino`, liberando de inmediato la cola de la PWA del conductor.
+

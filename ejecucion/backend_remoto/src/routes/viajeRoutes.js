@@ -5,6 +5,11 @@ const reportDiarioController = require('../controllers/reportDiarioController');
 
 // 1. Acceso Móvil por Usuario (PWA)
 router.get('/usuario/activo', viajeController.getViajeActivo);
+router.get('/usuario/:id_user/activo', viajeController.getViajeActivo);
+
+// 1.B Cierre Administrativo PMO (REQ-1201)
+router.post('/cerrar-administrativo/:id_log', viajeController.cerrarViajeAdministrativo);
+router.post('/:id_log/cerrar-administrativo', viajeController.cerrarViajeAdministrativo);
 
 // 2. Acceso Móvil por Token (Público / PWA)
 router.get('/:token', viajeController.getViajePorToken);

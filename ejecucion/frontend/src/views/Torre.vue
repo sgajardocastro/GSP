@@ -1072,6 +1072,14 @@
                           <span class="text-slate-500">({{ grupo.totalHorasOperadas }} oper.)</span>
                         </span>
                         <button
+                          @click.stop="abrirProyecto(grupo.id_proyecto, 'operaciones')"
+                          class="px-2 py-0.5 rounded bg-amber-500/20 hover:bg-amber-500 text-amber-300 hover:text-black border border-amber-500/40 text-[10px] font-mono font-bold transition-all cursor-pointer flex items-center gap-1 shadow-sm"
+                          title="Gestionar jornadas y emitir corte de Estado de Pago para esta OT"
+                        >
+                          <span>⚡</span>
+                          <span>Emitir Corte EDP</span>
+                        </button>
+                        <button
                           @click.stop="abrirProyecto(grupo.id_proyecto, 'reports')"
                           class="px-2 py-0.5 rounded bg-white/5 hover:bg-blue-600/30 text-slate-300 hover:text-white border border-white/10 text-[10px] font-sans font-bold transition-colors cursor-pointer"
                           title="Abrir OT en Gestor"
@@ -1497,6 +1505,7 @@
                 <td class="py-2.5 px-3 text-right whitespace-nowrap">
                   <div class="flex items-center justify-end gap-1.5">
                     <a
+                      v-if="esAutorizadoBorradorEdp"
                       :href="getUrlPdfEdp(o.id_proyecto)"
                       target="_blank"
                       class="px-2 py-1 rounded bg-red-600/20 hover:bg-red-600 text-red-200 hover:text-white border border-red-500/40 text-[10px] font-mono font-bold transition-all flex items-center gap-1 shadow-sm"
@@ -1505,6 +1514,30 @@
                     >
                       <span>📄 PDF</span>
                     </a>
+                    <span
+                      v-else-if="(!o.edp_flujo_v1?.firma_1_analista && !o.id_user_firma_1) || String(o.estado_edp || '').toUpperCase() === 'BORRADOR'"
+                      class="px-2 py-1 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[10px] font-mono font-bold flex items-center gap-1"
+                      title="En Revisión por Control de Gestión (Yiara Mendoza) — Documento no disponible hasta visación FES"
+                    >
+                      ⏳ En Revisión Ctl. Gestión
+                    </span>
+                    <a
+                      v-else
+                      :href="getUrlPdfEdp(o.id_proyecto)"
+                      target="_blank"
+                      class="px-2 py-1 rounded bg-emerald-600/25 hover:bg-emerald-600 text-emerald-200 hover:text-white border border-emerald-500/40 text-[10px] font-mono font-bold transition-all flex items-center gap-1 shadow-sm"
+                      title="Abrir EDP Oficial Firmado"
+                      @click.stop
+                    >
+                      <span>📄 EDP Firmado</span>
+                    </a>
+                    <button
+                      @click="abrirProyecto(o.id_proyecto, 'operaciones')"
+                      class="px-2 py-1 bg-amber-500/20 hover:bg-amber-500 text-amber-300 hover:text-black rounded border border-amber-500/30 text-[11px] font-bold transition-all flex items-center gap-1 cursor-pointer"
+                      title="Abrir selección de jornadas y gestión de cortes"
+                    >
+                      <span>⚡ Corte</span>
+                    </button>
                     <button 
                       @click="abrirCaratulaEdpPMO(o.id_proyecto)"
                       :disabled="cargandoCaratulaPMO"
@@ -2141,6 +2174,7 @@
       :solo-lectura="false"
       @close="modalCaratulaEDPAbiertoPMO = false"
       @edp-actualizado="onEdpActualizadoPMO"
+      @abrir-gestion-jornadas="(id) => { modalCaratulaEDPAbiertoPMO = false; abrirProyecto(id, 'operaciones'); }"
     />
 
     <!-- Modal Requerimiento Interno de Operaciones (Spec 87) -->
@@ -2255,6 +2289,24 @@ const isComercialRestringido = computed(() => {
   return !isAdminOrGlobal && roles.includes('COMERCIAL')
 })
 
+// REQ-1200: Candado RBAC Pre-Hito 1 FES para Perfil Comercial en Borradores EDP
+const esAutorizadoBorradorEdp = computed(() => {
+  const u = currentUser.value || {}
+  if (Boolean(u.es_admin) || Boolean(u.isAdmin)) return true
+  const idRol = Number(u.id_rol)
+  if ([1, 6, 31, 32, 33, 35].includes(idRol)) return true
+  const email = String(u.email || '').toLowerCase()
+  const emailsAuth = ['sgajardo', 'controlflota@', 'mseguel@', 'pamela', 'jponce@', 'logistica@', 'omar.ghiselini@']
+  if (emailsAuth.some(e => email.includes(e))) return true
+  const rolesStr = [...userRoles.value, u.name_rol, u.rol]
+    .filter(Boolean)
+    .map(r => String(r).toUpperCase())
+    .join(' ')
+  const tokensAuth = ['ADMIN', 'ADM_COM', 'COORD', 'GSP_PROG', 'GSP_APROB', 'GSP_CONTA', 'CONTROL', 'GESTION', 'PMO', 'OPERAC', 'LOGIST', 'APROB', 'CONTA', 'TESOR']
+  if (tokensAuth.some(t => rolesStr.includes(t))) return true
+  return false
+})
+
 const scopeLabel = computed(() => {
   if (isComercialRestringido.value) {
     return {
@@ -2325,9 +2377,10 @@ const esFinalizadoOperacional = (p) => {
 
   if (st === 7 || st === 8) return true
   if (st === 6 && !p.motivo_desestimacion) return true
-  if (['EN_REVISION_CONTABILIDAD', 'CONCLUIDO'].includes(p.estado_its)) return true
+  if (['CONCLUIDO', 'APROBADO'].includes(String(p.estado_its || '').toUpperCase())) return true
   if (['FACTURADO_CONFORME', 'DEVENGADO_PENDIENTE_FACTURA'].includes(p.estado_financiero)) return true
-  if (p.json_field?.its_v1?.concluido || p.json_field?.ejecucion_v1?.preparacion_salida?.ejecucion_finalizada) return true
+  const itsConcluido = String(p.estado_its || p.json_field?.estado_its || '').toUpperCase() === 'CONCLUIDO'
+  if ((p.json_field?.its_v1?.concluido && itsConcluido) || p.json_field?.ejecucion_v1?.preparacion_salida?.ejecucion_finalizada) return true
   return false
 }
 
@@ -2497,7 +2550,8 @@ const getUrlPdfIts = (idProyecto) => {
 const getUrlPdfEdp = (idProyecto) => {
   if (!idProyecto) return '#'
   const base = (apiAxios.defaults.baseURL || '').replace(/\/$/, '')
-  return `${base}/operaciones/edp/proyecto/${idProyecto}/pdf`
+  const token = typeof localStorage !== 'undefined' ? encodeURIComponent(localStorage.getItem('token') || '') : ''
+  return `${base}/operaciones/edp/proyecto/${idProyecto}/pdf?token=${token}`
 }
 
 const abrirPdfEdpEnPestana = (idProyecto) => {
@@ -4296,6 +4350,12 @@ const abrirCotizacion = () => {
 }
 
 const abrirProyecto = (id, subtab = null) => {
+  if (id && activeView.value === 'pmo') {
+    proyectoSeleccionadoId.value = id
+    proyectoSubTabInicial.value = subtab === 'operaciones' ? 'reports' : (subtab || 'operaciones')
+    mostrarModalCotizacion.value = true
+    return
+  }
   if (id) {
     router.push({ name: 'crm', query: { id_proyecto: id, subtab: subtab || 'comercial' } })
   } else {
@@ -4500,7 +4560,13 @@ const getFichaOperativa = (p) => {
   if (Array.isArray(ej.recursos_asignados?.equipos)) ej.recursos_asignados.equipos.forEach(re => { if (re?.id_equipo || re?.id) allEqIds.add(Number(re.id_equipo || re.id)) })
 
   const equiposNombres = []
-  if (flotaEquiposMaster.value.length > 0) {
+  if (Array.isArray(p.equipos_asignados) && p.equipos_asignados.length > 0) {
+    p.equipos_asignados.forEach(eqObj => {
+      const desc = eqObj.modelo || eqObj.marca || ''
+      const lbl = `[${eqObj.patente}] ${desc}`.trim()
+      if (lbl && !equiposNombres.includes(lbl)) equiposNombres.push(lbl)
+    })
+  } else if (flotaEquiposMaster.value.length > 0) {
     allEqIds.forEach(id => {
       const eqObj = flotaEquiposMaster.value.find(e => Number(e.id_equipo) === Number(id))
       if (eqObj) {
@@ -4513,6 +4579,12 @@ const getFichaOperativa = (p) => {
   let equipoNombre = ''
   if (esSoloRigger) {
     equipoNombre = 'Solo Rigger (Sin Máquina)'
+  } else if (Array.isArray(p.equipos_asignados) && p.equipos_asignados.length > 0) {
+    const eqP = p.equipos_asignados.find(e => e.seccion_asignacion === 'PRINCIPAL' || e.genera_report_diario) || p.equipos_asignados[0]
+    if (eqP) {
+      const desc = eqP.modelo || eqP.marca || ''
+      equipoNombre = `[${eqP.patente}] ${desc}`.trim()
+    }
   } else {
     const idEq = ej.equipo_id ||
       lineas.find(l => l.equipo_asignado_id)?.equipo_asignado_id ||
@@ -4549,15 +4621,23 @@ const getFichaOperativa = (p) => {
   // 4. Resolver Operador
   let operadorNombre = ''
   if (!esSoloRigger) {
-    const idOp = ej.operador_id ||
-      lineas.find(l => l.operador_asignado_id)?.operador_asignado_id ||
-      extraEq?.chofer_id ||
-      ej.chofer_id ||
-      ej.tripulacion_asignada?.find(t => /operador|chofer|conductor/i.test(t.rol || t.cargo || ''))?.id_user
-    if (idOp && mapaUsuarios.value.has(Number(idOp))) {
-      operadorNombre = mapaUsuarios.value.get(Number(idOp))
+    // SSOT Relacional: tpry_rel_persona (Operador / Chofer)
+    const relOp = Array.isArray(p.personas_asignadas)
+      ? p.personas_asignadas.find(per => /operador|chofer|conductor/i.test(per.rol_asignado || ''))
+      : null
+    if (relOp?.nombre_completo) {
+      operadorNombre = relOp.nombre_completo
     } else {
-      operadorNombre = repList[0]?.operador_nombre || ej.operador_nombre || ''
+      const idOp = ej.operador_id ||
+        lineas.find(l => l.operador_asignado_id)?.operador_asignado_id ||
+        extraEq?.chofer_id ||
+        ej.chofer_id ||
+        ej.tripulacion_asignada?.find(t => /operador|chofer|conductor/i.test(t.rol || t.cargo || ''))?.id_user
+      if (idOp && mapaUsuarios.value.has(Number(idOp))) {
+        operadorNombre = mapaUsuarios.value.get(Number(idOp))
+      } else {
+        operadorNombre = repList[0]?.operador_nombre || ej.operador_nombre || ''
+      }
     }
   }
   const sinOperador = !esSoloRigger && !operadorNombre
@@ -4567,20 +4647,28 @@ const getFichaOperativa = (p) => {
 
   // 5. Resolver Rigger
   let riggerNombre = ''
-  const espRigger = Array.isArray(ej.especialistas_terreno)
-    ? ej.especialistas_terreno.find(e => /rigger/i.test(e.cargo || e.rol || ''))
+  // SSOT Relacional: tpry_rel_persona (Rigger)
+  const relRig = Array.isArray(p.personas_asignadas)
+    ? p.personas_asignadas.find(per => /rigger/i.test(per.rol_asignado || ''))
     : null
-  const tripRigger = Array.isArray(ej.tripulacion_asignada)
-    ? ej.tripulacion_asignada.find(t => /rigger/i.test(t.rol || t.cargo || ''))
-    : null
-  const idRg = ej.rigger_id ||
-    lineas.find(l => l.rigger_asignado_id)?.rigger_asignado_id ||
-    espRigger?.id_user ||
-    tripRigger?.id_user
-  if (idRg && mapaUsuarios.value.has(Number(idRg))) {
-    riggerNombre = mapaUsuarios.value.get(Number(idRg))
+  if (relRig?.nombre_completo) {
+    riggerNombre = relRig.nombre_completo
   } else {
-    riggerNombre = espRigger?.nombre_completo || espRigger?.nombre || tripRigger?.nombre_completo || tripRigger?.nombre || ''
+    const espRigger = Array.isArray(ej.especialistas_terreno)
+      ? ej.especialistas_terreno.find(e => /rigger/i.test(e.cargo || e.rol || ''))
+      : null
+    const tripRigger = Array.isArray(ej.tripulacion_asignada)
+      ? ej.tripulacion_asignada.find(t => /rigger/i.test(t.rol || t.cargo || ''))
+      : null
+    const idRg = ej.rigger_id ||
+      lineas.find(l => l.rigger_asignado_id)?.rigger_asignado_id ||
+      espRigger?.id_user ||
+      tripRigger?.id_user
+    if (idRg && mapaUsuarios.value.has(Number(idRg))) {
+      riggerNombre = mapaUsuarios.value.get(Number(idRg))
+    } else {
+      riggerNombre = espRigger?.nombre_completo || espRigger?.nombre || tripRigger?.nombre_completo || tripRigger?.nombre || ''
+    }
   }
 
   const requiereRigger = Boolean(

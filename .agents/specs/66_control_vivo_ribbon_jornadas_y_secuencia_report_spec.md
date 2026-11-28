@@ -198,23 +198,13 @@ flowchart TD
     end
 ```
 
-### 5.2. Reglas Duras de Validación (Fail-Closed)
+### 5.2. Reglas de Secuencia Multi-Día y Rollover Automático (`Actualizado por SPEC-088 INV-16 — REQ-1203, 28-Nov-2026`)
 
-1. **Invariante de Precedencia (Día $N+1$ Bloqueado):**  
-   Queda terminantemente prohibido habilitar la apertura o creación del Report Diario del Día $N+1$ si el Día $N$ no se encuentra en estado `EMITIDO_SELLADO`, `VALIDADO_ANALISTA` o `REGULARIZADO_MANUAL` con firma registrada del cliente.
-2. **Rechazo en Backend (`reportDiarioController.js`):**  
-   Al recibir una solicitud de inicio de jornada (`POST /api/operaciones/report/inicio-jornada`):
-   ```sql
-   -- Verificación estricta de día previo cerrado
-   SELECT id_reporte_avance, estado_reporte, estado_jornada, horometro_grua_termino
-   FROM tedp_reporte_avance
-   WHERE id_proyecto = $1 
-     AND id_equipo = $2 
-     AND dia_correlativo = ($3 - 1)
-     AND (token_report IS NULL OR token_report NOT LIKE 'FLT-%');
-   ```
-   Si el reporte previo no existe o se encuentra en `JORNADA_EN_CURSO`, el backend rechaza la operación con código **`HTTP 409 Conflict`**:
-   `"No es posible iniciar el Día ${dia}: El reporte del Día ${dia - 1} aún no ha sido concluido y firmado por el cliente mandante."`
+1. **Derogación del Bloqueo Matinal `HTTP 409` en Terreno (`Rollover Automático 00:00 hrs`):**  
+   - Se **deroga** el bloqueo `Fail-Closed` que impedía al operador abrir el Día $N+1$ cuando el Día $N$ había quedado en `JORNADA_EN_CURSO` o sin reportar en la PWA (lo cual obligaba a Control de Flota a intervenir manualmente cada mañana).
+   - Conforme a **`SPEC-088 INV-16`**, ninguna jornada iniciada (`JORNADA_EN_CURSO`) se corta por el cambio de reloj a las `00:00 hrs`: permanece **100% abierta y en curso mientras lleve menos de `12 horas` desde su `fecha_inicio_servicio`** (resguardando turnos nocturnos ej. `21:00` a `08:00 AM`). Recién al superar las **`12 horas`** sin cerrarse —o cuando concluyó un día previo con `0` registros en la PWA—, el backend ejecuta automáticamente el **Cierre por Defecto (`CERRADO_POR_DEFECTO`)**, dejando el día marcado en bandeja de PMO (`⚠️ Cierre por defecto — Pendiente revisión PMO / vale físico`) y avanzando sola la PWA del operador a la página del día actual con respuesta `HTTP 200 OK`.
+2. **Visibilidad en el Ribbon de `ControlOperativoVivo.vue`:**  
+   - Las cápsulas del Ribbon cuyo reporte se encuentre en `estado_reporte = 'CERRADO_POR_DEFECTO'` se renderizan en color ámbar/naranja (`⏳ Cierre Auto — Revisar PMO`), permitiendo al analista hacer clic para abrir `ModalVisorReport.vue`, ajustar horas/adjuntar vale físico y validar con PIN FES (o anular si fue día sin operación).
 3. **Monotonía Creciente de Horómetros:**  
    El horómetro inicial de izaje del Día $N+1$ debe satisfacer:
    $$\text{Horómetro Inicial}_{N+1} \ge \text{Horómetro Final}_{N}$$

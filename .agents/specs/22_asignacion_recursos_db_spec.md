@@ -246,3 +246,28 @@ ORDER BY
   }
 }
 ```
+
+---
+
+## 6. Invariantes Temporales de Asignación y Protocolo de Reemplazos (Cero Solapamientos)
+
+### 6.1 Invariante de Vigencia Temporal Estricta
+1. Toda fila en `tpry_rel_equipo` y `tpry_rel_persona` tiene un intervalo temporal delimitado por:
+   $$[\text{fecha\_plan\_ini}, \text{fecha\_plan\_fin}]$$
+2. **Prohibición de Solapamiento en Rol Principal:** En una misma fecha calendario $D$, no pueden coexistir dos equipos activos en rol `PRINCIPAL` en la misma OT, a menos que la cotización comercial especifique explícitamente una dotación multi-grúa simultánea.
+3. **Filtro Temporal en PWA de Terreno (Conductor / Operador):** Al consultar los equipos o viajes disponibles para una OT en una fecha $D$, el backend (`reportDiarioController.js` y `viajeController.js`) debe exigir estrictamente:
+   $$D \in [\text{to\_char}(\text{re.fecha\_plan\_ini}, \text{'YYYY-MM-DD'}), \text{to\_char}(\text{re.fecha\_plan\_fin}, \text{'YYYY-MM-DD'})]$$
+   y `COALESCE(re.estado_real, 'PROGRAMADO') NOT IN ('CANCELADO', 'REEMPLAZADO')`. Ningún equipo fuera de vigencia puede ser seleccionado u operado en terreno.
+
+### 6.2 Protocolo Atómico de Reemplazo / Sustitución de Recursos
+Cuando Operaciones o Patio decide sustituir una máquina o trabajador por avería, mantenimiento o ajuste operativo en una fecha de corte $T_{\text{corte}}$:
+1. **Recorte del Recurso Saliente:**
+   - La fila existente en `tpry_rel_equipo` (o `tpry_rel_persona`) pasa a `estado_real = 'REEMPLAZADO'`.
+   - Su fecha de término se acorta atómicamente: `fecha_plan_fin = T_{\text{corte}}` (o `fecha_real_fin = T_{\text{corte}}`).
+2. **Alta del Recurso Entrante:**
+   - Se inserta la nueva fila con el recurso sustituto en `estado_real = 'PROGRAMADO'`.
+   - Su fecha de inicio arranca exactamente en: `fecha_plan_ini = T_{\text{corte}}`.
+3. **Propagación en Cascada a Terreno:**
+   - **En Viajes (`tequ_log_desplazamiento`):** Si existía un viaje de salida abierto para el equipo reemplazado que no operó físicamente en faena, se marca como `CANCELADO`. Si el viaje de retorno fue registrado erróneamente con la patente anterior, se reasigna automáticamente al nuevo equipo que efectivamente retornó a patio.
+   - **En Reportes Diarios (`tedp_reporte_avance`):** Cualquier reporte en borrador o `PENDIENTE_VALIDACION` de esa fecha se actualiza atómicamente con el nuevo `id_equipo` sustituto.
+

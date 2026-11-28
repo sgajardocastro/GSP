@@ -2,6 +2,111 @@
 
 Este archivo contiene el historial detallado de versiones y mejoras liberadas en los ambientes del Ecosistema GSP (Web, PWA y Backend).
 
+## [Portal Web GSP & Backend v2.0.7] - Contingencia Urgente Cierre Mensual: Edición Libre Integral en ITS y Sincronización 1-Clic en Estados de Pago (EDP)
+- **Ambiente:** `prod` & `dev`
+- **Fecha de Despliegue:** 2026-11-27 18:22:00 (-03:00)
+- **Ruta de Despliegue:** `/var/www/html/lg-gsp-prod`, `/var/www/html/lg-gsp-dev`, `/home/nodeadmin/proyectos/lean-services-gsp-prod` (PM2 ID 13), `/home/nodeadmin/proyectos/lean-services-gsp` (PM2 ID 10) y esquemas PostgreSQL `sch_leangsp_prod` y `sch_leangsp`
+- **Requerimientos Asociados:** `REQ-1202` (`SPEC-046` Sección 9, `SPEC-038` v3.1.0 `INV-EDP-13`, `INV-ITS-100PCT`)
+- **Especificación Técnica:**
+  - **[Erradicación de Candados y Ceros Forzados en ITS (`REQ-1202`, `ModalITS.vue`, `itsController.js`, `itsPdfService.js`)]**:
+    - Parámetros simultáneos de tarificación en Sección 1: habilitación editable conjunta de `Horas Mínimas`, `Valor Hora`, `Valor Fijo` y `Valor Flete` sin exclusión mutua.
+    - Subtotales libres por jornada en Sección 2: imputación de montos directos (`j.subtotal_manual`) en camiones, apoyos y fijos sin forzar ceros en filas 2..N.
+    - Glosas personalizadas por fila (`glosa_fila`) con persistencia en `categorias_sin_costo.edicion_libre_v1.glosas_filas` y renderizado nítido en Web y PDF oficial de ITS.
+    - Cuadratura exacta de 3 bolsas de ingreso (`total_ingresos_horas`, `total_ingresos_fijo`, `total_ingresos_fletes`) sumando siempre al `100.0%` sin saldos residuales ni textos engañosos.
+  - **[Sincronización 1-Clic y Edición Completa de Líneas en EDP (`REQ-1202`, `ModalCaratulaEDP.vue`, `estadoPagoController.js`, `edpPdfService.js`)]**:
+    - Apertura de gobernanza RBAC en `guardarAjustesTesoreria`: habilitación de Control de Gestión (Yiara Mendoza, `id_user = 65`) y Operaciones (Jorge Ponce, `jponce@`) para modificar y ajustar líneas de cobro.
+    - Botón `[ 📥 Sincronizar cobro desde ITS ]` en Carátula EDP para trasladar instantáneamente los montos y glosas del ITS aprobado a las líneas del Estado de Pago.
+    - Editor libre de líneas: agregar (`+`), eliminar (papelera), editar glosas, unidad, cantidad, precio unitario y subtotal manual.
+    - Persistencia relacional en `tedp_estado_pago_detalle` y actualización de cabecera en `tedp_estado_pago` con bandera `snapshot_conciliacion_json->'edicion_manual_lineas' = true`, respetada íntegramente por el generador de PDF Dossier (`generarPdfEdp`).
+  - **[Certificación Empírica E2E Caso Testigo Proyecto 62 (`GSP-2611-00020`)]**:
+    - Fila 1 Grúa 55 ton: `$250.000` (Fijo).
+    - Fila 2 Rampla traslado 2 contenedores: `$200.000` (Flete).
+    - Fila 3 Camión plano apoyo 1 contenedor: `$200.000` (Apoyo).
+    - Total verificado: `$650.000` al 100%, generación de PDF ITS y Dossier EDP ejecutados con éxito vía `wkhtmltopdf` en servidor DEV.
+
+## [Ecosistema GSP v2.0.6] - Pase Oficial a Producción: Migración Relacional EDP (Grupo 1 y 2), Dossier Ejecutivo sin Anexos, Consistencia 100% en Fletes, RBAC Comercial Pre-Hito 1 FES y Saneamiento de Cola de Viajes PWA
+- **Ambiente:** `prod` y `dev`
+- **Fecha de Despliegue:** 2026-11-26 21:05:00 (-03:00)
+- **Ruta de Despliegue:** `/var/www/html/lg-gsp-prod`, `/var/www/html/pwa-gsp`, `/home/nodeadmin/proyectos/lean-services-gsp-prod` y esquemas PostgreSQL `sch_leangsp_prod` y `sch_leangsp`
+- **Requerimientos Asociados:** `REQ-1198` (`SPEC-038`, `SPEC-088`), `REQ-1199` (`SPEC-038`), `REQ-1200` (`SPEC-038`), `REQ-1201` (`SPEC-029`, `SPEC-142`)
+- **Especificación Técnica:**
+  - **[Migración Relacional Estructural EDP y Purga JSON (`SPEC-141`, `SPEC-038` - `INV-EDP-07..12`)]**:
+    - Materialización completa de 12 EDPs que vivían en JSON puro (`tpry_proyecto.json_field`) hacia tablas relacionales (`tedp_estado_pago`, `tedp_estado_pago_detalle`, `tedp_estado_pago_reporte`, `tedp_factura_dte`). Total en producción: 30 EDPs relacionales, 69 reportes vinculados, 12 DTEs enlazados.
+    - Purga limpia y definitiva de llaves residuales en `json_field`.
+  - **[Control Discrecional de Anexos en Dossier EDP (`REQ-1198`, `INV-EDP-10`, `INV-12`)]**:
+    - Modo Ejecutivo con checkbox `[✓] Excluir respaldos escaneados y adjuntos secundarios (Dossier Ejecutivo para Cliente)` (marcado por defecto).
+    - Endpoint `PUT /api/operaciones/edp/:id/config-dossier` para persistir la preferencia en `tedp_estado_pago.incluir_anexos_dossier`.
+    - Generador de Dossier fusiona carátula formal con reportes en 1 página limpia (sin firmas redundantes ni anexos secundarios), suprimiendo borradores obsoletos.
+  - **[Erradicación de Regla 50/50 en Traslados/Fletes (`REQ-1199`, `INV-EDP-11`)]**:
+    - Eliminación de la imputación fraccionada `0.5`. Todo flete/traslado devenga al 100% pactado cuando `incluir_traslado = true`.
+  - **[Gobernanza RBAC Comercial Pre-Hito 1 FES (`REQ-1200`, `INV-EDP-12`)]**:
+    - Bloqueo en UI y backend con `HTTP 403 EDP_NO_VISADO` para perfil comercial en EDPs borrador sin visación de Control de Gestión (Yiara Mendoza).
+  - **[Saneamiento de Cola de Viajes PWA y Precedencia Diaria (`REQ-1201`, `INV-VIAJE-01..04`)]**:
+    - Precedencia cronológica en PWA: viajes `IDA` del día actual tienen prioridad sobre retornos pendientes.
+    - Cierre administrativo PMO en 1 clic (`POST /api/operaciones/viaje/cerrar-administrativo/:id_log`). Saneamiento total de 7 viajes zombies en base de datos.
+
+## [Portal Web GSP & Backend v2.0.5] - Resolución Integral de Casos EDP y PMO: Liberación de Correlativo en Anulación de Reports, Consistencia Web de Traslados y Aislamiento de Deducciones en Avance Parcial
+- **Ambiente:** `dev` (Bloqueo de Producción activo por instrucción expresa)
+- **Fecha de Despliegue:** 2026-11-26 09:35:00 (-03:00)
+- **Ruta de Despliegue:** `/var/www/html/lg-gsp-dev`, `/home/nodeadmin/proyectos/lean-services-gsp` y esquema PostgreSQL `sch_leangsp`
+- **Requerimientos Asociados:** `REQ-1197` (`SPEC-038`, `SPEC-142`)
+- **Especificación Técnica:**
+  - **[Liberación de Correlativo y Reenumeración Segura en Anulación de Reports — Caso 1 OT 0004 (`REQ-1197`, `controlVivoController.js`, `reportDiarioController.js`, `SPEC-142` - `INV-ANUL-01`)]**:
+    - Erradicación definitiva del error `23505 (unique_violation)` sobre la restricción `uq_tedp_proyecto_dia_equipo` al anular reports desde Torre de Control PMO o Visor de Report.
+    - Seteo obligatorio de `dia_correlativo = NULL` en reportes con `estado_reporte = 'ANULADO'`, preservando el correlativo ordinal previo en auditoría forense (`ajustes_analista->'anulacion_pmo'->'dia_correlativo_previo'`).
+    - Despeje mediante offset negativo temporal (`dia_correlativo = -id_reporte_avance`) antes de ejecutar el re-ranking de $1..N$ con `ROW_NUMBER()`, garantizando anulación y reordenamiento libre de colisiones.
+  - **[Consistencia y Proyección Relacional de Traslados en Carátula Web — Caso 2 OT 135 (`REQ-1197`, `reportDiarioController.js`, `motorValorizacionService.js`, `SPEC-038` - `INV-EDP-08`)]**:
+    - Incorporación de `e.incluir_traslado` en la consulta `SELECT` sobre `tedp_estado_pago` en `getResumenEDP`.
+    - Transmisión obligatoria del parámetro `incluirTraslado` hacia `calcularLiquidacionProyecto`, suprimiendo líneas de flete/traslado en la Carátula Web (`ModalCaratulaEDP.vue`) cuando el corte fue emitido desmarcando el flete logístico ($200.000 neto devengado vs $450.000 con flete).
+  - **[Aislamiento de Deducciones en Modalidad Avance Parcial — Caso 3 Inarco EDP-027-08 (`REQ-1197`, `motorValorizacionService.js`, `edpPdfService.js`, `estadoPagoController.js`, `ModalCaratulaEDP.vue`, `SPEC-038` - `INV-EDP-09`)]**:
+    - En modalidad `PARCIAL_AVANCE`, anulación total de deducciones de EDPs anteriores (`montoDescuentoEdpAnteriores = 0`) y fijación de `montoAcumuladoObraNeto = totalNetoCalculado`.
+    - Condicionamiento estricto del bloque de deducciones históricas en PDF a la modalidad `CIERRE_MENSUAL`. En `PARCIAL_AVANCE`, el PDF oficial imprime exclusivamente la línea devengada del corte ($1.750.000 neto), IVA 19% ($332.500) y Total Bruto ($2.082.500), sin arrastrar deducciones de EDPs previos ni acumulados confusos de faena.
+    - En la Carátula Web, ocultamiento automático de la tarjeta superior de deducciones y del bloque acumulativo en el pie de tabla de servicios conciliados.
+
+## [Portal Web GSP & Backend v2.0.5] - Reparación Estructural Generador de Anexos RH (Caso Rosen / LG-Storage), Cierre Mensual RRHH con Horas Validadas FES Yiara y Descarga Excel Revisión Omar
+- **Ambiente:** `dev` (Bloqueo de Producción activo por instrucción expresa)
+- **Fecha de Despliegue:** 2026-11-24 23:00:00 (-03:00)
+- **Ruta de Despliegue:** `/var/www/html/lg-gsp-dev`, `/home/nodeadmin/proyectos/lean-services-gsp` y esquema PostgreSQL `sch_leangsp`
+- **Requerimientos Asociados:** `REQ-1193` (`SPEC-144`), `REQ-1194` (`SPEC-144`)
+- **Especificación Técnica:**
+  - **[Reparación Estructural Generador de Anexos RH — Caso Rosen y LG-Storage (`REQ-1193`, `estadoPagoController.js`, `PerspectivaContabilidad.vue`)]**:
+    - Erradicación de errores en cascada PostgreSQL `42846` (incompatibilidad de tipos json/jsonb en concatenación) y `23505` (violación de clave única por colisión de secuencias en `tsec_certificados_persona`).
+    - Eliminado el bloqueo por truncamiento de `name_doc_orig` VARCHAR(100) al registrar el documento físico en `tfmg_file` siguiendo el estándar canónico `LG-Storage`.
+    - Resincronización automática idempotente y saneamiento de tipo documental `'Anexo de Contrato de Trabajo (Cambio de Obra)'` en `tsec_tipos_certificado_persona`.
+    - En `PerspectivaContabilidad.vue` (Submenú 6 - RH), prevención de bloqueo de popups de Chrome/Edge mediante apertura previa sincrónica de ventana con template corporativo y redirección limpia al stream del PDF (`resolverUrlArchivo`). Detección automática y píldoras clicables para autocompletar con 1 solo clic la tripulación asignada a la OT (`tpry_rel_persona`).
+  - **[Cierre Mensual RRHH con Horas Validadas FES Yiara y Descarga Excel Revisión Omar (`REQ-1194`, `PerspectivaContabilidad.vue`, `estadoPagoController.js`)]**:
+    - Integración de selector de 3 estados para validación FES de Control de Gestión (`Solo Validados (Firma Yiara)` por defecto, `Pendientes`, `Todos`) en Submenú 2 (Operadores y Tripulación), sincronizando KPIs, consolidado por trabajador y descargas.
+    - Banner interactivo de alerta ámbar ante presencia de jornadas pendientes de validación FES por Yiara Mendoza con botón de retorno rápido.
+    - Consumo estricto de horas reales de faena (`horas_maq_reales ?? horas_maq`) respetando horas devengadas en terreno.
+    - Generador y exportador exacto `exportarExcelFormatoOmarRRHH` (.xlsx) clonando fielmente la estructura física de `Horas Operadores.xlsx`: Hoja 1 (`Consolidado_RRHH`) ejecutiva y hojas individuales por trabajador con fórmulas dinámicas (`Col L = Col I * Col E`), totales SUM, matriz resumen de faena por patente/tarifa y columnas preparadas para impresión y ajuste manual de sobretiempos y horas dobles por Omar Ghiselini.
+
+## [Portal Web GSP, Backend & PWA v2.0.4] - Motor Valor Fijo Piso Cero, Gobernanza Temporal de Flota en Reportes, Depuración ITS y Despacho Omnicanal Mandante
+- **Ambiente:** `dev`
+- **Fecha de Despliegue:** 2026-11-23 22:30:00 (-03:00)
+- **Ruta de Despliegue:** `/var/www/html/lg-gsp-dev`, `/var/www/html/pwa-gsp-dev`, `/home/nodeadmin/proyectos/lean-services-gsp` y esquema PostgreSQL `sch_leangsp`
+- **Requerimientos Asociados:** `REQ-1191` (`SPEC-140`), `REQ-1192` (`SPEC-088`, `SPEC-022`, `SPEC-125`)
+- **Especificación Técnica:**
+  - **[Motor de Contratación Valor Fijo (`reportDiarioController.js`, `reportDiarioPdfService.js`)]**: Implementada resolución rigurosa de modalidad de cobro `VALOR_FIJO` / `SUMA_ALZADA`. Erradicado el piso forzado hardcodeado de 8.0 horas (`piso = 0.00`, `unidad_cobro = 'VALOR_FIJO'`). En el PDF oficial de Report Diario, se muestra formalmente "Sin mínimo diario (Modalidad: Valor Fijo — Suma alzada pactada en OT)" y horas mínimas `0.00`.
+  - **[Gobernanza Temporal de Asignación de Flota (`reportDiarioController.js`, `ModalVisorReport.vue`, `ReportDiarioIzaje.vue`)]**: Filtrado estricto por período `[fecha_plan_ini, fecha_plan_fin]` según la `fecha_reporte`. En `ModalVisorReport.vue` (Momento 3), se incorpora selector editable de flota activa para rectificación por PMO con firma FES, vinculando relacionalmente en `tpry_rel_equipo` y actualizando trazabilidad en `ajustes_analista`. En PWA, recarga reactiva de contexto al cambiar fecha en Fase 1.
+  - **[Motor de Consolidación ITS (`itsController.js`)]**: Exclusión determinista de trayectos cancelados/anulados (`estado_trayecto NOT IN ('CANCELADO', 'ANULADO')`) y de equipos sustituidos/cancelados en `tpry_rel_equipo`, garantizando conteo unificado y fidelidad de maquinaria operativa.
+  - **[Despacho Omnicanal Mandante (`reportDiarioController.js`, `ModalVisorReport.vue`, `notificacionService.js`)]**: Panel interactivo en `ModalVisorReport.vue` con checkbox `[x] Enviar copia oficial al Mandante`, input de correo prellenado desde CRM de preventa y badge de WhatsApp. Al firmar con PIN FES, despacho dual resiliente (Email B2B con PDF adjunto + WhatsApp con link seguro de descarga), con intercepción sandbox en DEV (`sgajardoc@gmail.com` y `+56936483259`) y persistencia auditable en `ajustes_analista.despacho_mandante`.
+
+## [Portal Web GSP & Backend v2.0.3] - Estados de Pago Parciales, Trazabilidad de Días Liquidados en Web, Inmutabilidad de Reportes y Carátula Acumulativa Transparente
+- **Ambiente:** `prod` & `dev`
+- **Fecha de Despliegue:** 2026-11-23 18:30:00 (-03:00)
+- **Ruta de Despliegue:** `/var/www/html/lg-gsp-prod`, `/var/www/html/lg-gsp-dev`, `/home/nodeadmin/proyectos/lean-services-gsp-prod`, `/home/nodeadmin/proyectos/lean-services-gsp` y esquemas PostgreSQL `sch_leangsp_prod` y `sch_leangsp`
+- **Requerimientos Asociados:** `REQ-1190` (`SPEC-139`)
+- **Especificación Técnica:** Arquitectura y lógica end-to-end para Estados de Pago Parciales, conciliación multi-corte y trazabilidad de jornadas:
+  - **[Base de Datos (`sch_leangsp`)]**: Incorporadas 13 columnas en `sch_leangsp.tedp_estado_pago` (`correlativo_edp`, `tipo_emision`, `cerrar_ot_al_facturar`, `excepcion_piso_minimo`, `motivo_excepcion`, `dias_liquidados`, `horas_periodo`, `horas_acumuladas_fecha`, `monto_acumulado_obra_neto`, `monto_descuento_edp_anteriores`, `edps_anteriores_json`, `flujo_fes_json`, `snapshot_conciliacion_json`), índice relacional `idx_tedp_reporte_avance_id_edp` e índice de unicidad activa `uq_tedp_proy_numero_activo`.
+  - **[Motor de Valorización (`motorValorizacionService.js`)]**: Soporte canónico para `PARCIAL_AVANCE` (cobro estricto de horas reales trabajadas sin piso mínimo mensual de 180 hrs), deducción acumulativa de EDPs previos facturados (`monto_descuento_edp_anteriores`), y preservación estricta de modalidades `Valor Fijo`, `GRUPO_A_COBRO_UNICO` y `TRASLADOS 50/50`.
+  - **[Controladores Backend (`estadoPagoController.js`, `reportDiarioController.js`, `controlVivoController.js`)]**: Nuevos endpoints `POST /api/operaciones/edp/emitir-corte` y `POST /api/operaciones/edp/:id_edp/anular-borrador`. Candado duro de inmutabilidad (`HTTP 409 Conflict`) ante intentos de editar o mutar reportes vinculados a un EDP activo. En Hito 2 de firmas FES (Contabilidad), las emisiones de `PARCIAL_AVANCE` mantienen la OT activa (`id_proyecto_estado = 6`), cerrándola únicamente en cortes finales o cierres mensuales.
+  - **[Frontend CRM & Control de Gestión (`GestorOportunidades.vue`)]**:
+    1. Sub-tab 6: Barra de filtros rápidos EDP (`Todos`, `⚪ Disponibles`, `🟢 Con EDP`), selector múltiple de jornadas disponibles y botón CTA reactivo `[ ⚡ Emitir Corte / Estado de Pago (X Días) ]`.
+    2. Tabla de reports: Columna `Estado de Pago (EDP)` con chips interactivos (`🟢 Facturado`, `🔵 En Contabilidad`, `🟡 Borrador`) con enlace directo a la carátula y checkboxes para jornadas disponibles.
+    3. Sub-tab 7: Tira horizontal multi-EDP con navegación entre cortes y pie de tabla `<tfoot>` con desglose acumulativo transparente (`Subtotal Acumulado Obra` - `Deducción EDPs Anteriores` = `Saldo Neto Período`).
+    4. Modal `modalEmitirCorteEDP`: Resumen previo de días/horas y selección de modalidad (`Avance Parcial`, `Cierre Mensual`, `Término Anticipado` con motivo obligatorio).
+  - **[Carátula y Visores (`ModalCaratulaEDP.vue`, `ModalVisorReport.vue`)]**: Badges de modalidad en cabecera, cuadro acumulativo transparente en tarjetas y pie de tabla, botón de acción `[ 🗑️ Anular Borrador y Liberar Días ]` para EDPs no facturados, y badge de inmutabilidad `🔒 Liquidado en EDP` en el visor de report diario con bloqueo del modo edición.
+
 ## [Portal Web GSP & Backend v2.0.2] - Optimización O(1) de Flota Gantt, Hotfix Anexo de Contrato RH y Modo Estructurador Clásico Exclusivo
 - **Ambiente:** `prod` & `dev`
 - **Fecha de Despliegue:** 2026-11-21 23:59:00 (-03:00)

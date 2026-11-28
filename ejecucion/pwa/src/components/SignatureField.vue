@@ -26,6 +26,7 @@
         @touchstart.prevent="startDrawing"
         @touchmove.prevent="draw"
         @touchend.prevent="stopDrawing"
+        @touchcancel.prevent="stopDrawing"
       ></canvas>
 
       <!-- Placeholder / Instructions -->
@@ -129,29 +130,39 @@ const emitUpdate = () => {
 }
 
 const resizeCanvas = () => {
-  if (canvas.value && containerRef.value) {
-    const rect = containerRef.value.getBoundingClientRect()
-    const targetWidth = rect.width > 50 ? rect.width : (window.innerWidth ? window.innerWidth - 40 : 350)
-    
-    if (canvas.value.width !== targetWidth) {
-      canvas.value.width = targetWidth
-      canvas.value.height = 180
-      
-      if (ctx.value) {
-        ctx.value.lineWidth = 3
-        ctx.value.lineCap = 'round'
-        ctx.value.lineJoin = 'round'
-        ctx.value.strokeStyle = '#0f172a'
-      }
+  if (!canvas.value || !containerRef.value) return
+  if (isDrawing.value) return
 
-      if (props.modelValue) {
-        const img = new Image()
-        img.onload = () => {
-          if (ctx.value) ctx.value.drawImage(img, 0, 0, canvas.value.width, canvas.value.height)
+  const rect = containerRef.value.getBoundingClientRect()
+  const targetWidth = Math.round(rect.width > 50 ? rect.width : (window.innerWidth ? window.innerWidth - 40 : 350))
+
+  if (hasDrawn.value && Math.abs(canvas.value.width - targetWidth) < 20) {
+    return
+  }
+
+  if (canvas.value.width !== targetWidth) {
+    const prevData = hasDrawn.value ? canvas.value.toDataURL('image/png') : ''
+
+    canvas.value.width = targetWidth
+    canvas.value.height = 180
+
+    if (ctx.value) {
+      ctx.value.lineWidth = 3
+      ctx.value.lineCap = 'round'
+      ctx.value.lineJoin = 'round'
+      ctx.value.strokeStyle = '#0f172a'
+    }
+
+    const srcToRestore = prevData || props.modelValue
+    if (srcToRestore) {
+      const img = new Image()
+      img.onload = () => {
+        if (ctx.value && canvas.value) {
+          ctx.value.drawImage(img, 0, 0, canvas.value.width, canvas.value.height)
           hasDrawn.value = true
         }
-        img.src = props.modelValue
       }
+      img.src = srcToRestore
     }
   }
 }

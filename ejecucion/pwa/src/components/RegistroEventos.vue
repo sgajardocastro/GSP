@@ -192,7 +192,7 @@
                       >
                         <div class="d-flex align-center justify-space-between">
                           <div class="flex-grow-1">
-                            <a :href="archivo.url" target="_blank" rel="noopener noreferrer">
+                            <a :href="resolverFotoUrl(archivo.url)" target="_blank" rel="noopener noreferrer">
                               {{ archivo.nombre || archivo.name }}
                             </a>
 
@@ -252,14 +252,7 @@
 import { computed, watch, ref } from 'vue'
 import apiAxios from '@/services/api'
 import FotoCapture from '@/components/FotoCapture.vue'
-
-// ✅ Base URL como tu ejemplo
-const API_BASE =
-  (import.meta?.env?.VITE_API_BASE_URL ||
-   import.meta?.env?.VUE_APP_API_BASE_URL ||
-   process?.env?.VUE_APP_API_BASE_URL ||
-   '')
-  .replace(/\/$/, '')
+import { getStorageUrl, resolverFotoUrl } from '@/utils/storage'
 
 const props = defineProps({
   attr: { type: Object, required: true }
@@ -413,10 +406,16 @@ async function onFileChange (idx, event) {
       const deviceUploadedAt = new Date().toISOString()
 
       const dataArchivo = await uploadFile(file)
-      if (!dataArchivo?.archivo) continue
+      const fileObj = dataArchivo?.data || dataArchivo?.archivo
+      if (!fileObj) continue
 
-      const interno = dataArchivo.archivo.name_doc_interno || ''
-      const url = interno ? `${API_BASE}/archivo/transmac/${interno}` : ''
+      const interno = fileObj.name_doc_interno || ''
+      const idDoc = fileObj.id_doc ?? fileObj.id_archivo ?? null
+      const url = idDoc
+        ? getStorageUrl(idDoc)
+        : (fileObj.url_view
+          ? resolverFotoUrl(fileObj.url_view)
+          : (interno ? resolverFotoUrl(`/archivo/gsp/${interno}`) : ''))
 
       const serverUploadedAt = dataArchivo.server_uploaded_at || null
 
@@ -426,13 +425,13 @@ async function onFileChange (idx, event) {
 
       const nuevoObjeto = {
         name: file.name,
-        name_doc_orig: dataArchivo.archivo.name_doc_orig || file.name,
-        nombre: dataArchivo.archivo.name_doc_interno || file.name,
+        name_doc_orig: fileObj.name_doc_orig || file.name,
+        nombre: interno || file.name,
         url,
 
         mimetype: file.type,
         size: file.size,
-        id_doc: dataArchivo.archivo.id_doc ?? dataArchivo.archivo.id_archivo ?? null,
+        id_doc: idDoc,
 
         device_uploaded_at: deviceUploadedAt,
         server_uploaded_at: serverUploadedAt,

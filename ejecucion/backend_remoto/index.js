@@ -9,7 +9,9 @@ const fileUpload = require('express-fileupload');
 
 app.use(bodyParser.json({ limit: '50mb' }));
 app.use(bodyParser.urlencoded({ limit: '50mb', extended: true }));
-app.use(fileUpload());
+app.use(fileUpload({
+    limits: { fieldSize: 50 * 1024 * 1024, fileSize: 50 * 1024 * 1024 }
+}));
 app.use(cors(/*{
     origin: 'http://localhost:3000' 
 }*/));

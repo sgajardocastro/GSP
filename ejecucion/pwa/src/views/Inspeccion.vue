@@ -336,7 +336,7 @@
 
                   <div v-else-if="attr.type === 'photo'" class="pb-5">
                     <div class="font-weight-medium mb-1">{{ attr.label || 'Picture' }}</div>
-                    <v-img width="100%" aspect-ratio="16/9" cover :src="attr.src"></v-img>
+                    <v-img width="100%" aspect-ratio="16/9" cover :src="resolverFotoUrl(attr.src)"></v-img>
                   </div>
 
                   <div v-else-if="attr.type === 'fileUpload'">
@@ -986,7 +986,7 @@
                         <strong>Fotos</strong><br />
                         <div class="d-flex flex-row flex-wrap" style="gap: 8px;">
                           <v-img v-for="(foto, fIdx) in tarea.fotos" :key="'foto-' + fIdx"
-                            :src="foto.url || foto.base64 || foto.src" width="110" height="80" cover
+                            :src="resolverFotoUrl(foto.url || foto.base64 || foto.src)" width="110" height="80" cover
                             class="rounded-lg" />
                         </div>
                       </v-col>
@@ -1153,6 +1153,7 @@ import AsignarEquipo from '@/components/AsignarEquipo.vue';
 import { useFlujoAprobacion } from '@/composables/useFlujoAprobacion'
 import { useOfflineInspecciones } from '@/composables/useOfflineInspecciones'
 import VerDoc from '@/components/VerDoc.vue'
+import { getStorageUrl, resolverFotoUrl } from '@/utils/storage'
 import EstructuraMultiple from '@/components/EstructuraMultiple.vue'
 import RegistroEventos from '@/components/RegistroEventos.vue'
 import MatrizMAObsyRecomenaciones from '@/components/MatrizMAObsyRecomenaciones.vue'
@@ -6813,7 +6814,8 @@ async function onPickImageMatriz(event, attr, rIdx, cIdx) {
     if (dataArchivo?.data?.id_doc) {
       const obj = {
         base64: '',
-        url: dataArchivo.data.url_view,
+        id_doc: dataArchivo.data.id_doc,
+        url: getStorageUrl(dataArchivo.data.id_doc) || resolverFotoUrl(dataArchivo.data.url_view),
         nombre: dataArchivo.data.name_doc_interno
       };
       cell.galeria = [obj];   // igual que FotoCheck: una imagen
@@ -7333,16 +7335,17 @@ function docUrl(attr) {
 
   const src = (attr?.src ?? '').toString().trim();
   if (src) {
-    // Si ya viene URL absoluta o ruta /archivo/...
-    if (src.startsWith('http')) return src;
-    if (src.startsWith('/archivo/')) return src;
+    // Si ya viene URL absoluta o ruta /api/... /v1/... /archivo/...
+    if (src.startsWith('http') || src.startsWith('/api/') || src.startsWith('/v1/') || src.startsWith('/archivo/')) {
+      return resolverFotoUrl(src);
+    }
 
     // Si viene "terracon/loquesea.pdf"
     const parts = src.split('/').filter(Boolean);
     if (parts.length >= 2) {
       const subcarpeta = parts[0];
       const nombre = parts.slice(1).join('/');
-      return `/archivo/${subcarpeta}/${nombre}`;
+      return resolverFotoUrl(`/archivo/${subcarpeta}/${nombre}`);
     }
   }
 

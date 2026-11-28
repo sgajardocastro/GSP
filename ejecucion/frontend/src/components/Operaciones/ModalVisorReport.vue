@@ -43,6 +43,32 @@
               >
                 ⚠️ Con Ajustes de Analista
               </span>
+              <!-- Badge Liquidado en EDP (SPEC-139 / REQ-1190) -->
+              <span 
+                v-if="esLiquidadoEdp"
+                class="text-[11px] font-mono font-bold uppercase px-2.5 py-0.5 rounded-md border bg-purple-500/20 text-purple-300 border-purple-500/40 flex items-center gap-1 shadow-sm"
+                :title="`Reporte liquidado en ${reportLocal?.numero_edp || 'EDP #' + reportLocal?.id_edp}. Bloqueado contra modificaciones.`"
+              >
+                <span>🔒</span>
+                <span>Liquidado en {{ reportLocal?.numero_edp || 'EDP #' + reportLocal?.id_edp }}</span>
+              </span>
+              <!-- Trazabilidad Despacho Mandante (SPEC-140 / REQ-1191) -->
+              <span 
+                v-if="despachoMandanteInfo?.email_ok"
+                class="text-[11px] font-mono px-2 py-0.5 rounded-md border bg-emerald-500/20 text-emerald-300 border-emerald-500/40 flex items-center gap-1 shadow-sm"
+                :title="`Copia oficial enviada por correo a: ${despachoMandanteInfo.email_dest}`"
+              >
+                <span>✉️</span>
+                <span>Copia Mandante</span>
+              </span>
+              <span 
+                v-if="despachoMandanteInfo?.wsp_ok"
+                class="text-[11px] font-mono px-2 py-0.5 rounded-md border bg-emerald-500/20 text-emerald-300 border-emerald-500/40 flex items-center gap-1 shadow-sm"
+                :title="`Notificación WhatsApp enviada a: ${despachoMandanteInfo.wsp_dest}`"
+              >
+                <span>📱</span>
+                <span>WSP Mandante</span>
+              </span>
             </div>
             <p class="text-xs text-slate-300 mt-0.5">
               OT: <strong class="text-amber-400 font-mono">{{ reportLocal?.codi_proyecto || 'GSP-OT' }}</strong> • 
@@ -86,13 +112,15 @@
             v-if="!readonly"
             @click="toggleModoEdicion" 
             type="button"
-            class="px-3.5 py-1.5 text-xs font-bold font-mono rounded-lg border transition-all flex items-center gap-1.5 cursor-pointer shadow-sm"
-            :class="modoAjuste 
-              ? 'bg-amber-500 text-slate-950 border-amber-400 font-black shadow-amber-500/20' 
-              : 'bg-slate-800 text-slate-200 border-white/10 hover:border-amber-500/40 hover:text-white'"
-            :title="modoAjuste ? 'Finalizar modo edición' : 'Activar edición de lo reportado por operaciones'"
+            class="px-3.5 py-1.5 text-xs font-bold font-mono rounded-lg border transition-all flex items-center gap-1.5 shadow-sm"
+            :class="esLiquidadoEdp
+              ? 'bg-slate-900/60 text-slate-500 border-white/5 cursor-not-allowed opacity-60'
+              : (modoAjuste 
+                ? 'bg-amber-500 text-slate-950 border-amber-400 font-black shadow-amber-500/20 cursor-pointer' 
+                : 'bg-slate-800 text-slate-200 border-white/10 hover:border-amber-500/40 hover:text-white cursor-pointer')"
+            :title="esLiquidadoEdp ? 'Reporte liquidado en EDP (Bloqueado contra edición)' : (modoAjuste ? 'Finalizar modo edición' : 'Activar edición de lo reportado por operaciones')"
           >
-            <span>✏️</span>
+            <span>{{ esLiquidadoEdp ? '🔒' : '✏️' }}</span>
             <span>{{ modoAjuste ? 'Cerrar Edición' : 'Editar Datos Terreno' }}</span>
           </button>
           <button 
@@ -108,6 +136,52 @@
       <!-- 2. CUERPO AUTOCONTENIDO (2 COLUMNAS SIN SCROLL INNECESARIO) -->
       <div class="flex-1 overflow-y-auto p-4 grid grid-cols-1 lg:grid-cols-12 gap-4 text-slate-200">
         
+        <!-- BANNER DE BLOQUEO POR EDP (SPEC-139 / REQ-1190) -->
+        <div v-if="esLiquidadoEdp" class="lg:col-span-12 bg-purple-950/40 border border-purple-500/40 rounded-xl p-3 flex items-center justify-between gap-3 text-xs text-purple-200">
+          <div class="flex items-center gap-2">
+            <span class="text-lg">🔒</span>
+            <span>
+              <strong>Reporte Inmutable:</strong> Este reporte diario se encuentra liquidado en <strong class="text-white font-mono">{{ reportLocal?.numero_edp || 'EDP #' + reportLocal?.id_edp }}</strong>. Sus horas, operarios y registros se encuentran protegidos contra modificaciones.
+            </span>
+          </div>
+          <span class="px-2 py-0.5 rounded bg-purple-500/20 text-purple-300 font-mono text-[10px] font-bold border border-purple-500/30 shrink-0">
+            Candado EDP Activo
+          </span>
+        </div>
+
+        <!-- CONTROL PMO: VIAJES ABIERTOS DE LA OT (CIERRE ADMINISTRATIVO SIN DEPENDER DEL CELULAR) -->
+        <div v-if="esAutorizadoCerrarViajePmo && viajesAbiertosOT.length > 0" class="lg:col-span-12 bg-cyan-950/35 border border-cyan-500/40 rounded-xl p-3 flex flex-wrap items-center justify-between gap-3 text-xs text-cyan-100">
+          <div class="flex items-center gap-2">
+            <span class="text-lg">🛰️</span>
+            <div>
+              <strong class="text-cyan-300 uppercase font-mono">Viajes Abiertos en esta OT ({{ viajesAbiertosOT.length }})</strong>
+              <span class="text-slate-300 block text-[11px]">Puedes cerrar administrativamente los traslados pendientes sin depender del celular del operador.</span>
+            </div>
+          </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <div
+              v-for="v in viajesAbiertosOT"
+              :key="'viaje-ot-' + v.id_log_desplazamiento"
+              class="flex items-center gap-2 bg-black/50 border border-white/15 rounded-lg px-2.5 py-1.5"
+            >
+              <div class="text-[11px] font-mono">
+                <span class="font-bold text-amber-300">{{ v.tipo_trayecto || 'VIAJE' }}</span>
+                <span class="text-slate-400"> • {{ v.patente || 'S/P' }}</span>
+                <span class="text-cyan-300"> ({{ v.estado_trayecto || v.estado_viaje }})</span>
+              </div>
+              <button
+                type="button"
+                @click="cerrarViajePmoDesdeReport(v)"
+                :disabled="cerrandoViajeId === v.id_log_desplazamiento"
+                class="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] border border-emerald-400/50 transition-colors cursor-pointer disabled:opacity-50"
+                title="Cerrar administrativamente este viaje pendiente desde Control de Gestión"
+              >
+                {{ cerrandoViajeId === v.id_log_desplazamiento ? '⏳ Cerrando...' : '✓ Cerrar Viaje (PMO)' }}
+              </button>
+            </div>
+          </div>
+        </div>
+        
         <!-- ========================================== -->
         <!-- COLUMNA IZQUIERDA (7 COLS): OPERACIÓN Y TIEMPOS -->
         <!-- ========================================== -->
@@ -117,8 +191,21 @@
           <div :class="(tieneRigger || modoAjuste) ? 'grid grid-cols-2 sm:grid-cols-4 gap-2 bg-[#080d1a] border border-white/10 rounded-xl p-3' : 'grid grid-cols-1 sm:grid-cols-3 gap-2 bg-[#080d1a] border border-white/10 rounded-xl p-3'">
             <div>
               <span class="text-[10px] text-slate-400 font-bold uppercase block">🚚 Grúa Móvil / Patente</span>
-              <strong class="text-amber-300 font-mono text-xs block mt-0.5 truncate">{{ reportLocal?.equipo_patente || 'N/A' }}</strong>
-              <span class="text-[10px] text-slate-400 block truncate">{{ reportLocal?.equipo_modelo }}</span>
+              <div v-if="modoAjuste" class="mt-1">
+                <select
+                  v-model="formAjustes.id_equipo"
+                  class="w-full bg-[#0a0f1e] border border-amber-500/50 rounded px-1.5 py-1 text-[11px] text-amber-300 font-bold focus:outline-none truncate"
+                >
+                  <option :value="null">-- Seleccionar Grúa --</option>
+                  <option v-for="eq in flotaEquipos" :key="'eq-vis-'+eq.id_equipo" :value="Number(eq.id_equipo)">
+                    {{ eq.patente }} - {{ eq.modelo || eq.tipo_equipo }}
+                  </option>
+                </select>
+              </div>
+              <template v-else>
+                <strong class="text-amber-300 font-mono text-xs block mt-0.5 truncate">{{ reportLocal?.equipo_patente || 'N/A' }}</strong>
+                <span class="text-[10px] text-slate-400 block truncate">{{ reportLocal?.equipo_modelo }}</span>
+              </template>
             </div>
             <div>
               <span class="text-[10px] text-slate-400 font-bold uppercase block">👷 Operador Asignado</span>
@@ -172,8 +259,8 @@
             </div>
             <div>
               <span class="text-[10px] text-slate-400 font-bold uppercase block">📋 Base Mínima OT</span>
-              <strong class="text-emerald-400 font-mono text-xs block mt-0.5">{{ baseMinima }} hrs</strong>
-              <span class="text-[10px] text-slate-400 block">Piso mínimo día</span>
+              <strong class="text-emerald-400 font-mono text-xs block mt-0.5">{{ baseMinimaTexto }}</strong>
+              <span class="text-[10px] text-slate-400 block">{{ subtextoBaseMinima }}</span>
             </div>
           </div>
 
@@ -1258,123 +1345,220 @@
     </div>
 
     <!-- ============================================================== -->
-    <!-- 4. SUBMODAL DE FIRMA ELECTRÓNICA SIMPLE (PIN DE 4 DÍGITOS)     -->
+    <!-- 4. MODAL DE PREVISUALIZACIÓN DE PDF A PANTALLA COMPLETA CON FIRMA FES (ESTÁNDAR EDP / ITS) -->
     <!-- ============================================================== -->
-    <div 
-      v-if="mostrarModalPin" 
-      class="fixed inset-0 z-[150] flex items-center justify-center bg-black/90 backdrop-blur-md p-4 animate-fadeIn"
-      @click.self="cerrarModalPin"
-    >
-      <div class="bg-[#0b1021] border border-cyan-500/50 rounded-2xl w-full max-w-md p-6 shadow-2xl shadow-cyan-950/60 flex flex-col gap-4 text-slate-200">
-        <!-- Cabecera Submodal -->
-        <div class="flex items-center justify-between border-b border-white/10 pb-3">
-          <div class="flex items-center gap-3">
-            <div class="w-10 h-10 rounded-xl bg-cyan-500/20 border border-cyan-500/40 flex items-center justify-center text-cyan-300 text-xl shadow-inner">
-              🔐
-            </div>
-            <div>
-              <h4 class="text-sm font-black text-white font-mono uppercase tracking-wider">Firma Electrónica Simple (FES)</h4>
-              <span class="text-[11px] text-cyan-400 font-medium">Validación & Certificación de Report Diario</span>
-            </div>
-          </div>
-          <button 
-            @click="cerrarModalPin" 
-            class="text-slate-400 hover:text-white text-xl p-1 leading-none cursor-pointer"
-            title="Cancelar"
-          >
-            ✕
-          </button>
-        </div>
-
-        <!-- Ficha Resumen del Firmante y Operación -->
-        <div class="bg-black/50 border border-white/10 rounded-xl p-3.5 text-xs space-y-1.5 font-mono">
-          <div class="flex justify-between items-center text-slate-300">
-            <span class="text-[11px] text-slate-400">Analista Firmante:</span>
-            <strong class="text-white">{{ currentUserAnalista.nombre }}</strong>
-          </div>
-          <div class="flex justify-between items-center text-slate-300">
-            <span class="text-[11px] text-slate-400">RUT Analista:</span>
-            <strong class="text-cyan-300">{{ currentUserAnalista.rut || '9.161.957-1' }}</strong>
-          </div>
-          <div class="flex justify-between items-center text-slate-300">
-            <span class="text-[11px] text-slate-400">OT / Proyecto:</span>
-            <strong class="text-amber-400">{{ reportLocal?.codi_proyecto || 'GSP-OT' }} (Día {{ reportLocal?.dia_correlativo || 1 }})</strong>
-          </div>
-          <div class="flex justify-between items-center text-slate-300">
-            <span class="text-[11px] text-slate-400">Horas a Facturar:</span>
-            <strong class="text-emerald-400">{{ horasFacturablesCalculadas }} hrs</strong>
-          </div>
-          <div class="flex justify-between items-center text-slate-300 border-t border-white/10 pt-1.5 mt-1">
-            <span class="text-[11px] text-slate-400">Hrs Pagar Operador (RRHH):</span>
-            <strong class="text-cyan-300">{{ horasTotalesLiqOperador }} hrs · ${{ formatMiles(subtotalHoraOperadorLiq) }}</strong>
-          </div>
-          <div class="flex justify-between items-center text-slate-300">
-            <span class="text-[11px] text-slate-400">Viáticos Alimentación Día:</span>
-            <strong class="text-amber-300">${{ formatMiles(totalViaticosDiaLiq) }}</strong>
-          </div>
-        </div>
-
-        <!-- Explicación de Efectos Legales y Operativos -->
-        <p class="text-[11px] text-slate-300 leading-relaxed bg-cyan-950/20 border border-cyan-500/20 rounded-lg p-2.5">
-          Al ingresar su <strong>PIN de 4 dígitos</strong>, el sistema estampará su sello criptográfico FES, generará el <strong>PDF Oficial con doble firma</strong> (Mandante + Analista), lo incorporará automáticamente al <strong>Dossier de Documentos de la OT</strong> y enviará la notificación por correo con el link directo de descarga.
-        </p>
-
-        <!-- Formulario PIN -->
-        <form @submit.prevent="ejecutarValidacionConPin" class="space-y-4">
-          <div>
-            <label class="block text-center text-xs font-bold text-cyan-300 uppercase tracking-wider mb-2.5">
-              Ingrese su PIN Secreto (4 Dígitos)
-            </label>
-            
-            <div class="flex justify-center items-center gap-3">
-              <input
-                v-for="(digit, idx) in 4"
-                :key="idx"
-                :ref="el => setPinInputRef(el, idx)"
-                v-model="pinDigits[idx]"
-                type="password"
-                maxlength="1"
-                inputmode="numeric"
-                pattern="[0-9]*"
-                class="w-12 h-14 text-center text-2xl font-mono font-bold bg-[#050810] border-2 rounded-xl text-cyan-300 focus:outline-none transition-all shadow-inner"
-                :class="errorPin 
-                  ? 'border-rose-500 focus:border-rose-400 focus:ring-2 focus:ring-rose-500/30' 
-                  : 'border-white/20 focus:border-cyan-400 focus:ring-2 focus:ring-cyan-500/30'"
-                @input="onPinInput(idx, $event)"
-                @keydown="onPinKeydown(idx, $event)"
-                @paste="onPinPaste"
-              />
-            </div>
-
-            <!-- Error de PIN -->
-            <div v-if="errorPin" class="text-center text-rose-400 text-xs font-semibold mt-2.5 flex items-center justify-center gap-1.5 animate-fadeIn">
-              <span>⚠️</span>
-              <span>{{ errorPin }}</span>
+    <Teleport to="body">
+      <div 
+        v-if="mostrarModalPin" 
+        class="fixed inset-0 z-[9999] w-screen h-screen bg-[#070b16] flex flex-col m-0 p-0 overflow-hidden animate-fadeIn"
+      >
+        <!-- Header Modal Previsualización -->
+        <header class="h-12 bg-slate-900 border-b border-white/10 px-4 flex items-center justify-between shrink-0 z-20">
+          <div class="flex items-center gap-3 min-w-0">
+            <span class="text-lg">📄</span>
+            <div class="flex items-center gap-2 truncate">
+              <h3 class="text-xs sm:text-sm font-bold text-white uppercase tracking-wider font-mono truncate">
+                Previsualización Oficial de Report Diario: {{ reportLocal?.codi_proyecto || 'GSP-OT' }} (Día {{ reportLocal?.dia_correlativo || 1 }})
+              </h3>
+              <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 font-bold shrink-0">
+                Firma FES Analista
+              </span>
             </div>
           </div>
 
-          <!-- Acciones -->
-          <div class="flex items-center gap-3 pt-2">
-            <button
+          <div class="flex items-center gap-2 shrink-0">
+            <button 
+              type="button" 
               @click="cerrarModalPin"
-              type="button"
-              class="flex-1 py-2.5 px-4 rounded-xl text-xs font-bold bg-slate-800 hover:bg-slate-700 text-slate-300 transition-colors cursor-pointer border border-white/10"
+              class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-rose-900/60 text-slate-300 hover:text-white transition-colors text-xs font-bold flex items-center gap-1 cursor-pointer"
+              title="Cerrar Previsualización"
             >
-              Cancelar
-            </button>
-
-            <button
-              type="submit"
-              :disabled="pinCompleto.length !== 4 || validando"
-              class="flex-1 py-2.5 px-4 rounded-xl text-xs font-bold font-mono transition-all flex items-center justify-center gap-2 cursor-pointer shadow-lg disabled:opacity-50 disabled:cursor-not-allowed bg-cyan-600 hover:bg-cyan-500 text-white shadow-cyan-950/50"
-            >
-              <span v-if="validando">⏳ Certificando FES...</span>
-              <span v-else>🔐 Firmar y Emitir PDF</span>
+              <span>✕</span> <span>Cerrar</span>
             </button>
           </div>
-        </form>
+        </header>
+
+        <!-- CUERPO DIVIDIDO: PDF PURO A LA IZQUIERDA + PANEL DE FIRMA A LA DERECHA -->
+        <div class="flex-1 flex flex-col md:flex-row w-full h-[calc(100vh-48px)] overflow-hidden">
+          
+          <!-- VISOR PDF PURO A LA IZQUIERDA (OCUPA TODO EL ESPACIO DISPONIBLE) -->
+          <main class="flex-1 h-full bg-[#1e293b] relative overflow-hidden flex flex-col">
+            <iframe 
+              v-if="urlPdfPreviewIframe"
+              :src="urlPdfPreviewIframe" 
+              class="w-full h-full border-0 block bg-white"
+              title="Previsualización PDF Report Diario"
+            ></iframe>
+            <div v-else class="flex-1 flex items-center justify-center text-slate-400 text-xs font-mono">
+              Cargando documento PDF del Report Diario...
+            </div>
+          </main>
+
+          <!-- PANEL DERECHO DE FIRMA FES, DESPACHO Y PIN (ANCHO FIJO) -->
+          <aside class="w-full md:w-[380px] lg:w-[420px] h-full bg-[#0a0f1d] border-t md:border-t-0 md:border-l border-white/10 flex flex-col justify-between p-5 overflow-y-auto shrink-0 z-10 shadow-2xl">
+            <div class="space-y-4">
+              <!-- Encabezado del Panel Lateral -->
+              <div class="border-b border-white/10 pb-3">
+                <div class="flex items-center justify-between">
+                  <span class="text-[11px] font-mono font-bold uppercase tracking-wider text-cyan-400 flex items-center gap-1.5">
+                    <span>🔏</span> Firma Electrónica FES
+                  </span>
+                  <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-500/30 font-bold">
+                    Control de Gestión
+                  </span>
+                </div>
+                <h3 class="text-sm font-extrabold text-white mt-1">
+                  Certificación de Report Diario
+                </h3>
+                <p class="text-[11px] text-slate-400 mt-0.5">
+                  Revise el documento oficial propuesto a la izquierda e ingrese su PIN para certificar y despachar.
+                </p>
+              </div>
+
+              <!-- Ficha Resumen de Horas y Tripulación -->
+              <div class="bg-black/50 border border-white/10 rounded-xl p-3.5 text-xs space-y-1.5 font-mono">
+                <div class="flex justify-between items-center text-slate-300">
+                  <span class="text-[11px] text-slate-400">Analista Firmante:</span>
+                  <strong class="text-white">{{ currentUserAnalista.nombre }}</strong>
+                </div>
+                <div class="flex justify-between items-center text-slate-300">
+                  <span class="text-[11px] text-slate-400">RUT Analista:</span>
+                  <strong class="text-cyan-300">{{ currentUserAnalista.rut || '9.161.957-1' }}</strong>
+                </div>
+                <div class="flex justify-between items-center text-slate-300">
+                  <span class="text-[11px] text-slate-400">OT / Proyecto:</span>
+                  <strong class="text-amber-400">{{ reportLocal?.codi_proyecto || 'GSP-OT' }} (Día {{ reportLocal?.dia_correlativo || 1 }})</strong>
+                </div>
+                <div class="flex justify-between items-center text-slate-300">
+                  <span class="text-[11px] text-slate-400">Horas a Facturar:</span>
+                  <strong class="text-emerald-400">{{ horasFacturablesCalculadas }} hrs</strong>
+                </div>
+                <div class="flex justify-between items-center text-slate-300 border-t border-white/10 pt-1.5 mt-1">
+                  <span class="text-[11px] text-slate-400">Hrs Pagar Operador (RRHH):</span>
+                  <strong class="text-cyan-300">{{ horasTotalesLiqOperador }} hrs · ${{ formatMiles(subtotalHoraOperadorLiq) }}</strong>
+                </div>
+                <div class="flex justify-between items-center text-slate-300">
+                  <span class="text-[11px] text-slate-400">Viáticos Alimentación Día:</span>
+                  <strong class="text-amber-300">${{ formatMiles(totalViaticosDiaLiq) }}</strong>
+                </div>
+              </div>
+
+              <!-- CONTROL DE DESPACHO GESTIONABLE AL MANDANTE -->
+              <div class="bg-slate-900/80 border border-cyan-500/30 rounded-xl p-3.5 space-y-2.5">
+                <div class="flex items-center justify-between gap-2 flex-wrap">
+                  <label class="text-[11px] font-mono font-bold uppercase tracking-wider text-cyan-300 flex items-center gap-2 cursor-pointer select-none">
+                    <input 
+                      type="checkbox" 
+                      v-model="notifCliente.enviar" 
+                      class="rounded border-slate-600 text-cyan-500 focus:ring-cyan-400 h-4 w-4 bg-slate-950 cursor-pointer"
+                    />
+                    <span>Enviar copia al Mandante</span>
+                  </label>
+                  <span v-if="notifCliente.telefono" class="text-[10px] font-mono text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">
+                    📱 {{ notifCliente.telefono }}
+                  </span>
+                  <span v-else class="text-[10px] font-mono text-slate-500">
+                    (Sin WhatsApp)
+                  </span>
+                </div>
+
+                <div v-if="notifCliente.enviar" class="space-y-1">
+                  <label class="text-[10px] text-slate-400 block font-mono">Casilla(s) correo mandante (separar con coma si son varias):</label>
+                  <input 
+                    type="text" 
+                    v-model="notifCliente.email" 
+                    placeholder="cliente@empresa.cl"
+                    class="w-full bg-[#050810] border border-white/20 rounded-lg px-2.5 py-1.5 text-xs text-cyan-200 focus:border-cyan-400 focus:outline-none font-mono"
+                  />
+                </div>
+                <div v-else class="text-[10px] text-slate-500 italic font-mono">
+                  ℹ️ Se omitirá el reenvío al mandante; el Report solo se archivará internamente.
+                </div>
+              </div>
+
+              <!-- Formulario PIN FES -->
+              <form @submit.prevent="ejecutarValidacionConPin" class="bg-slate-900/80 border border-white/10 rounded-xl p-4 space-y-3">
+                <div class="text-center">
+                  <label class="block text-center text-xs font-bold text-cyan-300 uppercase tracking-wider mb-2">
+                    Ingrese su PIN Secreto (4 Dígitos)
+                  </label>
+                  <span class="text-[10px] text-slate-500 block">Clave de 4 dígitos para certificar el documento</span>
+                </div>
+
+                <div class="flex justify-center items-center gap-2.5 pt-1">
+                  <input
+                    v-for="(digit, idx) in 4"
+                    :key="idx"
+                    :ref="el => setPinInputRef(el, idx)"
+                    v-model="pinDigits[idx]"
+                    type="password"
+                    maxlength="1"
+                    inputmode="numeric"
+                    pattern="[0-9]*"
+                    class="w-12 h-14 text-center text-2xl font-mono font-bold bg-[#050810] border-2 rounded-xl text-cyan-300 focus:outline-none transition-all shadow-inner"
+                    :class="errorPin 
+                      ? 'border-rose-500 focus:border-rose-400 focus:ring-2 focus:ring-rose-500/30' 
+                      : 'border-white/20 focus:border-cyan-400 focus:ring-2 focus:ring-cyan-500/30'"
+                    @input="onPinInput(idx, $event)"
+                    @keydown="onPinKeydown(idx, $event)"
+                    @paste="onPinPaste"
+                  />
+                </div>
+
+                <!-- Error de PIN -->
+                <div v-if="errorPin" class="text-center text-rose-400 text-xs font-semibold mt-2 flex items-center justify-center gap-1.5 animate-fadeIn">
+                  <span>⚠️</span>
+                  <span>{{ errorPin }}</span>
+                </div>
+
+                <!-- Botones Acción -->
+                <div class="flex items-center gap-3 pt-3">
+                  <button
+                    @click="cerrarModalPin"
+                    type="button"
+                    class="flex-1 py-2.5 px-4 rounded-xl text-xs font-bold bg-slate-800 hover:bg-slate-700 text-slate-300 transition-colors cursor-pointer border border-white/10"
+                  >
+                    Cancelar
+                  </button>
+
+                  <button
+                    type="submit"
+                    :disabled="pinCompleto.length !== 4 || validando"
+                    class="flex-1 py-2.5 px-4 rounded-xl text-xs font-bold font-mono transition-all flex items-center justify-center gap-2 cursor-pointer shadow-lg disabled:opacity-50 disabled:cursor-not-allowed bg-cyan-600 hover:bg-cyan-500 text-white shadow-cyan-950/50"
+                  >
+                    <span v-if="validando">⏳ Certificando...</span>
+                    <span v-else>🔐 Firmar y Emitir PDF</span>
+                  </button>
+                </div>
+              </form>
+
+              <!-- Cierre rápido PMO de viajes abiertos antes o al validar reporte -->
+              <div v-if="esAutorizadoCerrarViajePmo && viajesAbiertosOT.length > 0" class="bg-cyan-950/30 border border-cyan-500/30 rounded-xl p-3 space-y-2 mt-3">
+                <div class="text-[10.5px] font-mono font-bold text-cyan-300 uppercase">
+                  🛰️ Viajes abiertos en la OT ({{ viajesAbiertosOT.length }})
+                </div>
+                <div
+                  v-for="v in viajesAbiertosOT"
+                  :key="'pin-viaje-ot-' + v.id_log_desplazamiento"
+                  class="flex items-center justify-between gap-2 bg-black/40 border border-white/10 rounded-lg px-2.5 py-1.5 text-[10.5px] font-mono"
+                >
+                  <span class="text-slate-200 truncate">{{ v.tipo_trayecto || 'VIAJE' }} • {{ v.patente || 'S/P' }} ({{ v.estado_trayecto || v.estado_viaje }})</span>
+                  <button
+                    type="button"
+                    @click="cerrarViajePmoDesdeReport(v)"
+                    :disabled="cerrandoViajeId === v.id_log_desplazamiento"
+                    class="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[10px] shrink-0 cursor-pointer disabled:opacity-50"
+                    title="Cerrar administrativamente este viaje pendiente desde Control de Gestión"
+                  >
+                    {{ cerrandoViajeId === v.id_log_desplazamiento ? '⏳...' : '✓ Cerrar Viaje (PMO)' }}
+                  </button>
+                </div>
+              </div>
+            </div>
+          </aside>
+        </div>
       </div>
-    </div>
+    </Teleport>
 
     <!-- MODAL LIGHTBOX FOTO COMPLETA -->
     <div 
@@ -1434,12 +1618,118 @@ const obsValidacion = ref('')
 const validando = ref(false)
 const fotoGrandeUrl = ref(null)
 const modoAjuste = ref(false)
+const viajesProyectoOT = ref([])
+const cerrandoViajeId = ref(null)
+
+const esAutorizadoCerrarViajePmo = computed(() => {
+  try {
+    const uStr = localStorage.getItem('user') || localStorage.getItem('usuario') || localStorage.getItem('perfil')
+    if (!uStr) return false
+    const u = JSON.parse(uStr)
+    if (Boolean(u.es_admin) || Boolean(u.isAdmin)) return true
+    const idRol = Number(u.id_rol)
+    if ([1, 6, 31, 32, 35].includes(idRol)) return true
+    const email = String(u.email || '').toLowerCase()
+    const emailsAuth = ['sgajardo', 'controlflota@', 'jponce@', 'logistica@', 'omar.ghiselini@']
+    if (emailsAuth.some(e => email.includes(e))) return true
+    const rolesArr = Array.isArray(u.roles) ? u.roles : []
+    const rolesStr = [...rolesArr, u.name_rol, u.rol]
+      .filter(Boolean)
+      .map(r => String(r).toUpperCase())
+      .join(' ')
+    const tokensAuth = ['ADMIN', 'ADM_COM', 'COORD', 'GSP_PROG', 'GSP_APROB', 'CONTROL', 'GESTION', 'PMO', 'OPERAC', 'LOGIST', 'APROB']
+    return tokensAuth.some(t => rolesStr.includes(t))
+  } catch {
+    return false
+  }
+})
+
+const viajesAbiertosOT = computed(() => {
+  return (viajesProyectoOT.value || []).filter(v => {
+    const estTray = String(v?.estado_trayecto || '').toUpperCase()
+    const estViaje = String(v?.estado_viaje || '').toUpperCase()
+    return ['ASIGNADO', 'EN_RUTA'].includes(estTray) || ['ASIGNADO', 'EN_RUTA'].includes(estViaje)
+  })
+})
+
+const cargarViajesProyectoOT = async (idProyecto) => {
+  if (!idProyecto) {
+    viajesProyectoOT.value = []
+    return
+  }
+  try {
+    const { data } = await apiAxios.get(`/operaciones/viaje/proyecto/${idProyecto}`)
+    viajesProyectoOT.value = Array.isArray(data) ? data : (Array.isArray(data?.data) ? data.data : [])
+  } catch (e) {
+    console.warn('[ModalVisorReport] Error cargando viajes de la OT:', e)
+  }
+}
+
+const cerrarViajePmoDesdeReport = async (viaje) => {
+  if (!viaje?.id_log_desplazamiento) return
+  if (!window.confirm(`¿Cerrar administrativamente este viaje pendiente (${viaje.tipo_trayecto || 'VIAJE'} • ${viaje.patente || 'S/P'}) desde Control de Gestión (PMO)?`)) {
+    return
+  }
+  cerrandoViajeId.value = viaje.id_log_desplazamiento
+  try {
+    const { data } = await apiAxios.post(`/operaciones/viaje/cerrar-administrativo/${viaje.id_log_desplazamiento}`, {
+      id_user: currentUserAnalista.value?.id_user,
+      motivo: 'Cerrado administrativamente por Control de Gestión (PMO)'
+    })
+    if (data?.success !== false) {
+      alert('✅ Viaje cerrado administrativamente por Control de Gestión (PMO).')
+      await cargarViajesProyectoOT(reportLocal.value?.id_proyecto)
+      emit('report-validado', reportLocal.value)
+    } else {
+      alert(`❌ No se pudo cerrar el viaje: ${data?.error || data?.message || 'Error desconocido'}`)
+    }
+  } catch (err) {
+    console.error('Error cerrando viaje administrativamente (PMO):', err)
+    alert('❌ Error al cerrar viaje: ' + (err.response?.data?.error || err.response?.data?.message || err.message))
+  } finally {
+    cerrandoViajeId.value = null
+  }
+}
+
+// Control de despacho de copia al cliente (SPEC-140 / REQ-1191)
+const notifCliente = ref({
+  enviar: true,
+  email: '',
+  telefono: ''
+})
+
+const esLiquidadoEdp = computed(() => {
+  return Boolean(reportLocal.value?.id_edp || reportLocal.value?.bloqueado_por_edp)
+})
+
+// Trazabilidad de despacho al mandante (SPEC-140 / REQ-1191)
+const despachoMandanteInfo = computed(() => {
+  const dm = reportLocal.value?.ajustes_analista?.despacho_mandante
+  if (!dm) return null
+  return {
+    email_ok: dm.email?.exitoso === true,
+    email_dest: dm.email?.destinatarios || '',
+    wsp_ok: dm.whatsapp?.exitoso === true,
+    wsp_dest: dm.whatsapp?.telefono || ''
+  }
+})
+
+// Previsualización Oficial de PDF a pantalla completa (Estándar EDP / ITS)
+const pdfPreviewTimestampReport = ref(Date.now())
+
+const urlPdfPreviewIframe = computed(() => {
+  const idReport = reportLocal.value?.id_reporte_avance
+  if (!idReport) return null
+  const baseApi = (apiAxios.defaults.baseURL || '').replace(/\/$/, '')
+  return `${baseApi}/operaciones/report/${idReport}/pdf?t=${pdfPreviewTimestampReport.value}#navpanes=0&view=FitH`
+})
 
 // Referencia al mapa de la firma
 const mapContainerRef = ref(null)
 let leafletMap = null
 
 const usuariosLista = ref([])
+const flotaEquipos = ref([])
 
 const cargarUsuariosOperativos = async () => {
   if (usuariosLista.value.length > 0) return
@@ -1458,10 +1748,30 @@ const cargarUsuariosOperativos = async () => {
   }
 }
 
+const cargarFlotaEquipos = async () => {
+  if (flotaEquipos.value.length > 0) return
+  try {
+    const { data } = await apiAxios.get('/api/tequ-equipos')
+    const raw = Array.isArray(data?.data) ? data.data : (Array.isArray(data) ? data : [])
+    flotaEquipos.value = raw
+      .filter(e => e && e.id_equipo)
+      .map(e => ({
+        id_equipo: Number(e.id_equipo),
+        patente: e.patente || 'S/P',
+        modelo: e.modelo || e.nombre_modelo || '',
+        marca: e.marca || e.nombre_marca || '',
+        tipo_equipo: e.tipo_equipo || 'Grúa'
+      }))
+  } catch (e) {
+    console.warn('[ModalVisorReport] Error cargando flota:', e)
+  }
+}
+
 const usuariosOperativos = computed(() => usuariosLista.value)
 
 // Formulario de ajustes de lo reportado por operaciones
 const formAjustes = ref({
+  id_equipo: null,
   hora_inicio: '08:00',
   hora_termino: '18:00',
   horas_colacion: 1.0,
@@ -1790,6 +2100,9 @@ watch(() => props.report, (newRep) => {
     const rigId = tieneAjuste && valAj.id_user_rigger !== undefined
       ? (valAj.id_user_rigger ? Number(valAj.id_user_rigger) : null)
       : (newRep.id_user_rigger ? Number(newRep.id_user_rigger) : null)
+    const eqId = tieneAjuste && valAj.id_equipo !== undefined
+      ? (valAj.id_equipo ? Number(valAj.id_equipo) : null)
+      : (newRep.id_equipo ? Number(newRep.id_equipo) : null)
     const sbCli = Number(
       tieneAjuste && valAj.horas_standby_cliente !== undefined
         ? valAj.horas_standby_cliente
@@ -1811,6 +2124,7 @@ watch(() => props.report, (newRep) => {
       : (newRep.observaciones_cliente || newRep.ajustes_analista?.observaciones_cliente || '')
 
     formAjustes.value = {
+      id_equipo: eqId,
       hora_inicio: hIni,
       hora_termino: hFin,
       horas_colacion: col,
@@ -1827,12 +2141,23 @@ watch(() => props.report, (newRep) => {
       observaciones_cliente: valObsCli
     }
 
+    // Prefill de contacto mandante desde preventa (SPEC-140)
+    const cliEmail = newRep.cliente_email || newRep.contacto_email || newRep.proyecto_json?.crm_v1?.contacto_email || ''
+    const cliTel = newRep.cliente_telefono || newRep.contacto_telefono || newRep.proyecto_json?.crm_v1?.contacto_obj?.telefono || ''
+    notifCliente.value = {
+      enviar: Boolean(cliEmail),
+      email: cliEmail,
+      telefono: cliTel
+    }
+
     obsValidacion.value = newRep.obs_validador || ''
-    modoAjuste.value = !props.readonly && props.modoEdicionInicial
+    modoAjuste.value = !props.readonly && props.modoEdicionInicial && !Boolean(newRep.id_edp || newRep.bloqueado_por_edp)
 
     inicializarLiquidacionDesdeReport(newRep)
     inicializarPrivacidad(newRep)
     cargarUsuariosOperativos()
+    cargarFlotaEquipos()
+    cargarViajesProyectoOT(newRep.id_proyecto)
 
     // Inicializar mapa de firma
     nextTick(() => {
@@ -1846,13 +2171,17 @@ watch(() => props.visible, (val) => {
     if (reportLocal.value) {
       inicializarPrivacidad(reportLocal.value)
     }
-    if (props.readonly) {
+    if (props.readonly || esLiquidadoEdp.value) {
       modoAjuste.value = false
     } else {
       if (props.modoEdicionInicial) {
         modoAjuste.value = true
       }
       cargarUsuariosOperativos()
+      cargarFlotaEquipos()
+    }
+    if (reportLocal.value?.id_proyecto) {
+      cargarViajesProyectoOT(reportLocal.value.id_proyecto)
     }
     nextTick(() => {
       setTimeout(inicializarMapaFirma, 200)
@@ -1946,6 +2275,11 @@ onBeforeUnmount(() => {
 })
 
 const toggleModoEdicion = () => {
+  if (esLiquidadoEdp.value) {
+    alert("Este reporte se encuentra liquidado en un Estado de Pago y no puede ser modificado. Para editarlo, anule el borrador del EDP en Control de Gestión.")
+    modoAjuste.value = false
+    return
+  }
   if (props.readonly) {
     modoAjuste.value = false
     return
@@ -1961,6 +2295,7 @@ const restablecerAjustes = () => {
     const origHFact = reportLocal.value?.ajustes_analista?.valores_originales?.horas_facturables ?? reportLocal.value?.horas_operadas ?? null
     const origObsCli = reportLocal.value?.ajustes_analista?.valores_originales?.observaciones_cliente ?? reportLocal.value?.observaciones_cliente ?? ''
     formAjustes.value = {
+      id_equipo: reportLocal.value.id_equipo ? Number(reportLocal.value.id_equipo) : null,
       hora_inicio: formatHoraSimple(reportLocal.value.fecha_inicio_servicio, '08:00'),
       hora_termino: formatHoraSimple(reportLocal.value.fecha_termino_servicio, '18:00'),
       horas_colacion: Number(reportLocal.value.horas_colacion !== undefined ? reportLocal.value.horas_colacion : 1.0),
@@ -2071,13 +2406,30 @@ const tieneRigger = computed(() => {
   return rigTrim !== '' && rigTrim !== 'S/R' && rigTrim !== 'RIGGER' && rigTrim !== 'NULL' && rigTrim !== 'UNDEFINED'
 })
 
-// Base mínima contractual (REQ-1109: preserva 0 cuando el contrato es modalidad mensual sin mínimo diario)
+const esValorFijo = computed(() => {
+  const u = String(reportLocal.value?.unidad_cobro || '').toUpperCase()
+  return u.includes('FIJO') || u.includes('GLOBAL') || u.includes('SUMA_ALZADA') || u.includes('ALZADA')
+})
+
+// Base mínima contractual (REQ-1109 / SPEC-088 INV-9: preserva 0 cuando el contrato es mensual o valor fijo)
 const baseMinima = computed(() => {
+  if (esValorFijo.value) return 0
   const raw = reportLocal.value?.horas_minimas
   if (raw !== undefined && raw !== null && String(raw).trim() !== '' && !Number.isNaN(Number(raw))) {
     return Number(raw)
   }
   return 4.0
+})
+
+const baseMinimaTexto = computed(() => {
+  if (esValorFijo.value) return 'Valor Fijo'
+  return `${baseMinima.value} hrs`
+})
+
+const subtextoBaseMinima = computed(() => {
+  if (esValorFijo.value) return 'Suma Alzada OT'
+  if (baseMinima.value === 0) return 'Modalidad Mensual'
+  return 'Piso mínimo día'
 })
 
 // Horas a facturar: Permite override manual en modoAjuste (acuerdo Yara Mendoza / contabilidad) o cálculo automático Math.max(Base Mínima, Horas Computables al Mandante)
@@ -2163,6 +2515,13 @@ const esOperadorModificado = computed(() => {
   const orig = reportLocal.value.id_user_operador ? Number(reportLocal.value.id_user_operador) : null
   const curr = formAjustes.value.id_user_operador ? Number(formAjustes.value.id_user_operador) : null
   return curr !== orig
+})
+
+const esEquipoModificado = computed(() => {
+  if (!reportLocal.value) return false
+  const orig = reportLocal.value.id_equipo ? Number(reportLocal.value.id_equipo) : null
+  const curr = formAjustes.value.id_equipo ? Number(formAjustes.value.id_equipo) : null
+  return Boolean(curr && curr !== orig)
 })
 
 const esRiggerModificado = computed(() => {
@@ -2348,7 +2707,7 @@ const esObservacionesClienteModificadas = computed(() => {
 })
 
 const hayModificaciones = computed(() => {
-  return esHorarioModificado.value || esColacionModificada.value || esHorometroModificado.value || esOdometroModificado.value || esOperadorModificado.value || esRiggerModificado.value || esStandbyModificado.value || esLiquidacionPersonalModificada.value || esObsValidacionModificada.value || esHorasFacturablesModificadas.value || esPrivacidadModificada.value || esObservacionesClienteModificadas.value
+  return esHorarioModificado.value || esColacionModificada.value || esHorometroModificado.value || esOdometroModificado.value || esOperadorModificado.value || esEquipoModificado.value || esRiggerModificado.value || esStandbyModificado.value || esLiquidacionPersonalModificada.value || esObsValidacionModificada.value || esHorasFacturablesModificadas.value || esPrivacidadModificada.value || esObservacionesClienteModificadas.value
 })
 
 const formatearFecha = (fechaStr) => {
@@ -2434,13 +2793,14 @@ const descargarPdfOficial = () => {
 }
 
 const abrirModalPin = () => {
+  pdfPreviewTimestampReport.value = Date.now()
   pinDigits.value = ['', '', '', '']
   errorPin.value = ''
   mostrarModalPin.value = true
   nextTick(() => {
     setTimeout(() => {
       pinInputRefs.value[0]?.focus()
-    }, 120)
+    }, 150)
   })
 }
 
@@ -2495,12 +2855,16 @@ const ejecutarValidacionConPin = async () => {
       id_user_validador: idUser,
       pin: pinCompleto.value,
       obs_validador: justificacionFinal,
+      enviar_copia_cliente: notifCliente.value.enviar,
+      cliente_email: notifCliente.value.email,
+      cliente_telefono: notifCliente.value.telefono,
       privacidad_pdf: {
         incluir_foto_inicio: privacidadPdf.incluir_foto_inicio === true,
         incluir_foto_termino: privacidadPdf.incluir_foto_termino === true,
         docs_incluidos_pdf: [...privacidadPdf.docs_incluidos_pdf]
       },
       ajustes: hayModificaciones.value ? {
+        id_equipo: formAjustes.value.id_equipo,
         hora_inicio: formAjustes.value.hora_inicio,
         hora_termino: formAjustes.value.hora_termino,
         horas_colacion: formAjustes.value.horas_colacion,
@@ -2557,11 +2921,28 @@ const ejecutarValidacionConPin = async () => {
       modoAjuste.value = false
       emit('report-validado', res.data.data || reportLocal.value)
 
+      const dm = res.data?.despacho_mandante
+      let extraDespacho = ''
+      if (dm?.enviado_cliente) {
+        extraDespacho = '\n\nDespacho Oficial a Mandante:'
+        if (dm.email?.exitoso) {
+          extraDespacho += `\n✉️ Copia enviada por correo a: ${dm.email.destinatarios}`
+        } else if (dm.email?.solicitado) {
+          extraDespacho += `\n⚠️ Falló envío de correo a: ${dm.email.destinatarios}`
+        }
+        if (dm.whatsapp?.exitoso) {
+          extraDespacho += `\n📱 WhatsApp despachado a: ${dm.whatsapp.telefono}`
+        } else if (dm.whatsapp?.solicitado) {
+          extraDespacho += `\n⚠️ Falló envío de WhatsApp a: ${dm.whatsapp.telefono}`
+        }
+      }
+
       alert(
         `✅ Report Diario validado y certificado con Firma Electrónica Simple (FES).\n\n` +
         `• Código FES: ${res.data.data?.codigo_validacion_fes || 'Certificado'}\n` +
         `• Documento PDF Oficial generado y anexado al Dossier del Proyecto.\n` +
-        `• Notificación despachada por correo formal con enlace de descarga.`
+        `• Notificaciones internas despachadas por correo formal con enlace de descarga.` +
+        extraDespacho
       )
     }
   } catch (err) {

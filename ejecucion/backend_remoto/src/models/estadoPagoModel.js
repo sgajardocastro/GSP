@@ -118,8 +118,9 @@ const estadoPagoModel = {
 
   // 4. Crear Estado de Pago (EDP) agrupadador
   async crearEstadoPago({ id_proyecto, numero_edp, fecha_corte_inicio, fecha_corte_fin, reportes_ids, items_adicionales }) {
-    const client = await db.getClient();
+    let client = null;
     try {
+      client = await db.connect();
       await client.query('BEGIN');
 
       // Obtener la suma del devengado de los reportes seleccionados
@@ -180,26 +181,119 @@ const estadoPagoModel = {
       await client.query('COMMIT');
       return nuevoEdp;
     } catch (err) {
-      await client.query('ROLLBACK');
+      if (client) {
+        try { await client.query('ROLLBACK'); } catch (_) {}
+      }
       throw err;
     } finally {
-      client.release();
+      if (client) client.release();
     }
   },
 
-  // 5. Obtener Estados de Pago de un Proyecto
+  // 5. Obtener Estados de Pago de un Proyecto (SPEC-141 / REQ-1190)
   async getEstadosPagoPorProyecto(id_proyecto) {
     const sql = `
-      SELECT e.*, 
-        COUNT(r.id_reporte_avance) AS total_reportes_agrupados
+      SELECT 
+        e.id_edp,
+        e.id_proyecto,
+        e.numero_edp,
+        e.correlativo_edp,
+        COALESCE(e.naturaleza_edp, 'DE_COBRO') AS naturaleza_edp,
+        COALESCE(e.es_pago_anticipado, false) AS es_pago_anticipado,
+        e.tipo_emision,
+        e.cerrar_ot_al_facturar,
+        e.excepcion_piso_minimo,
+        e.motivo_excepcion,
+        e.fecha_emision,
+        e.fecha_corte_inicio,
+        e.fecha_corte_fin,
+        e.monto_subtotal_base,
+        e.descuento_tesoreria,
+        e.monto_neto,
+        e.monto_iva,
+        e.monto_total,
+        e.dias_liquidados,
+        e.horas_periodo,
+        e.horas_acumuladas_fecha,
+        e.monto_acumulado_obra_neto,
+        e.monto_descuento_edp_anteriores,
+        e.observaciones,
+        e.incluir_traslado,
+        e.edps_anteriores_json,
+        e.flujo_fes_json,
+        e.snapshot_conciliacion_json,
+        e.folio_factura_erp,
+        e.fecha_facturacion_erp,
+        e.archivo_factura_pdf_path,
+        e.estado_edp,
+        e.paso_actual,
+        e.firma_1_analista,
+        e.firma_2_contabilidad,
+        e.firma_3_comercial,
+        e.id_user_firma_1,
+        e.fecha_firma_1,
+        e.codigo_fes_1,
+        e.obs_firma_1,
+        e.copia_cliente_enviada,
+        e.email_cliente_copia,
+        e.id_user_firma_2,
+        e.fecha_firma_2,
+        e.codigo_fes_2,
+        e.obs_firma_2,
+        e.id_user_devolucion,
+        e.fecha_devolucion,
+        e.motivo_devolucion,
+        e.id_doc_pdf_edp,
+        e.facturas_dte,
+        COALESCE((SELECT SUM(d2.monto_neto) FROM tedp_factura_dte d2 WHERE d2.id_edp = e.id_edp), 0) AS monto_facturado_edp,
+        GREATEST(
+          0,
+          COALESCE(e.monto_neto, 0) - COALESCE((SELECT SUM(d3.monto_neto) FROM tedp_factura_dte d3 WHERE d3.id_edp = e.id_edp), 0)
+        ) AS saldo_pendiente_edp,
+        (
+          SELECT COALESCE(json_agg(row_to_json(d)), '[]'::json)
+          FROM (
+            SELECT id_factura_dte, id_edp, folio_dte, fecha_emision, monto_neto, monto_iva, monto_total, archivo_url, nombre_archivo
+            FROM tedp_factura_dte
+            WHERE id_edp = e.id_edp
+            ORDER BY id_factura_dte ASC
+          ) d
+        ) AS facturas_dte_relacionales,
+        (
+          SELECT COALESCE(array_agg(rep_id), ARRAY[]::bigint[])
+          FROM (
+            SELECT r.id_reporte_avance AS rep_id
+            FROM tedp_reporte_avance r
+            WHERE r.id_edp = e.id_edp AND COALESCE(r.estado_reporte, '') != 'ANULADO'
+            UNION
+            SELECT epr.id_reporte_avance AS rep_id
+            FROM tedp_estado_pago_reporte epr
+            WHERE epr.id_edp = e.id_edp
+          ) u
+        ) AS reportes_ids,
+        (
+          SELECT COUNT(DISTINCT rep_id)
+          FROM (
+            SELECT r.id_reporte_avance AS rep_id
+            FROM tedp_reporte_avance r
+            WHERE r.id_edp = e.id_edp AND COALESCE(r.estado_reporte, '') != 'ANULADO'
+            UNION
+            SELECT epr.id_reporte_avance AS rep_id
+            FROM tedp_estado_pago_reporte epr
+            WHERE epr.id_edp = e.id_edp
+          ) u
+        ) AS total_reportes_agrupados
       FROM tedp_estado_pago e
-      LEFT JOIN tedp_reporte_avance r ON e.id_edp = r.id_edp
-      WHERE e.id_proyecto = $1
-      GROUP BY e.id_edp
-      ORDER BY e.id_edp DESC;
+      WHERE e.id_proyecto = $1 AND COALESCE(e.estado_edp, '') != 'ANULADO'
+      ORDER BY e.correlativo_edp ASC, e.id_edp ASC;
     `;
     const res = await db.query(sql, [id_proyecto]);
-    return res.rows;
+    return res.rows.map((r) => ({
+      ...r,
+      monto_facturado_edp: Number(r.monto_facturado_edp || 0),
+      saldo_pendiente_edp: Number(r.saldo_pendiente_edp || 0),
+      facturas_dte: Array.isArray(r.facturas_dte_relacionales) ? r.facturas_dte_relacionales : []
+    }));
   },
 
   // 6. Adjuntar Factura ERP del Cliente

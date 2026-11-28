@@ -60,6 +60,7 @@ function routerApi(app) {
     app.use('/api/visitas', require('./visitaTerrenoRoutes.js'));
     app.use('/api/backlog', require('./backlogRoutes.js'));
     app.use('/api/operaciones/control-vivo', require('./controlVivoRoutes.js'));
+    app.use('/api/operaciones/dashboard', require('./dashboardEjecutivoRoutes.js'));
     app.use('/api/mantenimiento', require('./mantenimientoRoutes.js'));
     app.use('/api/inventario', require('./inventarioRoutes.js'));
     app.use('/api/operaciones/acta-plataforma', require('./actaPlataformaRoutes.js'));

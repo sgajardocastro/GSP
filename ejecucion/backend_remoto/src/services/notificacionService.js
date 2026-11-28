@@ -356,5 +356,6 @@ module.exports = {
   construirDeepLink,
   despacharWhatsAppHttp,
   despacharEmailSmtp,
-  despacharNotificacion
+  despacharNotificacion,
+  registrarLogAuditoria
 };

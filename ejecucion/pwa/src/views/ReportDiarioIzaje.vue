@@ -213,23 +213,23 @@
             </div>
           </div>
 
-          <!-- Horómetro Superestructura Inicial (OBLIGATORIO en Izaje / Omitido en Profesional) -->
+          <!-- Horómetro Superestructura Inicial (Opcional en Izaje / Omitido en Profesional) -->
           <div v-if="!esLineaProfesional" class="mb-4">
             <div class="d-flex align-center justify-space-between mb-1.5">
               <label class="text-sm font-black text-amber-300 text-uppercase tracking-wider">
-                ⚙️ HORÓMETRO SUPERESTRUCTURA (INICIO) *
+                ⚙️ HORÓMETRO SUPERESTRUCTURA (INICIO - OPCIONAL)
               </label>
             </div>
             <input
               v-model.number="form.horometro_inicio"
               type="number"
               step="0.1"
-              placeholder="Ej: 3450.5"
+              placeholder="Opcional - Ej: 3450.5"
               class="w-full bg-slate-950 border-2 border-slate-700 rounded-xl px-4 py-3 text-amber-300 font-mono text-2xl font-black focus:border-amber-400 focus:outline-none text-center h-16 shadow-inner"
             />
           </div>
 
-          <!-- FOTOGRAFÍA OBLIGATORIA DEL HORÓMETRO AL INICIO (CÁMARA WEBRTC IN-APP) -->
+          <!-- FOTOGRAFÍA OPCIONAL DEL HORÓMETRO AL INICIO (CÁMARA WEBRTC IN-APP) -->
           <div v-if="!esLineaProfesional" class="mb-5">
             <input
               ref="inputFotoInicio"
@@ -243,7 +243,7 @@
             <div v-if="form.foto_tablero_inicio" class="position-relative space-y-3">
               <div class="rounded-2xl overflow-hidden border-2 border-amber-400 bg-black flex items-center justify-center max-h-80 shadow-md">
                 <img
-                  :src="form.foto_tablero_inicio"
+                  :src="resolverFotoUrl(form.foto_tablero_inicio)"
                   alt="Foto Tablero Inicio"
                   class="w-full h-auto max-h-80 object-contain"
                 />
@@ -272,15 +272,15 @@
 
             <div v-else>
               <v-btn
-                color="amber"
-                variant="flat"
+                color="slate-800"
+                variant="outlined"
                 size="x-large"
                 block
-                class="font-black text-base h-16 rounded-2xl d-flex align-center ga-2 text-slate-950 shadow-lg py-3"
+                class="font-black text-sm h-14 rounded-2xl d-flex align-center ga-2 text-amber-300 border-amber-500/40 py-3"
                 @click="capturarFotoHorometro('INICIO')"
               >
-                <span class="text-2xl">📸</span>
-                <span>FOTO HOROMETRO SUPERESTRUCTURA</span>
+                <span class="text-xl">📸</span>
+                <span>FOTO HORÓMETRO SUPERESTRUCTURA (OPCIONAL)</span>
               </v-btn>
             </div>
           </div>
@@ -523,39 +523,26 @@
             </div>
           </div>
 
-          <!-- 1. HORÓMETRO SUPERESTRUCTURA TÉRMINO (OBLIGATORIO en Izaje / Omitido en Profesional) -->
+          <!-- 1. HORÓMETRO SUPERESTRUCTURA TÉRMINO (Opcional en Izaje / Omitido en Profesional) -->
           <div v-if="!esLineaProfesional" class="mb-4 pa-4 rounded-2xl border-2 border-slate-700 bg-slate-950/80">
             <div class="d-flex align-center justify-space-between mb-1.5">
               <label class="text-sm font-black text-amber-300 text-uppercase tracking-wider">
-                ⚙️ HORÓMETRO SUPERESTRUCTURA (TÉRMINO) *
+                ⚙️ HORÓMETRO SUPERESTRUCTURA (TÉRMINO - OPCIONAL)
               </label>
             </div>
             <input
               v-model.number="form.horometro_termino"
               type="number"
               step="0.1"
-              placeholder="Ej: 3459.0"
-              class="w-full bg-slate-950 border-2 rounded-xl px-4 py-3 text-amber-300 font-mono text-2xl font-black focus:outline-none text-center h-16 shadow-inner"
-              :class="estadoHorometroTermino.tipo === 'ERROR_MENOR' ? 'border-red-500 text-red-400 animate-pulse' : (estadoHorometroTermino.tipo === 'WARNING_DISPARADO' ? 'border-yellow-500 text-yellow-300' : 'border-slate-700 focus:border-amber-400')"
+              placeholder="Opcional - Ej: 3459.0"
+              class="w-full bg-slate-950 border-2 border-slate-700 focus:border-amber-400 rounded-xl px-4 py-3 text-amber-300 font-mono text-2xl font-black focus:outline-none text-center h-16 shadow-inner"
             />
 
-            <!-- ALERTA: HOROMETRO MENOR -->
-            <div v-if="estadoHorometroTermino.tipo === 'ERROR_MENOR'" class="mt-2 p-2 bg-red-950/80 border border-red-500/80 rounded-xl text-xs text-red-200 font-bold flex items-center justify-between">
-              <span>{{ estadoHorometroTermino.mensaje }}</span>
-            </div>
-
-            <!-- ALERTA: HOROMETRO DISPARADO -->
-            <div v-else-if="estadoHorometroTermino.tipo === 'WARNING_DISPARADO'" class="mt-2 p-2.5 bg-yellow-950/90 border-2 border-yellow-500 rounded-xl text-xs text-yellow-200 font-bold space-y-1.5">
-              <div class="flex items-start gap-1.5">
-                <span>{{ estadoHorometroTermino.mensaje }}</span>
-              </div>
-            </div>
-
-            <div v-else-if="deltaHorometro !== null" class="text-xs text-slate-200 d-block mt-1.5 font-mono font-bold flex items-center justify-space-between">
+            <div v-if="deltaHorometro !== null" class="text-xs text-slate-200 d-block mt-1.5 font-mono font-bold flex items-center justify-space-between">
               <span>Δ Superestructura: {{ deltaHorometro }} hrs</span>
             </div>
 
-            <!-- FOTOGRAFÍA OBLIGATORIA SUPERESTRUCTURA (CÁMARA WEBRTC IN-APP) -->
+            <!-- FOTOGRAFÍA OPCIONAL SUPERESTRUCTURA (CÁMARA WEBRTC IN-APP) -->
             <div class="mt-3 pt-3 border-t border-slate-800">
               <input
                 ref="inputFotoTermino"
@@ -569,7 +556,7 @@
               <div v-if="form.foto_tablero_termino" class="position-relative space-y-2">
                 <div class="rounded-xl overflow-hidden border border-amber-400 bg-black flex items-center justify-center max-h-60 shadow-md">
                   <img
-                    :src="form.foto_tablero_termino"
+                    :src="resolverFotoUrl(form.foto_tablero_termino)"
                     alt="Foto Horómetro Superestructura Término"
                     class="w-full h-auto max-h-60 object-contain"
                   />
@@ -598,15 +585,15 @@
 
               <div v-else>
                 <v-btn
-                  color="amber"
-                  variant="flat"
+                  color="slate-800"
+                  variant="outlined"
                   size="large"
                   block
-                  class="font-black text-base h-14 rounded-xl d-flex align-center ga-2 text-slate-950 shadow py-2"
+                  class="font-black text-sm h-12 rounded-xl d-flex align-center ga-2 text-amber-300 border-amber-500/40 py-2"
                   @click="capturarFotoHorometro('TERMINO')"
                 >
-                  <span class="text-xl">📸</span>
-                  <span>FOTO HOROMETRO SUPERESTRUCTURA</span>
+                  <span class="text-lg">📸</span>
+                  <span>FOTO HORÓMETRO SUPERESTRUCTURA (OPCIONAL)</span>
                 </v-btn>
               </div>
             </div>
@@ -762,12 +749,12 @@
           <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-3.5">
             <div>
               <label class="text-sm font-black text-slate-200 text-uppercase mb-1.5 d-block tracking-wider">
-                🆔 RUT MANDANTE *
+                🆔 RUT MANDANTE (OPCIONAL)
               </label>
               <input
                 v-model="form.cliente_rut"
                 type="text"
-                placeholder="12.345.678-9"
+                placeholder="Ej: 12.345.678-9"
                 class="w-full bg-slate-900 border-2 border-slate-700 rounded-xl px-4 py-3 text-white text-lg font-bold placeholder:text-slate-500 placeholder:text-sm focus:border-emerald-400 focus:outline-none h-14"
               />
             </div>
@@ -799,17 +786,14 @@
 
             <div v-if="contingenciaSinFirma" class="mt-3 pt-3 border-t border-slate-700">
               <label class="text-xs font-black text-amber-400 uppercase tracking-wider block mb-1.5">
-                📝 Motivo Cierre sin Firma Presencial del Cliente * (mínimo 5 caracteres)
+                📝 Observación / Motivo de Contingencia (Opcional)
               </label>
               <textarea
                 v-model="motivoSinFirmaCliente"
                 rows="2"
-                placeholder="Ej: Mandante se retiró de faena a las 17:30, validado telefónicamente..."
-                class="w-full bg-slate-950 border-2 border-amber-500/60 rounded-xl p-3 text-white text-sm font-medium focus:border-amber-400 focus:outline-none min-h-[70px]"
+                placeholder="Opcional - Ej: Mandante se retiró de faena, validado telefónicamente..."
+                class="w-full bg-slate-950 border-2 border-amber-500/60 rounded-xl p-3 text-white text-sm font-medium focus:border-amber-400 focus:outline-none min-h-[64px]"
               ></textarea>
-              <span v-if="motivoSinFirmaCliente.trim().length > 0 && motivoSinFirmaCliente.trim().length < 5" class="text-xs text-red-400 font-bold block mt-1">
-                ⚠️ El motivo debe tener al menos 5 caracteres (actual: {{ motivoSinFirmaCliente.trim().length }})
-              </span>
             </div>
           </div>
 
@@ -821,7 +805,7 @@
             />
           </div>
           <div v-else class="mb-2.5 p-3 rounded-xl bg-amber-950/60 border border-amber-500/50 text-center text-xs text-amber-200 font-bold">
-            🔒 Firma presencial eximida por contingencia justificada en terreno.
+            🔒 Firma presencial eximida por contingencia en terreno. Puede cerrar el report directamente.
           </div>
 
           <div class="text-xs text-slate-300 text-center my-3 bg-slate-900/90 py-2.5 px-3 rounded-xl border border-white/10 font-medium">
@@ -833,10 +817,11 @@
             <v-btn
               block
               size="x-large"
-              color="emerald-darken-1"
+              color="green-darken-1"
+              style="background: linear-gradient(135deg, #10b981 0%, #059669 100%) !important; color: #ffffff !important;"
               class="font-black text-uppercase rounded-2xl text-white py-4 min-h-[62px] text-lg shadow-xl shadow-emerald-500/20 tracking-wider"
               :loading="enviando"
-              :disabled="!puedeEnviarReport"
+              :disabled="enviando || servicioConcluido || esRiggerExclusivoEnIzaje"
               @click="sellarYTransmitirReport"
             >
               🟢 Sellar y Transmitir Report Día {{ diaCorrelativo }}
@@ -883,7 +868,8 @@
         <v-btn
           block
           size="x-large"
-          color="emerald-darken-1"
+          color="green-darken-1"
+          style="background: linear-gradient(135deg, #10b981 0%, #059669 100%) !important; color: #ffffff !important;"
           class="font-black text-uppercase rounded-2xl text-white py-4 text-base shadow-lg tracking-wider mb-2"
           @click="irAViajeRetorno"
         >
@@ -909,7 +895,8 @@ import { useRoute, useRouter } from 'vue-router'
 import api from '@/services/api'
 import SignatureField from '@/components/SignatureField.vue'
 import { abrirCamaraWebRTC } from '@/utils/inAppCamera'
-import { procesarYSubirFoto } from '@/utils/pwaStorageHelper'
+import { procesarYSubirFoto, comprimirImagenABlob, blobADataUrl } from '@/utils/pwaStorageHelper'
+import { getStorageUrl, resolverFotoUrl } from '@/utils/storage'
 
 const route = useRoute()
 const router = useRouter()
@@ -1345,43 +1332,17 @@ const calculoHoras = computed(() => {
   }
 })
 
-// Diagnóstico de Consistencia de Horómetro Superestructura (REQ-1108: sin horómetro sugerido prellenado)
-
-const estadoHorometroTermino = computed(() => {
-  if (form.horometro_termino === null || form.horometro_termino === undefined || form.horometro_termino === '') {
-    return { tipo: 'VACIO', mensaje: '' }
-  }
-  const inicio = Number(form.horometro_inicio || 0)
-  const termino = Number(form.horometro_termino)
-  const diff = termino - inicio
-
-  if (termino < inicio) {
-    return {
-      tipo: 'ERROR_MENOR',
-      diff: diff.toFixed(1),
-      mensaje: `🚨 Error: El horómetro final (${termino}) no puede ser menor al inicial (${inicio}).`
-    }
-  }
-
-  const ef = Number(calculoHoras.value.efectivas || 0)
-  // Alerta si el incremento supera por mucho el tiempo de faena o supera 20 horas en un día
-  if (diff > Math.max(20, ef + 4) || (termino - inicio) > 100) {
-    return {
-      tipo: 'WARNING_DISPARADO',
-      diff: diff.toFixed(1),
-      mensaje: `⚠️ Advertencia: El horómetro ingresado genera un incremento de +${diff.toFixed(1)} hrs (anómalo para una jornada de ${ef} hrs de faena). ¿Ingresaste el odómetro por error?`
-    }
-  }
-
-  return { tipo: 'OK', diff: diff.toFixed(1) }
-})
-
-// REQ-1108: Prohibido prellenar horómetro de término; el operador debe digitarlo manualmente.
-
 // Persistir automáticamente cualquier cambio del formulario en localStorage
 watch(form, () => {
   guardarBorradorFormulario()
 }, { deep: true })
+
+// SPEC-088 INV-11: Al cambiar fecha del reporte en Fase 1, refrescar contexto de flota asignada para esa fecha
+watch(() => form.fecha_reporte, (newVal, oldVal) => {
+  if (newVal && oldVal && newVal !== oldVal && faseVisual.value === 1) {
+    cargarContexto()
+  }
+})
 
 const puedeGuardarInicio = computed(() => {
   if (servicioConcluido.value) return false
@@ -1389,27 +1350,7 @@ const puedeGuardarInicio = computed(() => {
   if (errorContexto.value) return false
   if (!esLineaProfesional.value && !equipoSeleccionado.value) return false
   if (!form.fecha_reporte || !form.hora_inicio || enviandoInicio.value) return false
-  if (!esLineaProfesional.value) {
-    if (form.horometro_inicio === null || form.horometro_inicio === '' || Number.isNaN(Number(form.horometro_inicio))) return false
-    if (!form.foto_tablero_inicio) return false
-  }
   return true
-})
-
-const puedeEnviarReport = computed(() => {
-  if (servicioConcluido.value) return false
-  if (esRiggerExclusivoEnIzaje.value) return false
-  if (enviando.value) return false
-
-  if (contingenciaSinFirma.value) {
-    return (motivoSinFirmaCliente.value || '').trim().length >= 5
-  }
-
-  return (
-    form.cliente_nombre.trim().length >= 3 &&
-    form.cliente_rut.trim().length >= 8 &&
-    Boolean(form.cliente_firma_canvas_base64)
-  )
 })
 
 const irAReportMandante = () => {
@@ -1426,30 +1367,6 @@ const irAReportMandante = () => {
     snackbar.color = 'warning'
     snackbar.show = true
     return
-  }
-  if (!esLineaProfesional.value) {
-    if (form.horometro_termino === null || form.horometro_termino === '' || Number.isNaN(Number(form.horometro_termino))) {
-      snackbar.text = '⚠️ El Horómetro Superestructura (Término) es OBLIGATORIO'
-      snackbar.color = 'warning'
-      snackbar.show = true
-      return
-    }
-    if (!form.foto_tablero_termino) {
-      snackbar.text = '⚠️ La Foto del Horómetro Superestructura es OBLIGATORIA'
-      snackbar.color = 'warning'
-      snackbar.show = true
-      return
-    }
-    if (estadoHorometroTermino.value.tipo === 'ERROR_MENOR') {
-      snackbar.text = estadoHorometroTermino.value.mensaje
-      snackbar.color = 'error'
-      snackbar.show = true
-      return
-    }
-    if (estadoHorometroTermino.value.tipo === 'WARNING_DISPARADO') {
-      const confirma = window.confirm(`⚠️ Advertencia de Horómetro Motor:\n\nEl horómetro final (${form.horometro_termino}) genera un incremento de +${estadoHorometroTermino.value.diff} hrs de motor en una jornada de ${calculoHoras.value.efectivas} hrs.\n\n¿Estás seguro de que este valor es correcto y no corresponde al kilometraje/odómetro?`)
-      if (!confirma) return
-    }
   }
   faseVisual.value = 3
   window.scrollTo({ top: 0, behavior: 'smooth' })
@@ -1558,9 +1475,9 @@ const cargarContexto = async (idEqParam = null) => {
         form.horometro_inicio = j.horometro_inicio ? Number(j.horometro_inicio) : null
         form.odometro_inicio = j.odometro_inicio ? Number(j.odometro_inicio) : null
         form.odometro_termino = j.odometro_termino ? Number(j.odometro_termino) : null
-        form.foto_tablero_inicio = j.foto_tablero_inicio || null
+        form.foto_tablero_inicio = j.foto_tablero_inicio || (j.id_doc_foto_inicio ? getStorageUrl(j.id_doc_foto_inicio) : null)
         form.foto_odometro_inicio = j.foto_odometro_inicio || null
-        form.foto_tablero_termino = j.foto_tablero_termino || null
+        form.foto_tablero_termino = j.foto_tablero_termino || (j.id_doc_foto_termino ? getStorageUrl(j.id_doc_foto_termino) : null)
         form.foto_odometro_termino = j.foto_odometro_termino || null
         if (!j.hora_inicio_str && j.fecha_inicio_servicio) {
           try {
@@ -1660,17 +1577,9 @@ const guardarInicioJornada = async () => {
       return
     }
     normalizarHora('hora_inicio')
-    if (!esLineaProfesional.value) {
-      if (form.horometro_inicio === null || form.horometro_inicio === '' || !form.foto_tablero_inicio) {
-        snackbar.text = '⚠️ El Horómetro Superestructura y su Foto son OBLIGATORIOS para iniciar el report.'
-        snackbar.color = 'warning'
-        snackbar.show = true
-        return
-      }
-      if (horometroMinimoInicio.value > 0 && Number(form.horometro_inicio) < horometroMinimoInicio.value) {
-        console.warn(`[REQ-1143] Horómetro de Inicio (${form.horometro_inicio} hrs) menor al último registrado (${horometroMinimoInicio.value} hrs). Registro permitido temporalmente.`)
-      }
-    }
+    const horoIniNorm = (form.horometro_inicio === null || form.horometro_inicio === undefined || form.horometro_inicio === '' || Number.isNaN(Number(form.horometro_inicio)))
+      ? null
+      : Number(form.horometro_inicio)
     enviandoInicio.value = true
 
     // SPEC-133: Subida a Storage API y erradicación de Base64 de la red
@@ -1695,7 +1604,7 @@ const guardarInicioJornada = async () => {
       dia_correlativo: diaCorrelativo.value,
       fecha_reporte: form.fecha_reporte,
       hora_inicio: form.hora_inicio,
-      horometro_inicio: esLineaProfesional.value ? null : form.horometro_inicio,
+      horometro_inicio: esLineaProfesional.value ? null : horoIniNorm,
       odometro_inicio: null,
       id_doc_foto_inicio: idDocFotoInicio,
       id_doc_foto_odometro_inicio: null,
@@ -1785,45 +1694,37 @@ const sellarYTransmitirReport = async () => {
     }
     normalizarHora('hora_inicio')
     normalizarHora('hora_termino')
-    if (!esLineaProfesional.value) {
-      if (form.horometro_termino !== null && form.horometro_termino !== '' && form.horometro_inicio !== null && form.horometro_inicio !== '' && Number(form.horometro_termino) < Number(form.horometro_inicio)) {
-        console.warn(`[REQ-1143] Horómetro de Término (${form.horometro_termino} hrs) menor al Inicial (${form.horometro_inicio} hrs). Registro permitido temporalmente.`)
-      }
-    }
+
+    const motivoContingenciaFinal = (motivoSinFirmaCliente.value || '').trim() || 'Cliente ausente al cierre de faena'
 
     if (contingenciaSinFirma.value) {
-      if (!motivoSinFirmaCliente.value || motivoSinFirmaCliente.value.trim().length < 5) {
-        snackbar.text = '⚠️ Debe indicar el motivo de cierre sin firma del mandante (mínimo 5 caracteres).'
-        snackbar.color = 'warning'
-        snackbar.show = true
-        return
-      }
-      if (!form.cliente_nombre || form.cliente_nombre.trim().length < 3) {
+      if (!form.cliente_nombre || form.cliente_nombre.trim().length < 2) {
         form.cliente_nombre = 'Cliente Ausente (Contingencia)'
       }
-      if (!form.cliente_rut || form.cliente_rut.trim().length < 8) {
+      if (!form.cliente_rut || !form.cliente_rut.trim()) {
         form.cliente_rut = 'S/RUT-CONTINGENCIA'
       }
     } else {
-      if (!form.cliente_nombre || form.cliente_nombre.trim().length < 3) {
+      if (!form.cliente_nombre || form.cliente_nombre.trim().length < 2) {
         snackbar.text = '⚠️ Debes ingresar el Nombre del Supervisor Mandante'
         snackbar.color = 'warning'
         snackbar.show = true
         return
       }
-      if (!form.cliente_rut || form.cliente_rut.trim().length < 8) {
-        snackbar.text = '⚠️ Debes ingresar el RUT del Mandante'
-        snackbar.color = 'warning'
-        snackbar.show = true
-        return
-      }
       if (!form.cliente_firma_canvas_base64) {
-        snackbar.text = '⚠️ La Firma Manuscrita en pantalla es OBLIGATORIA'
+        snackbar.text = '⚠️ Dibuja la Firma del Mandante o marca "Cliente ausente al cierre"'
         snackbar.color = 'warning'
         snackbar.show = true
         return
       }
     }
+
+    const horoIniNorm = (form.horometro_inicio === null || form.horometro_inicio === undefined || form.horometro_inicio === '' || Number.isNaN(Number(form.horometro_inicio)))
+      ? null
+      : Number(form.horometro_inicio)
+    const horoTerNorm = (form.horometro_termino === null || form.horometro_termino === undefined || form.horometro_termino === '' || Number.isNaN(Number(form.horometro_termino)))
+      ? null
+      : Number(form.horometro_termino)
 
     enviando.value = true
     const geo = await obtenerGeolocalizacion()
@@ -1853,7 +1754,19 @@ const sellarYTransmitirReport = async () => {
       } catch (e) { console.warn('[PWA Storage] Fallback foto termino:', e) }
     }
 
+    let firmaDataUrlOptimizada = null
     if (!contingenciaSinFirma.value && form.cliente_firma_canvas_base64) {
+      firmaDataUrlOptimizada = form.cliente_firma_canvas_base64
+      try {
+        const blobFirma = await comprimirImagenABlob(form.cliente_firma_canvas_base64, 600, 0.75)
+        if (blobFirma) {
+          const optimizada = await blobADataUrl(blobFirma)
+          if (optimizada) firmaDataUrlOptimizada = optimizada
+        }
+      } catch (e) {
+        console.warn('[PWA Firma] Fallback DataURL original:', e)
+      }
+
       try {
         idDocFirmaCliente = await procesarYSubirFoto(form.cliente_firma_canvas_base64, {
           modulo: 'reports',
@@ -1881,8 +1794,8 @@ const sellarYTransmitirReport = async () => {
       horas_standby_cliente: Number(form.horas_standby_cliente || 0),
       horas_standby_gsp: Number(form.horas_standby_gsp || 0),
       motivo_standby: form.motivo_standby || null,
-      horometro_inicio: esLineaProfesional.value ? null : form.horometro_inicio,
-      horometro_termino: esLineaProfesional.value ? null : form.horometro_termino,
+      horometro_inicio: esLineaProfesional.value ? null : horoIniNorm,
+      horometro_termino: esLineaProfesional.value ? null : horoTerNorm,
       horometro_chasis_termino: form.horometro_chasis_termino || null,
       odometro_inicio: null,
       odometro_termino: null,
@@ -1891,19 +1804,19 @@ const sellarYTransmitirReport = async () => {
       id_doc_foto_odometro_inicio: null,
       id_doc_foto_odometro_termino: null,
       id_doc_firma_cliente: idDocFirmaCliente,
-      foto_tablero_inicio: idDocFotoInicio ? null : (esLineaProfesional.value ? null : form.foto_tablero_inicio),
-      foto_tablero_termino: idDocFotoTermino ? null : (esLineaProfesional.value ? null : form.foto_tablero_termino),
+      foto_tablero_inicio: idDocFotoInicio ? null : (esLineaProfesional.value ? null : (form.foto_tablero_inicio || null)),
+      foto_tablero_termino: idDocFotoTermino ? null : (esLineaProfesional.value ? null : (form.foto_tablero_termino || null)),
       foto_odometro_inicio: null,
       foto_odometro_termino: null,
       foto_horometro_chasis_termino: form.foto_horometro_chasis_termino || null,
       notas_mecanicas_gsp: form.notas_mecanicas_gsp,
       observacion_trabajo: form.observacion_trabajo,
       cliente_nombre: form.cliente_nombre,
-      cliente_rut: form.cliente_rut,
+      cliente_rut: form.cliente_rut || '',
       cliente_cargo: form.cliente_cargo,
-      cliente_firma_canvas_base64: idDocFirmaCliente ? null : (contingenciaSinFirma.value ? null : form.cliente_firma_canvas_base64),
+      cliente_firma_canvas_base64: contingenciaSinFirma.value ? null : (firmaDataUrlOptimizada || form.cliente_firma_canvas_base64 || null),
       contingencia_sin_firma: Boolean(contingenciaSinFirma.value),
-      motivo_sin_firma_cliente: contingenciaSinFirma.value ? motivoSinFirmaCliente.value.trim() : null,
+      motivo_sin_firma_cliente: contingenciaSinFirma.value ? motivoContingenciaFinal : null,
       latitud_inicio_servicio: geo.latitud,
       longitud_inicio_servicio: geo.longitud,
       accuracy_firma: geo.accuracy,

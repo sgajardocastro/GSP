@@ -390,17 +390,45 @@ const controlVivoController = {
         const lines = crm.lineas_servicio || jf.lineas_servicio || [];
         const relEquipos = relEqMap.get(Number(p.id_proyecto)) || [];
 
-        // Historial completo de reports de la OT (sin fletes puros) y equipos con viajes registrados
+        // Historial completo de reports de la OT (sin fletes puros) y equipos con viajes registrados (REQ-1190: trazabilidad EDP)
         const histSql = `
           SELECT r.id_reporte_avance, r.id_equipo, r.dia_correlativo, r.fecha_reporte,
                  to_char(r.fecha_reporte, 'YYYY-MM-DD') AS fecha_reporte_iso,
                  r.estado_reporte, r.estado_jornada,
+                 r.horas_operadas, r.horas_facturables,
+                 (r.cliente_firma_canvas_base64 IS NOT NULL OR r.codigo_validacion_fes IS NOT NULL OR r.id_doc_pdf IS NOT NULL) AS tiene_respaldo_firma,
                  r.fecha_inicio_servicio, r.fecha_termino_servicio, r.fecha_registro, r.device_timestamp,
                  r.fecha_transmision_termino, r.id_doc_pdf, r.ajustes_analista,
                  r.obs_validador, r.id_user_validador,
-                 CONCAT_WS(' ', u_val.name_frst, u_val.apellido_pat) AS validador_nombre
+                 CONCAT_WS(' ', u_val.name_frst, u_val.apellido_pat) AS validador_nombre,
+                 r.id_edp,
+                 edp_lock.id_edp AS edp_bloqueo_id,
+                 COALESCE(edp_lock.numero_edp, edp.numero_edp) AS edp_bloqueo_numero,
+                 COALESCE(edp_lock.estado_edp, edp.estado_edp) AS edp_bloqueo_estado,
+                 COALESCE(edp_lock.numero_edp, edp.numero_edp) AS numero_edp,
+                 COALESCE(edp_lock.estado_edp, edp.estado_edp) AS estado_edp,
+                 edp.tipo_emision AS tipo_emision_edp, edp.correlativo_edp,
+                 (edp_lock.id_edp IS NOT NULL) AS bloqueado_por_edp
           FROM ${SCHEMA}.tedp_reporte_avance r
           LEFT JOIN ${SCHEMA}.tsec_users u_val ON r.id_user_validador = u_val.id_user
+          LEFT JOIN ${SCHEMA}.tedp_estado_pago edp ON r.id_edp = edp.id_edp
+          LEFT JOIN LATERAL (
+            SELECT ep.id_edp, ep.numero_edp, ep.estado_edp, ep.naturaleza_edp
+            FROM (
+              SELECT e1.id_edp, e1.numero_edp, e1.estado_edp, e1.naturaleza_edp, 1 AS prioridad
+              FROM ${SCHEMA}.tedp_estado_pago e1
+              WHERE e1.id_edp = r.id_edp AND COALESCE(e1.estado_edp, '') != 'ANULADO'
+              UNION ALL
+              SELECT e2.id_edp, e2.numero_edp, e2.estado_edp, e2.naturaleza_edp,
+                     CASE WHEN UPPER(COALESCE(e2.naturaleza_edp, 'DE_COBRO')) = 'DE_COBRO' THEN 1 ELSE 2 END AS prioridad
+              FROM ${SCHEMA}.tedp_estado_pago_reporte epr
+              JOIN ${SCHEMA}.tedp_estado_pago e2 ON epr.id_edp = e2.id_edp
+              WHERE epr.id_reporte_avance = r.id_reporte_avance
+                AND COALESCE(e2.estado_edp, '') != 'ANULADO'
+            ) ep
+            ORDER BY ep.prioridad ASC, ep.id_edp DESC
+            LIMIT 1
+          ) edp_lock ON true
           WHERE r.id_proyecto = $1
             AND COALESCE(r.estado_reporte, '') != 'ANULADO'
             AND (r.token_report IS NULL OR r.token_report NOT LIKE 'FLT-%')
@@ -1043,6 +1071,14 @@ const controlVivoController = {
                   report_firmado: false,
                   id_reporte_avance: null,
                   estado_reporte: null,
+                  horas_operadas_report: 0,
+                  horas_facturables_report: 0,
+                  tiene_termino_report: false,
+                  tiene_respaldo_firma: false,
+                  id_edp: null,
+                  numero_edp: null,
+                  estado_edp: null,
+                  bloqueado_por_edp: false,
                   tiene_viaje: false,
                   id_log_desplazamiento: null,
                   token_viaje: null,
@@ -1081,6 +1117,16 @@ const controlVivoController = {
                 report_firmado: !!rPrev && ['EMITIDO_SELLADO', 'VALIDADO_ANALISTA', 'REGULARIZADO_MANUAL', 'CERRADO', 'REPORT_FIRMADO'].includes(rPrev.estado_reporte),
                 id_reporte_avance: rPrev ? rPrev.id_reporte_avance : null,
                 estado_reporte: rPrev ? rPrev.estado_reporte : null,
+                horas_operadas_report: rPrev ? Number(rPrev.horas_operadas || 0) : 0,
+                horas_facturables_report: rPrev ? Number(rPrev.horas_facturables || 0) : 0,
+                tiene_termino_report: Boolean(rPrev && rPrev.fecha_termino_servicio),
+                tiene_respaldo_firma: Boolean(rPrev && rPrev.tiene_respaldo_firma),
+                id_edp: rPrev?.id_edp || null,
+                numero_edp: rPrev?.edp_bloqueo_numero || rPrev?.numero_edp || null,
+                estado_edp: rPrev?.edp_bloqueo_estado || rPrev?.estado_edp || null,
+                tipo_emision_edp: rPrev?.tipo_emision_edp || null,
+                correlativo_edp: rPrev?.correlativo_edp || null,
+                bloqueado_por_edp: Boolean(rPrev && rPrev.bloqueado_por_edp),
                 obs_validador: (rPrev && rPrev.obs_validador) ? rPrev.obs_validador : (jf.obs_validador_por_dia?.[fechaDia] || null),
                 validador_nombre: rPrev?.validador_nombre || (jf.obs_validador_meta?.[fechaDia]?.autor || null),
                 tiene_viaje: !!vRepr,
@@ -1135,6 +1181,16 @@ const controlVivoController = {
                 report_firmado: !!rPrev && ['EMITIDO_SELLADO', 'VALIDADO_ANALISTA', 'REGULARIZADO_MANUAL', 'CERRADO', 'REPORT_FIRMADO'].includes(rPrev.estado_reporte),
                 id_reporte_avance: rPrev ? rPrev.id_reporte_avance : null,
                 estado_reporte: rPrev ? rPrev.estado_reporte : null,
+                horas_operadas_report: rPrev ? Number(rPrev.horas_operadas || 0) : 0,
+                horas_facturables_report: rPrev ? Number(rPrev.horas_facturables || 0) : 0,
+                tiene_termino_report: Boolean(rPrev && rPrev.fecha_termino_servicio),
+                tiene_respaldo_firma: Boolean(rPrev && rPrev.tiene_respaldo_firma),
+                id_edp: rPrev?.id_edp || null,
+                numero_edp: rPrev?.edp_bloqueo_numero || rPrev?.numero_edp || null,
+                estado_edp: rPrev?.edp_bloqueo_estado || rPrev?.estado_edp || null,
+                tipo_emision_edp: rPrev?.tipo_emision_edp || null,
+                correlativo_edp: rPrev?.correlativo_edp || null,
+                bloqueado_por_edp: Boolean(rPrev && rPrev.bloqueado_por_edp),
                 obs_validador: (rPrev && rPrev.obs_validador) ? rPrev.obs_validador : (jf.obs_validador_por_dia?.[fechaDia] || null),
                 validador_nombre: rPrev?.validador_nombre || (jf.obs_validador_meta?.[fechaDia]?.autor || null),
                 tiene_viaje: !!vRepr,
@@ -1506,6 +1562,66 @@ const controlVivoController = {
       let eqIdKey = id_equipo ? String(id_equipo) : 'TODOS';
       let eqIdNum = parseInt(id_equipo, 10) || 0;
 
+      // Candado de inmutabilidad EDP (REQ-1190 / SPEC-139 / SPEC-142):
+      // Si la jornada o reporte está vinculado a un EDP activo (DE_COBRO o INFORMATIVO no anulado), bloquear mutaciones
+      const checkEdpQuery = id_reporte_avance
+        ? `SELECT r.id_reporte_avance, edp_lock.numero_edp, edp_lock.estado_edp
+           FROM ${SCHEMA}.tedp_reporte_avance r
+           JOIN LATERAL (
+             SELECT e.id_edp, e.numero_edp, e.estado_edp, 1 AS prioridad
+             FROM ${SCHEMA}.tedp_estado_pago e
+             WHERE e.id_edp = r.id_edp AND COALESCE(e.estado_edp, '') != 'ANULADO'
+             UNION ALL
+             SELECT ei.id_edp, ei.numero_edp, ei.estado_edp,
+                    CASE WHEN UPPER(COALESCE(ei.naturaleza_edp, 'DE_COBRO')) = 'DE_COBRO' THEN 1 ELSE 2 END AS prioridad
+             FROM ${SCHEMA}.tedp_estado_pago_reporte epr
+             JOIN ${SCHEMA}.tedp_estado_pago ei ON epr.id_edp = ei.id_edp
+             WHERE epr.id_reporte_avance = r.id_reporte_avance
+               AND COALESCE(ei.estado_edp, '') != 'ANULADO'
+           ) edp_lock ON true
+           WHERE r.id_reporte_avance = $1
+             AND COALESCE(r.estado_reporte, '') != 'ANULADO'
+           ORDER BY edp_lock.prioridad ASC, edp_lock.id_edp DESC
+           LIMIT 1`
+        : `SELECT r.id_reporte_avance, edp_lock.numero_edp, edp_lock.estado_edp
+           FROM ${SCHEMA}.tedp_reporte_avance r
+           JOIN LATERAL (
+             SELECT e.id_edp, e.numero_edp, e.estado_edp, 1 AS prioridad
+             FROM ${SCHEMA}.tedp_estado_pago e
+             WHERE e.id_edp = r.id_edp AND COALESCE(e.estado_edp, '') != 'ANULADO'
+             UNION ALL
+             SELECT ei.id_edp, ei.numero_edp, ei.estado_edp,
+                    CASE WHEN UPPER(COALESCE(ei.naturaleza_edp, 'DE_COBRO')) = 'DE_COBRO' THEN 1 ELSE 2 END AS prioridad
+             FROM ${SCHEMA}.tedp_estado_pago_reporte epr
+             JOIN ${SCHEMA}.tedp_estado_pago ei ON epr.id_edp = ei.id_edp
+             WHERE epr.id_reporte_avance = r.id_reporte_avance
+               AND COALESCE(ei.estado_edp, '') != 'ANULADO'
+           ) edp_lock ON true
+           WHERE r.id_proyecto = $1
+             AND (r.fecha_reporte = $2 OR r.fecha_inicio_servicio::date = $2)
+             AND ($3 = 0 OR r.id_equipo = $3 OR r.id_equipo IS NULL)
+             AND COALESCE(r.estado_reporte, '') != 'ANULADO'
+             AND (r.token_report IS NULL OR r.token_report NOT LIKE 'FLT-%')
+           ORDER BY edp_lock.prioridad ASC, edp_lock.id_edp DESC
+           LIMIT 1`;
+      const checkEdpParams = id_reporte_avance ? [id_reporte_avance] : [id_proyecto, fechaOperativa, eqIdNum];
+      const edpBloqRes = await pool.query(checkEdpQuery, checkEdpParams).catch(() => ({ rows: [] }));
+
+      if (edpBloqRes.rows.length > 0) {
+        const edpBloq = edpBloqRes.rows[0];
+        const numEdp = edpBloq.numero_edp || ('#' + edpBloq.id_edp);
+        const estEdp = edpBloq.estado_edp || 'ACTIVO';
+        const msg = `Inmutabilidad EDP: La jornada/reporte está vinculado al Estado de Pago ${numEdp} (Estado: ${estEdp}). No se permiten modificaciones ni anulación de jornadas mientras forme parte de un Estado de Pago activo. Para anular el report o modificar la jornada, anule previamente el borrador del EDP en CRM.`;
+        return res.status(409).json({
+          success: false,
+          codigo: 'BLOQUEADO_POR_EDP',
+          numero_edp: numEdp,
+          estado_edp: estEdp,
+          message: msg,
+          error: msg
+        });
+      }
+
       // 1. Obtener y actualizar json_field en tpry_proyecto
       const proyRes = await pool.query(
         `SELECT id_proyecto, codi_proyecto, fecha_plan_ini, fecha_plan_fin, json_field FROM ${SCHEMA}.tpry_proyecto WHERE id_proyecto = $1`,
@@ -1521,20 +1637,164 @@ const controlVivoController = {
         try { jsonField = JSON.parse(jsonField); } catch (e) { jsonField = {}; }
       }
 
-      // REQ-1824: Toggle explícito de día laboral / no laboral (FDS o Feriado) desde el botón X / + del Ribbon
+      // REQ-1824 / SPEC-142: Toggle explícito de día laboral / no laboral (FDS o Feriado) desde el botón X / + del Ribbon
       if (clave_actividad === 'TOGGLE_DIA_LABORAL') {
-        if (!jsonField.dias_laborales_override) jsonField.dias_laborales_override = {};
-        jsonField.dias_laborales_override[fechaOperativa] = Boolean(es_laboral);
-        if (jsonField.ejecucion_v1) {
-          if (!jsonField.ejecucion_v1.dias_laborales_override) jsonField.ejecucion_v1.dias_laborales_override = {};
-          jsonField.ejecucion_v1.dias_laborales_override[fechaOperativa] = Boolean(es_laboral);
+        if (Boolean(es_laboral) === true) {
+          if (!jsonField.dias_laborales_override) jsonField.dias_laborales_override = {};
+          jsonField.dias_laborales_override[fechaOperativa] = true;
+          if (jsonField.ejecucion_v1) {
+            if (!jsonField.ejecucion_v1.dias_laborales_override) jsonField.ejecucion_v1.dias_laborales_override = {};
+            jsonField.ejecucion_v1.dias_laborales_override[fechaOperativa] = true;
+          }
+          await pool.query(`UPDATE ${SCHEMA}.tpry_proyecto SET json_field = $1 WHERE id_proyecto = $2`, [JSON.stringify(jsonField), id_proyecto]);
+          return res.json({
+            success: true,
+            message: `Día ${fechaOperativa} actualizado a LABORAL por ${modificadoPor}`,
+            data: { id_proyecto, fecha: fechaOperativa, es_laboral: true }
+          });
         }
-        await pool.query(`UPDATE ${SCHEMA}.tpry_proyecto SET json_field = $1 WHERE id_proyecto = $2`, [JSON.stringify(jsonField), id_proyecto]);
-        return res.json({
-          success: true,
-          message: `Día ${fechaOperativa} actualizado a ${es_laboral ? 'LABORAL' : 'NO LABORAL'} por ${modificadoPor}`,
-          data: { id_proyecto, fecha: fechaOperativa, es_laboral: Boolean(es_laboral) }
-        });
+
+        // Caso es_laboral === false: Anulación y marcación sin servicio
+        const activeReps = await pool.query(`
+          SELECT id_reporte_avance, id_equipo, dia_correlativo, fecha_reporte, estado_reporte,
+                 horas_operadas, horas_facturables, fecha_termino_servicio,
+                 cliente_firma_canvas_base64, codigo_validacion_fes, id_doc_pdf
+          FROM ${SCHEMA}.tedp_reporte_avance
+          WHERE id_proyecto = $1
+            AND (fecha_reporte = $2 OR fecha_inicio_servicio::date = $2)
+            AND ($3 = 0 OR id_equipo = $3 OR id_equipo IS NULL)
+            AND COALESCE(estado_reporte, '') != 'ANULADO'
+            AND (token_report IS NULL OR token_report NOT LIKE 'FLT-%')
+          ORDER BY id_reporte_avance ASC
+        `, [id_proyecto, fechaOperativa, eqIdNum]);
+
+        if (activeReps.rows.length > 0 && req.body.confirmar_anulacion_report !== true) {
+          const rep = activeReps.rows[0];
+          const horasOp = Number(rep.horas_operadas || 0);
+          const tieneTermino = Boolean(rep.fecha_termino_servicio);
+          const tieneFirma = Boolean(rep.cliente_firma_canvas_base64 || rep.codigo_validacion_fes || rep.id_doc_pdf || rep.estado_reporte === 'VALIDADO_ANALISTA');
+          const requiereAdvertenciaReforzada = Boolean(horasOp > 0 || (tieneTermino && tieneFirma));
+
+          return res.status(200).json({
+            success: false,
+            requires_confirmation: true,
+            requiere_advertencia_reforzada: requiereAdvertenciaReforzada,
+            report_detectado: {
+              id_reporte_avance: rep.id_reporte_avance,
+              dia_correlativo: rep.dia_correlativo,
+              fecha_reporte_iso: fechaOperativa,
+              estado_reporte: rep.estado_reporte,
+              horas_operadas: horasOp,
+              horas_facturables: Number(rep.horas_facturables || 0),
+              tiene_termino: tieneTermino,
+              tiene_firma_cliente: tieneFirma
+            }
+          });
+        }
+
+        const client = await pool.connect();
+        try {
+          await client.query('BEGIN');
+          const idsAnulados = activeReps.rows.map(r => r.id_reporte_avance);
+          const isoNow = new Date().toISOString();
+          const motivoAnulacion = motivo || 'Anulación de report y día sin servicio desde Ribbon PMO';
+          const userId = req.user?.id_user || null;
+
+          if (idsAnulados.length > 0) {
+            await client.query(`
+              UPDATE ${SCHEMA}.tedp_reporte_avance
+              SET estado_reporte = 'ANULADO',
+                  estado_jornada = 'ANULADO',
+                  dia_correlativo = NULL,
+                  ajustes_analista = COALESCE(ajustes_analista, '{}'::jsonb) || jsonb_build_object(
+                    'anulacion_pmo', jsonb_build_object(
+                      'anulado_por', $1::text,
+                      'id_user', $2::integer,
+                      'fecha_anulacion', $3::text,
+                      'motivo', $4::text,
+                      'horas_operadas_previas', COALESCE(horas_operadas, 0),
+                      'estado_previo', estado_reporte,
+                      'dia_correlativo_previo', dia_correlativo
+                    )
+                  )
+              WHERE id_reporte_avance = ANY($5::int[])
+            `, [modificadoPor, userId, isoNow, motivoAnulacion, idsAnulados]);
+
+            await client.query(`
+              DELETE FROM ${SCHEMA}.tits_jornada_detalle jd
+              USING ${SCHEMA}.tits_informe_termino i
+              WHERE jd.id_its = i.id_its
+                AND i.id_proyecto = $1
+                AND UPPER(COALESCE(i.estado_its, 'BORRADOR')) IN ('BORRADOR', 'BORRADOR_INCREMENTAL', 'EN_CORRECCION')
+                AND jd.id_reporte_avance = ANY($2::int[])
+            `, [id_proyecto, idsAnulados]);
+          }
+
+          if (!jsonField.dias_laborales_override) jsonField.dias_laborales_override = {};
+          jsonField.dias_laborales_override[fechaOperativa] = false;
+          if (jsonField.ejecucion_v1) {
+            if (!jsonField.ejecucion_v1.dias_laborales_override) jsonField.ejecucion_v1.dias_laborales_override = {};
+            jsonField.ejecucion_v1.dias_laborales_override[fechaOperativa] = false;
+          }
+          if (jsonField.control_vivo_overrides) {
+            if (eqIdKey && jsonField.control_vivo_overrides[eqIdKey]) {
+              delete jsonField.control_vivo_overrides[eqIdKey][fechaOperativa];
+            }
+            if (jsonField.control_vivo_overrides[fechaOperativa]) {
+              delete jsonField.control_vivo_overrides[fechaOperativa];
+            }
+          }
+          await client.query(`UPDATE ${SCHEMA}.tpry_proyecto SET json_field = $1 WHERE id_proyecto = $2`, [JSON.stringify(jsonField), id_proyecto]);
+
+          // Desfase temporal a valores negativos para garantizar cero colisiones con uq_tedp_proyecto_dia_equipo
+          await client.query(`
+            UPDATE ${SCHEMA}.tedp_reporte_avance
+            SET dia_correlativo = -id_reporte_avance
+            WHERE id_proyecto = $1
+              AND COALESCE(estado_reporte, '') != 'ANULADO'
+              AND (token_report IS NULL OR token_report NOT LIKE 'FLT-%')
+          `, [id_proyecto]);
+
+          const reenumRes = await client.query(`
+            WITH renum AS (
+              SELECT id_reporte_avance,
+                     ROW_NUMBER() OVER (
+                       PARTITION BY COALESCE(id_equipo, 0)
+                       ORDER BY fecha_reporte::date ASC, id_reporte_avance ASC
+                     ) AS nuevo_correlativo
+              FROM ${SCHEMA}.tedp_reporte_avance
+              WHERE id_proyecto = $1
+                AND COALESCE(estado_reporte, '') != 'ANULADO'
+                AND (token_report IS NULL OR token_report NOT LIKE 'FLT-%')
+            )
+            UPDATE ${SCHEMA}.tedp_reporte_avance r
+            SET dia_correlativo = renum.nuevo_correlativo
+            FROM renum
+            WHERE r.id_reporte_avance = renum.id_reporte_avance
+            RETURNING r.id_reporte_avance, r.id_equipo, r.dia_correlativo, r.fecha_reporte
+          `, [id_proyecto]);
+
+          await client.query('COMMIT');
+
+          return res.json({
+            success: true,
+            message: idsAnulados.length > 0
+              ? `Día ${fechaOperativa} marcado como NO LABORAL y ${idsAnulados.length} report(s) anulado(s). Días correlativos reenumerados.`
+              : `Día ${fechaOperativa} actualizado a NO LABORAL por ${modificadoPor}`,
+            data: {
+              id_proyecto,
+              fecha: fechaOperativa,
+              es_laboral: false,
+              reports_anulados_ids: idsAnulados,
+              reports_reenumerados: reenumRes.rows
+            }
+          });
+        } catch (txErr) {
+          await client.query('ROLLBACK');
+          throw txErr;
+        } finally {
+          client.release();
+        }
       }
 
       // Vigencia temporal por fecha en tpry_rel_equipo: impedir que una UI cacheada contamine con patente fuera de vigencia
@@ -1674,8 +1934,24 @@ const controlVivoController = {
         return 1;
       };
 
-      // Helper para resolver el operador asignado real de la OT/equipo (evita caer en operador genérico #53/#94)
+      // Helper para resolver el operador asignado real de la OT/equipo (Prioridad Relacional: tpry_rel_persona)
       const resolverOperadorAsignado = async (targetEqId) => {
+        const relUser = await pool.query(
+          `SELECT rp.id_user
+           FROM ${SCHEMA}.tpry_rel_persona rp
+           JOIN ${SCHEMA}.tsec_users u ON rp.id_user = u.id_user
+           WHERE rp.id_proyecto = $1
+             AND COALESCE(rp.estado_real, 'PROGRAMADO') NOT IN ('CANCELADO', 'REEMPLAZADO')
+             AND (UPPER(COALESCE(rp.rol_asignado, '')) LIKE '%OPERADOR%' OR UPPER(COALESCE(rp.rol_asignado, '')) LIKE '%CHOFER%')
+           ORDER BY
+             CASE WHEN $2::int > 0 AND rp.id_equipo = $2::int THEN 0 ELSE 1 END ASC,
+             rp.orden_turno ASC NULLS LAST,
+             rp.id_rel_persona DESC
+           LIMIT 1`,
+          [id_proyecto, Number(targetEqId || 0)]
+        ).catch(() => ({ rows: [] }));
+        if (relUser.rows[0]?.id_user) return Number(relUser.rows[0].id_user);
+
         const ejec = jsonField.ejecucion_v1 || {};
         const crm = jsonField.crm_v1 || {};
         const lines = Array.isArray(crm.lineas_servicio) ? crm.lineas_servicio : (Array.isArray(jsonField.lineas_servicio) ? jsonField.lineas_servicio : []);
@@ -1715,15 +1991,7 @@ const controlVivoController = {
         }
         if (Number(ejec.operador_id) > 0) return Number(ejec.operador_id);
 
-        const relUser = await pool.query(
-          `SELECT u.id_user FROM ${SCHEMA}.tpry_rel_persona rp 
-           JOIN ${SCHEMA}.tsec_users u ON rp.id_user = u.id_user 
-           WHERE rp.id_proyecto = $1 
-             AND (UPPER(rp.rol_asignado) LIKE '%OPERADOR%' OR UPPER(rp.rol_asignado) LIKE '%CHOFER%')
-           ORDER BY rp.id_rel_persona DESC LIMIT 1`,
-          [id_proyecto]
-        ).catch(() => ({ rows: [] }));
-        return relUser.rows[0]?.id_user || 53;
+        return null;
       };
 
       // REQ-1099: Si el usuario limpia el campo (--:--), eliminar override y reabrir jornada si era REPORT_TERMINO
@@ -1793,8 +2061,28 @@ const controlVivoController = {
 
       // 2. Sincronización colateral no destructiva en tablas operativas para que aguas abajo (Conta, RRHH, ITS, EDP) tengan el dato
       const tsHito = `${fechaOperativa} ${hora_real}:00`;
+      const resolverChoferRelacional = async (targetEqId) => {
+        try {
+          const rCh = await pool.query(
+            `SELECT rp.id_user
+             FROM ${SCHEMA}.tpry_rel_persona rp
+             WHERE rp.id_proyecto = $1
+               AND COALESCE(rp.estado_real, 'PROGRAMADO') NOT IN ('CANCELADO', 'REEMPLAZADO')
+               AND (UPPER(COALESCE(rp.rol_asignado, '')) LIKE '%OPERADOR%' OR UPPER(COALESCE(rp.rol_asignado, '')) LIKE '%CHOFER%')
+             ORDER BY
+               CASE WHEN $2::int > 0 AND rp.id_equipo = $2::int THEN 0 ELSE 1 END ASC,
+               rp.orden_turno ASC NULLS LAST,
+               rp.id_rel_persona DESC
+             LIMIT 1`,
+            [id_proyecto, Number(targetEqId || 0)]
+          );
+          if (rCh.rows[0]?.id_user) return Number(rCh.rows[0].id_user);
+        } catch (_) {}
+        return null;
+      };
 
       if (clave_actividad === 'SALIDA_BASE') {
+        const choferRelId = await resolverChoferRelacional(eqIdNum);
         const vExist = await pool.query(
           `SELECT id_log_desplazamiento FROM ${SCHEMA}.tequ_log_desplazamiento 
            WHERE id_proyecto = $1 AND (id_equipo = $2 OR $2 = 0 OR id_equipo IS NULL) 
@@ -1808,19 +2096,21 @@ const controlVivoController = {
             `UPDATE ${SCHEMA}.tequ_log_desplazamiento 
              SET fecha_salida_patio = $1,
                  device_timestamp_salida = COALESCE(device_timestamp_salida, $1::timestamptz),
-                 estado_trayecto = COALESCE(estado_trayecto, 'EN_RUTA')
+                 estado_trayecto = COALESCE(estado_trayecto, 'EN_RUTA'),
+                 id_user_chofer = COALESCE(id_user_chofer, $3)
              WHERE id_log_desplazamiento = $2`,
-            [tsHito, vExist.rows[0].id_log_desplazamiento]
+            [tsHito, vExist.rows[0].id_log_desplazamiento, choferRelId]
           ).catch(() => {});
         } else {
           await pool.query(
             `INSERT INTO ${SCHEMA}.tequ_log_desplazamiento (
-               id_proyecto, id_equipo, fecha_salida_patio, fecha_programada, estado_trayecto, token_viaje, fecha_registro
-             ) VALUES ($1, $2, $3, $4, 'EN_RUTA', $5, CURRENT_TIMESTAMP)`,
-            [id_proyecto, eqIdNum || null, tsHito, fechaOperativa, `vj-${id_proyecto}-${eqIdNum || 1}-${Date.now().toString().slice(-4)}`]
+               id_proyecto, id_equipo, id_user_chofer, fecha_salida_patio, fecha_programada, estado_trayecto, token_viaje, fecha_registro
+             ) VALUES ($1, $2, $3, $4, $5, 'EN_RUTA', $6, CURRENT_TIMESTAMP)`,
+            [id_proyecto, eqIdNum || null, choferRelId, tsHito, fechaOperativa, `vj-${id_proyecto}-${eqIdNum || 1}-${Date.now().toString().slice(-4)}`]
           ).catch(() => {});
         }
       } else if (clave_actividad === 'LLEGADA_FAENA') {
+        const choferRelId = await resolverChoferRelacional(eqIdNum);
         const vExist = await pool.query(
           `SELECT id_log_desplazamiento FROM ${SCHEMA}.tequ_log_desplazamiento 
            WHERE id_proyecto = $1 AND (id_equipo = $2 OR $2 = 0 OR id_equipo IS NULL) 
@@ -1834,19 +2124,21 @@ const controlVivoController = {
             `UPDATE ${SCHEMA}.tequ_log_desplazamiento 
              SET fecha_llegada_faena = $1,
                  device_timestamp_llegada = COALESCE(device_timestamp_llegada, $1::timestamptz),
-                 estado_trayecto = 'ARRIBADO'
+                 estado_trayecto = 'ARRIBADO',
+                 id_user_chofer = COALESCE(id_user_chofer, $3)
              WHERE id_log_desplazamiento = $2`,
-            [tsHito, vExist.rows[0].id_log_desplazamiento]
+            [tsHito, vExist.rows[0].id_log_desplazamiento, choferRelId]
           ).catch(() => {});
         } else {
           await pool.query(
             `INSERT INTO ${SCHEMA}.tequ_log_desplazamiento (
-               id_proyecto, id_equipo, fecha_llegada_faena, fecha_programada, estado_trayecto, token_viaje, fecha_registro
-             ) VALUES ($1, $2, $3, $4, 'ARRIBADO', $5, CURRENT_TIMESTAMP)`,
-            [id_proyecto, eqIdNum || null, tsHito, fechaOperativa, `vj-${id_proyecto}-${eqIdNum || 1}-${Date.now().toString().slice(-4)}`]
+               id_proyecto, id_equipo, id_user_chofer, fecha_llegada_faena, fecha_programada, estado_trayecto, token_viaje, fecha_registro
+             ) VALUES ($1, $2, $3, $4, $5, 'ARRIBADO', $6, CURRENT_TIMESTAMP)`,
+            [id_proyecto, eqIdNum || null, choferRelId, tsHito, fechaOperativa, `vj-${id_proyecto}-${eqIdNum || 1}-${Date.now().toString().slice(-4)}`]
           ).catch(() => {});
         }
       } else if (clave_actividad === 'VIAJE_RETORNO' || clave_actividad === 'LLEGADA_BASE') {
+        const choferRelId = await resolverChoferRelacional(eqIdNum);
         const vRetExist = await pool.query(
           `SELECT id_log_desplazamiento FROM ${SCHEMA}.tequ_log_desplazamiento 
            WHERE id_proyecto = $1 AND (id_equipo = $2 OR $2 = 0 OR id_equipo IS NULL) 
@@ -1860,27 +2152,42 @@ const controlVivoController = {
             await pool.query(
               `UPDATE ${SCHEMA}.tequ_log_desplazamiento 
                SET fecha_salida_faena = $1,
-                   estado_trayecto = COALESCE(estado_trayecto, 'EN_RUTA')
+                   estado_trayecto = COALESCE(estado_trayecto, 'EN_RUTA'),
+                   id_user_chofer = COALESCE(id_user_chofer, $3)
                WHERE id_log_desplazamiento = $2`,
-              [tsHito, vRetExist.rows[0].id_log_desplazamiento]
+              [tsHito, vRetExist.rows[0].id_log_desplazamiento, choferRelId]
             ).catch(() => {});
           } else {
             await pool.query(
               `UPDATE ${SCHEMA}.tequ_log_desplazamiento 
                SET fecha_llegada_patio = $1,
-                   estado_trayecto = 'CONCLUIDO'
+                   estado_trayecto = 'FINALIZADO',
+                   id_user_chofer = COALESCE(id_user_chofer, $3)
                WHERE id_log_desplazamiento = $2`,
-              [tsHito, vRetExist.rows[0].id_log_desplazamiento]
+              [tsHito, vRetExist.rows[0].id_log_desplazamiento, choferRelId]
             ).catch(() => {});
           }
         } else {
           const colRet = clave_actividad === 'VIAJE_RETORNO' ? 'fecha_salida_faena' : 'fecha_llegada_patio';
-          const estRet = clave_actividad === 'VIAJE_RETORNO' ? 'EN_RUTA' : 'CONCLUIDO';
+          const estRet = clave_actividad === 'VIAJE_RETORNO' ? 'EN_RUTA' : 'FINALIZADO';
           await pool.query(
             `INSERT INTO ${SCHEMA}.tequ_log_desplazamiento (
-               id_proyecto, id_equipo, tipo_trayecto, ${colRet}, fecha_programada, estado_trayecto, token_viaje, fecha_registro
-             ) VALUES ($1, $2, 'RETORNO', $3, $4, $5, $6, CURRENT_TIMESTAMP)`,
-            [id_proyecto, eqIdNum || null, tsHito, fechaOperativa, estRet, `vj-ret-${id_proyecto}-${eqIdNum || 1}-${Date.now().toString().slice(-4)}`]
+               id_proyecto, id_equipo, id_user_chofer, tipo_trayecto, ${colRet}, fecha_programada, estado_trayecto, token_viaje, fecha_registro
+             ) VALUES ($1, $2, $3, 'RETORNO', $4, $5, $6, $7, CURRENT_TIMESTAMP)`,
+            [id_proyecto, eqIdNum || null, choferRelId, tsHito, fechaOperativa, estRet, `vj-ret-${id_proyecto}-${eqIdNum || 1}-${Date.now().toString().slice(-4)}`]
+          ).catch(() => {});
+        }
+
+        if (clave_actividad === 'LLEGADA_BASE') {
+          await pool.query(
+            `UPDATE ${SCHEMA}.tequ_log_desplazamiento
+             SET estado_trayecto = 'FINALIZADO',
+                 fecha_llegada_patio = COALESCE(fecha_llegada_patio, $1::timestamptz)
+             WHERE id_proyecto = $2
+               AND (id_equipo = $3 OR $3 = 0 OR id_equipo IS NULL)
+               AND tipo_trayecto = 'RETORNO'
+               AND COALESCE(estado_trayecto, 'ASIGNADO') IN ('ASIGNADO', 'EN_RUTA')`,
+            [tsHito, id_proyecto, eqIdNum]
           ).catch(() => {});
         }
       } else if (clave_actividad === 'REPORT_INICIO' || clave_actividad === 'REPORT_TERMINO') {
@@ -2183,6 +2490,30 @@ const controlVivoController = {
         try { jsonField = JSON.parse(jsonField); } catch (e) { jsonField = {}; }
       }
 
+      // Candado de inmutabilidad EDP (REQ-1190 / SPEC-139)
+      const checkEdpDoc = id_reporte_avance
+        ? `SELECT r.id_reporte_avance, r.id_edp, edp.numero_edp, edp.estado_edp
+           FROM ${SCHEMA}.tedp_reporte_avance r
+           JOIN ${SCHEMA}.tedp_estado_pago edp ON r.id_edp = edp.id_edp
+           WHERE r.id_reporte_avance = $1
+             AND edp.estado_edp IN ('BORRADOR', 'EN_CONTABILIDAD', 'FACTURADO_CONFORME')
+           LIMIT 1`
+        : `SELECT r.id_reporte_avance, r.id_edp, edp.numero_edp, edp.estado_edp
+           FROM ${SCHEMA}.tedp_reporte_avance r
+           JOIN ${SCHEMA}.tedp_estado_pago edp ON r.id_edp = edp.id_edp
+           WHERE r.id_proyecto = $1
+             AND (r.fecha_reporte = $2 OR r.fecha_inicio_servicio::date = $2)
+             AND ($3 = 0 OR r.id_equipo = $3 OR r.id_equipo IS NULL)
+             AND edp.estado_edp IN ('BORRADOR', 'EN_CONTABILIDAD', 'FACTURADO_CONFORME')
+           LIMIT 1`;
+      const edpDocBloq = await pool.query(checkEdpDoc, id_reporte_avance ? [id_reporte_avance] : [id_proyecto, fechaOperativa, eqIdNum]).catch(() => ({ rows: [] }));
+      if (edpDocBloq.rows.length > 0) {
+        return res.status(409).json({
+          success: false,
+          error: `Inmutabilidad EDP: La jornada/reporte está vinculada al Estado de Pago ${edpDocBloq.rows[0].numero_edp}. No se permite adjuntar nuevos documentos a un día liquidado.`
+        });
+      }
+
       // 1. Almacenar archivo en disco y registrar en tfmg_file
       const path_relativo = buildStoragePath('GSP', 'reports');
       const targetDir = path.join(STORAGE_ROOT, path_relativo);
@@ -2312,6 +2643,42 @@ const controlVivoController = {
       const { id_proyecto, fecha, id_reporte_avance } = req.query || req.body || {};
       if (!id_doc || !id_proyecto) {
         return res.status(400).json({ success: false, message: 'id_doc e id_proyecto son requeridos' });
+      }
+
+      // Candado de inmutabilidad EDP (REQ-1190 / SPEC-139)
+      if (id_reporte_avance) {
+        const checkEdpDel = await pool.query(
+          `SELECT r.id_reporte_avance, edp.numero_edp, edp.estado_edp
+           FROM ${SCHEMA}.tedp_reporte_avance r
+           JOIN ${SCHEMA}.tedp_estado_pago edp ON r.id_edp = edp.id_edp
+           WHERE r.id_reporte_avance = $1
+             AND edp.estado_edp IN ('BORRADOR', 'EN_CONTABILIDAD', 'FACTURADO_CONFORME')
+           LIMIT 1`,
+          [id_reporte_avance]
+        ).catch(() => ({ rows: [] }));
+        if (checkEdpDel.rows.length > 0) {
+          return res.status(409).json({
+            success: false,
+            error: `Inmutabilidad EDP: El reporte #${id_reporte_avance} está vinculado al Estado de Pago ${checkEdpDel.rows[0].numero_edp} (Estado: ${checkEdpDel.rows[0].estado_edp}). No se permite eliminar documentos de un día liquidado.`
+          });
+        }
+      } else if (fecha) {
+        const checkEdpFecha = await pool.query(
+          `SELECT r.id_reporte_avance, edp.numero_edp, edp.estado_edp
+           FROM ${SCHEMA}.tedp_reporte_avance r
+           JOIN ${SCHEMA}.tedp_estado_pago edp ON r.id_edp = edp.id_edp
+           WHERE r.id_proyecto = $1
+             AND (r.fecha_reporte = $2 OR r.fecha_inicio_servicio::date = $2)
+             AND edp.estado_edp IN ('BORRADOR', 'EN_CONTABILIDAD', 'FACTURADO_CONFORME')
+           LIMIT 1`,
+          [id_proyecto, String(fecha).split('T')[0]]
+        ).catch(() => ({ rows: [] }));
+        if (checkEdpFecha.rows.length > 0) {
+          return res.status(409).json({
+            success: false,
+            error: `Inmutabilidad EDP: La jornada del ${fecha} está vinculada al Estado de Pago ${checkEdpFecha.rows[0].numero_edp} (Estado: ${checkEdpFecha.rows[0].estado_edp}). No se permite eliminar documentos de un día liquidado.`
+          });
+        }
       }
 
       const proyRes = await pool.query(`SELECT json_field FROM ${SCHEMA}.tpry_proyecto WHERE id_proyecto = $1`, [id_proyecto]);

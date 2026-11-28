@@ -53,9 +53,22 @@
   
   Si no hay equipos, la lista queda vacía y la UI bloquea con un mensaje explícito. Se **elimina** el fallback "primer equipo de toda la flota".
 - **INV-5 (no duplicados):** `/report/guardar` sin `id_reporte_avance` adopta la jornada abierta de la misma OT y equipo canónico (UPDATE) en vez de insertar otra.
-- **INV-6 (no reciclar días):** `/report/inicio-jornada` solo actualiza una jornada abierta si es del **mismo `fecha_reporte`**. Si la jornada abierta es de un día anterior y no es un huérfano confirmado, responde `409 JORNADA_ANTERIOR_ABIERTA` con su fecha y su id para que se cierre primero.
+- **INV-6 (rollover por ventana máxima de turno de 12 hrs sin bloqueo matinal — *Actualizado por `INV-16` en `REQ-1203`*):** `/report/inicio-jornada` actualiza una jornada abierta si pertenece al mismo turno activo. Mientras una jornada en `JORNADA_EN_CURSO` lleve **menos de `12 horas` desde su hora real de inicio (`fecha_inicio_servicio`)**, permanece 100% abierta y en curso (protegiendo turnos nocturnos que cruzan las `00:00 hrs`). Si superó las `12 horas` sin cerrarse, el motor ejecuta automáticamente el **Cierre por Defecto (`INV-16`)** y habilita la nueva jornada sin bloqueo `409`.
 - **INV-7 (fecha local):** toda fecha por defecto se calcula en `America/Santiago`; no se usa `toISOString().split('T')[0]` en este flujo.
 - **INV-8 (usuario real):** `id_user_operador` sale de la persona con rol OPERADOR de la OT; si no hay, se usa el usuario autenticado de la PWA (`localStorage.perfil.id_user`). Nunca `1` ni `55`. Si el backend no puede resolverlo, responde 400.
+- **INV-9 (herencia de modalidad comercial y cero horas mínimas en Valor Fijo):** el Report Diario hereda la modalidad de la cotización comercial (`tpry_proyecto.json_field.crm_v1.lineas_servicio`). Si la línea correspondiente tiene `unidad == 'Valor Fijo'`, o `pisoMinimo == 0`, o no tiene tarificación por hora:
+  - `tedp_reporte_avance.horas_minimas` se persiste obligatoriamente como `0.0`.
+  - `tedp_reporte_avance.unidad_cobro` se persiste como `'VALOR_FIJO'`.
+  - Queda estrictamente prohibido que `resolverPisoMinimoContractualOT` retorne un fallback de `8.0` horas para servicios pactados a suma alzada o sin piso pactado explícito.
+- **INV-10 (desacople de cobro al mandante vs liquidación de RRHH):** en servicios a Valor Fijo, el Report Diario y su PDF oficial omiten toda leyenda de "Piso mínimo contractual" y "Horas a Facturar". Se rotula explícitamente: `Modalidad Comercial: Valor Fijo (Suma Alzada Pactada en OT)`. Las horas operadas y de standby registradas en faena constituyen exclusivamente el respaldo técnico de la faena y la base de cálculo para la liquidación de personal de terreno (viáticos y horas de operador/rigger en RRHH), sin alterar el precio fijo acordado.
+- **INV-11 (invariante de fecha en selección de grúa PWA):** la PWA de terreno (`Surveys.vue` y `ReportDiarioIzaje.vue`) solo ofrece para iniciar o visualizar jornadas aquellas grúas cuya vigencia en `tpry_rel_equipo` contemple la fecha actual (`fecha_hoy_cl BETWEEN fecha_plan_ini AND fecha_plan_fin`) y cuyo estado no sea `REEMPLAZADO` ni `CANCELADO`.
+- **INV-12 (Pureza Documental y Candado Duro Anti-Draft Loop en `reportDiarioPdfService.js` — Ref. `REQ-1198`):**
+  - La generación de PDF de Report Diario acepta el parámetro explícito `excluirAnexos` (por defecto heredado desde `incluir_anexos_dossier` del EDP o del solicitante): cuando `excluirAnexos === true`, omite la concatenación de respaldos escaneados/adjuntos secundarios, entregando exclusivamente la plana oficial sellada con FES (`FES-REP-`).
+  - **Candado Duro Anti-Draft Loop (Inmutable):** Incluso en modo Extendido (`excluirAnexos === false`), `reportDiarioPdfService.js` prohíbe de forma absoluta concatenar como anexo cualquier archivo PDF que:
+    1. Presente estructura o encabezados de Report Diario preliminar/borrador.
+    2. Carezca de sello de firma electrónica FES (`FES-REP-`).
+    3. Tenga OT (`codi_proyecto`), fecha de jornada o `dia_correlativo` discrepante respecto del Report Diario oficial en curso.
+  - Todo anexo que incumpla cualquiera de estas 3 condiciones se descarta automáticamente con traza de auditoría en log (`[INV-12][CANDADO_ANTI_DRAFT]`), impidiendo bucles recursivos o inclusión de borradores obsoletos en el Dossier EDP.
 
 ---
 
@@ -127,9 +140,78 @@ Fixture aislado en `sch_leangsp`: OT de prueba `QA-REQ1060-E2E`, equipo A en `tp
 | TC-07 | Doble inicio el mismo día | Mismo id (UPDATE), 1 sola abierta |
 | TC-08 | Guardar sin `id_reporte_avance` | Adopta (mismo id), 0 abiertas, 0 duplicados |
 | TC-09 | Huérfano confirmado de un día anterior | Ignorado por el resolvedor |
-| TC-10 | Abierta de un día anterior no huérfana + inicio de hoy | 409 `JORNADA_ANTERIOR_ABIERTA` |
+| TC-10 | Abierta de un día anterior + acceso/inicio de hoy (`INV-16`) | Auto-cierra día previo en `CERRADO_POR_DEFECTO` y habilita `200 OK` inicio del día actual sin bloqueo `409` |
 | TC-11 | Inicio sin `id_equipo` | 400 |
 | TC-12 | Guardar sin `id_user_operador` resoluble | 400 (no 55) |
-| TC-13 | Día siguiente | `dia_sugerido` = día anterior + 1 |
+| TC-13 | Día siguiente | `dia_sugerido` = día calendario / correlativo siguiente |
 
 Gate: **100% PASA** en DEV antes de desplegar a PROD. Además: build de la PWA con 0 errores y HTTP 200 en DEV y PROD.
+
+---
+
+## 6. Evolución Estructural `REQ-1203` (28-Nov-2026): Folio Canónico Único, Doble Candado Independiente (EDP vs. ITS), Edición de Fecha de Report y Rollover Diario Automático
+
+### 6.1. `INV-13`: Folio Canónico Único Universal del Report Diario (`REP-{OT}-D{Día}`)
+1. **Regla de Identidad Visual y Documental:**
+   - Todo Report Diario de faena posee un **único folio canónico de negocio**:
+     $$\text{folio\_report} = \text{REP-}\{\text{codi\_proyecto}\}\text{-D}\{\text{dia\_correlativo}\}$$
+     *(Ejemplo: `REP-GSP-2611-00088-D1`)*.
+   - Queda terminantemente prohibido mostrar al usuario o imprimir en PDFs nomenclaturas dispares como `REG-{id_proyecto}-D{dia}-{timestamp}`, `REP-OPERATIVO-{id_reporte_avance}` o `DOC-FIS-{id_reporte_avance}`.
+2. **Los 5 Eslabones E2E del Folio Único:**
+   - **UI / Consola Web (`ModalVisorReport.vue`, `ModalITS.vue`, `ControlOperativoVivo.vue`):** Cabecera del visor de Report y columna `N° REPORT` en Sección 2 del ITS despliegan siempre `REP-{codi_proyecto}-D{dia_correlativo}`.
+   - **API (`reportDiarioController.js`, `itsController.js`):** Todos los endpoints de listado/contexto/ITS exponen `folio_report = REP-${codi_proyecto}-D${dia_correlativo}` y `regularizarReporteManual` deja de generar prefijos `REG-{id_proyecto}-...` visibles como número de report.
+   - **Persistencia PostgreSQL (`tedp_reporte_avance`, `tits_jornada_detalle`):** `tits_jornada_detalle.numero_report` almacena el folio canónico `REP-{codi_proyecto}-D{dia}` (saneándose mediante SQL los registros existentes con `REG-...` o `DOC-FIS-...`).
+   - **PDF Oficial (`reportDiarioPdfService.js` & `itsPdfService.js`):**
+     - Esquina superior derecha del PDF de Report Diario: `FOLIO: REP-{codi_proyecto}-D{dia_correlativo}`.
+     - Recuadro inferior derecho del PDF de Report Diario: cuando aún no está certificado FES, muestra el mismo `REP-{codi_proyecto}-D{dia_correlativo}` (`Registro Operativo en Faena`); cuando está certificado FES, muestra el folio `REP-{codi_proyecto}-D{dia_correlativo}` y debajo el código de verificación legal `Sello FES: FES-REP-...`.
+
+### 6.2. `INV-14`: Doble Candado Independiente por Dominio de Negocio (`candado_comercial_edp` vs. `candado_costos_its`)
+1. **Separación Estructural de Dominios en el Report Diario:**
+   - **Dominio Comercial (Cobro al Cliente $\to$ EDP):** Abarca `fecha_reporte`, `id_equipo`, `hora_inicio`, `hora_termino`, `horas_colacion`, `horas_standby_cliente`, `horas_standby_gsp`, `horas_operadas`, `horas_facturables`, `horas_sobretiempo`, horómetros, odómetros, `observaciones_cliente` y el PDF oficial cara al mandante (`id_doc_pdf`).
+     - Se bloquea con **`candado_comercial_edp = true`** cuando `rep.id_edp IS NOT NULL` (o figura en `tedp_estado_pago_reporte` de un EDP `DE_COBRO` no anulado).
+   - **Dominio Interno de Costos y RRHH (Pago de Personal $\to$ ITS / Remuneraciones):** Abarca exclusivamente la **Sección 3 (`liquidacion_personal_dia`)**: `horas_faena_pagar`, `horas_flete_pagar`, `horas_totales_pagar`, `precio_unitario` (valor hora operador), `monto_viatico_operador`, `horas_totales_rigger` y `monto_viatico_rigger`.
+     - Se bloquea con **`candado_costos_its = true`** **únicamente** cuando el ITS de la OT (`tits_informe_termino.estado_its`) alcanzó su cierre final contable (`estado_its IN ('CONCLUIDO', 'APROBADO', 'RECIBIDO_CONTABILIDAD')`).
+2. **Los 5 Eslabones E2E del Doble Candado:**
+   - **Eslabón 1 — UI (`ModalVisorReport.vue`):**
+     - `getReportsPorProyecto` y `getPendientesAnalista` retornan `estado_its` y `bloqueado_costos_its` junto a `bloqueado_por_edp`.
+     - Si `esLiquidadoEdp === true` y `esCostosItsCerrado === false`: Secciones 1 y 2 permanecen bloqueadas (`🔒 Liquidado en EDP`), mientras que la **Sección 3 (RRHH / Viáticos)** permanece editable con indicador `🔓 Abierto para cierre ITS / RRHH` y el botón de acción rotula **`Guardar Liquidación RRHH con PIN FES`** (ocultando el envío de copia al cliente).
+     - Si `esCostosItsCerrado === true`: los inputs de la Sección 3 quedan `disabled` en la UI con badge `🔒 Costos cerrados en ITS Contabilidad`.
+   - **Eslabón 2 — API (`reportDiarioController.js`):**
+     - En `POST /api/operaciones/report/:id/validar` (y endpoint dedicado `POST /api/operaciones/report/:id/liquidacion-rrhh`):
+       - Si `candado_comercial_edp === true` y el payload intenta modificar cualquier campo comercial (`ajustes` sobre horarios, fecha, equipo, horas facturables), responde `HTTP 409 INMUTABILIDAD_COMERCIAL_EDP`.
+       - Si `candado_comercial_edp === true` pero el cambio es **exclusivamente sobre `liquidacion_personal_dia`** (y `candado_costos_its === false`), valida el PIN FES del usuario autorizado (`PMO`, `OPERACIONES`, `CONTABILIDAD`, `ADMIN`) y **permite el guardado (`HTTP 200 OK`)**.
+       - Si `candado_costos_its === true` y se intenta alterar `liquidacion_personal_dia`, responde `HTTP 409 INMUTABILIDAD_COSTOS_ITS`.
+   - **Eslabón 3 — Persistencia Transaccional y Propagación al ITS (`PostgreSQL`):**
+     - En una misma transacción SQL:
+       1. Actualiza `tedp_reporte_avance.ajustes_analista.liquidacion_personal_dia` registrando sello FES de ajuste RRHH (`codigo_fes_rrhh`, `fecha_ajuste_rrhh`, `usuario_ajuste_rrhh`, delta anterior $\to$ nuevo), **sin tocar columnas comerciales ni regenerar `id_doc_pdf` cuando `candado_comercial_edp === true`**.
+       2. Si existe un ITS abierto para `id_proyecto` (`tits_informe_termino` con `estado_its NOT IN ('CONCLUIDO', 'APROBADO', 'RECIBIDO_CONTABILIDAD')`), sincroniza automáticamente las filas correspondientes de `COSTO_HORA_OPERADOR` y viáticos (`PENSIONES` / alimentación) del día en `tits_costo_operacional` y recalcula los totales de costos y margen en `tits_informe_termino`.
+   - **Eslabón 4 y 5 — Visualización Interna y Documentos PDF:**
+     - El PDF Oficial del Report Diario cara al cliente permanece intacto; el Modal ITS, el PDF del ITS (Sección 3 Contabilidad) y la Perspectiva Contabilidad / Excel RRHH reflejan inmediatamente los nuevos montos de flete y viáticos.
+
+### 6.3. `INV-15`: Edición Gobernada de `fecha_reporte` en el Visor del Report Diario
+1. **Eslabón 1 — UI (`ModalVisorReport.vue`):**
+   - Cuando el analista activa `modoAjuste = true` y `!esLiquidadoEdp`, el campo `Fecha` en la cabecera/bloque de edición se convierte en un `<input type="date" v-model="formAjustes.fecha_reporte" />`.
+2. **Eslabón 2 y 3 — API y Persistencia (`reportDiarioController.js`):**
+   - `validarReportDiario` recibe `ajustes.fecha_reporte` (`YYYY-MM-DD`). Si `candado_comercial_edp === true`, rechaza `409`. En caso contrario:
+     - Actualiza `tedp_reporte_avance.fecha_reporte = $fecha::date` y recompone `fecha_inicio_servicio` y `fecha_termino_servicio` sobre la nueva fecha en zona `America/Santiago`.
+     - Registra trazabilidad en `ajustes_analista` (`valores_originales.fecha_reporte` $\to$ `valores_ajustados.fecha_reporte`).
+     - Reordena `dia_correlativo` ($1..N$) de los reportes activos del equipo/proyecto de forma segura (liberando temporalmente para respetar `uq_tedp_proy_dia_eq_activo`) y sincroniza `tits_jornada_detalle.fecha` si existe ITS en borrador.
+3. **Eslabón 4 y 5 — Web y PDF Oficial:**
+   - Regenera el PDF Oficial del Report Diario con la fecha corregida y el folio actualizado, refrescando de inmediato Torre de Control, ITS y Visor Web.
+
+### 6.4. `INV-16`: Rollover Automático por Tope de Turno de `12 Horas`, Protección de Turnos Nocturnos y Cierre por Defecto de Días sin Reporte
+1. **Propósito Operacional:**
+   - Eliminar toda dependencia de intervención manual de Control de Flota (Yiara Mendoza) cuando un operador olvidó cerrar su jornada o no ingresó el reporte en la PWA, **resguardando íntegramente los turnos nocturnos en curso que cruzan las `00:00 hrs`** bajo la regla laboral/operativa de que ningún turno supera las **`12 horas`**.
+2. **Reglas Deterministas de Rollover y Cierre por Defecto (Evaluación Continua + Lazy Rollover en API):**
+   - **Regla A — Jornada en Curso Activa (`< 12 horas` desde `fecha_inicio_servicio`): NO SE CIERRA:**
+     - Mientras una jornada haya sido iniciada (`estado_reporte = 'JORNADA_EN_CURSO'`) y lleve **menos de `12 horas` transcurridas desde su hora real de inicio (`fecha_inicio_servicio`)**, permanece **100% abierta y en curso**, incluso si ya cruzó las `00:00 hrs` hacia el día calendario siguiente (ej. turno nocturno iniciado a las `21:00 hrs` que finaliza a las `08:00 AM` = `11 horas`).
+     - **Cálculo de Cruce de Medianoche (`+1 día`):** En PWA (`ReportDiarioIzaje.vue`), Backend (`reportDiarioController.js`) y PDF (`reportDiarioPdfService.js`), cuando `hora_termino < hora_inicio` (ej. `21:00` $\to$ `08:00`), `fecha_termino_servicio` se construye sobre `fecha_reporte + 1 día` (`+24h`), computando las horas reales positivas del turno nocturno.
+   - **Regla B — Jornada Expirada por Tope de Turno (`>= 12 horas` desde `fecha_inicio_servicio`):**
+     - Toda jornada en `JORNADA_EN_CURSO` que cumpla o supere las **`12 horas`** desde `fecha_inicio_servicio` sin haber sido cerrada (ej. turno diurno iniciado ayer a las `08:00 AM` que a las `20:00 hrs` cumplió 12 hrs; al día siguiente a las `08:00 AM` ya lleva 24 hrs) se cierra automáticamente en `estado_reporte = 'CERRADO_POR_DEFECTO'`, `estado_jornada = 'CONCLUIDO'`, asignando término base sugerido y marcando en `ajustes_analista`:
+       `{ cierre_automatico_sistema: true, motivo_cierre_auto: 'TOPE_TURNO_12H', sin_firma_mandante: true, requiere_revision_pmo: true, fecha_cierre_auto }`.
+     - Adicionalmente, si el operador en terreno necesita abrir una nueva jornada antes de cumplirse las 12 hrs porque no pudo firmar la anterior, dispone de la acción explícita *"Dejar pendiente para revisión PMO e iniciar nueva jornada"* (cero bloqueos `409`).
+   - **Regla C — Días Operativos Anteriores sin Ningún Registro en PWA (`0` inicios):**
+     - En OTs multi-día activas en faena (`id_proyecto_estado IN (4, 5)` sin retorno concluido), cualquier fecha operativa previa (`fecha < fecha_hoy_cl`) que haya concluido sin ninguna jornada abierta ni cerrada en `tedp_reporte_avance` genera automáticamente su registro en `estado_reporte = 'CERRADO_POR_DEFECTO'`, `estado_jornada = 'SIN_REPORTE_TERRENO'`, `horas_operadas = 0`, `horas_facturables = 0`, avanzando sola la PWA al día actual.
+3. **Impacto en PWA (`Surveys.vue` y `ReportDiarioIzaje.vue`) y Control PMO:**
+   - **PWA Operador:** Si tiene un turno activo `< 12 horas` (diurno o nocturno), entra directo a cerrarlo y firmarlo. Si el turno anterior ya superó las `12 horas` o ayer no se hizo report, amanece directo en la página del nuevo día sin bloqueos `409`.
+   - **Control de Gestión (PMO) / EDP:** Los registros en `'CERRADO_POR_DEFECTO'` aparecen en Torre de Control / Control en Vivo con alerta ámbar `⚠️ Cierre por Defecto (Revisar / Papel)` y requieren validación PMO con PIN FES (o anulación si no hubo faena) antes de poder incluirse en un EDP `DE_COBRO`.

@@ -8,13 +8,145 @@
 const path = require('path');
 const fs = require('fs');
 const os = require('os');
-const { exec } = require('child_process');
+const zlib = require('zlib');
+const { exec, execFileSync } = require('child_process');
 const { v4: uuidv4 } = require('uuid');
 const { PDFDocument } = require('pdf-lib');
 const db = require('../config/dbConfig');
 const { STORAGE_ROOT, resolveStoragePath } = require('../config/storageConfig');
 
-async function resolverFotoComoDataUri(fotoRaw) {
+function decodificarStringPdf(rawStr) {
+  if (!rawStr) return '';
+  return rawStr
+    .replace(/\\([0-7]{1,3})/g, (_, oct) => String.fromCharCode(parseInt(oct, 8)))
+    .replace(/\\n/g, '\n')
+    .replace(/\\r/g, '\r')
+    .replace(/\\t/g, ' ')
+    .replace(/\\([()\\])/g, '$1')
+    .trim();
+}
+
+function extraerTokensDeBufferPdf(pdfBuffer) {
+  if (!pdfBuffer) return [];
+  const buf = Buffer.isBuffer(pdfBuffer) ? pdfBuffer : Buffer.from(pdfBuffer);
+  let pos = 0;
+  const tokens = [];
+
+  while ((pos = buf.indexOf('stream', pos)) !== -1) {
+    let start = pos + 6;
+    if (buf[start] === 13 && buf[start + 1] === 10) start += 2;
+    else if (buf[start] === 10 || buf[start] === 13) start += 1;
+
+    const end = buf.indexOf('endstream', start);
+    if (end === -1) break;
+
+    let slice = buf.slice(start, end);
+    while (slice.length > 0 && (slice[slice.length - 1] === 10 || slice[slice.length - 1] === 13)) {
+      slice = slice.slice(0, -1);
+    }
+
+    try {
+      const inf = zlib.inflateSync(slice).toString('latin1');
+      if (!inf.startsWith('%!PS-AdobeFont') && (inf.includes('Tj') || inf.includes('TJ'))) {
+        const matches = [...inf.matchAll(/\((?:\\.|[^\\)])*\)/g)];
+        for (const m of matches) {
+          const decoded = decodificarStringPdf(m[0].slice(1, -1));
+          if (decoded) tokens.push(decoded);
+        }
+      }
+    } catch (_) {
+      // Ignorar streams de imágenes o fuentes no FlateDecode
+    }
+    pos = end + 9;
+  }
+
+  return tokens;
+}
+
+function extraerTextoLegiblePdf(pdfBuffer, diskPath = null) {
+  const tokens = extraerTokensDeBufferPdf(pdfBuffer);
+  let text = tokens.join(' ');
+
+  if (text.trim().length < 20 && diskPath && fs.existsSync(diskPath)) {
+    try {
+      const out = execFileSync('pdftotext', [diskPath, '-'], { timeout: 4000, encoding: 'utf8' });
+      if (out) text = `${text} ${out}`.trim();
+    } catch (_) {}
+  }
+
+  if (text.trim().length < 20 && pdfBuffer) {
+    try {
+      const rawLatin = (Buffer.isBuffer(pdfBuffer) ? pdfBuffer : Buffer.from(pdfBuffer)).toString('latin1');
+      const rawMatches = [...rawLatin.matchAll(/\((?:\\.|[^\\)]){4,}\)/g)];
+      if (rawMatches.length > 0) {
+        text = `${text} ${rawMatches.map(m => decodificarStringPdf(m[0].slice(1, -1))).join(' ')}`.trim();
+      }
+    } catch (_) {}
+  }
+
+  return text;
+}
+
+/**
+ * Candado Duro Anti-Draft Loop (REQ-1198 / INV-12):
+ * Bloquea cualquier PDF que corresponda a un Report Diario generado por el sistema
+ * (borrador sin FES, folio/OT/fecha discordante o re-subida duplicada de la hoja digital).
+ */
+function esBorradorReportObsoleto(fileRow = {}, pdfBuffer = null, reporte = null, proyecto = null, diskPath = null) {
+  const tipoDoc = String(fileRow?.tipo_doc || '').toUpperCase();
+  const nomOrig = String(fileRow?.name_doc_orig || '').trim();
+  const nomInt = String(fileRow?.name_doc_interno || '').trim();
+
+  if (
+    tipoDoc === 'REPORT_DIARIO' ||
+    (reporte?.id_doc_pdf && fileRow?.id_doc && Number(fileRow.id_doc) === Number(reporte.id_doc_pdf)) ||
+    /^Report_Diario_/i.test(nomOrig) ||
+    /^Report_Diario_/i.test(nomInt)
+  ) {
+    console.warn('[ANTI-DRAFT-LOCK] Anexo bloqueado por pureza documental:', {
+      id_doc: fileRow?.id_doc || null,
+      nombre: nomOrig || nomInt || 'sin_nombre',
+      motivo: 'TIPO_O_NOMBRE_REPORT_DIARIO'
+    });
+    return true;
+  }
+
+  const texto = extraerTextoLegiblePdf(pdfBuffer, diskPath);
+  if (!texto || texto.trim().length === 0) {
+    return false;
+  }
+
+  const norm = texto.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const esHojaReportSistema =
+    /Report\s+Diario\s+Digital/i.test(norm) ||
+    /FOLIO:\s*REP-/i.test(norm) ||
+    /Liquidacion\s+de\s+Jornada\s+y\s+Tiempos\s+de\s+Servicio/i.test(norm) ||
+    /CERTIFICACION\s+DIGITAL\s+ANALISTA\s+PMO/i.test(norm);
+
+  if (esHojaReportSistema) {
+    const tieneFesValido = /FES-REP-\d+/i.test(norm);
+    const dicePendiente = /Pendiente\s+de\s+Validaci[oó]n|PENDIENTE\s+VALIDACI[OÓ]N|Pendiente\s+de\s+Auditor[ií]a|REGISTRO\s+OPERATIVO\s+DE\s+FAENA/i.test(norm);
+    const codiOt = String(proyecto?.codi_proyecto || reporte?.codi_proyecto || '').trim();
+    const otDiscordante = Boolean(codiOt && !norm.toUpperCase().includes(codiOt.toUpperCase()));
+    const diaCorr = reporte?.dia_correlativo ? `D${reporte.dia_correlativo}` : null;
+    const diaDiscordante = Boolean(diaCorr && /FOLIO:\s*REP-/i.test(norm) && !new RegExp(`REP-[A-Z0-9-]+-${diaCorr}\\b`, 'i').test(norm));
+
+    const motivo = !tieneFesValido || dicePendiente
+      ? 'BORRADOR_REPORT_SISTEMA_SIN_FES'
+      : (otDiscordante || diaDiscordante ? 'REPORT_SISTEMA_OT_O_DIA_DISCORDANTE' : 'RE_SUBIDA_DUPLICADA_HOJA_DIGITAL_REPORT');
+
+    console.warn('[ANTI-DRAFT-LOCK] Anexo bloqueado por pureza documental:', {
+      id_doc: fileRow?.id_doc || null,
+      nombre: nomOrig || nomInt || 'sin_nombre',
+      motivo
+    });
+    return true;
+  }
+
+  return false;
+}
+
+async function resolverFotoComoDataUri(fotoRaw, dbConn = db) {
   if (!fotoRaw) return null;
   const str = String(fotoRaw).trim();
   if (str.startsWith('data:image/')) return str;
@@ -23,7 +155,7 @@ async function resolverFotoComoDataUri(fotoRaw) {
   if (matchId && matchId[1]) {
     try {
       const idDoc = parseInt(matchId[1], 10);
-      const fRes = await db.query('SELECT id_doc, mimetype, name_doc_orig, name_doc_interno, path_doc FROM tfmg_file WHERE id_doc = $1', [idDoc]);
+      const fRes = await dbConn.query('SELECT id_doc, mimetype, name_doc_orig, name_doc_interno, path_doc FROM tfmg_file WHERE id_doc = $1', [idDoc]);
       if (fRes.rows.length > 0) {
         const fRow = fRes.rows[0];
         const candNames = [fRow.name_doc_interno, fRow.name_doc_orig].filter(Boolean);
@@ -130,7 +262,20 @@ function formatDateTimeCL(dateStr) {
  * Maquetación HTML del documento oficial del Report Diario
  */
 function buildReportDiarioHtml(data) {
-  const { report, proyecto, validador, codigoFes, validacionUrl } = data;
+  const report = data.report || data.reporte || {};
+  const { proyecto, validacionUrl } = data;
+  const excluirAnexos = Boolean(data?.excluirAnexos);
+  const codigoFes = data.codigoFes || report.codigo_validacion_fes || null;
+  const validador = data.validador || (
+    (report.validador_nombre || report.val_nombre || report.id_user_validador)
+      ? {
+          nombre_completo: report.validador_nombre || null,
+          name_frst: report.val_nombre || report.validador_nombre || 'Control de Gestión',
+          apellido_pat: report.val_apellido ?? '',
+          rut: report.validador_rut || report.val_rut || ''
+        }
+      : null
+  );
 
   const codiOT = report.codi_proyecto || proyecto?.codi_proyecto || `GSP-OT-${report.id_proyecto}`;
   const diaNum = report.dia_correlativo || 1;
@@ -160,13 +305,29 @@ function buildReportDiarioHtml(data) {
     const sub = String(l?.subcategoria || '').toUpperCase();
     return u.includes('MES') || d.includes('MES') || sub.includes('MES') || Number(l?.pisoMinimo || 0) >= 100 || Number(l?.cantidad_horas || 0) >= 100;
   });
-  const esContratoMensual = Boolean(lineaMensual) || String(report.unidad_cobro || '').toUpperCase().includes('MES');
+  const lineaValorFijo = lineasCrm.find(l => {
+    const u = String(l?.unidad || '').toUpperCase();
+    const d = String(l?.descripcion || '').toUpperCase();
+    return u.includes('FIJO') || u.includes('GLOBAL') || u.includes('SUMA ALZADA') || d.includes('VALOR FIJO');
+  });
+  const esValorFijo = Boolean(lineaValorFijo) ||
+    String(report.unidad_cobro || '').toUpperCase().includes('FIJO') ||
+    String(report.unidad_cobro || '').toUpperCase().includes('GLOBAL') ||
+    String(jfProy.crm_v1?.cotizacion?.unidad || '').toUpperCase().includes('FIJO') ||
+    String(jfProy.crm_v1?.snapshot_comercial?.unidad || '').toUpperCase().includes('FIJO');
+
+  const esContratoMensual = !esValorFijo && (Boolean(lineaMensual) || String(report.unidad_cobro || '').toUpperCase().includes('MES'));
   const horasMinimasMes = lineaMensual ? Number(lineaMensual.cantidad_horas || lineaMensual.pisoMinimo || 180) : 180;
 
-  const rawMinimas = (report.horas_minimas !== undefined && report.horas_minimas !== null && String(report.horas_minimas).trim() !== '' && !Number.isNaN(Number(report.horas_minimas)))
-    ? Number(report.horas_minimas)
-    : 8.0;
-  const esSinMinimoDiario = rawMinimas <= 0 || esContratoMensual;
+  const horasMinimasRawInput = (report.horas_minimas !== undefined && report.horas_minimas !== null && String(report.horas_minimas).trim() !== '' && !Number.isNaN(Number(report.horas_minimas)))
+    ? report.horas_minimas
+    : report.horas_minimas_pactadas;
+  const rawMinimas = esValorFijo
+    ? 0.0
+    : ((horasMinimasRawInput !== undefined && horasMinimasRawInput !== null && String(horasMinimasRawInput).trim() !== '' && !Number.isNaN(Number(horasMinimasRawInput)))
+        ? Number(horasMinimasRawInput)
+        : (esContratoMensual ? 0.0 : 8.0));
+  const esSinMinimoDiario = rawMinimas <= 0 || esContratoMensual || esValorFijo;
   const horasMinimas = rawMinimas.toFixed(1);
   const ajHFact = report.ajustes_analista?.valores_ajustados?.horas_facturables ?? report.horas_facturables;
   const tieneFacturablesManual = ajHFact !== undefined && ajHFact !== null && String(ajHFact).trim() !== '' && !Number.isNaN(Number(ajHFact));
@@ -190,14 +351,19 @@ function buildReportDiarioHtml(data) {
   const obraNombre = report.obra_nombre || proyecto?.obra_nombre || 'FAENA PRINCIPAL';
   const obraDireccion = report.obra_direccion || proyecto?.obra_direccion || 'Terreno en Faena';
 
-  const equipoPatente = report.equipo_patente || 'S/P';
-  const equipoModelo = report.equipo_modelo || 'Grúa Móvil Telescópica';
-  const operadorNombre = `${report.op_nombre || ''} ${report.op_apellido || ''}`.trim() || 'Operador en Terreno';
-  const riggerNombre = `${report.rig_nombre || ''} ${report.rig_apellido || ''}`.trim();
+  const equipoPatente = report.equipo_patente || report.patente || 'S/P';
+  const equipoModelo = report.equipo_modelo || report.modelo || 'Grúa Móvil Telescópica';
+  const operadorNombre = `${report.op_nombre || ''} ${report.op_apellido || ''}`.trim() || report.operador_nombre || 'Operador en Terreno';
+  const riggerDesdeJoin = `${report.rig_nombre || ''} ${report.rig_apellido || ''}`.trim();
+  const riggerNombre = riggerDesdeJoin || (report.rigger_nombre && report.rigger_nombre !== 'Rigger' ? String(report.rigger_nombre).trim() : '');
 
-  const fechaValidacionStr = formatDateTimeCL(report.fecha_validacion || new Date());
-  const nombreAnalista = `${validador?.name_frst || report.val_nombre || 'Analista'} ${validador?.apellido_pat || report.val_apellido || 'Control de Gestión'}`.trim();
-  const rutAnalista = validador?.rut || report.val_rut || '16.890.123-K';
+  const fechaValidacionStr = formatDateTimeCL(report.fecha_validacion || report.fecha_firma_fes || new Date());
+  const nombreAnalista = (
+    validador?.nombre_completo ||
+    report.validador_nombre ||
+    `${validador?.name_frst || report.val_nombre || 'Analista'} ${validador?.apellido_pat ?? report.val_apellido ?? 'Control de Gestión'}`
+  ).trim();
+  const rutAnalista = validador?.rut || report.validador_rut || report.val_rut || '16.890.123-K';
 
   const obsClienteRaw = report.observaciones_cliente || report.obs_cliente || report.ajustes_analista?.observaciones_cliente || report.ajustes_analista?.valores_ajustados?.observaciones_cliente || '';
   const obsCliente = typeof obsClienteRaw === 'string' ? obsClienteRaw.trim() : '';
@@ -577,10 +743,10 @@ function buildReportDiarioHtml(data) {
         <td class="lbl">Rigger / Asistente:</td>
         <td class="val">${riggerNombre}</td>
         <td class="lbl">Piso Mínimo Contractual:</td>
-        <td class="val">${esSinMinimoDiario ? `<strong style="color: #047857;">Sin mínimo diario (Modalidad Mensual ${esContratoMensual ? `— ${horasMinimasMes} hrs/mes pactadas en OT` : ''})</strong>` : `<strong style="color: #047857;">${horasMinimas} hrs base</strong> (según OT formal)`}</td>
+        <td class="val">${esValorFijo ? `<strong style="color: #047857;">Sin mínimo diario (Modalidad: Valor Fijo — Suma alzada pactada en OT)</strong>` : (esSinMinimoDiario ? `<strong style="color: #047857;">Sin mínimo diario (Modalidad Mensual ${esContratoMensual ? `— ${horasMinimasMes} hrs/mes pactadas en OT` : ''})</strong>` : `<strong style="color: #047857;">${horasMinimas} hrs base</strong> (según OT formal)`)}</td>
         ` : `
         <td class="lbl">Piso Mínimo Contractual:</td>
-        <td class="val" colspan="3">${esSinMinimoDiario ? `<strong style="color: #047857;">Sin mínimo diario (Modalidad Mensual ${esContratoMensual ? `— ${horasMinimasMes} hrs/mes pactadas en OT` : ''})</strong>` : `<strong style="color: #047857;">${horasMinimas} hrs base</strong> (según OT formal)`}</td>
+        <td class="val" colspan="3">${esValorFijo ? `<strong style="color: #047857;">Sin mínimo diario (Modalidad: Valor Fijo — Suma alzada pactada en OT)</strong>` : (esSinMinimoDiario ? `<strong style="color: #047857;">Sin mínimo diario (Modalidad Mensual ${esContratoMensual ? `— ${horasMinimasMes} hrs/mes pactadas en OT` : ''})</strong>` : `<strong style="color: #047857;">${horasMinimas} hrs base</strong> (según OT formal)`)}</td>
         `}
       </tr>
     </table>
@@ -603,7 +769,7 @@ function buildReportDiarioHtml(data) {
           <td><strong>${horaInicio}</strong></td>
           <td><strong>${horaTermino}</strong></td>
           <td><strong>${colacionTexto}</strong><span class="metric-sub">${Number(horasColacion) > 0 ? `${horasColacion} hrs colación` : 'Sin colación'}</span></td>
-          <td>${esSinMinimoDiario ? '<strong>Sin mín. diario</strong><span class="metric-sub">Acumula mensual</span>' : `${horasMinimas} hrs<span class="metric-sub">Base pactada</span>`}</td>
+          <td>${esValorFijo ? '<strong>Valor Fijo</strong><span class="metric-sub">Suma Alzada OT</span>' : (esSinMinimoDiario ? '<strong>Sin mín. diario</strong><span class="metric-sub">Acumula mensual</span>' : `${horasMinimas} hrs<span class="metric-sub">Base pactada</span>`)}</td>
           <td style="background: #ecfdf5;"><span class="metric-highlight">${horasFacturables} hrs</span><span class="metric-sub">Para Estado Pago</span></td>
           <td>${horasSobretiempo > 0 ? `<strong style="color:#b45309;">+${horasSobretiempo} hrs</strong>` : '0.0 hrs'}<span class="metric-sub">Excedente base</span></td>
         </tr>
@@ -669,8 +835,8 @@ function buildReportDiarioHtml(data) {
       Verificación de validez y descarga oficial en: <strong>${validacionUrl || ((process.env.APP_ENV === 'prod') ? 'https://servidor.leanglobal.cl/lg-gsp-prod/validador-doc' : 'https://servidor.leanglobal.cl/lg-gsp-dev/validador-doc')}</strong>
     </div>
 
-    <!-- 9. ANEXOS DOCUMENTALES E IMÁGENES ADJUNTAS (REQ-1107) -->
-    ${Array.isArray(data.anexosImagenes) && data.anexosImagenes.length > 0 ? data.anexosImagenes.map((anx, idx) => `
+    <!-- 9. ANEXOS DOCUMENTALES E IMÁGENES ADJUNTAS (REQ-1107 / REQ-1198) -->
+    ${!excluirAnexos && Array.isArray(data.anexosImagenes) && data.anexosImagenes.length > 0 ? data.anexosImagenes.map((anx, idx) => `
       <div style="page-break-before: always; padding-top: 6px;">
         <div class="section-header">ANEXO #${idx + 1}: ${anx.titulo || 'DOCUMENTO / EVIDENCIA ADJUNTA'} — ${codiOT} (DÍA ${diaNum})</div>
         <div style="border: 1px solid #cbd5e1; border-radius: 6px; padding: 10px; text-align: center; background: #f8fafc; margin-top: 8px;">
@@ -690,7 +856,8 @@ function buildReportDiarioHtml(data) {
 async function resolverAnexosDelReporte(data) {
   const anexosImagenes = Array.isArray(data.anexosImagenes) ? [...data.anexosImagenes] : [];
   const anexosPdfs = Array.isArray(data.anexosPdfs) ? [...data.anexosPdfs] : [];
-  const rep = data.report || {};
+  const rep = data.report || data.reporte || {};
+  const dbConn = data.db || db;
 
   // SPEC-098 v1.1.0 / REQ-1147: Leer configuración de privacidad del analista (Control de Gestión)
   const ajustes = typeof rep.ajustes_analista === 'string'
@@ -705,7 +872,7 @@ async function resolverAnexosDelReporte(data) {
 
   if (incluirFotoIni) {
     const fotoIniRaw = rep.foto_tablero_inicio || rep.id_doc_foto_inicio || rep.foto_horometro_inicio || rep.foto_horometro || null;
-    const fotoIni = await resolverFotoComoDataUri(fotoIniRaw);
+    const fotoIni = await resolverFotoComoDataUri(fotoIniRaw, dbConn);
     if (fotoIni) {
       anexosImagenes.push({ titulo: 'FOTOGRAFÍA TABLERO / HORÓMETRO INICIO EN TERRENO', dataUri: fotoIni });
     }
@@ -713,13 +880,13 @@ async function resolverAnexosDelReporte(data) {
 
   if (incluirFotoFin) {
     const fotoFinRaw = rep.foto_tablero_termino || rep.id_doc_foto_termino || rep.foto_horometro || null;
-    const fotoFin = await resolverFotoComoDataUri(fotoFinRaw);
+    const fotoFin = await resolverFotoComoDataUri(fotoFinRaw, dbConn);
     if (fotoFin) {
       anexosImagenes.push({ titulo: 'FOTOGRAFÍA TABLERO / HORÓMETRO TÉRMINO EN TERRENO', dataUri: fotoFin });
     }
   }
 
-  // 2. Documentos y fotografías autorizadas por el analista en docs_incluidos_pdf
+  // 2. Documentos y fotografías autorizadas por el analista en docs_incluidos_pdf + respaldo firmado
   const idsAProcesar = new Set();
   if (Array.isArray(privacidad.docs_incluidos_pdf)) {
     privacidad.docs_incluidos_pdf.forEach(id => {
@@ -735,18 +902,22 @@ async function resolverAnexosDelReporte(data) {
     const num = Number(ajustes.id_doc_evidencia);
     if (num && !isNaN(num)) idsAProcesar.add(num);
   }
+  if (rep.id_file_respaldo_firmado) {
+    const num = Number(rep.id_file_respaldo_firmado);
+    if (num && !isNaN(num)) idsAProcesar.add(num);
+  }
 
   for (const idDoc of idsAProcesar) {
     try {
-      const fRes = await db.query('SELECT id_doc, mimetype, name_doc_orig, name_doc_interno, path_doc, tipo_doc FROM tfmg_file WHERE id_doc = $1', [idDoc]);
+      const fRes = await dbConn.query('SELECT id_doc, mimetype, name_doc_orig, name_doc_interno, path_doc, tipo_doc FROM tfmg_file WHERE id_doc = $1', [idDoc]);
       if (fRes.rows.length > 0) {
         const fRow = fRes.rows[0];
-        // PROTOCOLO CERO PARCHES: Un REPORT_DIARIO nunca debe concatenarse como anexo de otro o de sí mismo (evita páginas residuales obsoletas)
-        const esReportDiario = fRow.tipo_doc === 'REPORT_DIARIO' ||
-          Number(fRow.id_doc) === Number(rep.id_doc_pdf) ||
-          String(fRow.name_doc_orig || '').startsWith('Report_Diario_') ||
-          String(fRow.name_doc_interno || '').startsWith('Report_Diario_');
-        if (esReportDiario) {
+        if (fRow.tipo_doc === 'REPORT_DIARIO' || Number(fRow.id_doc) === Number(rep.id_doc_pdf) || /^Report_Diario_/i.test(String(fRow.name_doc_orig || '')) || /^Report_Diario_/i.test(String(fRow.name_doc_interno || ''))) {
+          console.warn('[ANTI-DRAFT-LOCK] Anexo bloqueado por pureza documental:', {
+            id_doc: fRow.id_doc,
+            nombre: fRow.name_doc_orig || fRow.name_doc_interno,
+            motivo: 'REPORT_DIARIO_EXCLUIDO'
+          });
           continue;
         }
 
@@ -756,6 +927,9 @@ async function resolverAnexosDelReporte(data) {
           const mime = String(fRow.mimetype || fRow.mime_type || '').toLowerCase();
           const ext = path.extname(fRow.name_doc_interno || fRow.name_doc_orig || '').toLowerCase();
           if (mime.includes('pdf') || ext === '.pdf') {
+            if (esBorradorReportObsoleto(fRow, buf, rep, data.proyecto, diskPath)) {
+              continue;
+            }
             anexosPdfs.push(buf);
           } else if (mime.startsWith('image/') || ['.jpg', '.jpeg', '.png', '.webp'].includes(ext)) {
             const imgMime = mime.startsWith('image/') ? mime : (ext === '.png' ? 'image/png' : 'image/jpeg');
@@ -774,17 +948,21 @@ async function resolverAnexosDelReporte(data) {
   return { anexosImagenes, anexosPdfs };
 }
 
-async function generarPdfReportDiario(data) {
-  let reportResuelto = data.report || {};
+async function generarPdfReportDiario(params = {}) {
+  const excluirAnexos = Boolean(params?.excluirAnexos);
+  const dbConn = params?.db || db;
+  let reportResuelto = params.report || params.reporte || {};
   if (!reportResuelto.cliente_firma_canvas_base64 && reportResuelto.id_doc_firma_cliente) {
-    const firmaDataUri = await resolverFotoComoDataUri(reportResuelto.id_doc_firma_cliente);
+    const firmaDataUri = await resolverFotoComoDataUri(reportResuelto.id_doc_firma_cliente, dbConn);
     if (firmaDataUri) {
       reportResuelto = { ...reportResuelto, cliente_firma_canvas_base64: firmaDataUri };
     }
   }
-  const dataConFirma = { ...data, report: reportResuelto };
-  const { anexosImagenes, anexosPdfs } = await resolverAnexosDelReporte(dataConFirma);
-  const htmlContent = buildReportDiarioHtml({ ...dataConFirma, anexosImagenes });
+  const dataConFirma = { ...params, report: reportResuelto, reporte: reportResuelto, excluirAnexos };
+  const { anexosImagenes, anexosPdfs } = excluirAnexos
+    ? { anexosImagenes: [], anexosPdfs: [] }
+    : await resolverAnexosDelReporte(dataConFirma);
+  const htmlContent = buildReportDiarioHtml({ ...dataConFirma, anexosImagenes, excluirAnexos });
   const uuid = uuidv4();
   const tmpDir = os.tmpdir();
   const tempHtmlPath = path.join(tmpDir, `rep_${uuid}.html`);
@@ -810,8 +988,8 @@ async function generarPdfReportDiario(data) {
 
     let finalBuffer = fs.readFileSync(tempPdfPath);
 
-    // REQ-1107: Si existen documentos PDF adjuntos como respaldo físico, fusionar sus páginas al final del PDF oficial
-    if (anexosPdfs.length > 0) {
+    // REQ-1107 / REQ-1198: Si existen documentos PDF adjuntos (y excluirAnexos === false), fusionar sus páginas al final del PDF oficial
+    if (!excluirAnexos && anexosPdfs.length > 0) {
       try {
         const mainDoc = await PDFDocument.load(finalBuffer);
         for (const pdfBuf of anexosPdfs) {
@@ -835,5 +1013,6 @@ async function generarPdfReportDiario(data) {
 module.exports = {
   generarPdfReportDiario,
   buildReportDiarioHtml,
-  resolverFotoComoDataUri
+  resolverFotoComoDataUri,
+  esBorradorReportObsoleto
 };

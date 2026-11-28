@@ -1,6 +1,8 @@
 # 📜 Especificación Maestra N° 27: Reportes Diarios, Desplazamiento GPS, Estados de Pago (EDP) y Control de Costos 360°
 
-> **Estado:** ESPECIFICACIÓN MAESTRA OFICIAL Y DISEÑO DE ARQUITECTURA  
+> **⚠️ AVISO DE UNIFICACIÓN SSOT (25-Nov-2026):** Todo lo relativo a **Estados de Pago (EDP), su modelo relacional (`tedp_estado_pago`, `tedp_estado_pago_detalle`, `tedp_estado_pago_reporte`, `tedp_factura_dte`), Carátula Web, PDF Oficial y Facturación DTE** fue absorbido y reemplazado íntegramente por la **Especificación Maestra Unificada [`38_liquidacion_edp_y_facturacion_spec.md`](file:///d:/SGajardo/Google%20Drive/Antigravity/Grúas%20San%20Pablo/Propuesta%20Gestión%20Operación%20Grúas/.agents/specs/38_liquidacion_edp_y_facturacion_spec.md)**. No utilice las secciones de EDP de este archivo.
+
+> **Estado:** ESPECIFICACIÓN HISTÓRICA (Ver `SPEC-038` para EDP y `SPEC-088` para Report Diario)  
 > **Proyecto:** Grúas San Pablo (GSP) / Ecosistema LeanGlobal  
 > **Ubicación en Repositorio:** `.agents/specs/27_modelo_ppd_devengado_edp_spec.md`  
 > **Ámbito:** Preventa Comercial ➔ Unidades de Cobro ➔ Telemetría Desplazamiento GPS ➔ Reportes Diarios (PWA + Firma Manual Cliente) ➔ Imputación Costos 360° ➔ Estados de Pago (EDP) ➔ Anexo Factura ERP

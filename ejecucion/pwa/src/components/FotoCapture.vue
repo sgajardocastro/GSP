@@ -34,8 +34,8 @@
 
     <v-row>
       <v-col v-for="(image, index) in galeria" :key="index" class="d-flex child-flex" cols="3">
-        <v-img :src="image.base64 || image.url" aspect-ratio="1" class="bg-grey-lighten-2 photo-thumb" cover
-          @click="openPreview(image.base64 || image.url)">
+        <v-img :src="resolverFotoUrl(image.base64 || image.url)" aspect-ratio="1" class="bg-grey-lighten-2 photo-thumb" cover
+          @click="openPreview(resolverFotoUrl(image.base64 || image.url))">
           <!-- Loader mientras carga -->
           <template #placeholder>
             <v-row class="fill-height ma-0" justify="center" align="center">
@@ -63,7 +63,7 @@
           <v-btn icon="mdi-close" variant="text" @click="previewOpen = false" />
         </v-card-actions>
         <v-card-text class="pt-0">
-          <v-img :src="previewSrc" max-height="70vh" contain class="rounded" />
+          <v-img :src="resolverFotoUrl(previewSrc)" max-height="70vh" contain class="rounded" />
         </v-card-text>
       </v-card>
     </v-dialog>
@@ -74,8 +74,7 @@
 import { ref, watch } from 'vue'
 import apiAxios from '@/services/api'
 import { abrirCamaraWebRTC } from '@/utils/inAppCamera'
-
-const API_BASE = (process.env.VUE_APP_API_BASE_URL || '').replace(/\/$/, '')
+import { getStorageUrl, resolverFotoUrl } from '@/utils/storage'
 
 const props = defineProps({
   label: String,
@@ -156,8 +155,10 @@ async function onFileChange(event) {
           base64: compressedDataUrl,
           id_doc: idDoc,
           url: idDoc
-            ? `${API_BASE}/v1/storage/view/${idDoc}`
-            : (interno ? `${API_BASE}/archivo/gsp/${interno}` : compressedDataUrl),
+            ? getStorageUrl(idDoc)
+            : (fileObj?.url_view
+              ? resolverFotoUrl(fileObj.url_view)
+              : (interno ? resolverFotoUrl(`/archivo/gsp/${interno}`) : compressedDataUrl)),
           nombre: interno || file.name,
         }
 

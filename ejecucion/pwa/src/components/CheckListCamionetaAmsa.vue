@@ -49,7 +49,7 @@
             </div>
 
             <button type="button" class="photo-preview" :disabled="!fotoSrc(slot.key)" @click="openPreview(fotoSrc(slot.key))">
-              <img v-if="fotoSrc(slot.key)" :src="fotoSrc(slot.key)" :alt="slot.label" class="photo-preview__img" />
+              <img v-if="fotoSrc(slot.key)" :src="resolverFotoUrl(fotoSrc(slot.key))" :alt="slot.label" class="photo-preview__img" />
               <span v-else class="photo-placeholder">
                 <v-icon icon="mdi-car-side" size="28" />
                 <span>{{ slot.placeholder }}</span>
@@ -147,7 +147,7 @@
           <v-btn icon="mdi-close" variant="text" @click="previewOpen = false" />
         </v-card-actions>
         <v-card-text class="pt-0">
-          <v-img :src="previewSrc" max-height="70vh" contain class="rounded" />
+          <v-img :src="resolverFotoUrl(previewSrc)" max-height="70vh" contain class="rounded" />
         </v-card-text>
       </v-card>
     </v-dialog>
@@ -157,8 +157,7 @@
 <script setup>
 import { onMounted, ref, toRef } from 'vue'
 import apiAxios from '@/services/api'
-
-const API_BASE = (process.env.VUE_APP_API_BASE_URL || '').replace(/\/$/, '')
+import { getStorageUrl, resolverFotoUrl } from '@/utils/storage'
 
 const props = defineProps({
   attr: {
@@ -419,7 +418,7 @@ function getFotoSlot(slotKey) {
 
 function fotoSrc(slotKey) {
   const foto = getFotoSlot(slotKey).galeria[0]
-  return foto?.url || foto?.base64 || ''
+  return resolverFotoUrl(foto?.url || foto?.base64 || '')
 }
 
 function setPhotoObs(slotKey, value) {
@@ -454,10 +453,18 @@ async function onPhotoFileChange(event, slotKey) {
   try {
     const compressedDataUrl = await compressImage(file)
     const dataArchivo = await uploadFileFromBase64(compressedDataUrl, file.name, file.type)
+    const fileObj = dataArchivo?.data || dataArchivo?.archivo
+    const idDoc = fileObj?.id_doc ?? fileObj?.id_archivo ?? null
+    const interno = fileObj?.name_doc_interno || ''
     getFotoSlot(slotKey).galeria = [{
       base64: '',
-      url: dataArchivo?.archivo?.name_doc_interno ? `${API_BASE}/archivo/transmac/${dataArchivo.archivo.name_doc_interno}` : compressedDataUrl,
-      nombre: dataArchivo?.archivo?.name_doc_interno || file.name
+      id_doc: idDoc,
+      url: idDoc
+        ? getStorageUrl(idDoc)
+        : (fileObj?.url_view
+          ? resolverFotoUrl(fileObj.url_view)
+          : (interno ? resolverFotoUrl(`/archivo/gsp/${interno}`) : compressedDataUrl)),
+      nombre: interno || file.name
     }]
     touch()
   } catch {

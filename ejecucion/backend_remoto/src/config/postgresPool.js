@@ -21,4 +21,7 @@ pool.on("error", (err) => {
   console.error("Error en la conexión del pool:", err);
 });
 
+// Alias de conveniencia para compatibilidad con código que invoque getClient()
+pool.getClient = () => pool.connect();
+
 module.exports = pool;

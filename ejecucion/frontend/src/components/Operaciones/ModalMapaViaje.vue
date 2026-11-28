@@ -328,6 +328,16 @@
           Grúas San Pablo • Auditoría Telemetría Offline-First
         </span>
         <div class="flex items-center gap-2.5">
+          <button
+            v-if="esAutorizadoCerrarViajePmo && esViajeAbierto"
+            @click="cerrarViajeAdministrativoPmo"
+            :disabled="cerrandoViajePmo"
+            type="button"
+            class="px-3.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white border border-emerald-400/50 rounded-lg font-bold text-xs flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 shadow-lg shadow-emerald-900/30"
+            title="Cerrar administrativamente este viaje pendiente desde Control de Gestión"
+          >
+            <span>{{ cerrandoViajePmo ? '⏳ Cerrando...' : '✓ Cerrar Viaje (PMO)' }}</span>
+          </button>
           <button 
             @click="toggleMaximizacion" 
             type="button" 
@@ -359,6 +369,7 @@
 
 <script setup>
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
+import { apiAxios } from '@/services/api'
 import { resolverFotoUrl } from '@/utils/storage'
 import L from 'leaflet'
 import 'leaflet/dist/leaflet.css'
@@ -379,7 +390,7 @@ const props = defineProps({
   viajesLista: { type: Array, default: () => [] }
 })
 
-const emit = defineEmits(['update:visible', 'close'])
+const emit = defineEmits(['update:visible', 'close', 'viaje-cerrado'])
 
 const mapContainer = ref(null)
 let map = null
@@ -391,10 +402,82 @@ let pingMarkers = []
 const esMaximizada = ref(false)
 const mostrarBitacora = ref(true)
 const viajeSeleccionadoLocal = ref(null)
+const cerrandoViajePmo = ref(false)
+
+const currentUser = computed(() => {
+  try {
+    return JSON.parse(localStorage.getItem('user') || '{}')
+  } catch {
+    return {}
+  }
+})
+
+const esAutorizadoCerrarViajePmo = computed(() => {
+  const u = currentUser.value || {}
+  if (Boolean(u.es_admin) || Boolean(u.isAdmin)) return true
+  const idRol = Number(u.id_rol)
+  if ([1, 6, 31, 32, 35].includes(idRol)) return true
+  const email = String(u.email || '').toLowerCase()
+  const emailsAuth = ['sgajardo', 'controlflota@', 'jponce@', 'logistica@', 'omar.ghiselini@']
+  if (emailsAuth.some(e => email.includes(e))) return true
+  const rolesArr = Array.isArray(u.roles) ? u.roles : []
+  const rolesStr = [...rolesArr, u.name_rol, u.rol]
+    .filter(Boolean)
+    .map(r => String(r).toUpperCase())
+    .join(' ')
+  const tokensAuth = ['ADMIN', 'ADM_COM', 'COORD', 'GSP_PROG', 'GSP_APROB', 'CONTROL', 'GESTION', 'PMO', 'OPERAC', 'LOGIST', 'APROB']
+  if (tokensAuth.some(t => rolesStr.includes(t))) return true
+  return false
+})
 
 const viaje = computed(() => {
   return viajeSeleccionadoLocal.value || props.viaje
 })
+
+const esViajeAbierto = computed(() => {
+  const v = viaje.value
+  if (!v?.id_log_desplazamiento) return false
+  const estTrayecto = String(v.estado_trayecto || '').toUpperCase()
+  const estViaje = String(v.estado_viaje || '').toUpperCase()
+  return ['ASIGNADO', 'EN_RUTA'].includes(estTrayecto) || ['ASIGNADO', 'EN_RUTA'].includes(estViaje)
+})
+
+const cerrarViajeAdministrativoPmo = async () => {
+  const v = viaje.value
+  if (!v?.id_log_desplazamiento) return
+  if (!window.confirm(`¿Cerrar administrativamente este viaje pendiente (${v.tipo_trayecto || 'VIAJE'} • ${v.patente || 'S/P'}) desde Control de Gestión (PMO)?`)) {
+    return
+  }
+  cerrandoViajePmo.value = true
+  try {
+    const { data } = await apiAxios.post(`/operaciones/viaje/cerrar-administrativo/${v.id_log_desplazamiento}`, {
+      id_user: currentUser.value?.id_user,
+      motivo: 'Cerrado administrativamente por Control de Gestión (PMO)'
+    })
+    if (data?.success !== false) {
+      const actualizado = {
+        ...v,
+        ...(data?.data || {}),
+        estado_trayecto: data?.data?.estado_trayecto || 'LLEGADO',
+        estado_viaje: data?.data?.estado_viaje || 'CERRADO_PMO',
+        fecha_llegada_faena: data?.data?.fecha_llegada_faena || v.fecha_llegada_faena || new Date().toISOString()
+      }
+      viajeSeleccionadoLocal.value = actualizado
+      if (props.viaje && Number(props.viaje.id_log_desplazamiento) === Number(v.id_log_desplazamiento)) {
+        Object.assign(props.viaje, actualizado)
+      }
+      alert('✅ Viaje cerrado administrativamente por Control de Gestión (PMO).')
+      emit('viaje-cerrado', actualizado)
+    } else {
+      alert(`❌ No se pudo cerrar el viaje: ${data?.error || data?.message || 'Error desconocido'}`)
+    }
+  } catch (err) {
+    console.error('Error al cerrar viaje administrativamente (PMO):', err)
+    alert('❌ Error al cerrar viaje: ' + (err.response?.data?.error || err.response?.data?.message || err.message))
+  } finally {
+    cerrandoViajePmo.value = false
+  }
+}
 
 const viajesRelacionados = computed(() => {
   if (!Array.isArray(props.viajesLista) || props.viajesLista.length === 0) return []

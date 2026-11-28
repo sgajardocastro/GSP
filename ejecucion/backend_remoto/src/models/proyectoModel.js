@@ -27,7 +27,7 @@ class ProyectoModel {
         p.*,
         CASE
           WHEN p.id_proyecto_estado = 5 AND (
-            its.id_its IS NOT NULL
+            UPPER(COALESCE(its.estado_its, '')) IN ('CONCLUIDO', 'APROBADO')
             OR COALESCE(v_ret.tiene_retorno, false)
             OR (
               COALESCE(rep.reports_cerrados, 0) >= GREATEST(
@@ -50,7 +50,9 @@ class ProyectoModel {
         COALESCE(its.estado_its, p.json_field->>'estado_its') AS estado_its,
         e.razon_social AS nombre_cliente,
         est.nombre_estado,
-        tip.nombre_tipo
+        tip.nombre_tipo,
+        COALESCE(rel_per.personas_asignadas, '[]'::jsonb) AS personas_asignadas,
+        COALESCE(rel_eq.equipos_asignados, '[]'::jsonb) AS equipos_asignados
       FROM tpry_proyecto p
       LEFT JOIN tpar_empresas e ON p.id_empresa_cliente = e.id_empresa
       LEFT JOIN tpry_estado  est ON p.id_proyecto_estado = est.id_proyecto_estado
@@ -76,6 +78,8 @@ class ProyectoModel {
           )::int AS reports_abiertos
         FROM tedp_reporte_avance r
         WHERE r.id_proyecto = p.id_proyecto
+          AND COALESCE(r.estado_reporte, '') != 'ANULADO'
+          AND (r.token_report IS NULL OR r.token_report NOT LIKE 'FLT-%')
       ) rep ON true
       LEFT JOIN LATERAL (
         SELECT EXISTS (
@@ -83,7 +87,10 @@ class ProyectoModel {
           FROM tequ_log_desplazamiento ld
           WHERE ld.id_proyecto = p.id_proyecto
             AND ld.tipo_trayecto = 'RETORNO'
-            AND ld.estado_trayecto IN ('ASIGNADO', 'EN_RUTA', 'ARRIBADO')
+            AND (
+              ld.fecha_llegada_patio IS NOT NULL
+              OR UPPER(COALESCE(ld.estado_trayecto, '')) IN ('ARRIBADO', 'CONCLUIDO', 'FINALIZADO', 'LLEGADO_PATIO')
+            )
         ) AS tiene_retorno
       ) v_ret ON true
       LEFT JOIN LATERAL (
@@ -116,6 +123,43 @@ class ProyectoModel {
           END
         ) elem
       ) cupo ON true
+      LEFT JOIN LATERAL (
+        SELECT COALESCE(jsonb_agg(
+          jsonb_build_object(
+            'id_rel_persona', rp.id_rel_persona,
+            'id_user', rp.id_user,
+            'id_equipo', rp.id_equipo,
+            'rol_asignado', rp.rol_asignado,
+            'orden_turno', rp.orden_turno,
+            'estado_real', rp.estado_real,
+            'nombre_completo', COALESCE(NULLIF(TRIM(COALESCE(u.name_frst, '') || ' ' || COALESCE(u.apellido_pat, '')), ''), NULLIF(u.email, ''), 'Usuario #' || u.id_user)
+          ) ORDER BY rp.orden_turno ASC, rp.id_rel_persona ASC
+        ) FILTER (WHERE rp.id_rel_persona IS NOT NULL), '[]'::jsonb) AS personas_asignadas
+        FROM tpry_rel_persona rp
+        JOIN tsec_users u ON rp.id_user = u.id_user
+        WHERE rp.id_proyecto = p.id_proyecto
+          AND UPPER(COALESCE(rp.estado_real, 'PROGRAMADO')) != 'CANCELADO'
+      ) rel_per ON true
+      LEFT JOIN LATERAL (
+        SELECT COALESCE(jsonb_agg(
+          jsonb_build_object(
+            'id_rel_equipo', re.id_rel_equipo,
+            'id_equipo', re.id_equipo,
+            'rol_equipo', re.rol_equipo,
+            'seccion_asignacion', re.seccion_asignacion,
+            'genera_report_diario', re.genera_report_diario,
+            'estado_real', re.estado_real,
+            'patente', e.patente,
+            'marca', e.marca,
+            'modelo', e.modelo,
+            'codigo_interno', e.codigo_interno
+          ) ORDER BY (re.seccion_asignacion = 'PRINCIPAL' OR re.genera_report_diario = true) DESC, re.id_rel_equipo ASC
+        ) FILTER (WHERE re.id_rel_equipo IS NOT NULL), '[]'::jsonb) AS equipos_asignados
+        FROM tpry_rel_equipo re
+        JOIN tequ_equipo e ON re.id_equipo = e.id_equipo
+        WHERE re.id_proyecto = p.id_proyecto
+          AND UPPER(COALESCE(re.estado_real, 'PROGRAMADO')) != 'CANCELADO'
+      ) rel_eq ON true
     `;
     const conditions = [];
     const values = [];
@@ -147,7 +191,51 @@ class ProyectoModel {
 
   // Obtener un proyecto por ID
   async getProyectoById(id_proyecto) {
-    const query = `SELECT * FROM tpry_proyecto WHERE id_proyecto = $1 LIMIT 1;`;
+    const query = `
+      SELECT 
+        p.*,
+        COALESCE(rel_per.personas_asignadas, '[]'::jsonb) AS personas_asignadas,
+        COALESCE(rel_eq.equipos_asignados, '[]'::jsonb) AS equipos_asignados
+      FROM tpry_proyecto p
+      LEFT JOIN LATERAL (
+        SELECT COALESCE(jsonb_agg(
+          jsonb_build_object(
+            'id_rel_persona', rp.id_rel_persona,
+            'id_user', rp.id_user,
+            'id_equipo', rp.id_equipo,
+            'rol_asignado', rp.rol_asignado,
+            'orden_turno', rp.orden_turno,
+            'estado_real', rp.estado_real,
+            'nombre_completo', COALESCE(NULLIF(TRIM(COALESCE(u.name_frst, '') || ' ' || COALESCE(u.apellido_pat, '')), ''), NULLIF(u.email, ''), 'Usuario #' || u.id_user)
+          ) ORDER BY rp.orden_turno ASC, rp.id_rel_persona ASC
+        ) FILTER (WHERE rp.id_rel_persona IS NOT NULL), '[]'::jsonb) AS personas_asignadas
+        FROM tpry_rel_persona rp
+        JOIN tsec_users u ON rp.id_user = u.id_user
+        WHERE rp.id_proyecto = p.id_proyecto
+          AND UPPER(COALESCE(rp.estado_real, 'PROGRAMADO')) != 'CANCELADO'
+      ) rel_per ON true
+      LEFT JOIN LATERAL (
+        SELECT COALESCE(jsonb_agg(
+          jsonb_build_object(
+            'id_rel_equipo', re.id_rel_equipo,
+            'id_equipo', re.id_equipo,
+            'rol_equipo', re.rol_equipo,
+            'seccion_asignacion', re.seccion_asignacion,
+            'genera_report_diario', re.genera_report_diario,
+            'estado_real', re.estado_real,
+            'patente', e.patente,
+            'marca', e.marca,
+            'modelo', e.modelo,
+            'codigo_interno', e.codigo_interno
+          ) ORDER BY (re.seccion_asignacion = 'PRINCIPAL' OR re.genera_report_diario = true) DESC, re.id_rel_equipo ASC
+        ) FILTER (WHERE re.id_rel_equipo IS NOT NULL), '[]'::jsonb) AS equipos_asignados
+        FROM tpry_rel_equipo re
+        JOIN tequ_equipo e ON re.id_equipo = e.id_equipo
+        WHERE re.id_proyecto = p.id_proyecto
+          AND UPPER(COALESCE(re.estado_real, 'PROGRAMADO')) != 'CANCELADO'
+      ) rel_eq ON true
+      WHERE p.id_proyecto = $1 LIMIT 1;
+    `;
 
     try {
       const { rows } = await this.pool.query(query, [id_proyecto]);

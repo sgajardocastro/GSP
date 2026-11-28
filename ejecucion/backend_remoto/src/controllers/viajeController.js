@@ -236,16 +236,48 @@ const viajeController = {
   // 8. Consultar viaje activo asignado a un usuario (PWA)
   async getViajeActivo(req, res) {
     try {
-      const id_user = req.user?.id_user || req.query.id_user;
+      const id_user = req.params?.id_user || req.user?.id_user || req.query.id_user;
       if (!id_user) {
         return res.status(400).json({ error: 'id_user es requerido' });
       }
 
-      const viaje = await viajeModel.getViajeActivoPorUsuario(id_user);
+      const id_proyecto = req.query?.id_proyecto ? Number(req.query.id_proyecto) : null;
+      const viaje = await viajeModel.getViajeActivoPorUsuario(id_user, { id_proyecto });
       res.json({ activo: !!viaje, data: viaje });
     } catch (err) {
       console.error('Error al consultar viaje activo:', err);
       res.status(500).json({ error: err.message });
+    }
+  },
+
+  // 8.B Cierre administrativo de viaje desde Control de Gestión PMO (REQ-1201)
+  async cerrarViajeAdministrativo(req, res) {
+    try {
+      const idLog = Number(req.params.id_log || req.params.id_log_desplazamiento);
+      if (!idLog) {
+        return res.status(400).json({ success: false, error: 'id_log es requerido y debe ser numérico' });
+      }
+      const { id_user_cierre, id_user, motivo, fecha_cierre } = req.body || {};
+      const userCierre = id_user_cierre || id_user || req.user?.id_user || null;
+
+      const actualizado = await viajeModel.cerrarViajeAdministrativo(idLog, {
+        id_user_cierre: userCierre,
+        motivo: motivo || 'Cierre administrativo Control de Gestión PMO',
+        fecha_cierre: fecha_cierre || null
+      });
+
+      if (!actualizado) {
+        return res.status(404).json({ success: false, error: 'Viaje no encontrado' });
+      }
+
+      return res.status(200).json({
+        success: true,
+        message: 'Viaje cerrado administrativamente por Control de Gestión PMO.',
+        data: actualizado
+      });
+    } catch (err) {
+      console.error('Error en cierre administrativo de viaje:', err);
+      return res.status(500).json({ success: false, error: err.message });
     }
   },
 

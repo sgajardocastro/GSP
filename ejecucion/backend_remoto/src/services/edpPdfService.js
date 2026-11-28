@@ -11,7 +11,18 @@ const fs = require('fs');
 const os = require('os');
 const { exec } = require('child_process');
 const { v4: uuidv4 } = require('uuid');
-const { resolverFotoComoDataUri } = require('./reportDiarioPdfService');
+const { PDFDocument } = require('pdf-lib');
+const { generarPdfReportDiario, resolverFotoComoDataUri } = require('./reportDiarioPdfService');
+
+function sanitizeHtml(str) {
+  if (!str) return '';
+  return String(str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
 
 function formatCLP(val) {
   const num = Math.round(Number(val) || 0);
@@ -114,7 +125,7 @@ function formatearCondicionPagoCrm(crmV1 = {}, jf = {}) {
 }
 
 function buildEdpHtml(data) {
-  const { edp, proyecto, cliente, reports, detalles_adicionales, descuento_tesoreria, firma_comercial, edp_flujo_v1, ordenes_compra, oc_mandante, factura_dte } = data;
+  const { edp, proyecto, cliente, reports, detalles_adicionales, descuento_tesoreria, firma_comercial, edp_flujo_v1, ordenes_compra, oc_mandante, factura_dte, omitirAnexoResumenHtml = false } = data;
   const f1Analista = edp_flujo_v1?.firma_1_analista || null;
   const f2Contabilidad = edp_flujo_v1?.firma_2_contabilidad || null;
   const f3Comercial = edp_flujo_v1?.firma_3_comercial || firma_comercial || null;
@@ -124,6 +135,15 @@ function buildEdpHtml(data) {
   const ultimaFecha = sortedReports[sortedReports.length - 1]?.fecha_reporte;
 
   const numeroEdp = edp?.numero_edp || 'EDP-01';
+  const correlativoEdp = edp?.correlativo_edp || 1;
+  const naturalezaEdp = edp?.naturaleza_edp || 'DE_COBRO';
+  const esInformativo = (naturalezaEdp === 'INFORMATIVO');
+  const tipoEmision = edp?.tipo_emision || 'CIERRE_MENSUAL';
+  const tipoEmisionTexto = esInformativo
+    ? 'INFORMATIVO (SIN COBRO)'
+    : (tipoEmision === 'PARCIAL_AVANCE'
+      ? 'AVANCE PARCIAL'
+      : (tipoEmision === 'TERMINO_ANTICIPADO' ? 'TÉRMINO ANTICIPADO' : 'CIERRE MENSUAL'));
   const fechaEmision = formatDateCL(edp?.fecha_emision || new Date());
   const periodoInicio = formatDateCL(edp?.fecha_corte_inicio || primerFecha || proyecto?.fecha_inicio || new Date());
   const periodoFin = formatDateCL(edp?.fecha_corte_fin || ultimaFecha || primerFecha || proyecto?.fecha_termino || new Date());
@@ -147,6 +167,42 @@ function buildEdpHtml(data) {
   const montoNeto = Number(edp?.monto_neto) || Math.max(0, montoSubtotalBase - montoDescuento);
   const montoIva = Number(edp?.monto_iva) || Math.round(montoNeto * 0.19);
   const montoTotal = Number(edp?.monto_total) || (montoNeto + montoIva);
+
+  // Cuadro Acumulativo de Saldos (SPEC-139 / REQ-1190)
+  const tipoEmisionEdp = String(edp?.tipo_emision || data?.tipo_emision || '').toUpperCase();
+  const esCierreMensual = tipoEmisionEdp === 'CIERRE_MENSUAL';
+  const cuadroAcumulativo = data.cuadro_acumulativo || edp?.cuadro_acumulativo || null;
+  const edpsAnteriores = esCierreMensual ? (edp?.edps_anteriores_json || cuadroAcumulativo?.edps_anteriores || []) : [];
+  const montoDescuentoPrevio = esCierreMensual ? Number(edp?.monto_descuento_edp_anteriores || cuadroAcumulativo?.monto_descuento_edp_anteriores || 0) : 0;
+  const montoAcumuladoObra = esCierreMensual
+    ? Number(edp?.monto_acumulado_obra_neto || cuadroAcumulativo?.monto_acumulado_obra_neto || (montoNeto + montoDescuentoPrevio))
+    : montoNeto;
+  const tieneAcumulativo = esCierreMensual && (montoDescuentoPrevio > 0 || (Array.isArray(edpsAnteriores) && edpsAnteriores.length > 0));
+
+  let rowsEdpsPreviosHtml = '';
+  if (Array.isArray(edpsAnteriores) && edpsAnteriores.length > 0) {
+    rowsEdpsPreviosHtml = edpsAnteriores.map(e => `
+      <tr style="background: #f1f5f9; color: #475569;">
+        <td colspan="4" class="text-right font-bold" style="font-size: 8.5px;">
+          (-) Menos Facturado Anteriormente en ${e.numero_edp || 'EDP Previo'} ${e.folio_factura_erp ? `(Factura #${e.folio_factura_erp})` : ''}:
+        </td>
+        <td class="text-right font-bold font-mono" style="color: #b91c1c;">
+          - ${formatCLP(e.monto_neto)}
+        </td>
+      </tr>
+    `).join('');
+  } else if (montoDescuentoPrevio > 0) {
+    rowsEdpsPreviosHtml = `
+      <tr style="background: #f1f5f9; color: #475569;">
+        <td colspan="4" class="text-right font-bold" style="font-size: 8.5px;">
+          (-) Menos Facturado Anteriormente en EDPs Previos:
+        </td>
+        <td class="text-right font-bold font-mono" style="color: #b91c1c;">
+          - ${formatCLP(montoDescuentoPrevio)}
+        </td>
+      </tr>
+    `;
+  }
 
   // Cálculos de horas desde los reports incluidos
   let totalHorasEfectivas = 0;
@@ -517,11 +573,21 @@ function buildEdpHtml(data) {
     </tr>
   </table>
 
+  ${esInformativo ? `
+  <div style="background: #0284c7; color: #ffffff; padding: 6px 12px; border-radius: 4px; font-size: 9px; font-weight: 900; letter-spacing: 0.5px; margin-bottom: 8px; text-align: center; text-transform: uppercase;">
+    ℹ️ DOCUMENTO DE CONTROL OPERACIONAL INFORMATIVO — NO CONSTITUYE COBRO NI EXIGE EMISIÓN DE FACTURA DTE
+  </div>` : ''}
+
   <table class="title-banner w-full">
     <tr>
       <td style="vertical-align: middle;">
-        <div class="font-mono" style="font-size: 8.5px; color: #fbbf24; font-weight: 800; letter-spacing: 1px; text-transform: uppercase;">DOCUMENTO DE COBRO CONTRACTUAL Y CONCILIACIÓN</div>
-        <div class="font-mono" style="font-size: 15px; font-weight: 900; color: #ffffff;">ESTADO DE PAGO ${numeroEdp}</div>
+        <div class="font-mono" style="font-size: 8.5px; color: ${esInformativo ? '#7dd3fc' : '#fbbf24'}; font-weight: 800; letter-spacing: 1px; text-transform: uppercase;">
+          ${esInformativo ? 'DOCUMENTO INFORMATIVO DE HORAS Y OPERACIONES (SIN EFECTO DE COBRO)' : 'DOCUMENTO DE COBRO CONTRACTUAL Y CONCILIACIÓN'}
+        </div>
+        <div class="font-mono" style="font-size: 14.5px; font-weight: 900; color: #ffffff;">
+          ${esInformativo ? 'ESTADO DE AVANCE INFORMATIVO' : 'ESTADO DE PAGO'} N° ${correlativoEdp} — ${tipoEmisionTexto}
+        </div>
+        <div class="font-mono" style="font-size: 9.5px; color: #cbd5e1; font-weight: 700; margin-top: 1px;">Folio Sistema: ${numeroEdp}</div>
       </td>
       <td style="text-align: right; vertical-align: middle; font-size: 10px;">
         <div class="font-mono font-bold" style="color: #fcd34d; font-size: 12px;">OT: ${codigoOt}</div>
@@ -598,9 +664,18 @@ function buildEdpHtml(data) {
       ${rowDescuentoHtml}
     </tbody>
     <tfoot class="font-mono">
-      <tr>
-        <td colspan="4" class="text-right font-bold">SUBTOTAL NETO A FACTURAR:</td>
-        <td class="text-right font-bold text-dark">${formatCLP(montoNeto)}</td>
+      ${tieneAcumulativo ? `
+      <tr style="background: #f8fafc; color: #0f172a; border-top: 2px solid #0f172a;">
+        <td colspan="4" class="text-right font-bold" style="font-size: 9px;">(+) TOTAL ACUMULADO EN OBRA A LA FECHA:</td>
+        <td class="text-right font-bold text-dark font-mono">${formatCLP(montoAcumuladoObra)}</td>
+      </tr>
+      ${rowsEdpsPreviosHtml}
+      ` : ''}
+      <tr style="background: ${tieneAcumulativo ? '#ecfdf5' : '#ffffff'};">
+        <td colspan="4" class="text-right font-bold" style="${tieneAcumulativo ? 'color: #065f46;' : ''}">
+          ${tieneAcumulativo ? '(=) LÍQUIDO NETO A FACTURAR EN ESTE PERÍODO:' : 'SUBTOTAL NETO A FACTURAR:'}
+        </td>
+        <td class="text-right font-bold text-dark font-mono" style="${tieneAcumulativo ? 'color: #065f46; font-size: 11px;' : ''}">${formatCLP(montoNeto)}</td>
       </tr>
       <tr>
         <td colspan="4" class="text-right font-bold">I.V.A. (19%):</td>
@@ -612,6 +687,14 @@ function buildEdpHtml(data) {
       </tr>
     </tfoot>
   </table>
+
+  ${(edp?.observaciones || edp?.motivo_excepcion) ? `
+  <!-- Observaciones del Estado de Pago (INV-EDP-07) -->
+  <div class="info-box break-inside-avoid" style="margin-top: 8px; border-left: 3px solid #f59e0b; background: #fffbeb;">
+    <span class="section-tag" style="color: #b45309;">OBSERVACIONES DEL ESTADO DE PAGO</span>
+    <div style="font-size: 8.5px; color: #1e293b; margin-top: 3px; line-height: 1.35; white-space: pre-wrap;">${sanitizeHtml([edp?.observaciones, edp?.motivo_excepcion ? `Motivo excepción: ${edp.motivo_excepcion}` : null].filter(Boolean).join('\n'))}</div>
+  </div>
+  ` : ''}
 
   <!-- Cuadro de Firmas de Aprobación (Circuito 2 Hitos FES Internos) -->
   <div class="info-box break-inside-avoid" style="margin-top: 8px;">
@@ -651,7 +734,7 @@ function buildEdpHtml(data) {
   </div>
 
   <!-- ==================== ANEXO: RESPALDOS FIRMADOS ==================== -->
-  ${(reports && reports.length > 0) ? `
+  ${(!omitirAnexoResumenHtml && reports && reports.length > 0) ? `
   <div class="page-break" style="padding-top: 4px;">
     <table class="w-full" style="border-bottom: 2px solid #cbd5e1; padding-bottom: 6px; margin-bottom: 10px;">
       <tr>
@@ -714,19 +797,60 @@ async function compileHtmlWithWkhtmltopdf(htmlContent) {
 
 /**
  * Genera el buffer binario del PDF oficial del Estado de Pago mediante wkhtmltopdf
+ * y concatena las planas oficiales de cada Report Diario validado (REQ-1198)
  */
-async function generarPdfEdpBuffer(edpData) {
-  let reportsResueltos = Array.isArray(edpData?.reports) ? [...edpData.reports] : [];
+async function generarPdfEdpBuffer(data) {
+  const excluirAnexos = data?.excluirAnexos !== undefined
+    ? Boolean(data.excluirAnexos)
+    : !Boolean(data?.edp?.incluir_anexos_dossier);
+
+  let reportsResueltos = Array.isArray(data?.reports) ? [...data.reports] : [];
   if (reportsResueltos.some(r => !r.cliente_firma_canvas_base64 && r.id_doc_firma_cliente)) {
     reportsResueltos = await Promise.all(reportsResueltos.map(async (r) => {
       if (!r.cliente_firma_canvas_base64 && r.id_doc_firma_cliente) {
-        const uri = await resolverFotoComoDataUri(r.id_doc_firma_cliente);
+        const uri = await resolverFotoComoDataUri(r.id_doc_firma_cliente, data?.db);
         if (uri) return { ...r, cliente_firma_canvas_base64: uri };
       }
       return r;
     }));
   }
-  const htmlContent = buildEdpHtml({ ...edpData, reports: reportsResueltos });
+
+  const reportesOficiales = reportsResueltos
+    .filter(r =>
+      r &&
+      r.id_reporte_avance &&
+      String(r.estado_reporte || '').toUpperCase() !== 'ANULADO' &&
+      String(r.estado_reporte || '').toUpperCase() !== 'BORRADOR'
+    )
+    .sort((a, b) => new Date(a.fecha_reporte || 0) - new Date(b.fecha_reporte || 0) || (Number(a.dia_correlativo || 0) - Number(b.dia_correlativo || 0)));
+
+  if (reportesOficiales.length > 0) {
+    const htmlCaratula = buildEdpHtml({
+      ...data,
+      reports: reportsResueltos,
+      omitirAnexoResumenHtml: true
+    });
+    const caratulaBuffer = await compileHtmlWithWkhtmltopdf(htmlCaratula);
+    const masterPdf = await PDFDocument.load(caratulaBuffer);
+
+    for (const rep of reportesOficiales) {
+      const repBuffer = await generarPdfReportDiario({
+        report: rep,
+        reporte: rep,
+        proyecto: data.proyecto,
+        db: data.db,
+        excluirAnexos,
+        codigoFes: rep.codigo_validacion_fes || null
+      });
+      const repPdf = await PDFDocument.load(repBuffer);
+      const copiedPages = await masterPdf.copyPages(repPdf, repPdf.getPageIndices());
+      copiedPages.forEach(p => masterPdf.addPage(p));
+    }
+
+    return Buffer.from(await masterPdf.save());
+  }
+
+  const htmlContent = buildEdpHtml({ ...data, reports: reportsResueltos });
   return await compileHtmlWithWkhtmltopdf(htmlContent);
 }
 

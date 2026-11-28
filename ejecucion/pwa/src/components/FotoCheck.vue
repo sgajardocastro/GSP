@@ -95,7 +95,7 @@
         :key="`foto-check-${idx}`"
         class="photo-thumb-container"
       >
-        <v-img :src="foto.url || foto.base64" cover class="rounded-lg border border-white/10" width="76" height="76" />
+        <v-img :src="resolverFotoUrl(foto.url || foto.base64)" cover class="rounded-lg border border-white/10" width="76" height="76" />
         <button
           type="button"
           class="remove-photo-badge"
@@ -127,6 +127,7 @@
 import { ref, watch } from 'vue'
 import apiAxios from '@/services/api'
 import { abrirCamaraWebRTC } from '@/utils/inAppCamera'
+import { getStorageUrl, resolverFotoUrl } from '@/utils/storage'
 
 const props = defineProps({
   label: String,
@@ -201,8 +202,6 @@ const openDatePicker = () => {
     dateInputRef.value.click()
   }
 }
-
-const API_BASE = (apiAxios.defaults?.baseURL || '').replace(/\/$/, '')
 
 watch(checkActivo, (val) => emit('update:modelValue', val))
 watch(localCantidad, (val) => emit('update:cantidad', val))
@@ -288,7 +287,11 @@ async function onFileChange(event) {
           const nuevoObjeto = {
             base64: compressed,
             id_doc: idDoc,
-            url: idDoc ? `${API_BASE}/v1/storage/view/${idDoc}` : (interno ? `${API_BASE}/archivo/gsp/${interno}` : compressed),
+            url: idDoc
+              ? getStorageUrl(idDoc)
+              : (fileObj?.url_view
+                ? resolverFotoUrl(fileObj.url_view)
+                : (interno ? resolverFotoUrl(`/archivo/gsp/${interno}`) : compressed)),
             nombre: interno || file.name
           }
 

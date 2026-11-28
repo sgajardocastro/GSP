@@ -515,10 +515,10 @@ function conciliarDevengadoProyectoE2E(idProyecto, params = {}) {
       devengado = hayEjecucion ? valorUnitario : 0;
       evidencias.push(hayEjecucion ? 'Valor Fijo devengado 100% por ejecución registrada' : 'Pendiente de inicio en terreno');
     } else if (unidad === 'Traslado Ida' || unidad === 'Traslado Vuelta' || unidad === 'Traslado Ida/Vuelta') {
-      const viajesCompletados = viajesParaLinea.filter(v => v.estado_trayecto === 'LLEGADO' || v.fecha_llegada_faena || v.fecha_llegada_patio);
-      if (viajesCompletados.length > 0 || reportesParaLinea.length > 0) {
-        devengado = valorUnitario;
-        evidencias.push(`Traslado ejecutado con ${viajesCompletados.length} viaje(s) validado(s)`);
+      if (hayEjecucionGlobalProyecto || valorUnitario > 0) {
+        const cantPactada = Math.max(1, Number(linea.cantidad || 1) || 1);
+        devengado = Math.round(cantPactada * valorUnitario);
+        evidencias.push('Traslado devengado 100% comercial pactado (INV-EDP-11)');
       } else {
         devengado = 0;
         evidencias.push('Traslado pendiente de ejecución');
@@ -840,6 +840,17 @@ function esLineaRiggerFantasmaEdp(l) {
   return esPersonalRigger && val <= 0;
 }
 
+function esLineaOperativaNoComercialEdp(l) {
+  if (!l || typeof l !== 'object') return false;
+  const valUnit = Number(l.valorUnitario ?? l.valor_unitario ?? l.precio_unitario ?? l.tarifa ?? l.subtotal ?? 0);
+  const uid = String(l._uid || '');
+  const isBase = l.is_linea_base;
+  if ((isBase === false || uid.startsWith('rel-eq-') || uid.startsWith('op-')) && valUnit <= 0) {
+    return true;
+  }
+  return false;
+}
+
 function esLineaTrasladoEdp(l) {
   if (!l || typeof l !== 'object') return false;
   const tipo = String(l.tipo || l.categoria || '').toUpperCase();
@@ -938,9 +949,21 @@ function conciliarEdpProyectoCanonica({
   itsJornadas = [],
   equiposRelacionales = [],
   ajustesTesoreria = null,
-  registrosViaje = []
+  registrosViaje = [],
+  modoEdp = 'CIERRE_MENSUAL',
+  excepcionPisoMinimo = false,
+  motivoExcepcion = '',
+  reportsPeriodoActual = null,
+  edpsAnteriores = [],
+  montoDescuentoEdpAnteriores = 0,
+  esCorteSegmentado = false,
+  naturalezaEdp = 'DE_COBRO',
+  fletesCobradosAnteriores = [],
+  incluirTraslado = true
 } = {}) {
-  const lineasFiltradas = (Array.isArray(lineasRaw) ? lineasRaw : []).filter(l => !esLineaRiggerFantasmaEdp(l));
+  const lineasFiltradas = (Array.isArray(lineasRaw) ? lineasRaw : []).filter(
+    l => !esLineaRiggerFantasmaEdp(l) && !esLineaOperativaNoComercialEdp(l)
+  );
   const reportsActivos = (Array.isArray(reports) ? reports : []).filter(
     r => String(r?.estado_reporte || '').toUpperCase() !== 'ANULADO'
   );
@@ -977,7 +1000,7 @@ function conciliarEdpProyectoCanonica({
     modalidad = 'VALOR_FIJO';
   }
 
-  // Desplazamientos y Viajes (Regla 1: 50/50 Fletes y Traslados)
+  // Desplazamientos y Viajes (referencia operativa de trayecto; fletes se liquidan al 100% comercial pactado INV-EDP-11)
   const hayReportesEnFaena = reportsActivos.length > 0 || jornadasItsActivas.length > 0;
   const viajesList = Array.isArray(registrosViaje) ? registrosViaje : [];
   const viajesIda = viajesList.filter(v => String(v.tipo_trayecto || '').toUpperCase() === 'IDA');
@@ -1288,48 +1311,45 @@ function conciliarEdpProyectoCanonica({
       let eqIdResuelto = null;
 
       if (esTraslado) {
-        // Regla 1: Fletes y Traslados (Regla 50/50)
-        const esSoloIda = unidU === 'TRASLADO IDA' || descU.includes('SOLO IDA');
-        const esSoloRetorno = unidU === 'TRASLADO RETORNO' || unidU === 'TRASLADO VUELTA' || descU.includes('SOLO RETORNO') || descU.includes('SOLO VUELTA');
+        // INV-EDP-11: Fletes y Traslados -> 100% Comercial Pactado (sin corte 50/50 ni dependencia de marcas GPS)
+        const cantPactada = Math.max(1, Number(l.cantidad || 1) || 1);
+        const pactadoFlete = Math.round(valUnit * cantPactada);
 
         let devengadoFlete = 0;
-        let cantFlete = 1;
-        let estadoFlete = '0% (PENDIENTE)';
+        let cantFlete = 0;
+        let estadoFlete = '0% (NO INCLUIDO EN ESTE CORTE)';
 
-        if (esSoloIda) {
-          if (idaArribada) {
-            devengadoFlete = valUnit;
-            estadoFlete = '100% (IDA CONCLUIDA)';
-          }
-        } else if (esSoloRetorno) {
-          if (retornoConcluido) {
-            devengadoFlete = valUnit;
-            estadoFlete = '100% (RETORNO CONCLUIDO)';
-          }
+        if (incluirTraslado === false) {
+          devengadoFlete = 0;
+          cantFlete = 0;
+          estadoFlete = '0% (NO INCLUIDO EN ESTE CORTE)';
         } else {
-          // Regla 50/50 estándar para Traslado Ida/Vuelta o Flete global
-          if (idaArribada && retornoConcluido) {
-            devengadoFlete = valUnit;
-            estadoFlete = '100% (IDA Y RETORNO)';
-          } else if (idaArribada && !retornoConcluido) {
-            devengadoFlete = Math.round(valUnit * 0.5);
-            cantFlete = 0.5;
-            estadoFlete = '50% (SOLO IDA)';
-          } else if (!idaArribada && retornoConcluido) {
-            devengadoFlete = Math.round(valUnit * 0.5);
-            cantFlete = 0.5;
-            estadoFlete = '50% (SOLO RETORNO)';
+          devengadoFlete = pactadoFlete;
+          cantFlete = cantPactada;
+          estadoFlete = '100% (PACTADO COMERCIAL)';
+        }
+
+        // INV-EDP-4: Deducción de flete previo si ya fue cobrado en un corte anterior
+        const fleteYaCobrado = Array.isArray(fletesCobradosAnteriores)
+          ? fletesCobradosAnteriores.reduce((acc, f) => acc + (Number(f.monto_subtotal) || 0), 0)
+          : 0;
+
+        if (fleteYaCobrado > 0 && (modoEdp === 'PARCIAL_AVANCE' || esCorteSegmentado)) {
+          devengadoFlete = Math.max(0, devengadoFlete - fleteYaCobrado);
+          if (devengadoFlete === 0) {
+            estadoFlete = '0% (COBRADO EN CORTE ANTERIOR)';
+            cantFlete = 0;
           }
         }
 
         sub = devengadoFlete;
-        cantMostrar = (cantFlete === 0.5) ? '0.5' : '1';
+        cantMostrar = String(cantFlete);
         unidadMostrar = unidRaw || 'Traslado Ida/Vuelta';
         subtotalFletesNeto += sub;
 
         detalle_traslados.push({
           concepto: l.descripcion || 'Traslado de Equipo',
-          pactado: valUnit,
+          pactado: pactadoFlete,
           devengado: devengadoFlete,
           estado_devengado: estadoFlete,
           ida_arribada: idaArribada,
@@ -1362,9 +1382,17 @@ function conciliarEdpProyectoCanonica({
         const esBolsa = unidU.includes('HORA');
         if (esBolsa) {
           const bolsaMes = Math.max(1, Number(l.pisoMinimo || l.piso_minimo || l.horas_minimas || l.cantidad_horas || 180));
-          const horasFacturablesBolsa = Math.max(bolsaMes, horasEq);
-          sub = Math.round(horasFacturablesBolsa * valUnit);
-          cantMostrar = `${horasFacturablesBolsa.toFixed(1)} hrs`;
+          const bolsaTotal = bolsaMes * meses;
+          const sinPisoMensual = (modoEdp === 'PARCIAL_AVANCE' || modoEdp === 'TERMINO_ANTICIPADO' || Boolean(excepcionPisoMinimo));
+          if (sinPisoMensual) {
+            const horasFacturablesBolsa = horasEq;
+            cantMostrar = `${horasFacturablesBolsa.toFixed(1)} hrs (Parcial)`;
+            sub = Math.round(horasFacturablesBolsa * valUnit);
+          } else {
+            const horasFacturablesBolsa = Math.max(bolsaTotal, horasEq);
+            cantMostrar = `${horasFacturablesBolsa.toFixed(1)} hrs`;
+            sub = Math.round(horasFacturablesBolsa * valUnit);
+          }
         } else {
           const bolsaMes = Number(l.pisoMinimo || l.piso_minimo || l.horas_minimas || l.cantidad_horas || 0);
           const tarifaExtraMes = Number(l.tarifa_hora_extra || 0);
@@ -1413,15 +1441,16 @@ function conciliarEdpProyectoCanonica({
           ? ((esRelevoSecuencialUnicaLinea && datosItsRelevoConsolidado) ? datosItsRelevoConsolidado : buscarDatosItsParaEquipo(l, eqIdResuelto))
           : null;
 
+        const esSegmentado = Boolean(esCorteSegmentado || modoEdp === 'PARCIAL_AVANCE');
         let hrsAplicar = 0;
         if (datosEq && (datosEq.horas_fact > 0 || datosEq.dias > 0)) {
-          hrsAplicar = (esItsValidado && datosIts && datosIts.horas_fact > datosEq.horas_fact)
+          hrsAplicar = (!esSegmentado && esItsValidado && datosIts && datosIts.horas_fact > datosEq.horas_fact)
             ? datosIts.horas_fact
             : datosEq.horas_fact;
-        } else if (datosIts && datosIts.horas_fact > 0) {
+        } else if (!esSegmentado && datosIts && datosIts.horas_fact > 0) {
           hrsAplicar = datosIts.horas_fact;
         } else if (reportsActivos.length === 0 && jornadasItsActivas.length === 0) {
-          if (Number(itsRow?.total_horas_report) > 0 && !esMultiEquipo) {
+          if (!esSegmentado && Number(itsRow?.total_horas_report) > 0 && !esMultiEquipo) {
             hrsAplicar = Number(itsRow.total_horas_report);
           } else {
             const pisoCot = Number(l.pisoMinimo || l.piso_minimo || l.horas_minimas || l.cantidad_horas || 8);
@@ -1443,6 +1472,10 @@ function conciliarEdpProyectoCanonica({
       } else {
         sub = Number(l.subtotal_calculado || l.subtotal || (valUnit * cant));
         subtotalAdicionalesNeto += sub;
+      }
+
+      if (esTraslado && (incluirTraslado === false || sub === 0) && lineasFiltradas.length > 1) {
+        return;
       }
 
       const subRedondeado = Math.round(sub);
@@ -1568,11 +1601,46 @@ function conciliarEdpProyectoCanonica({
   const montoST = (ajustesTesoreria?.sobretiempo_override !== null && ajustesTesoreria?.sobretiempo_override !== undefined)
     ? Number(ajustesTesoreria.sobretiempo_override)
     : 0;
-  const montoNeto = Math.max(0, Math.round(subtotalBase - descuentoMonto));
-  const montoIva = Math.round(montoNeto * 0.19);
-  const montoTotal = montoNeto + montoIva;
+
+  // Cuadro acumulativo multi-EDP (SPEC-139 / REQ-1190)
+  const montoDescuentoEdpsPrevios = Math.max(
+    0,
+    Math.round(
+      Number(montoDescuentoEdpAnteriores || 0) ||
+      (Array.isArray(edpsAnteriores) ? edpsAnteriores.reduce((acc, e) => acc + Number(e.monto_neto || 0), 0) : 0)
+    )
+  );
+  let subtotalBaseAcumulado = Math.round(subtotalBase);
+  let montoNetoLiquidado = 0;
+
+  if (modoEdp === 'PARCIAL_AVANCE') {
+    // En avance parcial sobre reportes seleccionados, subtotalBase corresponde al neto de este corte
+    montoNetoLiquidado = Math.max(0, Math.round(subtotalBase - descuentoMonto));
+    // El acumulado de obra a la fecha es lo previo facturado + lo de este corte
+    subtotalBaseAcumulado = montoNetoLiquidado + montoDescuentoEdpsPrevios;
+  } else {
+    // En cierre mensual o global con bolsa mínima, subtotalBase representa el total acumulado de la obra
+    montoNetoLiquidado = Math.max(0, Math.round(subtotalBaseAcumulado - descuentoMonto - montoDescuentoEdpsPrevios));
+  }
+
+  const montoIvaLiquidado = Math.round(montoNetoLiquidado * 0.19);
+  const montoTotalLiquidado = montoNetoLiquidado + montoIvaLiquidado;
 
   const horasFactConsolidado = Math.max(totalHorasFacturables, sumaHorasEquiposConciliadas);
+
+  const cuadroAcumulativo = {
+    modo_edp: modoEdp,
+    es_edp_parcial: modoEdp === 'PARCIAL_AVANCE',
+    excepcion_piso_minimo: Boolean(excepcionPisoMinimo),
+    motivo_excepcion: motivoExcepcion || null,
+    monto_acumulado_obra_neto: subtotalBaseAcumulado,
+    monto_descuento_edp_anteriores: montoDescuentoEdpsPrevios,
+    edps_anteriores: edpsAnteriores || [],
+    tiene_edps_anteriores: montoDescuentoEdpsPrevios > 0 || (Array.isArray(edpsAnteriores) && edpsAnteriores.length > 0),
+    liquido_neto_edp: montoNetoLiquidado,
+    iva_19: montoIvaLiquidado,
+    total_bruto: montoTotalLiquidado
+  };
 
   const resumen_financiero = {
     total_horas_operadas: Number(totalHorasOperadas.toFixed(1)),
@@ -1583,16 +1651,21 @@ function conciliarEdpProyectoCanonica({
     subtotal_adicionales_neto: subtotalAdicionalesNeto,
     monto_sobretiempo_neto: montoST,
     descuento_tesoreria: descuentoMonto,
-    subtotal_base: Math.round(subtotalBase),
-    total_neto: montoNeto,
-    iva_19: montoIva,
-    total_bruto: montoTotal,
+    subtotal_base: subtotalBaseAcumulado,
+    monto_acumulado_obra_neto: subtotalBaseAcumulado,
+    monto_descuento_edp_anteriores: montoDescuentoEdpsPrevios,
+    edps_anteriores: edpsAnteriores || [],
+    total_neto: montoNetoLiquidado,
+    monto_neto: montoNetoLiquidado,
+    iva_19: montoIvaLiquidado,
+    monto_iva: montoIvaLiquidado,
+    total_bruto: montoTotalLiquidado,
+    monto_total: montoTotalLiquidado,
+    cuadro_acumulativo: cuadroAcumulativo,
     // Compatibilidad retroactiva con vistas
     monto_equipos_neto: subtotalEquiposNeto,
     monto_flete_neto: subtotalFletesNeto,
     monto_otros_neto: subtotalAdicionalesNeto,
-    monto_iva: montoIva,
-    monto_total: montoTotal,
     dias_totales: Math.max(reportsActivos.length, 1),
     horas_facturables_totales: Number(horasFactConsolidado.toFixed(1)),
     horas_sobretiempo_totales: Number(totalSobretiempo.toFixed(1))
@@ -1605,11 +1678,15 @@ function conciliarEdpProyectoCanonica({
     detalle_traslados,
     lineas_conciliadas,
     detalles_pdf,
-    subtotal_base: Math.round(subtotalBase),
+    subtotal_base: subtotalBaseAcumulado,
     descuento_monto: descuentoMonto,
-    monto_neto: montoNeto,
-    monto_iva: montoIva,
-    monto_total: montoTotal,
+    monto_acumulado_obra_neto: subtotalBaseAcumulado,
+    monto_descuento_edp_anteriores: montoDescuentoEdpsPrevios,
+    edps_anteriores: edpsAnteriores || [],
+    monto_neto: montoNetoLiquidado,
+    monto_iva: montoIvaLiquidado,
+    monto_total: montoTotalLiquidado,
+    cuadro_acumulativo: cuadroAcumulativo,
     total_horas_facturables: Number(horasFactConsolidado.toFixed(1)),
     total_sobretiempo: Number(totalSobretiempo.toFixed(1))
   };
@@ -1679,7 +1756,7 @@ async function calcularLiquidacionProyecto(idProyecto, dbPool, options = {}) {
 
   const repRes = await dbPool.query(`
     SELECT 
-      r.id_reporte_avance, r.id_equipo, r.dia_correlativo, r.fecha_reporte,
+      r.id_reporte_avance, r.id_proyecto, r.id_edp, r.id_equipo, r.dia_correlativo, r.fecha_reporte,
       r.horas_operadas, r.horas_facturables, r.horas_sobretiempo,
       r.horometro_inicio, r.horometro_termino,
       r.cliente_nombre, r.cliente_cargo, r.estado_reporte,
@@ -1763,16 +1840,136 @@ async function calcularLiquidacionProyecto(idProyecto, dbPool, options = {}) {
     }
   } catch (_) {}
 
+  let edpsExistentes = [];
+  try {
+    const edpRes = await dbPool.query(`
+      SELECT 
+        e.id_edp, e.id_proyecto, e.numero_edp, e.correlativo_edp, e.tipo_emision,
+        e.cerrar_ot_al_facturar, e.excepcion_piso_minimo, e.motivo_excepcion,
+        e.monto_neto, e.monto_total, e.monto_acumulado_obra_neto, e.monto_descuento_edp_anteriores,
+        e.edps_anteriores_json, e.fecha_corte_inicio, e.fecha_corte_fin,
+        e.folio_factura_erp, e.estado_edp, e.incluir_traslado,
+        COALESCE(e.incluir_anexos_dossier, false) AS incluir_anexos_dossier
+      FROM tedp_estado_pago e
+      WHERE e.id_proyecto = $1 AND COALESCE(e.estado_edp, '') != 'ANULADO'
+      ORDER BY e.correlativo_edp ASC, e.id_edp ASC;
+    `, [idProy]);
+    edpsExistentes = edpRes.rows || [];
+  } catch (_) {
+    try {
+      const edpResFallback = await dbPool.query(`
+        SELECT 
+          e.id_edp, e.id_proyecto, e.numero_edp, e.correlativo_edp, e.tipo_emision,
+          e.cerrar_ot_al_facturar, e.excepcion_piso_minimo, e.motivo_excepcion,
+          e.monto_neto, e.monto_total, e.monto_acumulado_obra_neto, e.monto_descuento_edp_anteriores,
+          e.edps_anteriores_json, e.fecha_corte_inicio, e.fecha_corte_fin,
+          e.folio_factura_erp, e.estado_edp, e.incluir_traslado,
+          false AS incluir_anexos_dossier
+        FROM tedp_estado_pago e
+        WHERE e.id_proyecto = $1 AND COALESCE(e.estado_edp, '') != 'ANULADO'
+        ORDER BY e.correlativo_edp ASC, e.id_edp ASC;
+      `, [idProy]);
+      edpsExistentes = edpResFallback.rows || [];
+    } catch (_) {}
+  }
+
+  let modoEdp = options.modoEdp || 'CIERRE_MENSUAL';
+  let excepcionPisoMinimo = Boolean(options.excepcionPisoMinimo);
+  let motivoExcepcion = options.motivoExcepcion || '';
+  let edpsAnteriores = [];
+  let montoDescuentoEdpAnteriores = 0;
+  let targetEdp = null;
+
+  if (options.idEdp) {
+    const foundEdp = edpsExistentes.find(e => Number(e.id_edp) === Number(options.idEdp));
+    if (foundEdp) {
+      targetEdp = foundEdp;
+      modoEdp = foundEdp.tipo_emision || modoEdp;
+      excepcionPisoMinimo = foundEdp.excepcion_piso_minimo !== undefined ? Boolean(foundEdp.excepcion_piso_minimo) : excepcionPisoMinimo;
+      motivoExcepcion = foundEdp.motivo_excepcion || motivoExcepcion;
+      if (modoEdp === 'PARCIAL_AVANCE') {
+        edpsAnteriores = [];
+        montoDescuentoEdpAnteriores = 0;
+      } else {
+        edpsAnteriores = edpsExistentes.filter(e =>
+          (Number(e.correlativo_edp) < Number(foundEdp.correlativo_edp) || Number(e.id_edp) < Number(foundEdp.id_edp)) &&
+          ['FACTURADO_CONFORME', 'EN_CONTABILIDAD'].includes(e.estado_edp)
+        );
+        montoDescuentoEdpAnteriores = Number(foundEdp.monto_descuento_edp_anteriores) ||
+          edpsAnteriores.reduce((acc, e) => acc + Number(e.monto_neto || 0), 0);
+      }
+    }
+  } else if (modoEdp === 'PARCIAL_AVANCE') {
+    // INV-EDP-09: Los cortes de avance parcial no descuentan facturación de EDPs anteriores
+    edpsAnteriores = [];
+    montoDescuentoEdpAnteriores = 0;
+  } else if (options.reportesIdsSeleccionados && Array.isArray(options.reportesIdsSeleccionados)) {
+    edpsAnteriores = edpsExistentes.filter(e => ['FACTURADO_CONFORME', 'EN_CONTABILIDAD'].includes(e.estado_edp));
+    montoDescuentoEdpAnteriores = edpsAnteriores.reduce((acc, e) => acc + Number(e.monto_neto || 0), 0);
+  } else {
+    edpsAnteriores = edpsExistentes.filter(e => ['FACTURADO_CONFORME', 'EN_CONTABILIDAD'].includes(e.estado_edp));
+    montoDescuentoEdpAnteriores = edpsAnteriores.reduce((acc, e) => acc + Number(e.monto_neto || 0), 0);
+  }
+
+  // INV-EDP-4: Obtener fletes cobrados en cortes anteriores para evitar duplicidad de cobro en cortes parciales
+  let fletesCobradosAnteriores = [];
+  if (edpsAnteriores.length > 0) {
+    try {
+      const prevEdpIds = edpsAnteriores.map(e => Number(e.id_edp)).filter(Boolean);
+      if (prevEdpIds.length > 0) {
+        const flRes = await dbPool.query(`
+          SELECT id_edp, concepto, monto_subtotal
+          FROM tedp_estado_pago_detalle
+          WHERE id_edp = ANY($1::bigint[])
+            AND (concepto ILIKE '%flete%' OR concepto ILIKE '%traslado%');
+        `, [prevEdpIds]);
+        fletesCobradosAnteriores = flRes.rows || [];
+      }
+    } catch (_) {}
+  }
+
+  // Filtrado de reportes si se especifica idEdp o reportesIdsSeleccionados
+  let reportsParaConciliar = reports;
+  if (options.idEdp && targetEdp) {
+    let repsPuenteIds = new Set();
+    try {
+      const pRes = await dbPool.query(
+        `SELECT id_reporte_avance FROM tedp_estado_pago_reporte WHERE id_edp = $1`,
+        [targetEdp.id_edp]
+      );
+      repsPuenteIds = new Set((pRes.rows || []).map(x => Number(x.id_reporte_avance)));
+    } catch (_) {}
+
+    // INV-EDP-1 & INV-EDP-2: Circunscrito estrictamente a los días del EDP (sin fallback a toda la OT)
+    reportsParaConciliar = reports.filter(r => 
+      Number(r.id_edp) === Number(targetEdp.id_edp) || repsPuenteIds.has(Number(r.id_reporte_avance))
+    );
+  } else if (options.reportesIdsSeleccionados && Array.isArray(options.reportesIdsSeleccionados)) {
+    const idSet = new Set(options.reportesIdsSeleccionados.map(Number));
+    reportsParaConciliar = reports.filter(r => idSet.has(Number(r.id_reporte_avance)));
+  }
+
   const ajustesTesoreria = options.ajustesTesoreria || jf.edp_ajustes_v1 || null;
 
   const conciliacion = conciliarEdpProyectoCanonica({
     lineasRaw,
-    reports,
+    reports: reportsParaConciliar,
     itsRow,
     itsJornadas,
     equiposRelacionales,
     ajustesTesoreria,
-    registrosViaje: viajes
+    registrosViaje: viajes,
+    modoEdp,
+    excepcionPisoMinimo,
+    motivoExcepcion,
+    edpsAnteriores,
+    montoDescuentoEdpAnteriores,
+    esCorteSegmentado: Boolean(options.idEdp || options.reportesIdsSeleccionados || options.esCorteSegmentado),
+    naturalezaEdp: targetEdp?.naturaleza_edp || options.naturalezaEdp || 'DE_COBRO',
+    fletesCobradosAnteriores,
+    incluirTraslado: options.incluirTraslado !== undefined
+      ? Boolean(options.incluirTraslado)
+      : (targetEdp?.incluir_traslado !== undefined ? Boolean(targetEdp.incluir_traslado) : true)
   });
 
   return {
@@ -1784,6 +1981,9 @@ async function calcularLiquidacionProyecto(idProyecto, dbPool, options = {}) {
     detalle_traslados: conciliacion.detalle_traslados,
     lineas_conciliadas: conciliacion.lineas_conciliadas,
     detalles_pdf: conciliacion.detalles_pdf,
+    cuadro_acumulativo: conciliacion.cuadro_acumulativo,
+    edps_existentes: edpsExistentes,
+    edp_activo: targetEdp,
     proyecto: {
       id_proyecto: proyecto.id_proyecto,
       codi_proyecto: proyecto.codi_proyecto,

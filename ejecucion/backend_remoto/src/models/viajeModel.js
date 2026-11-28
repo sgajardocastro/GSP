@@ -393,7 +393,7 @@ const viajeModel = {
           console.warn(`[REQ-1143] Odómetro de salida (${km_inicial} km) menor al acumulado (${acum.odo} km) para equipo ${eqIdVal}. Se permite registro temporalmente.`);
         }
         if (horometro_inicial !== undefined && horometro_inicial !== null && Number(horometro_inicial) > 0 && Number(acum.h_chasis) > 0 && Number(horometro_inicial) < Number(acum.h_chasis)) {
-          throw new Error(`El Horómetro de salida (${horometro_inicial} hrs) no puede ser menor al último registro acumulado del equipo (${acum.h_chasis} hrs).`);
+          console.warn(`[REQ-1185] Horómetro de salida (${horometro_inicial} hrs) menor al acumulado (${acum.h_chasis} hrs) para equipo ${eqIdVal}. Restricción bloqueante deshabilitada.`);
         }
       }
       await db.query(
@@ -633,7 +633,7 @@ const viajeModel = {
         console.warn(`[REQ-1143] Odómetro de llegada (${km_final} km) menor a salida (${pv.km_inicial} km) en viaje ${token_viaje}. Se permite registro temporalmente.`);
       }
       if (horometro_final !== undefined && horometro_final !== null && pv.horometro_inicial !== null && Number(horometro_final) < Number(pv.horometro_inicial)) {
-        throw new Error(`El Horómetro de llegada (${horometro_final} hrs) no puede ser menor al Horómetro de salida (${pv.horometro_inicial} hrs).`);
+        console.warn(`[REQ-1185] Horómetro de llegada (${horometro_final} hrs) menor a salida (${pv.horometro_inicial} hrs) en viaje ${token_viaje}. Restricción bloqueante deshabilitada.`);
       }
       if (pv.id_equipo) {
         await db.query(
@@ -899,23 +899,29 @@ const viajeModel = {
   },
 
   // 8. Obtener viaje activo o arribado para un usuario conductor (PWA)
-  async getViajeActivoPorUsuario(id_user) {
+  async getViajeActivoPorUsuario(id_user_chofer, options = {}) {
+    const idProyectoPreferido = options?.id_proyecto ? Number(options.id_proyecto) : null;
+    const params = idProyectoPreferido ? [id_user_chofer, idProyectoPreferido] : [id_user_chofer];
+    const orderByPreferido = idProyectoPreferido
+      ? 'CASE WHEN ld.id_proyecto = $2 THEN 0 ELSE 1 END ASC,'
+      : '';
+
     const sql = `
       SELECT 
-        v.id_log_desplazamiento,
-        v.id_proyecto,
-        v.id_equipo,
-        COALESCE(v.patente, e.patente, 'S/P') AS patente,
-        v.tipo_trayecto,
-        v.estado_trayecto,
-        v.token_viaje,
-        v.fecha_programada,
-        v.fecha_salida_patio,
-        v.fecha_llegada_faena,
-        v.km_inicial,
-        v.km_final,
-        v.horometro_inicial,
-        v.horometro_final,
+        ld.id_log_desplazamiento,
+        ld.id_proyecto,
+        ld.id_equipo,
+        COALESCE(ld.patente, e.patente, 'S/P') AS patente,
+        ld.tipo_trayecto,
+        ld.estado_trayecto,
+        ld.token_viaje,
+        ld.fecha_programada,
+        ld.fecha_salida_patio,
+        ld.fecha_llegada_faena,
+        ld.km_inicial,
+        ld.km_final,
+        ld.horometro_inicial,
+        ld.horometro_final,
         p.nombre_proyecto,
         p.codi_proyecto,
         COALESCE(p.json_field->>'obra_nombre', p.json_field->'ejecucion_v1'->'cliente'->>'obra', p.nombre_proyecto) AS obra_nombre,
@@ -927,21 +933,93 @@ const viajeModel = {
         COALESCE(e.odometro_acumulado, 0) AS odometro_acumulado,
         COALESCE(e.horometro_chasis_acumulado, 0) AS horometro_chasis_acumulado,
         COALESCE(e.horometro_grua_acumulado, 0) AS horometro_grua_acumulado
-      FROM tequ_log_desplazamiento v
-      JOIN tpry_proyecto p ON v.id_proyecto = p.id_proyecto
-      LEFT JOIN tequ_equipo e ON v.id_equipo = e.id_equipo
-      WHERE v.id_user_chofer = $1
-      ORDER BY 
-        CASE 
-          WHEN v.tipo_trayecto = 'RETORNO' AND v.estado_trayecto IN ('ASIGNADO', 'EN_RUTA') THEN 1
-          WHEN v.tipo_trayecto = 'IDA' AND v.estado_trayecto IN ('ASIGNADO', 'EN_RUTA') THEN 2
-          WHEN v.tipo_trayecto = 'RETORNO' AND v.estado_trayecto IN ('LLEGADO', 'ARRIBADO', 'CONCLUIDO') THEN 4
-          ELSE 3
+      FROM tequ_log_desplazamiento ld
+      JOIN tpry_proyecto p ON ld.id_proyecto = p.id_proyecto
+      LEFT JOIN tequ_equipo e ON ld.id_equipo = e.id_equipo
+      WHERE ld.id_user_chofer = $1
+        AND COALESCE(p.id_proyecto_estado, 0) IN (2, 3, 4, 5)
+        AND COALESCE(ld.estado_trayecto, '') != 'FINALIZADO'
+        AND NOT EXISTS (
+          SELECT 1 FROM tits_informe_termino ti
+          WHERE ti.id_proyecto = ld.id_proyecto AND ti.estado_its = 'CONCLUIDO'
+        )
+      ORDER BY
+        ${orderByPreferido}
+        CASE
+          WHEN ld.tipo_trayecto = 'IDA' AND (
+            ld.estado_trayecto = 'EN_RUTA'
+            OR (COALESCE(ld.fecha_programada, ld.fecha_registro) AT TIME ZONE 'America/Santiago')::date = (NOW() AT TIME ZONE 'America/Santiago')::date
+            OR EXISTS (
+              SELECT 1 FROM tedp_reporte_avance ra
+              WHERE ra.id_proyecto = ld.id_proyecto
+                AND ra.fecha_reporte = (NOW() AT TIME ZONE 'America/Santiago')::date
+                AND COALESCE(ra.estado_reporte, '') != 'ANULADO'
+            )
+          ) THEN 1
+          WHEN ld.tipo_trayecto = 'IDA' THEN 2
+          WHEN ld.tipo_trayecto = 'RETORNO' AND ld.estado_trayecto = 'EN_RUTA' THEN 3
+          ELSE 4
         END ASC,
-        v.id_log_desplazamiento DESC
+        ld.id_log_desplazamiento DESC
       LIMIT 1;
     `;
-    const res = await db.query(sql, [id_user]);
+    const res = await db.query(sql, params);
+    return normalizarFotosViajeRow(res.rows[0] || null);
+  },
+
+  async resolverColumnaObservacionViaje(conn = db) {
+    try {
+      const colRes = await conn.query(`
+        SELECT column_name
+        FROM information_schema.columns
+        WHERE table_name = 'tequ_log_desplazamiento'
+          AND column_name IN ('observaciones_ruta', 'obs_termino')
+      `);
+      const cols = new Set((colRes.rows || []).map(r => r.column_name));
+      if (cols.has('observaciones_ruta')) return 'observaciones_ruta';
+    } catch (_) {}
+    return 'obs_termino';
+  },
+
+  // 8.B Cierre masivo de viajes pendientes al concluir una OT / ITS
+  async cerrarViajesPendientesPorProyecto(id_proyecto, { id_user_cierre = null, motivo = 'CIERRE_AUTOMATICO_OT_CONCLUIDA', dbClient = null } = {}) {
+    if (!id_proyecto) return [];
+    const conn = dbClient || db;
+    const obsCol = await viajeModel.resolverColumnaObservacionViaje(conn);
+    const traza = `[${new Date().toISOString()}] ${motivo}${id_user_cierre ? ` (Usuario #${id_user_cierre})` : ''}`;
+
+    const sql = `
+      UPDATE tequ_log_desplazamiento
+      SET estado_trayecto = 'FINALIZADO',
+          fecha_llegada_faena = CASE WHEN COALESCE(tipo_trayecto, 'IDA') = 'IDA' THEN COALESCE(fecha_llegada_faena, NOW()) ELSE fecha_llegada_faena END,
+          fecha_llegada_patio = CASE WHEN tipo_trayecto = 'RETORNO' THEN COALESCE(fecha_llegada_patio, NOW()) ELSE fecha_llegada_patio END,
+          ${obsCol} = CASE WHEN COALESCE(${obsCol}, '') = '' THEN $2 ELSE ${obsCol} || E'\n' || $2 END
+      WHERE id_proyecto = $1
+        AND COALESCE(estado_trayecto, 'ASIGNADO') IN ('ASIGNADO', 'EN_RUTA')
+      RETURNING *;
+    `;
+    const res = await conn.query(sql, [id_proyecto, traza]);
+    return res.rows || [];
+  },
+
+  // 8.C Cierre administrativo individual de viaje por Control de Gestión PMO
+  async cerrarViajeAdministrativo(id_log_desplazamiento, { id_user_cierre = null, motivo = 'Cierre administrativo Control de Gestión PMO', fecha_cierre = null } = {}) {
+    if (!id_log_desplazamiento) return null;
+    const obsCol = await viajeModel.resolverColumnaObservacionViaje(db);
+    let tsCierre = fecha_cierre ? new Date(fecha_cierre) : new Date();
+    if (Number.isNaN(tsCierre.getTime())) tsCierre = new Date();
+    const traza = `[${new Date().toISOString()}] CIERRE_ADMIN_PMO: ${motivo}${id_user_cierre ? ` (Usuario #${id_user_cierre})` : ''}`;
+
+    const sql = `
+      UPDATE tequ_log_desplazamiento
+      SET estado_trayecto = 'FINALIZADO',
+          fecha_llegada_faena = CASE WHEN COALESCE(tipo_trayecto, 'IDA') = 'IDA' THEN COALESCE(fecha_llegada_faena, $2) ELSE fecha_llegada_faena END,
+          fecha_llegada_patio = CASE WHEN tipo_trayecto = 'RETORNO' THEN COALESCE(fecha_llegada_patio, $2) ELSE fecha_llegada_patio END,
+          ${obsCol} = CASE WHEN COALESCE(${obsCol}, '') = '' THEN $3 ELSE ${obsCol} || E'\n' || $3 END
+      WHERE id_log_desplazamiento = $1
+      RETURNING *;
+    `;
+    const res = await db.query(sql, [id_log_desplazamiento, tsCierre.toISOString(), traza]);
     return normalizarFotosViajeRow(res.rows[0] || null);
   },
 

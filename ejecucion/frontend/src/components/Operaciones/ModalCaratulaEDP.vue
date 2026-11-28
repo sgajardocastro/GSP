@@ -9,11 +9,26 @@
             📑
           </div>
           <div>
-            <div class="flex items-center gap-2.5">
+            <div class="flex items-center gap-2.5 flex-wrap">
               <h3 class="text-base sm:text-lg font-black text-white uppercase tracking-wider font-mono">
-                Carátula de Estado de Pago (EDP) — {{ edpData?.proyecto?.codi_proyecto || 'GSP-OT' }}
+                Carátula de Estado de Pago (EDP) — {{ edpData?.numero_edp ? (edpData.numero_edp + ' · ') : '' }}{{ edpData?.proyecto?.codi_proyecto || 'GSP-OT' }}
               </h3>
               <span 
+                v-if="esInformativo"
+                class="text-xs font-mono font-black uppercase px-3 py-1 rounded-md border bg-sky-500/25 text-sky-200 border-sky-400/60 flex items-center gap-1.5 shadow-md shadow-sky-500/10"
+              >
+                <span>ℹ️</span>
+                <span>EDP INFORMATIVO (NO FACTURABLE — JORNADAS LIBRES)</span>
+              </span>
+              <span
+                v-else-if="esFacturacionParcial"
+                class="text-xs font-mono font-bold uppercase px-2.5 py-0.5 rounded-md border bg-purple-500/20 text-purple-300 border-purple-500/40 flex items-center gap-1 shadow-sm"
+              >
+                <span>🟣</span>
+                <span>Facturación Parcial ({{ facturasEdp.length }} DTE · Saldo {{ formatMoneda(saldoPendienteFacturarEdp) }})</span>
+              </span>
+              <span 
+                v-else
                 :class="esFacturado 
                   ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' 
                   : (habilitadoFacturarInmediato ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' : 'bg-amber-500/20 text-amber-300 border-amber-500/40')" 
@@ -21,32 +36,91 @@
               >
                 {{ esFacturado ? '✅ Facturado Conforme' : (habilitadoFacturarInmediato ? '🟢 Habilitado Facturación Inmediata' : etiquetaEstadoFlujoEdp) }}
               </span>
+
+              <!-- Badge Tipo de Emisión (SPEC-139 / REQ-1190) -->
+              <span
+                v-if="edpData?.tipo_emision === 'PARCIAL_AVANCE'"
+                class="text-xs font-mono font-bold uppercase px-2.5 py-0.5 rounded-md border bg-indigo-500/25 text-indigo-300 border-indigo-500/40 flex items-center gap-1 shadow-sm"
+                title="Modalidad Avance Parcial: Liquida estrictamente las horas trabajadas sin aplicar piso mínimo contractual"
+              >
+                <span>⚡</span>
+                <span>AVANCE PARCIAL (Sin piso mínimo)</span>
+              </span>
+              <span
+                v-else-if="edpData?.tipo_emision === 'TERMINO_ANTICIPADO'"
+                class="text-xs font-mono font-bold uppercase px-2.5 py-0.5 rounded-md border bg-red-500/25 text-red-300 border-red-500/40 flex items-center gap-1 shadow-sm"
+                title="Modalidad Término Anticipado: Cierre definitivo de OT pactado con excepción"
+              >
+                <span>🛑</span>
+                <span>TÉRMINO ANTICIPADO</span>
+              </span>
+              <span
+                v-else-if="edpData?.tipo_emision === 'CIERRE_MENSUAL'"
+                class="text-xs font-mono font-bold uppercase px-2.5 py-0.5 rounded-md border bg-teal-500/25 text-teal-300 border-teal-500/40 flex items-center gap-1 shadow-sm"
+                title="Modalidad Cierre Mensual: Con piso contractual"
+              >
+                <span>📅</span>
+                <span>CIERRE MENSUAL CONTRACTUAL</span>
+              </span>
             </div>
             <p class="text-xs text-slate-400 mt-0.5">
-              Documento de Conciliación y Facturación — Circuito Oficial de 2 Hitos FES (Control de Gestión ➔ Contabilidad).
+              {{ esInformativo
+                ? 'Dossier Referencial de Avance y Horas para el Mandante — Exento de Facturación DTE (Jornadas permanecen libres para cobro).'
+                : 'Documento de Conciliación y Facturación — Circuito Oficial de 2 Hitos FES (Control de Gestión ➔ Contabilidad).' }}
             </p>
           </div>
         </div>
         <div class="flex items-center gap-2">
-          <!-- BOTÓN PRINCIPAL: PREVISUALIZAR EDP EN GRANDE -->
+          <!-- BOTÓN RÁPIDO: GESTIONAR JORNADAS / NUEVO CORTE SI EXISTEN REPORTES DISPONIBLES (REQ-1190) -->
           <button
+            v-if="reportesDisponiblesEdpCount > 0"
             type="button"
-            @click="abrirPrevisualizacionPdfEdp"
-            class="px-4 py-2 rounded-lg bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white text-xs font-black shadow-lg shadow-blue-900/40 flex items-center gap-2 transition-all cursor-pointer transform active:scale-95 border border-blue-400/30"
+            @click="emit('abrir-gestion-jornadas', idProyectoEdp)"
+            class="px-3 py-1.5 rounded-lg bg-amber-500/20 hover:bg-amber-500 text-amber-300 hover:text-black text-xs font-bold border border-amber-500/40 flex items-center gap-1.5 transition-all cursor-pointer shadow-sm"
+            title="Abrir selección de jornadas y gestión de cortes para esta OT"
           >
-            <span>👁️</span>
-            <span>Previsualizar</span>
+            <span>⚡</span>
+            <span>Gestionar Jornadas / Nuevo Corte ({{ reportesDisponiblesEdpCount }})</span>
           </button>
 
+          <!-- BOTÓN PRINCIPAL: PREVISUALIZAR EDP EN GRANDE / CANDADO RBAC PRE-HITO 1 FES -->
+          <template v-if="esAutorizadoBorradorEdp">
+            <button
+              type="button"
+              @click="abrirPrevisualizacionPdfEdp"
+              class="px-4 py-2 rounded-lg bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white text-xs font-black shadow-lg shadow-blue-900/40 flex items-center gap-2 transition-all cursor-pointer transform active:scale-95 border border-blue-400/30"
+            >
+              <span>👁️</span>
+              <span>Previsualizar</span>
+            </button>
+
+            <button
+              type="button"
+              @click="descargarDossierPdf"
+              :disabled="descargandoPdf"
+              class="px-3 py-1.5 rounded-lg bg-red-600/20 hover:bg-red-600 text-red-200 hover:text-white text-xs font-bold border border-red-500/40 flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+              title="Ver PDF Oficial del EDP"
+            >
+              <span>📄 {{ descargandoPdf ? 'Generando...' : 'PDF Oficial ↗' }}</span>
+            </button>
+          </template>
           <button
+            v-else-if="edpVisadoHito1"
             type="button"
             @click="descargarDossierPdf"
             :disabled="descargandoPdf"
-            class="px-3 py-1.5 rounded-lg bg-red-600/20 hover:bg-red-600 text-red-200 hover:text-white text-xs font-bold border border-red-500/40 flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
-            title="Ver PDF Oficial del EDP"
+            class="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold border border-emerald-400/40 flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 shadow-lg shadow-emerald-900/30"
+            title="Descargar EDP Oficial Firmado"
           >
-            <span>📄 {{ descargandoPdf ? 'Generando...' : 'PDF Oficial ↗' }}</span>
+            <span>{{ descargandoPdf ? '⏳ Generando...' : '📄 Descargar EDP Oficial Firmado' }}</span>
           </button>
+          <span
+            v-else
+            class="px-3 py-1.5 rounded-lg bg-amber-500/15 text-amber-300 border border-amber-500/40 text-xs font-mono font-bold flex items-center gap-1.5"
+            title="Documento bloqueado hasta visación Hito 1 FES por Control de Gestión"
+          >
+            ⏳ En Revisión por Control de Gestión (Yiara Mendoza) — Documento no disponible hasta visación FES
+          </span>
 
           <button @click="cerrar" class="text-slate-400 hover:text-white text-2xl p-1 font-bold cursor-pointer transition-colors ml-1">✕</button>
         </div>
@@ -55,15 +129,16 @@
       <!-- CONTENIDO CON SCROLL -->
       <div class="flex-1 overflow-y-auto p-6 space-y-6 text-slate-200" id="caratula-edp-imprimible">
 
-        <!-- CIRCUITO DE 2 HITOS / FIRMAS FES DEL ESTADO DE PAGO (SPEC-127 / REQ-1165) -->
-        <div class="bg-[#070c1a] border border-emerald-500/30 rounded-xl p-4 space-y-4 shadow-lg">
+        <!-- CIRCUITO DE HITOS / FIRMAS FES DEL ESTADO DE PAGO (SPEC-127 / SPEC-141) -->
+        <div :class="esInformativo ? 'border-sky-500/35' : 'border-emerald-500/30'" class="bg-[#070c1a] border rounded-xl p-4 space-y-4 shadow-lg">
           <div class="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-3">
             <div>
               <div class="flex items-center gap-2 flex-wrap">
-                <span class="text-xs font-mono font-black uppercase tracking-wider text-emerald-400">
-                  ⚡ Circuito Oficial de Estado de Pago (2 Hitos FES)
+                <span :class="esInformativo ? 'text-sky-300' : 'text-emerald-400'" class="text-xs font-mono font-black uppercase tracking-wider">
+                  {{ esInformativo ? 'ℹ️ Circuito de Visación — EDP Informativo (Hito Único Control de Gestión)' : '⚡ Circuito Oficial de Estado de Pago (2 Hitos FES)' }}
                 </span>
                 <span
+                  v-if="!esInformativo"
                   :class="requiereOcProyecto ? (tieneOcCargada ? 'bg-blue-500/20 text-blue-300 border-blue-500/40' : 'bg-amber-500/20 text-amber-300 border-amber-500/40') : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'"
                   class="px-2 py-0.5 rounded text-[10px] font-mono font-bold border"
                 >
@@ -71,25 +146,39 @@
                 </span>
               </div>
               <p class="text-[11px] text-slate-400 mt-0.5">
-                1° Control de Gestión (Yiara Mendoza) valida Reports y firma EDP ➔ 2° Contabilidad (Maritza Seguel) emite en Laudus, sube Factura y firma (o devuelve con observaciones a Yiara).
+                {{ esInformativo
+                  ? 'Control de Gestión (Yiara Mendoza) visa las jornadas referenciales y emite el Dossier Informativo (con opción de copia por correo al cliente), sin derivar a Contabilidad.'
+                  : '1° Control de Gestión (Yiara Mendoza) valida Reports y firma EDP ➔ 2° Contabilidad (Maritza Seguel) emite en Laudus, sube Factura y firma (o devuelve con observaciones a Yiara).' }}
               </p>
             </div>
 
             <!-- Semáforo de Estado del Circuito -->
             <div
-              :class="flujoEdp?.firma_2_contabilidad
-                ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-200'
-                : (flujoEdp?.estado === 'OBSERVADO_CONTABILIDAD'
-                  ? 'bg-red-500/20 border-red-500/50 text-red-200'
-                  : (flujoEdp?.firma_1_analista ? 'bg-cyan-500/15 border-cyan-500/40 text-cyan-300' : 'bg-amber-500/15 border-amber-500/40 text-amber-300'))"
+              :class="esInformativo
+                ? (flujoEdp?.firma_1_analista ? 'bg-sky-500/20 border-sky-400/50 text-sky-200' : 'bg-amber-500/15 border-amber-500/40 text-amber-300')
+                : (esFacturado
+                  ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-200'
+                  : (esFacturacionParcial
+                    ? 'bg-purple-500/20 border-purple-500/50 text-purple-200'
+                    : (flujoEdp?.estado === 'OBSERVADO_CONTABILIDAD'
+                      ? 'bg-red-500/20 border-red-500/50 text-red-200'
+                      : (flujoEdp?.firma_1_analista ? 'bg-cyan-500/15 border-cyan-500/40 text-cyan-300' : 'bg-amber-500/15 border-amber-500/40 text-amber-300'))))"
               class="px-3 py-1.5 rounded-lg border text-xs font-mono font-bold flex items-center gap-2"
             >
-              <span>{{ flujoEdp?.firma_2_contabilidad ? '✅ FACTURADO EN LAUDUS Y FIRMADO CONTABILIDAD' : (flujoEdp?.estado === 'OBSERVADO_CONTABILIDAD' ? '↩️ DEVUELTO A CONTROL DE GESTIÓN CON OBSERVACIONES' : (flujoEdp?.firma_1_analista ? '🟢 EN CONTABILIDAD (MARITZA SEGUEL) — PENDIENTE FACTURA LAUDUS' : '⏳ PENDIENTE FIRMA HITO 1 (CONTROL DE GESTIÓN)')) }}</span>
+              <span>{{ esInformativo
+                ? (flujoEdp?.firma_1_analista ? 'ℹ️ EMITIDO INFORMATIVO (VISADO CONTROL DE GESTIÓN)' : '⏳ PENDIENTE VISACIÓN HITO 1 (EDP INFORMATIVO)')
+                : (esFacturado
+                  ? '✅ FACTURADO EN LAUDUS Y FIRMADO CONTABILIDAD'
+                  : (esFacturacionParcial
+                    ? `🟣 FACTURACIÓN PARCIAL (${facturasEdp.length} DTE) — PENDIENTE COMPLETAR SALDO`
+                    : (flujoEdp?.estado === 'OBSERVADO_CONTABILIDAD'
+                      ? '↩️ DEVUELTO A CONTROL DE GESTIÓN CON OBSERVACIONES'
+                      : (flujoEdp?.firma_1_analista ? '🟢 EN CONTABILIDAD (MARITZA SEGUEL) — PENDIENTE FACTURA LAUDUS' : '⏳ PENDIENTE FIRMA HITO 1 (CONTROL DE GESTIÓN)')))) }}</span>
             </div>
           </div>
 
           <!-- Alerta si Contabilidad devolvió el EDP con observaciones -->
-          <div v-if="flujoEdp?.observacion_devolucion" class="bg-red-950/60 border border-red-500/50 rounded-lg p-3 text-xs text-red-200 flex items-start justify-between gap-3">
+          <div v-if="!esInformativo && flujoEdp?.observacion_devolucion" class="bg-red-950/60 border border-red-500/50 rounded-lg p-3 text-xs text-red-200 flex items-start justify-between gap-3">
             <div>
               <div class="font-bold text-red-300 uppercase font-mono text-[11px]">
                 ⚠️ EDP Devuelto con Observaciones por Contabilidad ({{ flujoEdp.observacion_devolucion.nombre_usuario }} — {{ formatearFechaHora(flujoEdp.observacion_devolucion.fecha) }})
@@ -101,60 +190,100 @@
             </div>
           </div>
 
-          <!-- 2 Tarjetas de Hitos: Control de Gestión (Yiara) -> Contabilidad (Maritza Seguel) -->
-          <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+          <!-- Tarjetas de Hitos: 1 Hito si es INFORMATIVO, 2 Hitos si es DE_COBRO -->
+          <div :class="esInformativo ? 'grid-cols-1' : 'grid-cols-1 md:grid-cols-2'" class="grid gap-4 text-xs">
             <!-- HITO 1: CONTROL DE GESTIÓN (YIARA MENDOZA) -->
-            <div :class="flujoEdp?.firma_1_analista ? 'bg-emerald-950/20 border-emerald-500/40' : (flujoEdp?.estado === 'OBSERVADO_CONTABILIDAD' ? 'bg-red-950/20 border-red-500/40' : 'bg-[#0b1224] border-white/10')" class="border rounded-xl p-4 flex flex-col justify-between gap-3">
+            <div :class="flujoEdp?.firma_1_analista ? (esInformativo ? 'bg-sky-950/20 border-sky-500/40' : 'bg-emerald-950/20 border-emerald-500/40') : (flujoEdp?.estado === 'OBSERVADO_CONTABILIDAD' ? 'bg-red-950/20 border-red-500/40' : 'bg-[#0b1224] border-white/10')" class="border rounded-xl p-4 flex flex-col justify-between gap-3">
               <div>
                 <div class="flex items-center justify-between gap-2">
-                  <span class="font-mono font-black text-[11px] uppercase text-amber-400">Hito 1 • Control de Gestión (Yiara Mendoza)</span>
-                  <span v-if="flujoEdp?.firma_1_analista" class="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-mono text-[10px] font-bold">✓ Firmado FES</span>
+                  <span :class="esInformativo ? 'text-sky-300' : 'text-amber-400'" class="font-mono font-black text-[11px] uppercase">
+                    {{ esInformativo ? 'Hito Único • Emisión / Visación Control de Gestión' : 'Hito 1 • Control de Gestión (Yiara Mendoza)' }}
+                  </span>
+                  <span v-if="flujoEdp?.firma_1_analista" :class="esInformativo ? 'bg-sky-500/20 text-sky-300' : 'bg-emerald-500/20 text-emerald-300'" class="px-2 py-0.5 rounded font-mono text-[10px] font-bold">✓ Firmado FES</span>
                   <span v-else-if="flujoEdp?.estado === 'OBSERVADO_CONTABILIDAD'" class="px-2 py-0.5 rounded bg-red-500/20 text-red-300 font-mono text-[10px] font-bold">↩️ Requiere Re-Firma</span>
                   <span v-else class="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 font-mono text-[10px] font-bold">Pendiente</span>
                 </div>
                 <p class="text-[11px] text-slate-400 mt-1">
-                  Verifica el 100% de Reports Diarios de faena, emite el EDP con Firma FES y deriva automáticamente a Contabilidad (enviando correo con PDF y Deep Link).
+                  {{ esInformativo
+                    ? 'Verifica los Reports Diarios referenciales del período y emite el Dossier Informativo con Firma FES (con opción de enviar copia por correo al cliente mandante, sin pasar a Contabilidad).'
+                    : 'Verifica el 100% de Reports Diarios de faena, emite el EDP con Firma FES y deriva automáticamente a Contabilidad (enviando correo con PDF y Deep Link).' }}
                 </p>
                 <div v-if="flujoEdp?.firma_1_analista" class="mt-2.5 pt-2 border-t border-white/10 text-[11px] space-y-0.5">
                   <div class="text-white font-bold">{{ flujoEdp.firma_1_analista.nombre_firmante }}</div>
                   <div class="font-mono text-emerald-400 text-[10px]">{{ flujoEdp.firma_1_analista.codigo_fes }}</div>
                   <div class="text-slate-400 text-[10px]">{{ formatearFechaHora(flujoEdp.firma_1_analista.fecha_firma) }}</div>
                 </div>
+
+                <!-- REQ-1198: Switch Configuración Dossier Ejecutivo vs Extendido -->
+                <div v-if="esAutorizadoBorradorEdp && !soloLectura" class="mt-3 pt-2.5 border-t border-white/10">
+                  <label class="flex items-start gap-2 cursor-pointer select-none text-[11px] font-mono text-emerald-300 font-bold">
+                    <input
+                      type="checkbox"
+                      v-model="excluirAnexosDossier"
+                      @change="toggleConfigDossierAnexos"
+                      :disabled="guardandoConfigDossier || (esFacturado && Boolean(flujoEdp?.firma_2_contabilidad))"
+                      class="mt-0.5 w-4 h-4 rounded border-slate-700 text-emerald-600 focus:ring-emerald-500 bg-slate-950 cursor-pointer disabled:opacity-50"
+                    />
+                    <span>Excluir respaldos escaneados y adjuntos secundarios (Dossier Ejecutivo para Cliente)</span>
+                  </label>
+                  <p class="text-[10px] text-slate-400 pl-6 mt-1 leading-snug">
+                    {{ guardandoConfigDossier ? 'Actualizando configuración del dossier...' : (excluirAnexosDossier ? 'Dossier 100% limpio (solo Carátula y 1 plana oficial FES por Report Diario).' : 'Dossier extendido con respaldos escaneados y adjuntos.') }}
+                  </p>
+                </div>
               </div>
-              <button
-                type="button"
-                @click="abrirModalPinFes(1)"
-                class="w-full py-2 px-3 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-[11px] uppercase tracking-wider cursor-pointer transition-colors"
-              >
-                {{ flujoEdp?.firma_1_analista ? '🔄 Re-Firmar Hito 1 (Control de Gestión)' : '🔏 Validar Reports y Emitir EDP (Yiara)' }}
-              </button>
+              <div v-if="!soloLectura" class="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  @click="abrirModalPinFes(1)"
+                  :class="esInformativo ? 'bg-sky-500 hover:bg-sky-400 text-slate-950' : 'bg-amber-500 hover:bg-amber-400 text-slate-950'"
+                  class="flex-1 py-2 px-3 rounded-lg font-black text-[11px] uppercase tracking-wider cursor-pointer transition-colors"
+                >
+                  {{ esInformativo
+                    ? (flujoEdp?.firma_1_analista ? '🔄 Re-Visar / Enviar Copia Cliente' : '🔏 Visar y Emitir EDP Informativo')
+                    : (flujoEdp?.firma_1_analista ? '🔄 Re-Firmar Hito 1 (Control de Gestión)' : '🔏 Validar Reports y Emitir EDP (Yiara)') }}
+                </button>
+                <button
+                  v-if="esInformativo && puedeAnularBorrador"
+                  type="button"
+                  @click="anularBorradorEdp"
+                  :disabled="anulandoBorrador"
+                  class="py-2 px-3 rounded-lg bg-red-950/60 hover:bg-red-600 text-red-300 hover:text-white border border-red-500/40 font-bold text-[11px] cursor-pointer transition-colors disabled:opacity-50"
+                  title="Dejar sin efecto este EDP Informativo"
+                >
+                  {{ anulandoBorrador ? 'Anulando...' : '🗑️ Anular Informativo' }}
+                </button>
+              </div>
             </div>
 
-            <!-- HITO 2: CONTABILIDAD Y FACTURACIÓN (MARITZA SEGUEL) -->
-            <div :class="flujoEdp?.firma_2_contabilidad ? 'bg-emerald-950/20 border-emerald-500/40' : (flujoEdp?.firma_1_analista ? 'bg-cyan-950/20 border-cyan-500/40' : 'bg-[#0b1224] border-white/10')" class="border rounded-xl p-4 flex flex-col justify-between gap-3">
+            <!-- HITO 2: CONTABILIDAD Y FACTURACIÓN (MARITZA SEGUEL) — OCULTO EN MODO INFORMATIVO -->
+            <div v-if="!esInformativo" :class="esFacturado ? 'bg-emerald-950/20 border-emerald-500/40' : (esFacturacionParcial ? 'bg-purple-950/20 border-purple-500/40' : (flujoEdp?.firma_1_analista ? 'bg-cyan-950/20 border-cyan-500/40' : 'bg-[#0b1224] border-white/10'))" class="border rounded-xl p-4 flex flex-col justify-between gap-3">
               <div>
                 <div class="flex items-center justify-between gap-2">
                   <span class="font-mono font-black text-[11px] uppercase text-emerald-400">Hito 2 • Contabilidad (Maritza Seguel)</span>
-                  <span v-if="flujoEdp?.firma_2_contabilidad" class="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-mono text-[10px] font-bold">✓ Facturado y Firmado FES</span>
+                  <span v-if="esFacturado" class="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-mono text-[10px] font-bold">✓ Facturado y Firmado FES</span>
+                  <span v-else-if="esFacturacionParcial" class="px-2 py-0.5 rounded bg-purple-500/20 text-purple-300 font-mono text-[10px] font-bold">🟣 Fact. Parcial ({{ facturasEdp.length }} DTE)</span>
                   <span v-else-if="flujoEdp?.firma_1_analista" class="px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-300 font-mono text-[10px] font-bold">En Contabilidad</span>
                   <span v-else class="px-2 py-0.5 rounded bg-slate-800 text-slate-400 font-mono text-[10px] font-bold">En espera Hito 1</span>
                 </div>
                 <p class="text-[11px] text-slate-400 mt-1">
-                  Genera la factura en <strong>Laudus</strong>, sube el documento PDF al sistema y firma que subió la factura (o rechaza/devuelve a Yiara con observaciones).
+                  Genera la(s) factura(s) en <strong>Laudus</strong>, sube el documento PDF al sistema y firma que subió la factura (o rechaza/devuelve a Yiara con observaciones).
                 </p>
 
                 <div v-if="flujoEdp?.firma_2_contabilidad" class="mt-2.5 pt-2 border-t border-white/10 text-[11px] space-y-0.5">
                   <div class="text-white font-bold">
                     {{ flujoEdp.firma_2_contabilidad.nombre_firmante }}
-                    <span v-if="flujoEdp.firma_2_contabilidad.factura_numero" class="text-emerald-300 font-mono ml-1">· Factura #{{ flujoEdp.firma_2_contabilidad.factura_numero }}</span>
+                    <span v-if="folioFacturaGuardada || flujoEdp.firma_2_contabilidad.factura_numero" class="text-emerald-300 font-mono ml-1">· DTE #{{ folioFacturaGuardada || flujoEdp.firma_2_contabilidad.factura_numero }}</span>
                   </div>
                   <div class="font-mono text-emerald-400 text-[10px]">{{ flujoEdp.firma_2_contabilidad.codigo_fes }}</div>
                   <div class="text-slate-400 text-[10px]">{{ formatearFechaHora(flujoEdp.firma_2_contabilidad.fecha_firma) }}</div>
                 </div>
                 <div v-else class="mt-2.5 pt-2 border-t border-white/10 text-[11px] flex items-center justify-between">
                   <span class="text-slate-400">Documento Laudus en Sistema:</span>
-                  <span v-if="tieneFacturaSubidaModal || formFactura.factura_numero" class="font-mono font-bold text-emerald-400">
-                    ✓ Factura #{{ formFactura.factura_numero || folioFacturaGuardada }} lista
+                  <span v-if="facturasEdp.length > 0" class="font-mono font-bold text-emerald-400">
+                    ✓ {{ facturasEdp.length }} DTE(s): #{{ folioFacturaGuardada }}
+                  </span>
+                  <span v-else-if="formFactura.factura_numero" class="font-mono font-bold text-emerald-400">
+                    ✓ Factura #{{ formFactura.factura_numero }} lista
                   </span>
                   <span v-else class="font-mono font-bold text-amber-300">
                     ⏳ Pendiente subir PDF Laudus
@@ -167,31 +296,31 @@
                   <button
                     type="button"
                     @click="irABloqueFacturaYSubir"
-                    :disabled="soloLectura"
+                    :disabled="soloLectura || esFacturado"
                     class="py-1.5 px-2.5 rounded-lg bg-blue-600/25 hover:bg-blue-600 text-blue-200 hover:text-white border border-blue-500/40 font-bold text-[11px] transition-colors cursor-pointer disabled:opacity-40 flex items-center justify-center gap-1.5"
                   >
                     <span>📤</span>
-                    <span>{{ formFactura.archivo ? 'Cambiar PDF Laudus' : '1. Subir PDF Laudus' }}</span>
+                    <span>{{ facturasEdp.length > 0 ? '+ Subir otra Factura' : (formFactura.archivo ? 'Cambiar PDF Laudus' : '1. Subir PDF Laudus') }}</span>
                   </button>
                   <button
                     type="button"
                     @click="abrirModalPinFes(2)"
-                    :disabled="!flujoEdp?.firma_1_analista"
+                    :disabled="soloLectura || !flujoEdp?.firma_1_analista"
                     class="py-1.5 px-2.5 rounded-lg font-black text-[11px] uppercase tracking-wider transition-colors flex items-center justify-center gap-1"
-                    :class="!flujoEdp?.firma_1_analista ? 'bg-slate-800 text-slate-500 cursor-not-allowed' : 'bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer shadow'"
+                    :class="(soloLectura || !flujoEdp?.firma_1_analista) ? 'bg-slate-800 text-slate-500 cursor-not-allowed' : 'bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer shadow'"
                   >
                     <span>🔏</span>
-                    <span>{{ flujoEdp?.firma_2_contabilidad ? 'Re-Firmar Carga' : '2. Firmar Subida' }}</span>
+                    <span>{{ esFacturado ? 'Re-Firmar Carga' : (esFacturacionParcial ? '2. Firmar / Cerrar EDP' : '2. Firmar Subida') }}</span>
                   </button>
                 </div>
 
                 <button
-                  v-if="!flujoEdp?.firma_2_contabilidad"
+                  v-if="!esFacturado && facturasEdp.length === 0"
                   type="button"
                   @click="abrirModalDevolucionConta"
-                  :disabled="!flujoEdp?.firma_1_analista"
+                  :disabled="soloLectura || !flujoEdp?.firma_1_analista"
                   class="w-full py-1.5 px-3 rounded-lg border text-[11px] font-bold transition-colors flex items-center justify-center gap-1.5"
-                  :class="!flujoEdp?.firma_1_analista ? 'bg-slate-900/40 border-white/5 text-slate-600 cursor-not-allowed' : 'bg-red-950/40 hover:bg-red-600 text-red-300 hover:text-white border-red-500/40 cursor-pointer'"
+                  :class="(soloLectura || !flujoEdp?.firma_1_analista) ? 'bg-slate-900/40 border-white/5 text-slate-600 cursor-not-allowed' : 'bg-red-950/40 hover:bg-red-600 text-red-300 hover:text-white border-red-500/40 cursor-pointer'"
                 >
                   <span>↩️</span>
                   <span>Rechazar / Devolver EDP a Yiara con Observación</span>
@@ -335,7 +464,21 @@
         </div>
 
         <!-- BANNER DE FIRMA FES / DESPACHO CONDICIONAL -->
-        <div v-if="edpFeriaFirmado" class="bg-emerald-950/20 border border-emerald-500/40 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3 text-xs shadow-lg">
+        <div v-if="esInformativo" class="bg-sky-950/30 border border-sky-500/40 rounded-xl p-4 flex flex-wrap items-center justify-between gap-4 text-xs shadow-lg">
+          <div class="flex items-center gap-3">
+            <span class="text-2xl">ℹ️</span>
+            <div>
+              <span class="font-bold text-sky-300 block text-sm font-mono">Dossier de Avance Informativo (Sin Efecto Tributario ni Contable)</span>
+              <span class="text-slate-300 block mt-0.5">
+                Este corte consolida horas y respaldos de terreno únicamente para control de avance con el mandante ({{ clienteEmail || 'Contacto Mandante' }}). Las jornadas incluidas permanecen libres para su futura liquidación en un EDP de Cobro.
+              </span>
+            </div>
+          </div>
+          <span class="text-xs font-mono text-sky-300 bg-sky-500/15 border border-sky-500/30 px-3 py-1 rounded font-bold">
+            {{ flujoEdp?.firma_1_analista ? '✓ VISADO INFORMATIVO' : 'BORRADOR INFORMATIVO' }}
+          </span>
+        </div>
+        <div v-else-if="edpFeriaFirmado" class="bg-emerald-950/20 border border-emerald-500/40 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3 text-xs shadow-lg">
           <div class="flex items-center gap-3">
             <div class="w-10 h-10 rounded-lg bg-emerald-500/20 border border-emerald-500/40 flex items-center justify-center text-xl flex-shrink-0">
               🔏
@@ -457,24 +600,62 @@
             </template>
           </div>
 
-          <div class="bg-amber-950/20 border border-amber-500/50 rounded-xl p-4 space-y-1 shadow-lg shadow-amber-500/5">
-            <span class="text-xs text-amber-300 font-black uppercase font-mono block">💰 TOTAL NETO A COBRAR</span>
-            <div class="text-2xl sm:text-3xl font-black font-mono text-amber-400">
+          <div :class="esInformativo ? 'bg-sky-950/20 border-sky-500/50 shadow-sky-500/5' : 'bg-amber-950/20 border-amber-500/50 shadow-amber-500/5'" class="border rounded-xl p-4 space-y-1 shadow-lg">
+            <span :class="esInformativo ? 'text-sky-300' : 'text-amber-300'" class="text-xs font-black uppercase font-mono block">
+              {{ esInformativo ? 'ℹ️ VALORIZACIÓN REFERENCIAL' : '💰 TOTAL NETO A COBRAR' }}
+            </span>
+            <div :class="esInformativo ? 'text-sky-300' : 'text-amber-400'" class="text-2xl sm:text-3xl font-black font-mono">
               {{ formatMoneda(totalNetoCalculado) }}
             </div>
             <span class="text-xs text-slate-300 block font-mono">Total Bruto: {{ formatMoneda(totalBrutoCalculado) }}</span>
+            <div v-if="montoDescuentoEdpAnteriores > 0" class="text-[10px] text-amber-300/80 font-mono space-y-0.5 pt-1 border-t border-amber-500/20">
+              <div class="flex justify-between">
+                <span>Acumulado Obra:</span>
+                <span class="font-bold">{{ formatMoneda(montoAcumuladoObraNeto) }}</span>
+              </div>
+              <div class="flex justify-between text-rose-400">
+                <span>(-) Deducción Previos:</span>
+                <span class="font-bold">-{{ formatMoneda(montoDescuentoEdpAnteriores) }}</span>
+              </div>
+            </div>
           </div>
         </div>
 
         <!-- TABLA DE DESGLOSE DE LÍNEAS COTIZADAS Y CONCILIADAS -->
         <div class="bg-[#050810] border border-white/15 rounded-xl overflow-hidden shadow-md">
-          <div class="px-4 py-3 bg-[#080d1a] border-b border-white/10 flex justify-between items-center">
+          <div class="px-4 py-3 bg-[#080d1a] border-b border-white/10 flex flex-wrap justify-between items-center gap-2">
             <h5 class="text-xs font-mono font-bold text-slate-200 uppercase tracking-wider flex items-center gap-2">
               <span>📋 Detalle de Servicios & Tarifas Conciliadas</span>
             </h5>
-            <span v-if="modoAjusteTesoreria" class="text-[11px] font-mono font-bold text-amber-400 bg-amber-500/10 border border-amber-500/30 px-2.5 py-0.5 rounded">
-              MODO EDICIÓN TESORERÍA ACTIVO
-            </span>
+            <div class="flex items-center gap-2">
+              <button
+                v-if="esHabilitadoEdicion && !props.soloLectura"
+                type="button"
+                @click="sincronizarCobroDesdeIts"
+                :disabled="sincronizandoIts"
+                class="px-2.5 py-1 rounded bg-cyan-600/20 hover:bg-cyan-600/30 text-cyan-300 border border-cyan-500/40 text-[11px] font-mono font-bold cursor-pointer transition-colors"
+                title="Cargar las líneas y montos exactos liquidados en el ITS"
+              >
+                {{ sincronizandoIts ? '⏳ Sincronizando...' : '📥 Sincronizar desde ITS' }}
+              </button>
+              <button
+                v-if="esHabilitadoEdicion && !props.soloLectura"
+                type="button"
+                @click="toggleModoAjusteTesoreria"
+                class="px-2.5 py-1 rounded border text-[11px] font-mono font-bold cursor-pointer transition-colors"
+                :class="modoAjusteTesoreria ? 'bg-amber-600/30 text-amber-300 border-amber-500/50' : 'bg-slate-800 text-slate-300 border-white/10 hover:text-white'"
+              >
+                {{ modoAjusteTesoreria ? '🔓 Modo Edición Activo' : '✏️ Editar Líneas' }}
+              </button>
+              <button
+                v-if="modoAjusteTesoreria"
+                type="button"
+                @click="agregarLineaManual"
+                class="px-2.5 py-1 rounded bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/40 text-[11px] font-mono font-bold cursor-pointer transition-colors"
+              >
+                + Agregar Línea
+              </button>
+            </div>
           </div>
           <div class="overflow-x-auto">
             <table class="w-full text-left text-xs border-collapse font-sans">
@@ -490,30 +671,69 @@
               </thead>
               <tbody class="divide-y divide-white/10 text-slate-200">
                 <tr v-for="(l, idx) in lineasEditables" :key="idx" class="hover:bg-white/[0.02]">
-                  <td class="py-3 px-3.5 font-bold text-white">
-                    {{ l.descripcion || l.subcategoria || l.tipo }}
+                  <td class="py-2.5 px-3.5 font-bold text-white">
+                    <input 
+                      v-if="modoAjusteTesoreria"
+                      v-model="l.descripcion"
+                      type="text"
+                      placeholder="Concepto de cobro..."
+                      class="w-full bg-[#080d1a] border border-amber-500/40 rounded px-2 py-1 text-white text-xs outline-none"
+                    />
+                    <span v-else>{{ l.descripcion || l.subcategoria || l.tipo }}</span>
                   </td>
-                  <td class="py-3 px-3.5 text-slate-400 font-mono">
-                    {{ l.tipo }}
+                  <td class="py-2.5 px-3.5 text-slate-400 font-mono">
+                    <input 
+                      v-if="modoAjusteTesoreria"
+                      v-model="l.tipo"
+                      type="text"
+                      class="w-24 bg-[#080d1a] border border-white/20 rounded px-1.5 py-1 text-slate-300 text-xs outline-none"
+                    />
+                    <span v-else>{{ l.tipo }}</span>
                   </td>
-                  <td class="py-3 px-3 text-center font-mono text-slate-300">
-                    {{ (l.tipo === 'TRASLADOS' || String(l.unidad || '').startsWith('TRASLADO')) ? (l.unidad || 'TRASLADO IDA/VUELTA') : (String(l.unidad || '').toUpperCase().includes('FIJO') ? 'Valor Fijo' : l.unidad) }}
+                  <td class="py-2.5 px-3 text-center font-mono text-slate-300">
+                    <input 
+                      v-if="modoAjusteTesoreria"
+                      v-model="l.unidad"
+                      type="text"
+                      class="w-24 bg-[#080d1a] border border-white/20 rounded px-1.5 py-1 text-slate-300 text-xs text-center outline-none"
+                    />
+                    <span v-else>{{ (l.tipo === 'TRASLADOS' || String(l.unidad || '').startsWith('TRASLADO')) ? (l.unidad || 'TRASLADO IDA/VUELTA') : (String(l.unidad || '').toUpperCase().includes('FIJO') ? 'Valor Fijo' : l.unidad) }}</span>
                   </td>
-                  <td class="py-3 px-3 text-center font-mono font-bold text-white">
-                    {{ (l.tipo === 'TRASLADOS' || String(l.unidad || '').toUpperCase().includes('FIJO') || String(l.unidad || '').startsWith('TRASLADO')) ? 1 : l.cantidad }}
+                  <td class="py-2.5 px-3 text-center font-mono font-bold text-white">
+                    <input 
+                      v-if="modoAjusteTesoreria"
+                      v-model.number="l.cantidad"
+                      @input="marcarTarifaEditada(l)"
+                      type="number"
+                      step="0.5"
+                      class="w-16 bg-[#080d1a] border border-amber-500/40 rounded px-1.5 py-1 text-center text-white font-mono outline-none"
+                    />
+                    <span v-else>{{ esLineaTrasladoOFijo(l) ? (Number(l.cantidad) > 0 && Number(l.cantidad) !== 0.5 && !String(l.unidad || '').toUpperCase().includes('FIJO') ? l.cantidad : 1) : (l.cantidad || 1) }}</span>
                   </td>
-                  <td class="py-3 px-3.5 text-right font-mono text-slate-300">
+                  <td class="py-2.5 px-3.5 text-right font-mono text-slate-300">
                     <input 
                       v-if="modoAjusteTesoreria"
                       v-model.number="l.valorUnitario"
                       @input="marcarTarifaEditada(l)"
                       type="number"
+                      step="1000"
                       class="w-28 bg-[#080d1a] border border-amber-500/50 rounded px-2 py-1 text-right text-white font-mono outline-none focus:border-amber-400"
                     />
                     <span v-else>{{ formatMoneda(l.valorUnitario || l.valor_unitario || l.valor_unitario_aplicado || l.precio_unitario || l.tarifa) }}</span>
                   </td>
-                  <td class="py-3 px-3.5 text-right font-mono font-bold text-amber-300">
-                    {{ formatMoneda(calcularSubtotalLinea(l)) }}
+                  <td class="py-2.5 px-3.5 text-right font-mono font-bold text-amber-300">
+                    <div class="flex items-center justify-end gap-2">
+                      <span>{{ formatMoneda(calcularSubtotalLinea(l)) }}</span>
+                      <button
+                        v-if="modoAjusteTesoreria"
+                        type="button"
+                        @click="eliminarLineaManual(idx)"
+                        title="Eliminar fila"
+                        class="p-1 rounded bg-rose-950 hover:bg-rose-900 text-rose-300 cursor-pointer"
+                      >
+                        🗑️
+                      </button>
+                    </div>
                   </td>
                 </tr>
 
@@ -570,10 +790,32 @@
                 </tr>
               </tbody>
               <tfoot>
-                <tr class="bg-[#0b1021] text-slate-200 border-t-2 border-white/20 font-mono font-bold">
-                  <td colspan="5" class="py-2.5 px-3.5 text-right text-slate-400 uppercase">SUBTOTAL NETO:</td>
-                  <td class="py-2.5 px-3.5 text-right text-white font-black">{{ formatMoneda(totalNetoCalculado) }}</td>
-                </tr>
+                <!-- Desglose Acumulativo si existen EDPs anteriores facturados (SPEC-139 / REQ-1190) -->
+                <template v-if="montoDescuentoEdpAnteriores > 0">
+                  <tr class="bg-[#0b1021] text-slate-200 border-t-2 border-white/20 font-mono font-bold">
+                    <td colspan="5" class="py-2 px-3.5 text-right text-slate-400 uppercase">SUBTOTAL ACUMULADO OBRA / FAENA:</td>
+                    <td class="py-2 px-3.5 text-right text-white font-bold">{{ formatMoneda(montoAcumuladoObraNeto) }}</td>
+                  </tr>
+                  <tr class="bg-rose-950/20 text-rose-300 font-mono font-bold border-t border-rose-500/20">
+                    <td colspan="5" class="py-1.5 px-3.5 text-right uppercase">
+                      <span>(-) DEDUCCIÓN EDPS ANTERIORES FACTURADOS</span>
+                      <span v-if="edpData?.edps_anteriores_json?.length" class="text-[10px] text-rose-400 ml-1 font-normal">
+                        ({{ edpData.edps_anteriores_json.map(e => e.numero_edp || '#' + e.id_edp).join(', ') }})
+                      </span>:
+                    </td>
+                    <td class="py-1.5 px-3.5 text-right text-rose-400 font-black">-{{ formatMoneda(montoDescuentoEdpAnteriores) }}</td>
+                  </tr>
+                  <tr class="bg-[#080d1a] text-amber-400 font-mono font-black text-sm border-t border-amber-500/30">
+                    <td colspan="5" class="py-2 px-3.5 text-right uppercase">(=) SALDO NETO A FACTURAR ESTE PERÍODO:</td>
+                    <td class="py-2 px-3.5 text-right text-amber-300 text-sm font-black">{{ formatMoneda(totalNetoCalculado) }}</td>
+                  </tr>
+                </template>
+                <template v-else>
+                  <tr class="bg-[#0b1021] text-slate-200 border-t-2 border-white/20 font-mono font-bold">
+                    <td colspan="5" class="py-2.5 px-3.5 text-right text-slate-400 uppercase">SUBTOTAL NETO:</td>
+                    <td class="py-2.5 px-3.5 text-right text-white font-black">{{ formatMoneda(totalNetoCalculado) }}</td>
+                  </tr>
+                </template>
                 <tr class="bg-[#0b1021] text-slate-200 font-mono">
                   <td colspan="5" class="py-1.5 px-3.5 text-right text-slate-400 uppercase">IVA (19%):</td>
                   <td class="py-1.5 px-3.5 text-right text-slate-300">{{ formatMoneda(ivaCalculado) }}</td>
@@ -584,6 +826,36 @@
                 </tr>
               </tfoot>
             </table>
+          </div>
+        </div>
+
+        <!-- BLOQUE OBSERVACIONES DEL ESTADO DE PAGO (INV-EDP-07) -->
+        <div class="bg-[#0b1021] border border-white/10 rounded-xl overflow-hidden shadow-lg p-4">
+          <div class="flex items-center justify-between mb-2">
+            <h5 class="text-xs font-mono font-bold text-amber-400 uppercase tracking-wider flex items-center gap-2">
+              <span>💬 Observaciones del Estado de Pago</span>
+            </h5>
+            <button
+              v-if="!soloLectura && !esFacturado"
+              type="button"
+              @click="guardarObservacionesEdp"
+              :disabled="guardandoObservaciones"
+              class="px-3 py-1 bg-amber-500/20 hover:bg-amber-500 text-amber-300 hover:text-slate-950 border border-amber-500/40 rounded-lg font-mono text-[11px] font-bold cursor-pointer transition-colors flex items-center gap-1.5 shadow"
+            >
+              <span>💾</span>
+              <span>{{ guardandoObservaciones ? 'Guardando...' : 'Guardar Observación' }}</span>
+            </button>
+          </div>
+          <div v-if="!soloLectura && !esFacturado">
+            <textarea
+              v-model="observacionesEdpLocal"
+              rows="2"
+              placeholder="Ingrese notas u observaciones formales para este corte (quedarán impresas en el PDF para el cliente y visibles internamente)..."
+              class="w-full bg-[#080d1a] border border-white/10 focus:border-amber-500/50 rounded-lg p-2.5 text-xs text-white placeholder-slate-500 outline-none resize-none transition-colors"
+            ></textarea>
+          </div>
+          <div v-else class="text-xs text-slate-300 bg-[#080d1a] border border-white/5 rounded-lg p-2.5 whitespace-pre-wrap">
+            {{ observacionesEdpLocal || 'Sin observaciones registradas para este Estado de Pago.' }}
           </div>
         </div>
 
@@ -634,12 +906,26 @@
               </div>
             </div>
             <div class="flex items-center gap-2">
+              <span
+                v-if="esInformativo"
+                class="px-2.5 py-1 rounded bg-sky-500/20 text-sky-300 border border-sky-500/40 font-mono text-[11px] font-bold flex items-center gap-1"
+              >
+                <span>ℹ️</span>
+                <span>CORTE REFERENCIAL (EXENTO DTE)</span>
+              </span>
               <span 
-                v-if="esFacturado" 
+                v-else-if="esFacturado" 
                 class="px-2.5 py-1 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-mono text-[11px] font-bold flex items-center gap-1"
               >
                 <span>✓</span>
-                <span>OT FACTURADA</span>
+                <span>EDP FACTURADO CONFORME</span>
+              </span>
+              <span
+                v-else-if="esFacturacionParcial"
+                class="px-2.5 py-1 rounded bg-purple-500/20 text-purple-300 border border-purple-500/40 font-mono text-[11px] font-bold flex items-center gap-1"
+              >
+                <span>🟣</span>
+                <span>FACTURACIÓN PARCIAL ({{ facturasEdp.length }} DTE)</span>
               </span>
               <span 
                 v-else-if="formOC.numero_oc" 
@@ -780,25 +1066,160 @@
               </div>
             </div>
 
-            <!-- BLOQUE 2: FACTURA ELECTRÓNICA (DTE LAUDUS ERP) -->
-            <div id="bloque-factura-laudus-edp" class="bg-[#050810] border border-emerald-500/25 rounded-xl p-4 space-y-3">
+            <!-- BLOQUE 2 (MODO INFORMATIVO): NOTA DE EXENCIÓN DE FACTURACIÓN DTE -->
+            <div v-if="esInformativo" id="bloque-factura-laudus-edp" class="bg-sky-950/20 border border-sky-500/35 rounded-xl p-4 flex flex-col justify-between gap-4">
+              <div class="space-y-3">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="font-bold text-sky-300 uppercase tracking-wider text-[11px] flex items-center gap-1.5 font-mono">
+                    <span>ℹ️</span>
+                    <span>2. Facturación Electrónica DTE — No Aplica</span>
+                  </span>
+                  <span class="text-[10px] text-sky-300 font-mono font-bold bg-sky-500/15 px-2 py-0.5 rounded border border-sky-500/30 uppercase">
+                    No Facturable
+                  </span>
+                </div>
+
+                <div class="bg-[#050810]/90 border border-sky-500/25 rounded-xl p-4 space-y-2 text-xs">
+                  <div class="font-bold text-white flex items-center gap-2">
+                    <span>📋</span>
+                    <span>Corte Referencial — No Genera Facturación DTE</span>
+                  </div>
+                  <p class="text-slate-300 leading-relaxed text-[11.5px]">
+                    Este corte fue emitido como <strong class="text-sky-300 font-mono">EDP INFORMATIVO</strong> exclusivamente para control y reporte de avance ante el mandante.
+                  </p>
+                  <ul class="list-disc list-inside text-slate-400 space-y-1 text-[11px]">
+                    <li>No ingresa a la bandeja de Contabilidad ni genera facturación DTE en Laudus.</li>
+                    <li>No bloquea jornadas: los reportes incluidos siguen <strong class="text-sky-300">100% disponibles</strong> para futuros EDPs de Cobro.</li>
+                  </ul>
+                </div>
+              </div>
+
+              <div v-if="puedeAnularBorrador" class="pt-2 border-t border-sky-500/20 flex justify-end">
+                <button
+                  type="button"
+                  @click="anularBorradorEdp"
+                  :disabled="anulandoBorrador"
+                  class="px-3.5 py-1.5 rounded-lg bg-red-950/60 hover:bg-red-600 text-red-300 hover:text-white border border-red-500/40 text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                >
+                  <span>🗑️</span>
+                  <span>{{ anulandoBorrador ? 'Anulando...' : 'Dejar sin Efecto / Anular EDP Informativo' }}</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- BLOQUE 2 (MODO DE_COBRO): TABLA RELACIONAL MULTI-FACTURA DTE + FORMULARIO LAUDUS -->
+            <div v-else id="bloque-factura-laudus-edp" class="bg-[#050810] border border-emerald-500/25 rounded-xl p-4 space-y-3">
               <div class="flex items-center justify-between gap-2">
                 <span class="font-bold text-emerald-400 uppercase tracking-wider text-[11px] flex items-center gap-1.5">
                   <span>🧾</span>
-                  <span>2. Factura Electrónica (DTE — Laudus)</span>
+                  <span>2. Facturas Electrónicas DTE (Laudus — Multi-Factura)</span>
                 </span>
                 <span v-if="reconociendoPdfLaudus" class="text-[10px] text-cyan-300 font-bold bg-cyan-500/15 px-2 py-0.5 rounded border border-cyan-500/30 animate-pulse">
                   Analizando PDF Laudus...
                 </span>
-                <span v-else-if="tieneFacturaSubidaModal || esFacturado" class="text-[10px] text-emerald-400 font-bold bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">
-                  Registrada en Sistema
+                <span v-else-if="esFacturado" class="text-[10px] text-emerald-400 font-bold bg-emerald-500/15 px-2 py-0.5 rounded border border-emerald-500/30">
+                  ✓ Facturado Conforme ({{ facturasEdp.length || 1 }} DTE)
+                </span>
+                <span v-else-if="esFacturacionParcial || (facturasEdp.length > 0 && saldoPendienteFacturarEdp > 0)" class="text-[10px] text-purple-300 font-bold bg-purple-500/15 px-2 py-0.5 rounded border border-purple-500/30">
+                  🟣 Fact. Parcial ({{ facturasEdp.length }} DTE)
+                </span>
+                <span v-else-if="facturasEdp.length > 0" class="text-[10px] text-emerald-400 font-bold bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">
+                  {{ facturasEdp.length }} DTE en Sistema
                 </span>
               </div>
 
-              <!-- MODO EDICIÓN PMO -->
-              <div v-if="!soloLectura" class="space-y-2.5">
+              <!-- RESUMEN FINANCIERO DEL EDP: TOTAL NETO | FACTURADO ACUMULADO | SALDO PENDIENTE (SPEC-141) -->
+              <div class="grid grid-cols-3 gap-2 bg-[#080d1a] border border-white/10 rounded-xl p-3 text-center font-mono">
+                <div class="space-y-0.5">
+                  <span class="text-[9.5px] uppercase text-slate-400 font-bold block">Total Neto EDP</span>
+                  <span class="text-xs sm:text-sm font-black text-white">{{ formatMoneda(totalNetoEdp) }}</span>
+                </div>
+                <div class="space-y-0.5 border-x border-white/10 px-1">
+                  <span class="text-[9.5px] uppercase text-slate-400 font-bold block">Facturado Acumulado</span>
+                  <span class="text-xs sm:text-sm font-black text-emerald-400">{{ formatMoneda(montoFacturadoAcumuladoEdp) }}</span>
+                </div>
+                <div class="space-y-0.5">
+                  <span class="text-[9.5px] uppercase text-slate-400 font-bold block">Saldo Pendiente</span>
+                  <span
+                    class="text-xs sm:text-sm font-black"
+                    :class="saldoPendienteFacturarEdp <= 0 && facturasEdp.length > 0 ? 'text-emerald-400' : 'text-amber-400'"
+                  >
+                    {{ formatMoneda(saldoPendienteFacturarEdp) }}
+                  </span>
+                </div>
+              </div>
+
+              <!-- TABLA RELACIONAL DE FACTURAS DTE CARGADAS EN ESTE EDP (tedp_factura_dte) -->
+              <div v-if="facturasEdp.length > 0" class="border border-white/10 rounded-xl overflow-hidden bg-[#080d1a]">
+                <div class="px-3 py-1.5 bg-white/5 border-b border-white/10 flex items-center justify-between text-[10px] font-mono">
+                  <span class="font-bold uppercase text-slate-300">Facturas DTE Cargadas en este EDP ({{ facturasEdp.length }})</span>
+                  <span v-if="saldoPendienteFacturarEdp <= 0" class="text-emerald-400 font-bold">✔ Saldo 100% Cubierto</span>
+                  <span v-else class="text-purple-300 font-bold">🟣 Pendiente: {{ formatMoneda(saldoPendienteFacturarEdp) }}</span>
+                </div>
+                <div class="overflow-x-auto">
+                  <table class="w-full text-left text-[11px] border-collapse font-mono">
+                    <thead>
+                      <tr class="bg-[#0b1021] text-slate-400 border-b border-white/10 text-[9.5px] uppercase">
+                        <th class="py-1.5 px-2.5">Folio DTE</th>
+                        <th class="py-1.5 px-2">Fecha</th>
+                        <th class="py-1.5 px-2 text-right">Neto</th>
+                        <th class="py-1.5 px-2 text-right">Total Bruto</th>
+                        <th class="py-1.5 px-2 text-center">PDF</th>
+                        <th v-if="!esFacturado && !soloLectura" class="py-1.5 px-2 text-center">Acción</th>
+                      </tr>
+                    </thead>
+                    <tbody class="divide-y divide-white/5 text-slate-200">
+                      <tr v-for="dte in facturasEdp" :key="dte.id_factura_dte || dte.folio_dte" class="hover:bg-white/[0.03]">
+                        <td class="py-2 px-2.5 font-black text-emerald-400 whitespace-nowrap">#{{ dte.folio_dte }}</td>
+                        <td class="py-2 px-2 text-slate-300 whitespace-nowrap">{{ formatearFecha(dte.fecha_emision || dte.fecha_facturacion) }}</td>
+                        <td class="py-2 px-2 text-right text-white font-bold whitespace-nowrap">{{ formatMoneda(dte.monto_neto) }}</td>
+                        <td class="py-2 px-2 text-right text-emerald-300 whitespace-nowrap">{{ formatMoneda(dte.monto_total || dte.monto_bruto) }}</td>
+                        <td class="py-2 px-2 text-center whitespace-nowrap">
+                          <a
+                            v-if="dte.archivo_url || dte.archivo"
+                            :href="getUrlArchivoDte(dte)"
+                            target="_blank"
+                            class="px-2 py-0.5 rounded bg-emerald-500/15 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/30 text-[10px] font-bold no-underline inline-flex items-center gap-1"
+                          >
+                            <span>Ver PDF</span>
+                            <span>↗</span>
+                          </a>
+                          <span v-else class="text-slate-600">—</span>
+                        </td>
+                        <td v-if="!esFacturado && !soloLectura" class="py-2 px-2 text-center whitespace-nowrap">
+                          <button
+                            v-if="dte.id_factura_dte"
+                            type="button"
+                            @click="eliminarFacturaDte(dte)"
+                            :disabled="eliminandoDteId === dte.id_factura_dte"
+                            class="px-2 py-0.5 rounded bg-red-950/60 hover:bg-red-600 text-red-300 hover:text-white border border-red-500/40 text-[10px] font-bold transition-colors cursor-pointer disabled:opacity-50"
+                            title="Eliminar esta factura DTE para corregir error de carga"
+                          >
+                            {{ eliminandoDteId === dte.id_factura_dte ? '...' : 'Eliminar' }}
+                          </button>
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <!-- FORMULARIO CARGA DE FACTURA DTE (Habilitado mientras !esFacturado, incluso en FACTURACION_PARCIAL para 2ª/3ª factura) -->
+              <div v-if="!soloLectura && !esFacturado" class="space-y-2.5 pt-1">
+                <div v-if="facturasEdp.length > 0" class="flex items-center justify-between gap-2 bg-purple-500/10 border border-purple-500/30 rounded-lg px-2.5 py-1.5 text-[10.5px] font-mono">
+                  <span class="text-purple-200 font-bold">➕ Cargar {{ facturasEdp.length + 1 }}ª Factura DTE sobre este EDP</span>
+                  <button
+                    v-if="flujoEdp?.firma_1_analista"
+                    type="button"
+                    @click="abrirModalPinFes(2)"
+                    class="px-2 py-0.5 rounded bg-emerald-600/30 hover:bg-emerald-600 text-emerald-200 hover:text-white border border-emerald-500/40 font-bold text-[10px] cursor-pointer transition-colors"
+                  >
+                    🔏 Firmar / Cerrar EDP Actual
+                  </button>
+                </div>
+
                 <div>
-                  <label class="block text-[10px] text-slate-400 font-bold uppercase tracking-wider mb-1">N° de Factura Emitida *</label>
+                  <label class="block text-[10px] text-slate-400 font-bold uppercase tracking-wider mb-1">N° de Factura Emitida (Folio DTE) *</label>
                   <input
                     v-model="formFactura.factura_numero"
                     type="text"
@@ -892,9 +1313,9 @@
                     @click="guardarFacturaYConcluir(false)"
                     :disabled="guardandoFactura || !formFactura.factura_numero"
                     class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-300 font-bold rounded-lg text-xs transition-colors cursor-pointer"
-                    title="Guardar datos de la factura sin firmar aún"
+                    title="Registrar esta factura DTE en el EDP sin firmar aún"
                   >
-                    Guardar Datos
+                    {{ facturasEdp.length > 0 ? '+ Agregar Factura DTE' : 'Guardar Datos' }}
                   </button>
                   <button
                     type="button"
@@ -908,35 +1329,17 @@
                 </div>
               </div>
 
+              <!-- ESTADO CERRADO CONFORME -->
+              <div v-else-if="esFacturado" class="bg-emerald-950/20 border border-emerald-500/30 rounded-xl p-3 text-center space-y-1 font-mono">
+                <span class="text-emerald-300 font-bold text-xs block">✅ Facturación Conforme Cerrada</span>
+                <span class="text-[10.5px] text-slate-400 block">
+                  Este Estado de Pago se encuentra completamente facturado y certificado en Contabilidad.
+                </span>
+              </div>
+
               <!-- MODO SOLO LECTURA KANBAN -->
-              <div v-else class="space-y-3">
-                <div v-if="formFactura.factura_numero" class="space-y-2">
-                  <div class="flex justify-between items-center bg-[#080d1a] border border-white/5 rounded-lg p-2.5">
-                    <div>
-                      <span class="text-[10px] text-slate-400 font-bold block uppercase font-mono">N° Factura Emitida</span>
-                      <span class="text-sm font-mono font-black text-emerald-400">F-{{ formFactura.factura_numero }}</span>
-                    </div>
-                    <div v-if="formFactura.monto_neto || formFactura.monto_bruto">
-                      <span class="text-[10px] text-slate-400 font-bold block uppercase text-right font-mono">Total Facturado</span>
-                      <span class="text-xs font-mono font-bold text-emerald-300">{{ formatMoneda(formFactura.monto_bruto || formFactura.monto_neto) }}</span>
-                    </div>
-                  </div>
-                  <div v-if="formFactura.fecha_facturacion" class="text-[11px] text-slate-400">
-                    Fecha Facturación: <strong class="text-slate-300 font-mono">{{ formFactura.fecha_facturacion }}</strong>
-                  </div>
-                  <div v-if="formFactura.observaciones" class="text-[11px] text-slate-400 italic">
-                    "{{ formFactura.observaciones }}"
-                  </div>
-                  <div v-if="formFactura.archivo" class="pt-1">
-                    <a :href="getUrlArchivoAdjunto(formFactura.archivo)" target="_blank" class="px-3 py-1.5 bg-emerald-500/10 hover:bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 no-underline transition-colors">
-                      <span>🧾 Ver DTE Factura (PDF)</span>
-                      <span>↗</span>
-                    </a>
-                  </div>
-                </div>
-                <div v-else class="py-5 text-center text-slate-500 italic text-xs">
-                  Pendiente de facturación contable. Emisión y registro DTE administrados en PMO.
-                </div>
+              <div v-else-if="facturasEdp.length === 0" class="py-5 text-center text-slate-500 italic text-xs">
+                Pendiente de facturación contable. Emisión y registro DTE administrados en PMO.
               </div>
             </div>
           </div>
@@ -946,15 +1349,48 @@
       <!-- FOOTER ACCIONES -->
       <div class="bg-[#050810] px-6 py-4 border-t border-white/10 flex justify-between items-center flex-shrink-0">
         <div class="text-xs text-slate-400">
-          Documento válido para tramitación de HES y Facturación Electrónica.
+          {{ esInformativo ? 'Dossier referencial de avance para mandante — Sin efecto tributario ni bloqueo de jornadas.' : 'Documento válido para tramitación de HES y Facturación Electrónica.' }}
         </div>
         <div class="flex items-center gap-3">
+          <!-- Botón Anular Borrador / EDP Informativo (SPEC-139 / SPEC-141) -->
+          <button
+            v-if="puedeAnularBorrador"
+            type="button"
+            @click="anularBorradorEdp"
+            :disabled="anulandoBorrador"
+            class="px-3.5 py-2 rounded-lg bg-red-950/60 hover:bg-red-600 text-red-300 hover:text-white text-xs font-bold border border-red-500/50 transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-50 shadow-sm"
+            :title="esInformativo ? 'Deja sin efecto este EDP Informativo' : 'Anula este borrador y libera todos los reportes diarios asociados para que queden disponibles nuevamente'"
+          >
+            <span>🗑️</span>
+            <span>{{ anulandoBorrador ? 'Anulando...' : (esInformativo ? 'Anular EDP Informativo' : 'Anular Borrador y Liberar Días') }}</span>
+          </button>
+
           <button 
+            v-if="modoAjusteTesoreria"
+            type="button"
+            @click="guardarAjustesTesoreria" 
+            :disabled="guardandoAjustes"
+            class="px-5 py-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white rounded-lg text-xs font-black uppercase tracking-wider transition-colors cursor-pointer flex items-center gap-1.5 shadow-lg shadow-emerald-600/30"
+          >
+            <span>💾</span>
+            <span>{{ guardandoAjustes ? 'Guardando Ajustes...' : 'Guardar Ajustes en EDP' }}</span>
+          </button>
+
+          <button 
+            v-if="esAutorizadoBorradorEdp"
             @click="descargarDossierPdf" 
             :disabled="descargandoPdf"
             class="px-3.5 py-2 rounded-lg bg-red-600/20 hover:bg-red-600 text-red-200 hover:text-white text-xs font-bold border border-red-500/40 transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
           >
             <span>📄 {{ descargandoPdf ? 'Generando PDF...' : 'PDF Oficial ↗' }}</span>
+          </button>
+          <button
+            v-else-if="edpVisadoHito1"
+            @click="descargarDossierPdf"
+            :disabled="descargandoPdf"
+            class="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold border border-emerald-400/40 transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+          >
+            <span>{{ descargandoPdf ? '⏳ Generando PDF...' : '📄 Descargar EDP Oficial Firmado' }}</span>
           </button>
           <button 
             @click="cerrar" 
@@ -1117,10 +1553,13 @@
             <span class="text-lg">📄</span>
             <div class="flex items-center gap-2 truncate">
               <h3 class="text-xs sm:text-sm font-bold text-white uppercase tracking-wider font-mono truncate">
-                Previsualización Oficial de Estado de Pago: {{ caratula?.folio_edp || ('EDP-' + (edpData?.proyecto?.id_proyecto || edpData?.id_proyecto || '')) }}
+                Previsualización Oficial de Estado de Pago: {{ edpData?.numero_edp || ('EDP-' + (edpData?.proyecto?.id_proyecto || edpData?.id_proyecto || '')) }}
               </h3>
-              <span class="px-2 py-0.5 rounded text-[10px] bg-blue-500/20 text-blue-300 border border-blue-500/30 font-mono font-bold shrink-0">
-                {{ esFacturado ? 'FACTURADO' : etiquetaEstadoFlujoEdp }}
+              <span
+                class="px-2 py-0.5 rounded text-[10px] font-mono font-bold shrink-0 border"
+                :class="esInformativo ? 'bg-sky-500/20 text-sky-300 border-sky-500/30' : (esFacturado ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30' : 'bg-blue-500/20 text-blue-300 border-blue-500/30')"
+              >
+                {{ esInformativo ? 'INFORMATIVO (NO FACTURABLE)' : (esFacturado ? 'FACTURADO' : etiquetaEstadoFlujoEdp) }}
               </span>
             </div>
           </div>
@@ -1169,23 +1608,43 @@
               <!-- Encabezado del Panel -->
               <div class="border-b border-white/10 pb-3">
                 <div class="flex items-center justify-between">
-                  <span class="text-[11px] font-mono font-bold uppercase tracking-wider text-emerald-400 flex items-center gap-1.5">
+                  <span :class="esInformativo ? 'text-sky-300' : 'text-emerald-400'" class="text-[11px] font-mono font-bold uppercase tracking-wider flex items-center gap-1.5">
                     <span>🔏</span> Firma Electrónica FES
                   </span>
-                  <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-bold">
-                    {{ pasoFirmaSeleccionado === 1 ? 'Hito 1 de 2' : 'Hito 2 de 2' }}
+                  <span
+                    class="text-[10px] font-mono px-2 py-0.5 rounded font-bold border"
+                    :class="esInformativo ? 'bg-sky-500/20 text-sky-300 border-sky-500/30' : 'bg-emerald-500/20 text-emerald-300 border-emerald-500/30'"
+                  >
+                    {{ esInformativo ? 'Hito Único (Informativo)' : (pasoFirmaSeleccionado === 1 ? 'Hito 1 de 2' : 'Hito 2 de 2') }}
                   </span>
                 </div>
                 <h3 class="text-sm font-extrabold text-white mt-1">
-                  {{ pasoFirmaSeleccionado === 1 ? 'Hito 1: Control de Gestión (Yiara Mendoza)' : 'Hito 2: Contabilidad (Factura Emitida)' }}
+                  {{ esInformativo ? 'Emisión / Visación EDP Informativo' : (pasoFirmaSeleccionado === 1 ? 'Hito 1: Control de Gestión (Yiara Mendoza)' : 'Hito 2: Contabilidad (Factura Emitida)') }}
                 </h3>
                 <p class="text-[11px] text-slate-400 mt-0.5">
                   Revise el documento a la izquierda e ingrese su PIN de 4 dígitos para certificar el Estado de Pago.
                 </p>
               </div>
 
-              <!-- Si no está firmado el paso 2 de contabilidad o se solicitó firma explícita -->
-              <div v-if="!flujoEdp?.firma_2_contabilidad || forzarFirmaEnPreview" class="space-y-4">
+              <!-- Si no está cerrado conforme o se solicitó firma explícita -->
+              <div v-if="!esFacturado || forzarFirmaEnPreview" class="space-y-4">
+
+                <!-- REQ-1198: Switch Configuración Dossier Ejecutivo antes de firmar -->
+                <div v-if="esAutorizadoBorradorEdp" class="bg-slate-900/80 border border-emerald-500/30 rounded-xl p-3 space-y-1.5">
+                  <label class="flex items-start gap-2 cursor-pointer select-none text-[11px] font-mono text-emerald-300 font-bold">
+                    <input
+                      type="checkbox"
+                      v-model="excluirAnexosDossier"
+                      @change="toggleConfigDossierAnexos"
+                      :disabled="guardandoConfigDossier || (esFacturado && Boolean(flujoEdp?.firma_2_contabilidad))"
+                      class="mt-0.5 w-4 h-4 rounded border-slate-700 text-emerald-600 focus:ring-emerald-500 bg-slate-950 cursor-pointer disabled:opacity-50"
+                    />
+                    <span>Excluir respaldos escaneados y adjuntos secundarios (Dossier Ejecutivo para Cliente)</span>
+                  </label>
+                  <p class="text-[10px] text-slate-400 pl-6 leading-snug">
+                    {{ guardandoConfigDossier ? 'Actualizando visor PDF...' : (excluirAnexosDossier ? 'Dossier limpio (Carátula + 1 plana FES por Report). Refresco automático.' : 'Dossier extendido con respaldos escaneados y adjuntos.') }}
+                  </p>
+                </div>
                 
                 <!-- GESTIÓN DE COPIA AL CLIENTE MANDANTE (HITO 1 - YARA MENDOZA - SPEC 127) -->
                 <div v-if="pasoFirmaSeleccionado === 1" class="bg-slate-900/80 border border-emerald-500/30 rounded-xl p-3.5 space-y-2.5">
@@ -1219,8 +1678,25 @@
                     </span>
                   </div>
                   <div v-else class="text-[10px] text-slate-500 italic font-mono">
-                    ℹ️ Se omitirá el reenvío al mandante; el EDP solo se remitirá internamente a Contabilidad.
+                    {{ esInformativo
+                      ? 'ℹ️ Se omitirá el envío por correo al cliente; el dossier quedará visado como respaldo informativo interno (no pasa a Contabilidad).'
+                      : 'ℹ️ Se omitirá el reenvío al mandante; el EDP solo se remitirá internamente a Contabilidad.' }}
                   </div>
+                </div>
+
+                <!-- Aviso y opción de cierre conforme en Hito 2 cuando hay saldo pendiente (Multi-Factura SPEC-141) -->
+                <div v-if="!esInformativo && pasoFirmaSeleccionado === 2 && saldoPendienteFacturarEdp > 0" class="bg-purple-950/30 border border-purple-500/40 rounded-xl p-3 space-y-2 text-xs">
+                  <div class="text-purple-200 font-mono text-[10.5px]">
+                    🟣 Facturado acumulado: <strong class="text-white">{{ formatMoneda(montoFacturadoAcumuladoEdp) }}</strong> de <strong class="text-white">{{ formatMoneda(totalNetoEdp) }}</strong> (Saldo: <strong class="text-amber-300">{{ formatMoneda(saldoPendienteFacturarEdp) }}</strong>).
+                  </div>
+                  <label class="flex items-start gap-2 cursor-pointer select-none text-[11px] text-slate-300">
+                    <input
+                      type="checkbox"
+                      v-model="forzarCierreEdp"
+                      class="mt-0.5 w-4 h-4 rounded border-slate-700 text-emerald-600 focus:ring-emerald-500 bg-slate-950 cursor-pointer"
+                    />
+                    <span>Marcar cierre conforme definitivo con saldo menor (si no se marca, quedará en <strong>Facturación Parcial</strong> para asociar más facturas DTE).</span>
+                  </label>
                 </div>
 
                 <!-- Input de PIN FES -->
@@ -1274,11 +1750,11 @@
                   class="w-full py-3 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-black rounded-xl text-xs sm:text-sm uppercase tracking-wider shadow-lg shadow-emerald-900/40 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-40 transition-all transform active:scale-98"
                 >
                   <span>🔏</span>
-                  <span>{{ procesandoFirma ? 'Certificando Firma...' : (pasoFirmaSeleccionado === 1 ? 'Firmar Hito 1: Emitir EDP' : 'Firmar Hito 2: Facturar EDP') }}</span>
+                  <span>{{ procesandoFirma ? 'Certificando Firma...' : (esInformativo ? 'Firmar y Emitir EDP Informativo' : (pasoFirmaSeleccionado === 1 ? 'Firmar Hito 1: Emitir EDP' : 'Firmar Hito 2: Certificar Facturación')) }}</span>
                 </button>
 
                 <!-- Opción de Devolver para Contabilidad (Hito 2) -->
-                <div v-if="pasoFirmaSeleccionado === 2" class="pt-2 border-t border-white/10">
+                <div v-if="!esInformativo && pasoFirmaSeleccionado === 2 && facturasEdp.length === 0" class="pt-2 border-t border-white/10">
                   <button
                     type="button"
                     @click="modalPrevisualizacionPdfEdpAbierto = false; abrirModalDevolucionConta()"
@@ -1325,29 +1801,6 @@
 import { computed, ref, watch, onMounted, nextTick } from 'vue'
 import apiAxios from '../../services/api'
 
-// Previsualización de PDF en Grande (Paridad con ITS)
-const modalPrevisualizacionPdfEdpAbierto = ref(false);
-const pdfPreviewTimestampEdp = ref(Date.now());
-
-const urlPdfPreviewEdpIframe = computed(() => {
-  const idProyecto = props.edpData?.proyecto?.id_proyecto || props.edpData?.id_proyecto || (typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('id_proyecto') : null);
-  if (!idProyecto) return null;
-  const baseApi = (apiAxios.defaults.baseURL || '').replace(/\/$/, '');
-  return `${baseApi}/operaciones/edp/proyecto/${idProyecto}/pdf?t=${pdfPreviewTimestampEdp.value}#navpanes=0&view=FitH`;
-});
-
-const abrirPrevisualizacionPdfEdp = async () => {
-  forzarFirmaEnPreview.value = false;
-  pasoFirmaSeleccionado.value = pasoSugeridoFirma.value || 1;
-  pinDigits.value = ['', '', '', ''];
-  pinError.value = '';
-  observacionesFirma.value = '';
-  pdfPreviewTimestampEdp.value = Date.now();
-  modalPrevisualizacionPdfEdpAbierto.value = true;
-  await nextTick();
-  pinInputs.value[0]?.focus();
-};
-
 const props = defineProps({
   visible: {
     type: Boolean,
@@ -1363,7 +1816,74 @@ const props = defineProps({
   }
 })
 
-const emit = defineEmits(['close', 'edp-actualizado'])
+const emit = defineEmits(['close', 'edp-actualizado', 'abrir-gestion-jornadas'])
+
+// Enrutamiento relacional estricto por id_edp (SPEC-141)
+const idEdpActivo = computed(() => props.edpData?.id_edp || props.edpData?.edp_activo?.id_edp || props.edpData?.edp?.id_edp || null)
+
+const idProyectoEdp = computed(() => {
+  return props.edpData?.proyecto?.id_proyecto || props.edpData?.id_proyecto || null
+})
+
+// Previsualización de PDF en Grande (Paridad con ITS)
+const modalPrevisualizacionPdfEdpAbierto = ref(false)
+const pdfPreviewTimestampEdp = ref(Date.now())
+const excluirAnexosDossier = ref(true)
+const guardandoConfigDossier = ref(false)
+
+const urlPdfPreviewEdpIframe = computed(() => {
+  const baseApi = (apiAxios.defaults.baseURL || '').replace(/\/$/, '')
+  const token = typeof localStorage !== 'undefined' ? encodeURIComponent(localStorage.getItem('token') || '') : ''
+  const excluirFlag = excluirAnexosDossier.value ? 'true' : 'false'
+  if (idEdpActivo.value) {
+    return `${baseApi}/operaciones/edp/${idEdpActivo.value}/pdf?token=${token}&excluir_anexos=${excluirFlag}&t=${pdfPreviewTimestampEdp.value}#navpanes=0&view=FitH`
+  }
+  const idProyecto = props.edpData?.proyecto?.id_proyecto || props.edpData?.id_proyecto || (typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('id_proyecto') : null)
+  if (!idProyecto) return null
+  return `${baseApi}/operaciones/edp/proyecto/${idProyecto}/pdf?token=${token}&excluir_anexos=${excluirFlag}&t=${pdfPreviewTimestampEdp.value}#navpanes=0&view=FitH`
+})
+
+const toggleConfigDossierAnexos = async () => {
+  if (idEdpActivo.value && !(esFacturado.value && flujoEdp.value?.firma_2_contabilidad)) {
+    guardandoConfigDossier.value = true
+    try {
+      await apiAxios.put(`/operaciones/edp/${idEdpActivo.value}/config-dossier`, {
+        incluir_anexos_dossier: !excluirAnexosDossier.value
+      })
+      if (props.edpData?.edp_activo) {
+        props.edpData.edp_activo.incluir_anexos_dossier = !excluirAnexosDossier.value
+      }
+    } catch (err) {
+      console.warn('Error al actualizar configuración de anexos del dossier:', err)
+    } finally {
+      guardandoConfigDossier.value = false
+    }
+  }
+  pdfPreviewTimestampEdp.value = Date.now()
+}
+
+const abrirPrevisualizacionPdfEdp = async () => {
+  if (!esAutorizadoBorradorEdp.value && !edpVisadoHito1.value) {
+    alert('⏳ En Revisión por Control de Gestión (Yiara Mendoza) — Documento no disponible hasta visación FES')
+    return
+  }
+  forzarFirmaEnPreview.value = false
+  pasoFirmaSeleccionado.value = esInformativo.value ? 1 : (pasoSugeridoFirma.value || 1)
+  forzarCierreEdp.value = false
+  pinDigits.value = ['', '', '', '']
+  pinError.value = ''
+  observacionesFirma.value = ''
+  pdfPreviewTimestampEdp.value = Date.now()
+  modalPrevisualizacionPdfEdpAbierto.value = true
+  await nextTick()
+  pinInputs.value[0]?.focus()
+}
+
+const reportesDisponiblesEdpCount = computed(() => {
+  if (props.edpData?.reportes_disponibles_count !== undefined) return Number(props.edpData.reportes_disponibles_count)
+  if (Array.isArray(props.edpData?.reportes_disponibles)) return props.edpData.reportes_disponibles.length
+  return 0
+})
 
 const descargandoPdf = ref(false)
 const modoAjusteTesoreria = ref(false)
@@ -1409,6 +1929,9 @@ const fileInputFactura = ref(null)
 const subiendoArchivoFactura = ref(false)
 const reconociendoPdfLaudus = ref(false)
 const guardandoFactura = ref(false)
+const facturaRecienGuardada = ref(false)
+const eliminandoDteId = ref(null)
+const forzarCierreEdp = ref(false)
 const formFactura = ref({
   factura_numero: '',
   fecha_facturacion: new Date().toISOString().split('T')[0],
@@ -1425,6 +1948,10 @@ const formFactura = ref({
   archivo: null,
   observaciones: ''
 })
+
+// Observaciones formales del Estado de Pago (INV-EDP-07)
+const observacionesEdpLocal = ref('')
+const guardandoObservaciones = ref(false)
 
 // FES Circuito 2 Hitos EDP (Control de Gestión -> Contabilidad)
 const forzarFirmaEnPreview = ref(false)
@@ -1476,9 +2003,44 @@ const esPamelaTesoreria = computed(() => {
   return nombre.includes('pamela') || email.includes('pamela') || idRol === 33 || rol.includes('conta') || rol.includes('tesor')
 })
 
-// Permiso integral de edición (Admin o Tesorería)
+// Permiso integral de edición (Admin, Tesorería, Yiara Mendoza / Control de Gestión o Jorge Ponce / Operaciones) (REQ-1202)
 const esHabilitadoEdicion = computed(() => {
-  return esAdminGlobal.value || esPamelaTesoreria.value
+  if (esAdminGlobal.value || esPamelaTesoreria.value) return true
+  const u = currentUser.value || {}
+  const email = (u.email || '').toLowerCase()
+  const idUser = Number(u.id_user)
+  const idRol = Number(u.id_rol)
+  if (idUser === 65 || email.includes('controlflota') || email.includes('jponce')) return true
+  if ([1, 6, 31, 32, 33, 35].includes(idRol)) return true
+  const rolesArr = Array.isArray(u.roles) ? u.roles : []
+  const rolesStr = [...rolesArr, u.name_rol, u.rol].filter(Boolean).map(r => String(r).toUpperCase()).join(' ')
+  return ['ADMIN', 'CONTROL', 'GESTION', 'PMO', 'OPERAC', 'CONTA', 'TESOR'].some(t => rolesStr.includes(t))
+})
+
+// REQ-1200: Candado RBAC Pre-Hito 1 FES para Perfil Comercial en Borradores EDP
+const esAutorizadoBorradorEdp = computed(() => {
+  if (esAdminGlobal.value || esPamelaTesoreria.value) return true
+  const u = currentUser.value || {}
+  const idRol = Number(u.id_rol)
+  if ([1, 6, 31, 32, 33, 35].includes(idRol)) return true
+  const email = String(u.email || '').toLowerCase()
+  const emailsAuth = ['controlflota', 'mseguel', 'pamela', 'jponce', 'logistica', 'omar.ghiselini', 'sgajardo']
+  if (emailsAuth.some(e => email.includes(e))) return true
+  const rolesArr = Array.isArray(u.roles) ? u.roles : []
+  const rolesStr = [...rolesArr, u.name_rol, u.rol]
+    .filter(Boolean)
+    .map(r => String(r).toUpperCase())
+    .join(' ')
+  const tokensAuth = ['ADMIN', 'CONTROL', 'GESTION', 'PMO', 'OPERAC', 'LOGIST', 'APROB', 'CONTA', 'TESOR']
+  if (tokensAuth.some(t => rolesStr.includes(t))) return true
+  return false
+})
+
+const edpVisadoHito1 = computed(() => {
+  return Boolean(
+    (flujoEdp.value?.firma_1_analista || props.edpData?.edp_activo?.id_user_firma_1 || props.edpData?.id_user_firma_1) &&
+    estadoEdpActual.value !== 'BORRADOR'
+  )
 })
 
 const tituloRolHabilitado = computed(() => {
@@ -1497,9 +2059,26 @@ const solicitudesAjuste = computed(() => {
   return props.edpData?.proyecto?.json_field?.edp_solicitudes_ajuste || []
 })
 
-const esFacturado = computed(() => {
-  return props.edpData?.proyecto?.id_proyecto_estado === 7 || props.edpData?.liquidacion_guardada !== null
+const estadoEdpActual = computed(() => {
+  const activo = props.edpData?.edp_activo || (props.edpData?.estados_pago && props.edpData.estados_pago.find(e => Number(e.id_edp) === Number(idEdpActivo.value)))
+  return String(activo?.estado_edp || props.edpData?.estado_edp || props.edpData?.edp?.estado_edp || flujoEdp.value?.estado || 'BORRADOR').toUpperCase()
 })
+
+const esFacturado = computed(() => {
+  return estadoEdpActual.value === 'FACTURADO_CONFORME'
+})
+
+const esInformativo = computed(() => {
+  const activo = props.edpData?.edp_activo || (props.edpData?.estados_pago && props.edpData.estados_pago.find(e => Number(e.id_edp) === Number(idEdpActivo.value)))
+  return String(activo?.naturaleza_edp || props.edpData?.naturaleza_edp || '').toUpperCase() === 'INFORMATIVO'
+})
+
+const esFacturacionParcial = computed(() => {
+  return !esInformativo.value && estadoEdpActual.value === 'FACTURACION_PARCIAL'
+})
+
+// Facturas DTE relacionales de este id_edp (SPEC-141: cero lectura desde tpry_proyecto.json_field)
+const facturasEdp = computed(() => Array.isArray(props.edpData?.facturas_dte) ? props.edpData.facturas_dte : [])
 
 function resolverCondicionPagoModal(edpData) {
   const proy = edpData?.proyecto
@@ -1538,11 +2117,11 @@ const clienteEmail = computed(() => {
 })
 
 const edpFeriaFirmado = computed(() => {
-  return props.edpData?.proyecto?.json_field?.edp_firma_comercial || props.edpData?.proyecto?.json_field?.edp_flujo_v1?.firma_3_comercial || null
+  return props.edpData?.edp_flujo_v1?.firma_3_comercial || null
 })
 
 const flujoEdp = computed(() => {
-  return props.edpData?.edp_flujo_v1 || props.edpData?.proyecto?.json_field?.edp_flujo_v1 || null
+  return props.edpData?.edp_flujo_v1 || null
 })
 
 const requiereOcProyecto = computed(() => {
@@ -1559,6 +2138,7 @@ const tieneOcCargada = computed(() => {
 })
 
 const habilitadoFacturarInmediato = computed(() => {
+  if (esInformativo.value || esFacturacionParcial.value) return false
   if (esFacturado.value) return true
   const f = flujoEdp.value
   const edpValidado = Boolean(f?.firma_2_contabilidad || f?.firma_1_analista || edpFeriaFirmado.value)
@@ -1566,26 +2146,33 @@ const habilitadoFacturarInmediato = computed(() => {
 })
 
 const folioFacturaGuardada = computed(() => {
-  const jf = props.edpData?.proyecto?.json_field || {}
-  const dtes = Array.isArray(jf.facturas_dte) ? jf.facturas_dte : []
-  if (dtes.length > 0) return dtes.map(d => d.folio_dte).filter(Boolean).join(', ')
-  return jf.liquidacion_v1?.factura_numero || props.edpData?.liquidacion_guardada?.factura_numero || ''
+  if (facturasEdp.value.length > 0) {
+    return facturasEdp.value.map(d => d.folio_dte).filter(Boolean).join(', ')
+  }
+  return props.edpData?.folio_factura_erp || props.edpData?.liquidacion_guardada?.factura_numero || ''
 })
 
 const tieneFacturaSubidaModal = computed(() => {
-  return Boolean(folioFacturaGuardada.value)
+  return facturaRecienGuardada.value || facturasEdp.value.length > 0 || Boolean(folioFacturaGuardada.value)
 })
 
 const etiquetaEstadoFlujoEdp = computed(() => {
+  if (esInformativo.value) {
+    const f = flujoEdp.value
+    if (f?.firma_1_analista || estadoEdpActual.value === 'EMITIDO_INFORMATIVO') return 'ℹ️ Emitido Informativo (Control de Gestión)'
+    return '⏳ Hito 1: Pendiente Emisión Informativa'
+  }
+  if (esFacturado.value) return '✅ Facturado en Laudus y Firmado Contabilidad (Maritza Seguel)'
+  if (esFacturacionParcial.value) return '🟣 Facturación Parcial en Laudus — Saldo Pendiente por Facturar'
   const f = flujoEdp.value
   if (!f) return '⏳ Hito 1: Pendiente Emisión Control de Gestión (Yiara Mendoza)'
-  if (f.firma_2_contabilidad) return '✅ Facturado en Laudus y Firmado Contabilidad (Maritza Seguel)'
-  if (f.estado === 'OBSERVADO_CONTABILIDAD') return '↩️ Devuelto con Observaciones a Control de Gestión (Yiara Mendoza)'
+  if (f.estado === 'OBSERVADO_CONTABILIDAD' || estadoEdpActual.value === 'OBSERVADO_CONTABILIDAD') return '↩️ Devuelto con Observaciones a Control de Gestión (Yiara Mendoza)'
   if (f.firma_1_analista) return '🟢 En Contabilidad (Maritza Seguel) — Pendiente Factura Laudus'
   return '⏳ Hito 1: Pendiente Emisión Control de Gestión (Yiara Mendoza)'
 })
 
 const pasoSugeridoFirma = computed(() => {
+  if (esInformativo.value) return 1
   const f = flujoEdp.value
   if (!f || !f.firma_1_analista) return 1
   return 2 // Hito 2: Contabilidad (Maritza Seguel)
@@ -1609,6 +2196,13 @@ const esValorFijo = computed(() => {
 })
 
 const periodoArriendoTexto = computed(() => {
+  const fCorteIni = props.edpData?.fecha_corte_inicio || props.edpData?.edp_activo?.fecha_corte_inicio
+  const fCorteFin = props.edpData?.fecha_corte_fin || props.edpData?.edp_activo?.fecha_corte_fin
+  if (fCorteIni && fCorteFin) {
+    const iniStr = formatearFecha(fCorteIni)
+    const finStr = formatearFecha(fCorteFin)
+    return iniStr === finStr ? iniStr : `${iniStr} al ${finStr}`
+  }
   const reps = props.edpData?.reports_validados || []
   if (reps.length > 0) {
     const sorted = [...reps].sort((a, b) => new Date(a.fecha_reporte) - new Date(b.fecha_reporte))
@@ -1621,22 +2215,13 @@ const periodoArriendoTexto = computed(() => {
   return fIni ? (formatearFecha(fIni) === formatearFecha(fFin) ? formatearFecha(fIni) : `${formatearFecha(fIni)} al ${formatearFecha(fFin)}`) : '---'
 })
 
-const calcularSubtotalLinea = (linea) => {
-  if (!linea) return 0
-
-  // Priorizar subtotal_calculado del motor único (/edp-conciliacion) cuando no se está editando ni fue editada manualmente
-  if (!modoAjusteTesoreria.value && !linea._tarifaEditada && linea.subtotal_calculado !== undefined && linea.subtotal_calculado !== null) {
-    return Number(linea.subtotal_calculado)
-  }
-
+const esLineaTrasladoOFijo = (linea) => {
+  if (!linea) return false
   const unidad = String(linea.unidad || '').toUpperCase()
   const tipo = String(linea.tipo || '').toUpperCase()
   const desc = String(linea.descripcion || linea.concepto || '').toUpperCase()
   const subcat = String(linea.subcategoria || '').toUpperCase()
-  const valUnit = Number(linea.valorUnitario ?? linea.valor_unitario ?? linea.valor_unitario_aplicado ?? linea.precio_unitario ?? linea.tarifa ?? 0)
-
-  // Cobro único (Valor Fijo / TRASLADOS / Fletes) -> 1 × valUnit
-  if (
+  return (
     unidad.includes('FIJO') ||
     unidad.includes('ALZADA') ||
     tipo.includes('FIJO') ||
@@ -1647,8 +2232,32 @@ const calcularSubtotalLinea = (linea) => {
     desc.includes('FLETE') ||
     desc.includes('TRASLADO') ||
     subcat.includes('FLETE')
-  ) {
-    return Math.round(valUnit)
+  )
+}
+
+const calcularSubtotalLinea = (linea) => {
+  if (!linea) return 0
+
+  const valUnit = Number(linea.valorUnitario ?? linea.valor_unitario ?? linea.valor_unitario_aplicado ?? linea.precio_unitario ?? linea.tarifa ?? 0)
+  const esTrasladoOFijo = esLineaTrasladoOFijo(linea)
+
+  // Priorizar subtotal_calculado del motor único (/edp-conciliacion) cuando no se está editando ni fue editada manualmente,
+  // evitando conservar un 50% heredado en líneas de traslado/flete (REQ-1199)
+  if (!modoAjusteTesoreria.value && !linea._tarifaEditada && linea.subtotal_calculado !== undefined && linea.subtotal_calculado !== null) {
+    const subCalc = Number(linea.subtotal_calculado)
+    if (!(esTrasladoOFijo && valUnit > 0 && (Number(linea.cantidad) === 0.5 || Math.abs(subCalc - Math.round(valUnit * 0.5)) <= 1))) {
+      return subCalc
+    }
+  }
+
+  const unidad = String(linea.unidad || '').toUpperCase()
+  const tipo = String(linea.tipo || '').toUpperCase()
+
+  // Cobro único (Valor Fijo / TRASLADOS / Fletes) -> 100% pactado (sin factor 0.5)
+  if (esTrasladoOFijo) {
+    const cantRaw = Number(linea.cantidad)
+    const cantEfectiva = (cantRaw > 0 && cantRaw !== 0.5 && !unidad.includes('FIJO') && !unidad.includes('ALZADA')) ? cantRaw : 1
+    return Math.round(valUnit * cantEfectiva)
   }
 
   const cant = Number(linea.cantidad ?? 1)
@@ -1710,22 +2319,97 @@ const totalBrutoCalculado = computed(() => {
   return totalNetoCalculado.value + ivaCalculado.value
 })
 
-// Sincronizar líneas editables, OC y Factura
+// === RESUMEN MULTI-FACTURA DTE (SPEC-141) ===
+const totalNetoEdp = computed(() => Number(totalNetoCalculado.value) || 0)
+
+const montoFacturadoAcumuladoEdp = computed(() => {
+  if (facturasEdp.value.length > 0) {
+    return facturasEdp.value.reduce((acc, f) => acc + (Number(f.monto_neto) || 0), 0)
+  }
+  return Number(props.edpData?.monto_facturado_edp || 0)
+})
+
+const saldoPendienteFacturarEdp = computed(() => {
+  return Math.max(0, totalNetoEdp.value - montoFacturadoAcumuladoEdp.value)
+})
+
+// === CÁLCULO ACUMULATIVO Y ANULACIÓN DE CORTE (SPEC-139 / SPEC-141) ===
+const montoDescuentoEdpAnteriores = computed(() => {
+  if (props.edpData?.tipo_emision === 'PARCIAL_AVANCE') return 0
+  return Number(props.edpData?.resumen_financiero?.monto_descuento_edp_anteriores ?? props.edpData?.monto_descuento_edp_anteriores ?? 0)
+})
+
+const montoAcumuladoObraNeto = computed(() => {
+  if (props.edpData?.tipo_emision === 'PARCIAL_AVANCE') return totalNetoCalculado.value
+  if (props.edpData?.resumen_financiero?.monto_acumulado_obra_neto !== undefined) {
+    return Number(props.edpData.resumen_financiero.monto_acumulado_obra_neto)
+  }
+  if (props.edpData?.monto_acumulado_obra_neto !== undefined) {
+    return Number(props.edpData.monto_acumulado_obra_neto)
+  }
+  return totalNetoCalculado.value + montoDescuentoEdpAnteriores.value
+})
+
+const puedeAnularBorrador = computed(() => {
+  if (props.soloLectura) return false
+  const idEdp = idEdpActivo.value
+  if (!idEdp) return false
+  const estado = estadoEdpActual.value
+  if (estado === 'ANULADO' || estado === 'FACTURADO_CONFORME') return false
+  if (esInformativo.value) {
+    return estado === 'BORRADOR' || estado === 'EMITIDO_INFORMATIVO' || estado === 'PENDIENTE'
+  }
+  if (facturasEdp.value.length > 0) return false
+  return (estado === 'BORRADOR' || estado === 'OBSERVADO_CONTABILIDAD' || estado === 'PENDIENTE') && !flujoEdp.value?.firma_2_contabilidad
+})
+
+const anulandoBorrador = ref(false)
+
+const anularBorradorEdp = async () => {
+  const idEdp = idEdpActivo.value
+  if (!idEdp) {
+    alert('No se pudo identificar el ID del Estado de Pago para anular.')
+    return
+  }
+  const folio = props.edpData?.numero_edp || `EDP #${idEdp}`
+  const mensajeConfirmacion = esInformativo.value
+    ? `¿Estás seguro de dejar sin efecto y anular el EDP Informativo ${folio}?`
+    : `¿Estás seguro de anular el borrador de ${folio}?\n\nAl anularlo, todos los días y reportes diarios asociados volverán a quedar disponibles para un nuevo corte.`
+  const confirmar = window.confirm(mensajeConfirmacion)
+  if (!confirmar) return
+
+  anulandoBorrador.value = true
+  try {
+    const { data } = await apiAxios.post(`/operaciones/edp/${idEdp}/anular-borrador`, {
+      id_edp: idEdp,
+      id_user: currentUser.value?.id_user || 1
+    })
+    if (data?.success) {
+      alert(`✅ ${data.message || (esInformativo.value ? 'EDP Informativo anulado exitosamente.' : 'Borrador de EDP anulado y días liberados exitosamente.')}`)
+      emit('edp-actualizado')
+      cerrar()
+    } else {
+      alert(`❌ Error al anular EDP: ${data?.error || data?.message || 'Error desconocido'}`)
+    }
+  } catch (err) {
+    console.error('Error al anular EDP:', err)
+    alert(`❌ Error al anular EDP: ${err.response?.data?.error || err.response?.data?.message || err.message}`)
+  } finally {
+    anulandoBorrador.value = false
+  }
+}
+
+// Sincronizar líneas editables, OC y formulario de próxima Factura DTE (100% relacional sobre este id_edp)
 watch(() => props.edpData, (nuevo) => {
+  facturaRecienGuardada.value = false
   if (nuevo?.lineas_cotizadas && Array.isArray(nuevo.lineas_cotizadas)) {
     lineasEditables.value = nuevo.lineas_cotizadas.map(l => ({
       ...l,
       valorUnitario: Number(l.valorUnitario ?? l.valor_unitario ?? l.valor_unitario_aplicado ?? l.precio_unitario ?? l.tarifa ?? 0)
     }))
   }
-  const ajustesPrevios = nuevo?.proyecto?.json_field?.edp_ajustes_v1
-  if (ajustesPrevios) {
-    descuentoTesoreria.value = Number(ajustesPrevios.descuento_global) || 0
-    motivoDescuentoTesoreria.value = ajustesPrevios.motivo_ajuste || ''
-    if (Array.isArray(ajustesPrevios.lineas_ajustadas) && ajustesPrevios.lineas_ajustadas.length > 0) {
-      lineasEditables.value = JSON.parse(JSON.stringify(ajustesPrevios.lineas_ajustadas))
-    }
-  }
+  descuentoTesoreria.value = Number(nuevo?.descuento_tesoreria ?? nuevo?.edp_activo?.descuento_tesoreria ?? nuevo?.proyecto?.json_field?.edp_ajustes_v1?.descuento_global ?? 0)
+  motivoDescuentoTesoreria.value = nuevo?.motivo_descuento || nuevo?.edp_activo?.motivo_descuento || nuevo?.proyecto?.json_field?.edp_ajustes_v1?.motivo_ajuste || ''
 
   // Sincronizar OC existente
   const ocGuardada = nuevo?.proyecto?.json_field?.oc_v1 || nuevo?.proyecto?.json_field?.ordenes_compra?.[0]
@@ -1747,41 +2431,57 @@ watch(() => props.edpData, (nuevo) => {
     formOC.value.detalle_alerta_rut = null
   }
 
-  // Sincronizar Factura existente
-  const liqGuardada = nuevo?.proyecto?.json_field?.liquidacion_v1 || nuevo?.liquidacion_guardada
-  const dtePrincipal = nuevo?.proyecto?.json_field?.facturas_dte?.[0] || null
-  if (liqGuardada || dtePrincipal) {
-    formFactura.value = {
-      factura_numero: liqGuardada?.factura_numero || dtePrincipal?.folio_dte || '',
-      fecha_facturacion: (liqGuardada?.fecha_facturacion || dtePrincipal?.fecha_emision)
-        ? String(liqGuardada?.fecha_facturacion || dtePrincipal?.fecha_emision).split('T')[0]
-        : new Date().toISOString().split('T')[0],
-      monto_neto: liqGuardada?.monto_facturado_neto || dtePrincipal?.monto_neto || totalNetoCalculado.value || 0,
-      monto_exento: dtePrincipal?.monto_exento || 0,
-      monto_iva: liqGuardada?.monto_facturado_iva || dtePrincipal?.monto_iva || 0,
-      monto_bruto: liqGuardada?.monto_facturado_bruto || dtePrincipal?.monto_total || totalBrutoCalculado.value || 0,
-      formato_detectado: dtePrincipal?.formato_detectado || 'LAUDUS',
-      id_empresa_emisora: dtePrincipal?.id_empresa_emisora || nuevo?.proyecto?.id_empresa || 9,
-      empresa_facturadora: dtePrincipal?.empresa_facturadora || 'Grúas San Pablo',
-      rut_emisor: dtePrincipal?.rut_emisor || '52.004.162-1',
-      cliente_receptor_rut: dtePrincipal?.cliente_receptor_rut || nuevo?.proyecto?.cliente_rut || '',
-      cliente_receptor_nombre: dtePrincipal?.cliente_receptor_nombre || nuevo?.proyecto?.cliente_nombre || '',
-      archivo: liqGuardada?.archivo_factura || (dtePrincipal?.archivo_url ? { url: dtePrincipal.archivo_url, nombre: dtePrincipal.nombre_archivo || `Factura_${dtePrincipal.folio_dte}.pdf` } : null),
-      observaciones: liqGuardada?.observaciones_facturacion || dtePrincipal?.observaciones || ''
-    }
-    if (liqGuardada?.archivo_oc && !formOC.value.archivo) {
-      formOC.value.archivo = liqGuardada.archivo_oc
-    }
-    if (liqGuardada?.hes_oc_numero && !formOC.value.numero_oc) {
-      formOC.value.numero_oc = liqGuardada.hes_oc_numero
-    }
-  } else if (!formFactura.value.factura_numero) {
-    formFactura.value.monto_neto = totalNetoCalculado.value || 0
-    formFactura.value.monto_bruto = totalBrutoCalculado.value || 0
-    formFactura.value.cliente_receptor_rut = nuevo?.proyecto?.cliente_rut || ''
-    formFactura.value.cliente_receptor_nombre = nuevo?.proyecto?.cliente_nombre || ''
+  // Preparar formulario para nueva factura DTE sobre este EDP (con el saldo pendiente real)
+  const dtesRelacionales = Array.isArray(nuevo?.facturas_dte) ? nuevo.facturas_dte : []
+  const sumaFacturado = dtesRelacionales.reduce((acc, f) => acc + (Number(f.monto_neto) || 0), 0)
+  const saldoNetoSugerido = Math.max(0, (Number(totalNetoCalculado.value) || 0) - sumaFacturado)
+  formFactura.value = {
+    factura_numero: '',
+    fecha_facturacion: new Date().toISOString().split('T')[0],
+    monto_neto: saldoNetoSugerido,
+    monto_exento: 0,
+    monto_iva: Math.round(saldoNetoSugerido * 0.19),
+    monto_bruto: saldoNetoSugerido + Math.round(saldoNetoSugerido * 0.19),
+    formato_detectado: 'LAUDUS',
+    id_empresa_emisora: nuevo?.proyecto?.id_empresa || 9,
+    empresa_facturadora: 'Grúas San Pablo',
+    rut_emisor: '52.004.162-1',
+    cliente_receptor_rut: nuevo?.proyecto?.cliente_rut || '',
+    cliente_receptor_nombre: nuevo?.proyecto?.cliente_nombre || '',
+    archivo: null,
+    observaciones: ''
   }
+
+  // Sincronizar observaciones del Estado de Pago activo
+  observacionesEdpLocal.value = nuevo?.edp_activo?.observaciones || nuevo?.observaciones || ''
+
+  // Sincronizar configuración de Dossier Ejecutivo vs Extendido (REQ-1198)
+  const incAnexos = nuevo?.edp_activo?.incluir_anexos_dossier ?? nuevo?.incluir_anexos_dossier ?? false
+  excluirAnexosDossier.value = !Boolean(incAnexos)
 }, { immediate: true })
+
+const guardarObservacionesEdp = async () => {
+  const targetIdEdp = props.edpData?.edp_activo?.id_edp || props.edpData?.id_edp
+  if (!targetIdEdp) return
+  guardandoObservaciones.value = true
+  try {
+    const res = await apiAxios.put(`/operaciones/edp/${targetIdEdp}/observaciones`, {
+      observaciones: observacionesEdpLocal.value
+    })
+    if (res.data?.success) {
+      if (props.edpData?.edp_activo) {
+        props.edpData.edp_activo.observaciones = observacionesEdpLocal.value
+      }
+      alert('✓ Observaciones del Estado de Pago guardadas exitosamente.')
+      emit('edp-actualizado')
+    }
+  } catch (err) {
+    console.error('Error al guardar observaciones del EDP:', err)
+    alert('No se pudieron guardar las observaciones: ' + (err.response?.data?.message || err.message))
+  } finally {
+    guardandoObservaciones.value = false
+  }
+}
 
 const toggleModoAjusteTesoreria = () => {
   if (props.soloLectura) return
@@ -1792,7 +2492,7 @@ const toggleModoAjusteTesoreria = () => {
   modoAjusteTesoreria.value = !modoAjusteTesoreria.value
 }
 
-// Guardar ajustes de Tesorería o Administrador (Spec 57 / Spec 59)
+// Guardar ajustes de Tesorería o Administrador (Spec 57 / Spec 59 / SPEC-141)
 const guardarAjustesTesoreria = async () => {
   const idProyecto = props.edpData?.proyecto?.id_proyecto || props.edpData?.id_proyecto
   if (!idProyecto) return
@@ -1801,6 +2501,7 @@ const guardarAjustesTesoreria = async () => {
   try {
     const { data } = await apiAxios.post('/operaciones/edp/ajustes-tesoreria', {
       id_proyecto: idProyecto,
+      id_edp: idEdpActivo.value,
       id_user: currentUser.value.id_user || 1,
       lineas_ajustadas: lineasEditables.value,
       descuento_global: descuentoTesoreria.value,
@@ -1821,6 +2522,103 @@ const guardarAjustesTesoreria = async () => {
   }
 }
 
+// Sincronización 1-Clic de Cobros desde ITS y Edición Libre de Líneas (REQ-1202)
+const sincronizandoIts = ref(false)
+const sincronizarCobroDesdeIts = async () => {
+  const idProyecto = props.edpData?.proyecto?.id_proyecto || props.edpData?.id_proyecto
+  if (!idProyecto) return
+  sincronizandoIts.value = true
+  try {
+    const { data } = await apiAxios.get(`/operaciones/its/${idProyecto}`)
+    if (data?.success && data?.data) {
+      const its = data.data.its || {}
+      const jornadas = data.data.jornadas || []
+      const edicionLibre = its.categorias_sin_costo?.edicion_libre_v1 || {}
+      const nuevasLineas = []
+
+      // 1. Servicio fijo o valor fijo pactado
+      const vFijo = Number(edicionLibre.total_ingresos_fijo || its.valor_fijo_pactado || (its.es_valor_fijo ? its.total_ingresos_horas : 0)) || 0
+      if (vFijo > 0) {
+        nuevasLineas.push({
+          descripcion: 'Servicio Valor Fijo / Suma Alzada',
+          tipo: 'EQUIPO',
+          unidad: 'Valor Fijo',
+          cantidad: 1,
+          valorUnitario: vFijo,
+          monto_subtotal: vFijo,
+          _tarifaEditada: true
+        })
+      }
+
+      // 2. Revisar jornadas activas con cobro o apoyo
+      jornadas.forEach((j, idx) => {
+        if (j.es_oculta) return
+        const sub = Number(j.subtotal) || 0
+        const esFlete = String(j.tipo_servicio || '').toLowerCase().includes('flete') || String(j.tipo_servicio || '').toLowerCase().includes('traslado')
+        if (esFlete) return // se procesa con fletes abajo
+        if (vFijo > 0 && idx === 0 && sub === vFijo) return // ya agregado como valor fijo arriba
+        if (sub > 0) {
+          const desc = j.glosa_fila || `${j.tipo_servicio || 'Servicio'} ${j.patente ? `(${j.patente})` : ''}`.trim()
+          nuevasLineas.push({
+            descripcion: desc,
+            tipo: 'EQUIPO',
+            unidad: (Number(j.horas_report) > 0 && Number(j.tarifa_hora) > 0) ? 'Hora' : 'GL',
+            cantidad: Number(j.horas_report) > 0 ? Number(j.horas_report) : 1,
+            valorUnitario: Number(j.tarifa_hora) > 0 ? Number(j.tarifa_hora) : sub,
+            monto_subtotal: sub,
+            _tarifaEditada: true
+          })
+        }
+      })
+
+      // 3. Fletes / Traslados
+      const vFlete = Number(edicionLibre.total_ingresos_fletes || its.total_ingresos_fletes || its.valor_flete_pactado || 0) || 0
+      if (vFlete > 0) {
+        nuevasLineas.push({
+          descripcion: 'Fletes y Traslados de Equipos',
+          tipo: 'TRASLADOS',
+          unidad: 'TRASLADO IDA/VUELTA',
+          cantidad: 1,
+          valorUnitario: vFlete,
+          monto_subtotal: vFlete,
+          _tarifaEditada: true
+        })
+      }
+
+      if (nuevasLineas.length > 0) {
+        lineasEditables.value = nuevasLineas
+        modoAjusteTesoreria.value = true
+        alert(`✅ Se sincronizaron ${nuevasLineas.length} líneas de cobro directamente desde el ITS. Puede revisar y guardar.`)
+      } else {
+        alert('ℹ️ No se detectaron montos facturables en el ITS para sincronizar.')
+      }
+    }
+  } catch (err) {
+    console.error('Error al sincronizar cobro desde ITS:', err)
+    alert('Error al sincronizar cobro desde ITS: ' + (err.response?.data?.message || err.message))
+  } finally {
+    sincronizandoIts.value = false
+  }
+}
+
+const agregarLineaManual = () => {
+  lineasEditables.value.push({
+    descripcion: 'Nuevo concepto de cobro',
+    tipo: 'EQUIPO',
+    unidad: 'GL',
+    cantidad: 1,
+    valorUnitario: 0,
+    monto_subtotal: 0,
+    _tarifaEditada: true
+  })
+}
+
+const eliminarLineaManual = (index) => {
+  if (confirm('¿Desea eliminar esta línea del Estado de Pago?')) {
+    lineasEditables.value.splice(index, 1)
+  }
+}
+
 // Métodos de Solicitud de Modificación (RFC de EDP) (Spec 59 / REQ-037)
 const enviarSolicitudModificacion = async () => {
   if (!formRfc.value.descripcion.trim()) {
@@ -1834,6 +2632,7 @@ const enviarSolicitudModificacion = async () => {
   try {
     const { data } = await apiAxios.post('/operaciones/edp/solicitar-modificacion', {
       id_proyecto: idProyecto,
+      id_edp: idEdpActivo.value,
       id_user: currentUser.value.id_user || 1,
       tipo_modificacion: formRfc.value.tipo_modificacion,
       descripcion: formRfc.value.descripcion,
@@ -1875,6 +2674,7 @@ const resolverRfc = async (idSolicitud, accion) => {
   try {
     const { data } = await apiAxios.post('/operaciones/edp/resolver-solicitud-modificacion', {
       id_proyecto: idProyecto,
+      id_edp: idEdpActivo.value,
       id_solicitud: idSolicitud,
       id_user: currentUser.value.id_user || 1,
       accion: accion,
@@ -2129,6 +2929,7 @@ const guardarOcDirecta = async () => {
   try {
     const { data } = await apiAxios.post('/operaciones/edp/soporte-documental', {
       id_proyecto: idProyecto,
+      id_edp: idEdpActivo.value,
       id_user: currentUser.value?.id_user || 1,
       oc: {
         numero_oc: formOC.value.numero_oc,
@@ -2158,13 +2959,14 @@ const persistirFacturaSoporte = async (declararCerrado = false) => {
   const idProyecto = props.edpData?.proyecto?.id_proyecto || props.edpData?.id_proyecto
   if (!idProyecto) throw new Error('Proyecto no identificado')
 
-  const neto = Number(formFactura.value.monto_neto) || totalNetoCalculado.value || 0
+  const neto = Number(formFactura.value.monto_neto) || saldoPendienteFacturarEdp.value || totalNetoCalculado.value || 0
   const exento = Number(formFactura.value.monto_exento) || 0
   const iva = Number(formFactura.value.monto_iva) || Math.round(neto * 0.19)
   const total = Number(formFactura.value.monto_bruto) || (neto + exento + iva)
 
   const { data } = await apiAxios.post('/operaciones/edp/soporte-documental', {
     id_proyecto: idProyecto,
+    id_edp: idEdpActivo.value,
     id_user: currentUser.value?.id_user || 1,
     oc: formOC.value.numero_oc ? {
       numero_oc: formOC.value.numero_oc,
@@ -2202,12 +3004,44 @@ const persistirFacturaSoporte = async (declararCerrado = false) => {
   return data
 }
 
+const eliminarFacturaDte = async (dte) => {
+  const idEdp = idEdpActivo.value
+  if (!idEdp || !dte?.id_factura_dte) return
+  if (!window.confirm(`¿Eliminar la Factura DTE #${dte.folio_dte} de este Estado de Pago?\n\nEl saldo pendiente del EDP se recalculará automáticamente.`)) {
+    return
+  }
+  eliminandoDteId.value = dte.id_factura_dte
+  try {
+    const { data } = await apiAxios.delete(`/operaciones/edp/${idEdp}/dte/${dte.id_factura_dte}`, {
+      data: { id_user: currentUser.value?.id_user || 1 }
+    })
+    if (data?.success) {
+      alert(`✅ ${data.message || `Factura DTE #${dte.folio_dte} eliminada correctamente.`}`)
+      emit('edp-actualizado')
+    } else {
+      alert(`⚠️ ${data?.error || data?.message || 'No se pudo eliminar la factura DTE'}`)
+    }
+  } catch (err) {
+    console.error('Error al eliminar Factura DTE:', err)
+    alert('Error al eliminar Factura DTE: ' + (err.response?.data?.error || err.response?.data?.message || err.message))
+  } finally {
+    eliminandoDteId.value = null
+  }
+}
+
+const getUrlArchivoDte = (dte) => {
+  if (!dte) return '#'
+  if (dte.archivo_url) return getUrlArchivoAdjunto({ url: dte.archivo_url })
+  if (dte.archivo) return getUrlArchivoAdjunto(dte.archivo)
+  return '#'
+}
+
 const guardarFacturaYConcluir = async (declararCerrado = true) => {
   if (!formFactura.value.factura_numero) {
     alert('Por favor sube el PDF de la Factura Laudus o ingresa el N° de Factura Emitida.')
     return
   }
-  if (declararCerrado && !window.confirm(`¿Confirmas declarar la OT como FACTURADA con Factura N° ${formFactura.value.factura_numero}?`)) {
+  if (declararCerrado && !window.confirm(`¿Confirmas declarar el EDP como FACTURADO con Factura N° ${formFactura.value.factura_numero}?`)) {
     return
   }
 
@@ -2215,7 +3049,11 @@ const guardarFacturaYConcluir = async (declararCerrado = true) => {
   try {
     const data = await persistirFacturaSoporte(declararCerrado)
     if (data?.success) {
-      alert(`✅ ${data.message || 'Datos de Factura Laudus guardados exitosamente'}`)
+      facturaRecienGuardada.value = true
+      formFactura.value.factura_numero = ''
+      formFactura.value.archivo = null
+      formFactura.value.observaciones = ''
+      alert(`✅ ${data.message || 'Factura DTE registrada exitosamente en este Estado de Pago'}`)
       emit('edp-actualizado')
     }
   } catch (e) {
@@ -2235,6 +3073,10 @@ const guardarFacturaYAbrirFirmaPaso2 = async () => {
   try {
     const data = await persistirFacturaSoporte(false)
     if (data?.success) {
+      facturaRecienGuardada.value = true
+      formFactura.value.factura_numero = ''
+      formFactura.value.archivo = null
+      formFactura.value.observaciones = ''
       emit('edp-actualizado')
       abrirModalPinFes(2)
     }
@@ -2260,16 +3102,17 @@ const getUrlArchivoAdjunto = (archivo) => {
   return '#'
 }
 
-// Previsualización + PIN FES Integrado (Circuito 2 Pasos EDP)
+// Previsualización + PIN FES Integrado (Circuito 2 Pasos EDP / 1 Paso Informativo)
 const abrirModalPinFes = async (paso = null) => {
-  const pasoTarget = Number(paso) || pasoSugeridoFirma.value || 1
+  const pasoTarget = esInformativo.value ? 1 : (Number(paso) || pasoSugeridoFirma.value || 1)
   if (pasoTarget === 2 && !tieneFacturaSubidaModal.value && !formFactura.value.factura_numero) {
-    alert('⚠️ Antes de firmar el Hito 2 de Contabilidad, debes subir el PDF de la Factura generada en Laudus.')
+    alert('⚠️ Antes de firmar el Hito 2 de Contabilidad, debes subir al menos un PDF de Factura DTE generada en Laudus.')
     irABloqueFacturaYSubir()
     return
   }
   forzarFirmaEnPreview.value = true
   pasoFirmaSeleccionado.value = pasoTarget
+  forzarCierreEdp.value = false
   pinDigits.value = ['', '', '', '']
   pinError.value = ''
   observacionesFirma.value = ''
@@ -2306,6 +3149,7 @@ const confirmarDevolucionEdpConta = async () => {
   try {
     const res = await apiAxios.post('/operaciones/edp/firmar-paso', {
       id_proyecto: idProyecto,
+      id_edp: idEdpActivo.value,
       id_user: currentUser.value.id_user || 1,
       paso: 2,
       accion: 'DEVOLVER',
@@ -2356,14 +3200,19 @@ const procesarFirmaComercial = async () => {
   pinError.value = ''
 
   try {
-    // Si es Paso 2 (Contabilidad) y subió la factura en el formulario pero aún no había pulsado "Guardar Datos", guardarla automáticamente antes de firmar
-    if (Number(pasoFirmaSeleccionado.value) === 2 && !tieneFacturaSubidaModal.value) {
-      if (!formFactura.value.factura_numero) {
-        pinError.value = 'Debes subir primero el PDF de la Factura Laudus antes de firmar.'
+    // Si es Paso 2 (Contabilidad) y hay datos de una factura nueva en el formulario pendiente de guardar, persistirla primero
+    if (!esInformativo.value && Number(pasoFirmaSeleccionado.value) === 2) {
+      if (formFactura.value.factura_numero) {
+        await persistirFacturaSoporte(false)
+        facturaRecienGuardada.value = true
+        formFactura.value.factura_numero = ''
+        formFactura.value.archivo = null
+        formFactura.value.observaciones = ''
+      } else if (!tieneFacturaSubidaModal.value) {
+        pinError.value = 'Debes subir primero el PDF de al menos una Factura Laudus antes de firmar.'
         procesandoFirma.value = false
         return
       }
-      await persistirFacturaSoporte(false)
     }
 
     const pinHash = await sha256Hex(pin)
@@ -2371,21 +3220,24 @@ const procesarFirmaComercial = async () => {
 
     const res = await apiAxios.post('/operaciones/edp/firmar-paso', {
       id_proyecto: idProyecto,
+      id_edp: idEdpActivo.value,
       id_user: currentUser.value.id_user || 1,
-      paso: pasoFirmaSeleccionado.value || 1,
+      paso: esInformativo.value ? 1 : (pasoFirmaSeleccionado.value || 1),
       accion: 'FIRMAR',
       pass_fes: pinHash,
       es_pago_anticipado: esPagoAnticipado.value,
       observaciones: observacionesFirma.value,
       monto_edp_neto: totalNetoCalculado.value || 0,
       enviar_copia_cliente: enviarCopiaCliente.value,
-      email_cliente_copia: emailClienteCopia.value
+      email_cliente_copia: emailClienteCopia.value,
+      forzar_cierre_edp: Boolean(forzarCierreEdp.value)
     })
 
     const json = res.data
     if (json.success) {
       modalPrevisualizacionPdfEdpAbierto.value = false
       forzarFirmaEnPreview.value = false
+      forzarCierreEdp.value = false
       pinDigits.value = ['', '', '', '']
       pinError.value = ''
       pdfPreviewTimestampEdp.value = Date.now()
@@ -2443,13 +3295,24 @@ const imprimirCaratula = () => {
 }
 
 const descargarDossierPdf = () => {
-  const idProyecto = props.edpData?.proyecto?.id_proyecto || props.edpData?.id_proyecto || (typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('id_proyecto') : null)
-  if (!idProyecto) {
-    alert('No se identificó el proyecto para descargar el EDP.')
+  if (!esAutorizadoBorradorEdp.value && !edpVisadoHito1.value) {
+    alert('⏳ En Revisión por Control de Gestión (Yiara Mendoza) — Documento no disponible hasta visación FES')
     return
   }
   const baseApi = (apiAxios.defaults.baseURL || '').replace(/\/$/, '')
-  const pdfUrl = `${baseApi}/operaciones/edp/proyecto/${idProyecto}/pdf`
+  const token = typeof localStorage !== 'undefined' ? encodeURIComponent(localStorage.getItem('token') || '') : ''
+  const excluirFlag = excluirAnexosDossier.value ? 'true' : 'false'
+  let pdfUrl = null
+  if (idEdpActivo.value) {
+    pdfUrl = `${baseApi}/operaciones/edp/${idEdpActivo.value}/pdf?token=${token}&excluir_anexos=${excluirFlag}`
+  } else {
+    const idProyecto = props.edpData?.proyecto?.id_proyecto || props.edpData?.id_proyecto || (typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('id_proyecto') : null)
+    if (!idProyecto) {
+      alert('No se identificó el proyecto ni el Estado de Pago para descargar el EDP.')
+      return
+    }
+    pdfUrl = `${baseApi}/operaciones/edp/proyecto/${idProyecto}/pdf?token=${token}&excluir_anexos=${excluirFlag}`
+  }
   
   descargandoPdf.value = true
   window.open(pdfUrl, '_blank', 'noopener')

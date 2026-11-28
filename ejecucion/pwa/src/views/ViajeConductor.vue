@@ -126,11 +126,11 @@
         <div class="grid grid-cols-2 gap-2 mt-1">
           <div v-if="viaje.foto_odometro_salida || viaje.foto_salida" class="space-y-1">
             <span class="text-[9px] text-slate-400 font-mono block">Foto Odómetro:</span>
-            <img :src="viaje.foto_odometro_salida || viaje.foto_salida" alt="Odómetro Salida" class="h-24 w-full object-cover rounded-xl border border-white/10" />
+            <img :src="resolverFotoUrl(viaje.foto_odometro_salida || viaje.foto_salida)" alt="Odómetro Salida" class="h-24 w-full object-cover rounded-xl border border-white/10" />
           </div>
           <div v-if="viaje.foto_horometro_salida" class="space-y-1">
             <span class="text-[9px] text-slate-400 font-mono block">Foto Horómetro:</span>
-            <img :src="viaje.foto_horometro_salida" alt="Horómetro Salida" class="h-24 w-full object-cover rounded-xl border border-white/10" />
+            <img :src="resolverFotoUrl(viaje.foto_horometro_salida)" alt="Horómetro Salida" class="h-24 w-full object-cover rounded-xl border border-white/10" />
           </div>
         </div>
       </div>
@@ -160,7 +160,7 @@
             <div>
               <label class="block text-[11px] font-bold text-amber-300 mb-1">📸 Foto Odómetro Camión (KM) *</label>
               <div v-if="formSalida.foto_odometro" class="relative rounded-xl overflow-hidden border border-emerald-500/50">
-                <img :src="formSalida.foto_odometro" alt="Odómetro Salida" class="w-full h-32 object-cover" />
+                <img :src="resolverFotoUrl(formSalida.foto_odometro)" alt="Odómetro Salida" class="w-full h-32 object-cover" />
                 <button @click="formSalida.foto_odometro = ''" type="button" class="absolute top-2 right-2 bg-red-600 text-white px-2 py-1 rounded-full text-xs font-bold">✕ Quitar</button>
               </div>
               <button v-else @click="abrirCamaraInApp('odometro_salida', 'Foto Odómetro de Salida (KM)')" type="button" class="w-full flex flex-col items-center justify-center border-2 border-dashed border-white/20 hover:border-amber-400 rounded-xl p-3 cursor-pointer bg-black/40 transition-colors">
@@ -181,7 +181,7 @@
             <div>
               <label class="block text-[11px] font-bold text-amber-300 mb-1">📸 Foto Horómetro Motor Camión (HRS) *</label>
               <div v-if="formSalida.foto_horometro" class="relative rounded-xl overflow-hidden border border-emerald-500/50">
-                <img :src="formSalida.foto_horometro" alt="Horómetro Salida" class="w-full h-32 object-cover" />
+                <img :src="resolverFotoUrl(formSalida.foto_horometro)" alt="Horómetro Salida" class="w-full h-32 object-cover" />
                 <button @click="formSalida.foto_horometro = ''" type="button" class="absolute top-2 right-2 bg-red-600 text-white px-2 py-1 rounded-full text-xs font-bold">✕ Quitar</button>
               </div>
               <button v-else @click="abrirCamaraInApp('horometro_salida', 'Foto Horómetro Motor Camión (HRS)')" type="button" class="w-full flex flex-col items-center justify-center border-2 border-dashed border-white/20 hover:border-amber-400 rounded-xl p-3 cursor-pointer bg-black/40 transition-colors">
@@ -220,7 +220,7 @@
             <div class="pt-1">
               <label class="block text-[11px] font-bold text-slate-400 mb-1">📸 Foto Marcador Combustible Salida (Opcional)</label>
               <div v-if="formSalida.foto_combustible" class="relative rounded-xl overflow-hidden border border-emerald-500/50">
-                <img :src="formSalida.foto_combustible" alt="Combustible Salida" class="w-full h-24 object-cover" />
+                <img :src="resolverFotoUrl(formSalida.foto_combustible)" alt="Combustible Salida" class="w-full h-24 object-cover" />
                 <button @click="formSalida.foto_combustible = ''" type="button" class="absolute top-1 right-1 bg-red-600 text-white px-2 py-0.5 rounded-full text-xs">✕</button>
               </div>
               <button v-else @click="abrirCamaraInApp('combustible_salida', 'Foto Marcador Combustible Salida')" type="button" class="w-full flex items-center justify-center gap-2 border border-dashed border-white/20 hover:border-amber-400 rounded-xl p-2 cursor-pointer bg-black/40 text-xs text-amber-400 font-bold">
@@ -504,7 +504,7 @@
           <div>
             <label class="block text-xs font-bold text-slate-300 mb-1">Foto Voucher / Boleta</label>
             <div v-if="formCombustible.foto_voucher" class="relative rounded-xl overflow-hidden border border-emerald-500/50 mb-2">
-              <img :src="formCombustible.foto_voucher" alt="Voucher Combustible" class="w-full h-36 object-cover" />
+              <img :src="resolverFotoUrl(formCombustible.foto_voucher)" alt="Voucher Combustible" class="w-full h-36 object-cover" />
               <button @click="formCombustible.foto_voucher = ''" type="button" class="absolute top-2 right-2 bg-red-600 text-white p-1 rounded-full text-xs">✕</button>
             </div>
             <button v-else @click="abrirCamaraInApp('combustible_voucher', 'Foto Voucher / Boleta Combustible')" type="button" class="w-full flex flex-col items-center justify-center border-2 border-dashed border-white/20 hover:border-emerald-400 rounded-xl p-3 cursor-pointer bg-black/30">
@@ -557,7 +557,7 @@
             <div>
               <label class="block text-[11px] font-bold text-emerald-300 mb-1">📸 Foto Odómetro Llegada (KM) *</label>
               <div v-if="formLlegada.foto_odometro" class="relative rounded-xl overflow-hidden border border-emerald-500/50">
-                <img :src="formLlegada.foto_odometro" alt="Odómetro Llegada" class="w-full h-32 object-cover" />
+                <img :src="resolverFotoUrl(formLlegada.foto_odometro)" alt="Odómetro Llegada" class="w-full h-32 object-cover" />
                 <button @click="formLlegada.foto_odometro = ''" type="button" class="absolute top-2 right-2 bg-red-600 text-white px-2 py-1 rounded-full text-xs font-bold">✕ Quitar</button>
               </div>
               <button v-else @click="abrirCamaraInApp('odometro_llegada', 'Foto Odómetro de Llegada (KM)')" type="button" class="w-full flex flex-col items-center justify-center border-2 border-dashed border-white/20 hover:border-emerald-400 rounded-xl p-3 cursor-pointer bg-black/40 transition-colors">
@@ -577,7 +577,7 @@
             <div>
               <label class="block text-[11px] font-bold text-emerald-300 mb-1">📸 Foto Horómetro Camión Llegada (HRS) *</label>
               <div v-if="formLlegada.foto_horometro_camion" class="relative rounded-xl overflow-hidden border border-emerald-500/50">
-                <img :src="formLlegada.foto_horometro_camion" alt="Horómetro Camión Llegada" class="w-full h-32 object-cover" />
+                <img :src="resolverFotoUrl(formLlegada.foto_horometro_camion)" alt="Horómetro Camión Llegada" class="w-full h-32 object-cover" />
                 <button @click="formLlegada.foto_horometro_camion = ''" type="button" class="absolute top-2 right-2 bg-red-600 text-white px-2 py-1 rounded-full text-xs font-bold">✕ Quitar</button>
               </div>
               <button v-else @click="abrirCamaraInApp('horometro_camion_llegada', 'Foto Horómetro Camión Llegada (HRS)')" type="button" class="w-full flex flex-col items-center justify-center border-2 border-dashed border-white/20 hover:border-emerald-400 rounded-xl p-3 cursor-pointer bg-black/40 transition-colors">
@@ -625,7 +625,7 @@
             <div>
               <label class="block text-[11px] font-bold text-slate-300 mb-1">📸 Foto Marcador Combustible al Ingresar (Opcional)</label>
               <div v-if="formLlegada.foto_combustible" class="relative rounded-xl overflow-hidden border border-emerald-500/50 mb-1">
-                <img :src="formLlegada.foto_combustible" alt="Marcador Combustible Llegada" class="w-full h-32 object-cover" />
+                <img :src="resolverFotoUrl(formLlegada.foto_combustible)" alt="Marcador Combustible Llegada" class="w-full h-32 object-cover" />
                 <button @click="formLlegada.foto_combustible = ''" type="button" class="absolute top-2 right-2 bg-red-600 text-white p-1 rounded-full text-xs">✕</button>
               </div>
               <button v-else @click="abrirCamaraInApp('combustible_llegada', 'Foto Marcador Combustible Llegada')" type="button" class="w-full flex flex-col items-center justify-center border-2 border-dashed border-white/20 hover:border-emerald-400 rounded-xl p-3 cursor-pointer bg-black/30 transition-colors">
@@ -775,15 +775,15 @@
           <div class="grid grid-cols-2 gap-2">
             <div v-if="viaje.foto_odometro_salida || viaje.foto_salida" class="space-y-1">
               <span class="text-[10px] text-slate-400 block">Foto Odómetro:</span>
-              <img :src="viaje.foto_odometro_salida || viaje.foto_salida" alt="Foto Odómetro Salida" class="w-full h-28 object-cover rounded-xl border border-white/10" />
+              <img :src="resolverFotoUrl(viaje.foto_odometro_salida || viaje.foto_salida)" alt="Foto Odómetro Salida" class="w-full h-28 object-cover rounded-xl border border-white/10" />
             </div>
             <div v-if="viaje.foto_horometro_salida" class="space-y-1">
               <span class="text-[10px] text-slate-400 block">Foto Horómetro:</span>
-              <img :src="viaje.foto_horometro_salida" alt="Foto Horómetro Salida" class="w-full h-28 object-cover rounded-xl border border-white/10" />
+              <img :src="resolverFotoUrl(viaje.foto_horometro_salida)" alt="Foto Horómetro Salida" class="w-full h-28 object-cover rounded-xl border border-white/10" />
             </div>
             <div v-if="viaje.foto_combustible_salida" class="col-span-2 space-y-1">
               <span class="text-[10px] text-slate-400 block">Foto Marcador Combustible:</span>
-              <img :src="viaje.foto_combustible_salida" alt="Foto Combustible Salida" class="w-full h-28 object-cover rounded-xl border border-white/10" />
+              <img :src="resolverFotoUrl(viaje.foto_combustible_salida)" alt="Foto Combustible Salida" class="w-full h-28 object-cover rounded-xl border border-white/10" />
             </div>
           </div>
         </div>
@@ -866,6 +866,7 @@ import {
   getUltimaPosicionGPS
 } from '@/utils/viajeOfflineSync'
 import { procesarYSubirFoto } from '@/utils/pwaStorageHelper'
+import { getStorageUrl, resolverFotoUrl } from '@/utils/storage'
 
 const route = useRoute()
 const router = useRouter()
@@ -1612,8 +1613,8 @@ const ejecutarInicioViaje = async () => {
     } catch (e) { console.warn('[PWA Storage] Fallback horómetro salida:', e) }
   }
 
-  const fotoOdoSalidaVal = idDocFotoOdoSalida ? `/api/v1/storage/view/${idDocFotoOdoSalida}` : (formSalida.value.foto_odometro || null)
-  const fotoHoroSalidaVal = idDocFotoHoroSalida ? `/api/v1/storage/view/${idDocFotoHoroSalida}` : (formSalida.value.foto_horometro || null)
+  const fotoOdoSalidaVal = idDocFotoOdoSalida ? getStorageUrl(idDocFotoOdoSalida) : (formSalida.value.foto_odometro || null)
+  const fotoHoroSalidaVal = idDocFotoHoroSalida ? getStorageUrl(idDocFotoHoroSalida) : (formSalida.value.foto_horometro || null)
 
   const payload = {
     id_proyecto: viaje.value.id_proyecto || null,
@@ -1797,8 +1798,8 @@ const ejecutarLlegadaFaena = async () => {
     } catch (e) { console.warn('[PWA Storage] Fallback horómetro llegada:', e) }
   }
 
-  const fotoOdoLlegadaVal = idDocFotoOdoLlegada ? `/api/v1/storage/view/${idDocFotoOdoLlegada}` : (formLlegada.value.foto_odometro || null)
-  const fotoHoroLlegadaVal = idDocFotoHoroLlegada ? `/api/v1/storage/view/${idDocFotoHoroLlegada}` : (formLlegada.value.foto_horometro_camion || null)
+  const fotoOdoLlegadaVal = idDocFotoOdoLlegada ? getStorageUrl(idDocFotoOdoLlegada) : (formLlegada.value.foto_odometro || null)
+  const fotoHoroLlegadaVal = idDocFotoHoroLlegada ? getStorageUrl(idDocFotoHoroLlegada) : (formLlegada.value.foto_horometro_camion || null)
 
   const payload = {
     km_final: Number(formLlegada.value.odometro),

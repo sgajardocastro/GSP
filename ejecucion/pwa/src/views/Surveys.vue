@@ -176,7 +176,7 @@
           </div>
           <v-chip
             size="small"
-            :color="estadoPlataformaBsm.retiroSellado ? 'success' : (estadoPlataformaBsm.entregaSellada ? 'amber-darken-2' : (viajeIdaPlataformaCompletado ? 'teal-darken-2' : 'warning'))"
+            :color="estadoPlataformaBsm.retiroSellado ? 'success' : (estadoPlataformaBsm.entregaSellada ? 'amber-darken-2' : 'teal-darken-2')"
             variant="flat"
             class="font-bold text-[10px] text-white"
           >
@@ -185,32 +185,29 @@
                 ? 'RETIRO SELLADO'
                 : estadoPlataformaBsm.entregaSellada
                   ? 'ENTREGA SELLADA'
-                  : viajeIdaPlataformaCompletado
-                    ? 'LISTO PARA ENTREGA'
-                    : 'PENDIENTE VIAJE IDA'
+                  : 'LISTO PARA ENTREGA'
             }}
           </v-chip>
         </div>
 
-        <!-- Resumen del Viaje de Traslado de Plataforma y Candado Operativo -->
+        <!-- Resumen del Viaje de Traslado de Plataforma (Nota informativa no bloqueante) -->
         <div
           v-if="viajeProyectoBsm || formBsm.equipo_codigo"
-          class="rounded-xl pa-3 mb-3 border text-xs"
-          :class="viajeIdaPlataformaCompletado ? 'bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800/50 text-slate-700 dark:text-slate-200' : 'bg-amber-50/80 dark:bg-amber-950/30 border-amber-300 dark:border-amber-700/60 text-slate-800 dark:text-slate-200'"
+          class="rounded-xl pa-3 mb-3 border text-xs bg-slate-50 dark:bg-zinc-900/50 border-slate-200 dark:border-zinc-700 text-slate-700 dark:text-slate-200"
         >
           <div class="d-flex align-center justify-space-between flex-wrap ga-1 mb-1">
             <span class="font-bold">
               Plataforma: {{ formBsm.equipo_codigo || 'Asignada' }} ({{ formBsm.equipo_modelo || 'BSM' }})
             </span>
-            <v-chip size="x-small" :color="viajeIdaPlataformaCompletado ? 'success' : 'warning'" variant="flat" class="font-bold">
-              Viaje Camión {{ viajeProyectoBsm?.patente || viajeActivo?.patente || '' }}: {{ viajeProyectoBsm?.estado_trayecto || (viajeIdaPlataformaCompletado ? 'ARRIBADO' : 'ASIGNADO') }}
+            <v-chip size="x-small" :color="['ARRIBADO', 'COMPLETADO', 'FINALIZADO'].includes(String(viajeProyectoBsm?.estado_trayecto || '').toUpperCase()) ? 'success' : 'info'" variant="flat" class="font-bold">
+              Viaje Camión {{ viajeProyectoBsm?.patente || viajeActivo?.patente || '' }}: {{ viajeProyectoBsm?.estado_trayecto || 'ASIGNADO' }}
             </v-chip>
           </div>
-          <div v-if="!viajeIdaPlataformaCompletado" class="font-bold text-amber-900 dark:text-amber-300 mt-1">
-            🔒 Candado Operativo: Debe registrar primero la llegada del camión en la Hoja de Ruta superior (Salida de Base y Llegada a Obra) antes de abrir el Acta de Entrega 360°.
-          </div>
-          <div v-else class="text-emerald-800 dark:text-emerald-300 font-medium mt-1">
-            ✅ Viaje de traslado arribado a obra. Acta de Entrega 360° desbloqueada.
+          <div
+            v-if="viajeProyectoBsm && !['ARRIBADO', 'COMPLETADO', 'FINALIZADO'].includes(String(viajeProyectoBsm.estado_trayecto || '').toUpperCase())"
+            class="text-slate-600 dark:text-slate-300 mt-1"
+          >
+            ℹ️ Nota: El traslado aún figura en estado {{ viajeProyectoBsm.estado_trayecto || 'ASIGNADO' }}. Puede abrir y sellar Entrega o Retiro 360° directamente.
           </div>
         </div>
 
@@ -224,27 +221,25 @@
             variant="flat"
             class="flex-1 font-bold text-none rounded-xl py-2.5 text-white"
             :prepend-icon="estadoPlataformaBsm.entregaSellada ? 'mdi-file-pdf-box' : 'mdi-clipboard-check-outline'"
-            
             @click="estadoPlataformaBsm.entregaSellada && urlPdfEntregaBsm ? verPdfActa(urlPdfEntregaBsm) : abrirModalPlataformaBsm('ENTREGA')"
           >
             {{
               estadoPlataformaBsm.entregaSellada
                 ? '✓ 1. Ver Acta Entrega (PDF)'
-                : (viajeIdaPlataformaCompletado ? '1. Acta Entrega 360° ➔' : '🔒 1. Acta Entrega 360° (Requiere Viaje)')
+                : '1. Acta Entrega 360° ➔'
             }}
           </v-btn>
           <v-btn
             :color="estadoPlataformaBsm.retiroSellado ? 'deep-purple-darken-3' : 'deep-purple-darken-1'"
             variant="flat"
             class="flex-1 font-bold text-none rounded-xl py-2.5 text-white"
-            :prepend-icon="estadoPlataformaBsm.retiroSellado ? 'mdi-file-pdf-box' : 'mdi-lock-check-outline'"
-            :disabled="!estadoPlataformaBsm.entregaSellada"
+            :prepend-icon="estadoPlataformaBsm.retiroSellado ? 'mdi-file-pdf-box' : 'mdi-clipboard-arrow-left-outline'"
             @click="estadoPlataformaBsm.retiroSellado && urlPdfFinalBsm ? verPdfActa(urlPdfFinalBsm) : abrirModalPlataformaBsm('RETIRO')"
           >
             {{
               estadoPlataformaBsm.retiroSellado
                 ? '✓ 2. Ver Acta Retiro (PDF)'
-                : (estadoPlataformaBsm.entregaSellada ? '2. Acta Retiro 360° ➔' : '🔒 2. Acta Retiro (Requiere Entrega)')
+                : '2. Acta Retiro 360° ➔'
             }}
           </v-btn>
         </div>
@@ -308,12 +303,21 @@
         <div v-else-if="reportPrincipalPendiente" class="bg-amber-50/60 dark:bg-amber-950/30 rounded-xl pa-3 mb-3 border border-amber-100 dark:border-amber-900/40">
           <div class="d-flex align-center justify-space-between text-xs text-slate-800 dark:text-slate-200 mb-1">
             <span class="font-bold">OT {{ reportPrincipalPendiente.codi_proyecto }} • Día {{ reportPrincipalPendiente.dia_a_reportar }}</span>
-            <v-chip size="x-small" color="warning" variant="outlined" class="font-mono font-bold">
-              {{ reportPrincipalPendiente.patente }}
-            </v-chip>
+            <div class="d-flex align-center ga-1">
+              <v-chip v-if="reportPrincipalPendiente.es_reemplazo" size="x-small" color="info" variant="flat" class="font-bold text-[10px]">
+                RELEVO
+              </v-chip>
+              <v-chip size="x-small" color="warning" variant="outlined" class="font-mono font-bold">
+                {{ reportPrincipalPendiente.patente }}
+              </v-chip>
+            </div>
           </div>
           <div class="text-xs text-slate-600 dark:text-slate-400 truncate">
             Faena: <strong>{{ reportPrincipalPendiente.obra_nombre }}</strong>
+          </div>
+          <!-- SPEC-16 Sec 27: Banner visual cuando la orden opera con equipo de reemplazo -->
+          <div v-if="reportPrincipalPendiente.es_reemplazo" class="mt-1.5 pa-1.5 rounded-lg bg-blue-50 dark:bg-blue-950/40 border border-blue-200 dark:border-blue-800 text-[11px] text-blue-900 dark:text-blue-200 font-medium">
+            ℹ️ <strong>Equipo de Reemplazo:</strong> Operas la patente <strong>{{ reportPrincipalPendiente.patente }}</strong>{{ reportPrincipalPendiente.patente_reemplazada ? ' (en reemplazo de ' + reportPrincipalPendiente.patente_reemplazada + ')' : '' }}.
           </div>
           <div class="text-[11px] text-amber-700 dark:text-amber-400 mt-1 font-semibold">
             {{ reportPrincipalPendiente.jornada_en_curso ? '⏳ Jornada iniciada. Registra horómetro final y firma supervisor.' : '⏱️ Listo para iniciar jornada de izaje.' }}
@@ -349,6 +353,31 @@
         >
           {{ reportsPendientes.length > 0 ? `Completar y Firmar Report Día ${reportPrincipalPendiente.dia_a_reportar} ➔` : (primerConcluido ? `Ver Orden OT ${primerConcluido.codi_proyecto} ➔` : 'Abrir / Ver Historial de Reports ➔') }}
         </v-btn>
+
+        <v-btn
+          v-if="(reportPrincipalPendiente || primerConcluido) && !(tieneViajeEnCurso && viajeActivo?.tipo_trayecto === 'RETORNO')"
+          color="indigo-darken-1"
+          variant="tonal"
+          size="default"
+          class="w-100 font-bold text-xs sm:text-sm text-none rounded-xl py-2.5 mt-2.5"
+          prepend-icon="mdi-truck-fast-outline"
+          :loading="iniciandoRetornoAutonomo"
+          @click="iniciarViajeRetornoAutonomo"
+        >
+          Iniciar Viaje de Retorno a Base (Sin esperar cierre)
+        </v-btn>
+
+        <v-alert
+          v-if="errorRetornoAutonomo"
+          type="error"
+          density="compact"
+          variant="tonal"
+          closable
+          class="mt-2 text-xs font-bold"
+          @click:close="errorRetornoAutonomo = ''"
+        >
+          {{ errorRetornoAutonomo }}
+        </v-alert>
       </div>
     </v-card>
 
@@ -636,7 +665,6 @@
               class="flex-1 font-black text-xs py-2.5 rounded-xl text-none"
               :color="modoPlataformaBsm === 'RETIRO' ? 'deep-purple-accent-3' : 'grey-darken-4'"
               :variant="modoPlataformaBsm === 'RETIRO' ? 'flat' : 'outlined'"
-              :disabled="!estadoPlataformaBsm.entregaSellada"
               @click="cambiarModoPlataformaBsm('RETIRO')"
             >
               2. Acta de Retiro 360° (Obra)
@@ -756,28 +784,18 @@
           <!-- MODO 1: ACTA DE ENTREGA 360° EN OBRA (COLUMNA ENTREGA)            -->
           <!-- ================================================================= -->
           <template v-if="modoPlataformaBsm === 'ENTREGA'">
-            <!-- CANDADO SI NO SE HA COMPLETADO EL VIAJE DE TRASLADO A OBRA -->
+            <!-- Nota informativa suave (no bloqueante) si el viaje de traslado aún figura pendiente -->
             <div
-              v-if="!viajeIdaPlataformaCompletado"
-              class="pa-4 rounded-xl mb-3"
-              style="background-color: #2a1215 !important; border: 1px solid #ef4444 !important;"
+              v-if="viajeProyectoBsm && !['ARRIBADO', 'COMPLETADO', 'FINALIZADO'].includes(String(viajeProyectoBsm.estado_trayecto || '').toUpperCase())"
+              class="pa-3 rounded-xl mb-3"
+              style="background-color: #0f172a !important; border: 1px solid rgba(56, 189, 248, 0.35) !important;"
             >
-              <div class="text-xs font-black text-red-300 uppercase mb-1">
-                🔒 Candado Operativo: Viaje de Traslado Pendiente
+              <div class="text-xs font-bold text-sky-300 mb-1">
+                ℹ️ Nota de Traslado: Viaje en estado {{ viajeProyectoBsm.estado_trayecto || 'ASIGNADO' }}
               </div>
-              <div class="text-xs text-slate-200 mb-3">
-                No puede realizar ni sellar el Acta de Entrega 360° sin haber registrado antes el <strong>Viaje de Traslado (Salida de Base y Llegada a Faena)</strong> en la Hoja de Ruta del camión asignado.
+              <div class="text-xs text-slate-300">
+                Puede emitir y firmar el Acta de Entrega 360° de forma autónoma sin esperar el cierre de la Hoja de Ruta.
               </div>
-              <v-btn
-                v-if="tokenViajePlataformaActivo"
-                color="info"
-                variant="flat"
-                class="w-100 font-black text-none rounded-xl py-2.5 text-white"
-                prepend-icon="mdi-truck-fast-outline"
-                @click="abrirViajeNativo(tokenViajePlataformaActivo)"
-              >
-                Ir a la Hoja de Ruta para Realizar el Viaje de Traslado ➔
-              </v-btn>
             </div>
 
             <div
@@ -789,8 +807,8 @@
                 <span class="text-xs font-black text-teal-300 uppercase tracking-wider">
                   Registro de Entrega de Plataforma en Obra (Columna ENTREGA)
                 </span>
-                <v-chip size="x-small" :color="estadoPlataformaBsm.entregaSellada ? 'success' : (viajeIdaPlataformaCompletado ? 'warning' : 'error')" variant="flat" class="font-bold text-black">
-                  {{ estadoPlataformaBsm.entregaSellada ? 'ACTA SELLADA' : (viajeIdaPlataformaCompletado ? 'REQUERIDO' : 'BLOQUEADO POR VIAJE') }}
+                <v-chip size="x-small" :color="estadoPlataformaBsm.entregaSellada ? 'success' : 'warning'" variant="flat" class="font-bold text-black">
+                  {{ estadoPlataformaBsm.entregaSellada ? 'ACTA SELLADA' : 'REQUERIDO' }}
                 </v-chip>
               </div>
 
@@ -875,7 +893,7 @@
                       :style="formBsm.fotos_entrega[slot.key] ? 'background-color: #062c22 !important; border: 1px solid #10b981 !important;' : 'background-color: #060a14 !important; border: 1px solid #334155 !important;'"
                     >
                       <div class="text-[10px] font-bold text-white truncate mb-1">{{ slot.label }}</div>
-                      <img v-if="formBsm.fotos_entrega[slot.key]" :src="formBsm.fotos_entrega[slot.key]" class="w-100 rounded mb-1" style="height: 56px; object-fit: cover;" />
+                      <img v-if="formBsm.fotos_entrega[slot.key]" :src="resolverFotoUrl(formBsm.fotos_entrega[slot.key])" class="w-100 rounded mb-1" style="height: 56px; object-fit: cover;" />
                       <v-btn
                         size="x-small"
                         :color="formBsm.fotos_entrega[slot.key] ? 'success' : 'teal-darken-1'"
@@ -898,7 +916,7 @@
                         <span class="truncate">{{ extra.label || `Extra ${xIdx + 1}` }}</span>
                         <v-btn icon="mdi-close" size="18" density="compact" variant="text" color="red-lighten-2" @click="eliminarFotoAdicional('ENTREGA', xIdx)" />
                       </div>
-                      <img :src="extra.data" class="w-100 rounded mb-1" style="height: 56px; object-fit: cover;" />
+                      <img :src="resolverFotoUrl(extra.data)" class="w-100 rounded mb-1" style="height: 56px; object-fit: cover;" />
                       <div class="text-[9px] text-emerald-300 font-bold">✓ Adjunta</div>
                     </div>
                   </v-col>
@@ -989,6 +1007,7 @@
                     @pointerdown="iniciarTrazoCanvas($event, 'ENTREGA')"
                     @pointermove="dibujarTrazoCanvas($event, 'ENTREGA')"
                     @pointerup="finalizarTrazoCanvas('ENTREGA')"
+                    @pointercancel="finalizarTrazoCanvas('ENTREGA')"
                   ></canvas>
                 </div>
               </div>
@@ -1060,7 +1079,7 @@
           </template>
 
           <!-- ================================================================= -->
-          <!-- MODO 2: CANDADO DE ACTA DE RETIRO / RECUPERACIÓN 360° (RECEPCIÓN) -->
+          <!-- MODO 2: ACTA DE RETIRO / RECUPERACIÓN 360° (RECEPCIÓN)            -->
           <!-- ================================================================= -->
           <template v-else>
             <div
@@ -1069,10 +1088,10 @@
             >
               <div class="d-flex align-center justify-space-between mb-2">
                 <span class="text-xs font-black text-amber-300 uppercase tracking-wider">
-                  Candado Previo al Retorno: Acta de Recuperación / Retiro 360° (Columna RECEPCIÓN)
+                  Acta de Recuperación / Retiro 360° (Columna RECEPCIÓN)
                 </span>
                 <v-chip size="x-small" :color="estadoPlataformaBsm.retiroSellado ? 'success' : 'warning'" variant="flat" class="font-bold text-black">
-                  {{ estadoPlataformaBsm.retiroSellado ? 'CANDADO LIBERADO' : 'CANDADO ACTIVO' }}
+                  {{ estadoPlataformaBsm.retiroSellado ? 'ACTA SELLADA' : 'DISPONIBLE' }}
                 </v-chip>
               </div>
 
@@ -1169,7 +1188,7 @@
                       :style="formBsm.fotos_retiro[slot.key] ? 'background-color: #062c22 !important; border: 1px solid #10b981 !important;' : 'background-color: #060a14 !important; border: 1px solid #334155 !important;'"
                     >
                       <div class="text-[10px] font-bold text-white truncate mb-1">{{ slot.label }}</div>
-                      <img v-if="formBsm.fotos_retiro[slot.key]" :src="formBsm.fotos_retiro[slot.key]" class="w-100 rounded mb-1" style="height: 56px; object-fit: cover;" />
+                      <img v-if="formBsm.fotos_retiro[slot.key]" :src="resolverFotoUrl(formBsm.fotos_retiro[slot.key])" class="w-100 rounded mb-1" style="height: 56px; object-fit: cover;" />
                       <v-btn
                         size="x-small"
                         :color="formBsm.fotos_retiro[slot.key] ? 'success' : 'amber-darken-2'"
@@ -1192,7 +1211,7 @@
                         <span class="truncate">{{ extra.label || `Extra ${xIdx + 1}` }}</span>
                         <v-btn icon="mdi-close" size="18" density="compact" variant="text" color="red-lighten-2" @click="eliminarFotoAdicional('RETIRO', xIdx)" />
                       </div>
-                      <img :src="extra.data" class="w-100 rounded mb-1" style="height: 56px; object-fit: cover;" />
+                      <img :src="resolverFotoUrl(extra.data)" class="w-100 rounded mb-1" style="height: 56px; object-fit: cover;" />
                       <div class="text-[9px] text-emerald-300 font-bold">✓ Adjunta</div>
                     </div>
                   </v-col>
@@ -1283,6 +1302,7 @@
                     @pointerdown="iniciarTrazoCanvas($event, 'RETIRO')"
                     @pointermove="dibujarTrazoCanvas($event, 'RETIRO')"
                     @pointerup="finalizarTrazoCanvas('RETIRO')"
+                    @pointercancel="finalizarTrazoCanvas('RETIRO')"
                   ></canvas>
                 </div>
               </div>
@@ -1867,6 +1887,7 @@ import { useUserDetailStore } from '@/store/userDetail'
 import { useNetworkStatus } from '@/composables/useNetworkStatus'
 import { verificarEsAdminOComercial } from '@/composables/usePermisosCotizador'
 import { abrirCamaraWebRTC } from '@/utils/inAppCamera'
+import { resolverFotoUrl } from '@/utils/storage'
 
 /* eslint-disable */
 
@@ -2526,7 +2547,6 @@ const esActaEntregaValida = computed(() =>
 )
 
 const esActaRetiroValida = computed(() =>
-  estadoPlataformaBsm.entregaSellada &&
   Boolean(formBsm.horometro_out) &&
   Number(formBsm.horometro_out) >= Number(formBsm.horometro_in || 0) &&
   conteoFotosRetiroBsm.value >= 6 &&
@@ -2561,13 +2581,10 @@ const eliminarFotoAdicional = (etapa, index) => {
 
 const verPdfActa = (url) => {
   if (!url) return
-  if (url.startsWith('http')) {
-    window.open(url, '_blank')
-    return
+  const resolved = resolverFotoUrl(url)
+  if (resolved) {
+    window.open(resolved, '_blank')
   }
-  const baseApi = (apiAxios.defaults.baseURL || 'https://servidor.leanglobal.cl/lg-gsp-dev/api').replace(/\/+$/, '')
-  const cleanPath = url.replace(/^\/api/, '')
-  window.open(`${baseApi}${cleanPath.startsWith('/') ? '' : '/'}${cleanPath}`, '_blank')
 }
 
 const persistirEstadoPlataformaBsm = () => {
@@ -2671,8 +2688,8 @@ const hidratarCabeceraDesdeProyecto = async (pry) => {
     const resActa = await apiAxios.get(`/operaciones/acta-plataforma/proyecto/${pry.id_proyecto}`).catch(() => null)
     if (resActa?.data?.success && resActa?.data?.acta) {
       const a = resActa.data.acta
-      urlPdfEntregaBsm.value = resActa.data.url_pdf_entrega || (a.id_file_pdf_entrega ? `/api/archivo/ver/${a.id_file_pdf_entrega}` : '')
-      urlPdfFinalBsm.value = resActa.data.url_pdf_final || (a.id_file_pdf_final ? `/api/archivo/ver/${a.id_file_pdf_final}` : '')
+      urlPdfEntregaBsm.value = resolverFotoUrl(resActa.data.url_pdf_entrega || (a.id_file_pdf_entrega ? `/api/archivo/ver/${a.id_file_pdf_entrega}` : ''))
+      urlPdfFinalBsm.value = resolverFotoUrl(resActa.data.url_pdf_final || (a.id_file_pdf_final ? `/api/archivo/ver/${a.id_file_pdf_final}` : ''))
       const estBd = String(a.estado || a.estado_acta || '').toUpperCase()
       if (estBd === 'ENTREGADA' || estBd === 'RECIBIDA_CONFORME' || estBd === 'EMITIDA_ENTREGA' || estBd === 'CERRADA_FINAL') {
         estadoPlataformaBsm.entregaSellada = true
@@ -2796,7 +2813,7 @@ const cargarDatosRealesPlataformaBsm = async () => {
               id_user_chofer: Number(vBase.id_user_chofer || uid),
               tipo_trayecto: 'RETORNO'
             })
-            await consultarViajeActivo()
+            await consultarViajeActivo(targetId)
           } catch (_) {}
         }
       }
@@ -2856,7 +2873,6 @@ const abrirModalPlataformaBsm = async (modo = 'ENTREGA') => {
 }
 
 const cambiarModoPlataformaBsm = (modo) => {
-  if (modo === 'RETIRO' && !estadoPlataformaBsm.entregaSellada) return
   modoPlataformaBsm.value = modo
   mensajeExitoBsm.value = ''
 }
@@ -2992,7 +3008,7 @@ const sellarActaEntregaBsm = async () => {
 
     const { data } = await apiAxios.post('/operaciones/acta-plataforma/guardar-entrega', payload)
     if (data?.success) {
-      urlPdfEntregaBsm.value = data.url_pdf || (data.acta?.id_file_pdf_entrega ? `/api/archivo/ver/${data.acta.id_file_pdf_entrega}` : '')
+      urlPdfEntregaBsm.value = resolverFotoUrl(data.url_pdf || (data.acta?.id_file_pdf_entrega ? `/api/archivo/ver/${data.acta.id_file_pdf_entrega}` : ''))
       estadoPlataformaBsm.entregaSellada = true
       estadoPlataformaBsm.timestampEntrega = new Date().toISOString()
       persistirEstadoPlataformaBsm()
@@ -3045,7 +3061,7 @@ const sellarActaRetiroBsm = async () => {
 
     const { data } = await apiAxios.post('/operaciones/acta-plataforma/guardar-retiro', payload)
     if (data?.success) {
-      urlPdfFinalBsm.value = data.url_pdf || (data.acta?.id_file_pdf_final ? `/api/archivo/ver/${data.acta.id_file_pdf_final}` : '')
+      urlPdfFinalBsm.value = resolverFotoUrl(data.url_pdf || (data.acta?.id_file_pdf_final ? `/api/archivo/ver/${data.acta.id_file_pdf_final}` : ''))
       estadoPlataformaBsm.retiroSellado = true
       estadoPlataformaBsm.timestampRetiro = new Date().toISOString()
       persistirEstadoPlataformaBsm()
@@ -3061,7 +3077,7 @@ const sellarActaRetiroBsm = async () => {
           id_user_chofer: Number(vBase.id_user_chofer || uid),
           tipo_trayecto: 'RETORNO'
         })
-        await consultarViajeActivo()
+        await consultarViajeActivo(pId)
       } catch (errViaje) {
         console.warn('Error auto-asignando viaje de retorno:', errViaje)
       }
@@ -3079,13 +3095,22 @@ const sellarActaRetiroBsm = async () => {
   }
 }
 
-const consultarViajeActivo = async () => {
+const consultarViajeActivo = async (idProyectoOverride = null) => {
   const perfilLocal = JSON.parse(localStorage.getItem('perfil') || '{}')
   const uid = idUser.value || perfilLocal?.id_user || perfilLocal?.ID_USUARIO
   if (!uid) return
   try {
     cargandoViajeActivo.value = true
-    const { data } = await apiAxios.get('/viajes/usuario/activo', { params: { id_user: uid } })
+    let idProyectoActivo = idProyectoOverride || null
+    if (!idProyectoActivo && reportsPendientes.value.length > 0) {
+      const hoyIso = new Date().toLocaleDateString('en-CA')
+      const repHoy = reportsPendientes.value.find(r =>
+        String(r.fecha_reporte || r.fecha_asignacion || r.fecha || '').slice(0, 10) === hoyIso
+      ) || reportsPendientes.value.find(r => Number(r.dia_a_reportar) === 1) || reportPrincipalPendiente.value || reportsPendientes.value[0]
+      idProyectoActivo = repHoy?.id_proyecto || null
+    }
+    const queryParams = idProyectoActivo ? { id_user: uid, id_proyecto: idProyectoActivo } : { id_user: uid }
+    const { data } = await apiAxios.get('/viajes/usuario/activo', { params: queryParams })
     let viajeEncontrado = (data?.activo && data?.data) ? data.data : null
 
     // Si el usuario es lguser (existe duplicado id_user 53 y 59 en DEV), consultar también el homólogo
@@ -3093,7 +3118,8 @@ const consultarViajeActivo = async () => {
     const uStr = `${uInfo.nombre_user || ''} ${uInfo.email || ''} ${uInfo.codi_user || ''}`.toLowerCase()
     if (!viajeEncontrado && (Number(uid) === 53 || uStr.includes('lguser'))) {
       const altId = Number(uid) === 53 ? 59 : 53
-      const resAlt = await apiAxios.get('/viajes/usuario/activo', { params: { id_user: altId } }).catch(() => null)
+      const altParams = idProyectoActivo ? { id_user: altId, id_proyecto: idProyectoActivo } : { id_user: altId }
+      const resAlt = await apiAxios.get('/viajes/usuario/activo', { params: altParams }).catch(() => null)
       if (resAlt?.data?.activo && resAlt?.data?.data) {
         viajeEncontrado = resAlt.data.data
       }
@@ -3110,6 +3136,32 @@ const consultarViajeActivo = async () => {
 const abrirViajeNativo = (token) => {
   if (!token) return
   router.push(`/viaje/${token}`)
+}
+
+const iniciandoRetornoAutonomo = ref(false)
+const errorRetornoAutonomo = ref('')
+
+const iniciarViajeRetornoAutonomo = async () => {
+  const otActual = reportPrincipalPendiente.value || primerConcluido.value
+  if (!otActual?.id_proyecto) return
+  iniciandoRetornoAutonomo.value = true
+  errorRetornoAutonomo.value = ''
+  try {
+    const res = await apiAxios.post('/operaciones/report/retorno-autonomo', {
+      id_proyecto: otActual.id_proyecto,
+      id_equipo: otActual.id_equipo
+    })
+    if (res.data?.token_viaje) {
+      abrirViajeNativo(res.data.token_viaje)
+    } else {
+      errorRetornoAutonomo.value = res.data?.error || 'No se recibió token de viaje de retorno.'
+    }
+  } catch (err) {
+    console.error('Error iniciando viaje de retorno autónomo:', err)
+    errorRetornoAutonomo.value = err?.response?.data?.error || err?.response?.data?.message || err?.message || 'Error al iniciar viaje de retorno a base.'
+  } finally {
+    iniciandoRetornoAutonomo.value = false
+  }
 }
 
 const consultarReportsPendientes = async () => {
@@ -3585,10 +3637,8 @@ async function cargarSurveysOffline () {
 }
 
 const refrescarOperacionTerreno = async () => {
-  await Promise.all([
-    consultarReportsPendientes(),
-    consultarViajeActivo()
-  ])
+  await consultarReportsPendientes()
+  await consultarViajeActivo()
 }
 
 const onAppVisibilityOrFocus = () => {
@@ -3607,11 +3657,11 @@ onMounted(async () => {
     document.addEventListener('visibilitychange', onAppVisibilityOrFocus)
   }
 
-  // Prioridad 1: Cargar de inmediato la OT / Report Diario y el Viaje Activo sin esperar catálogos pesados
-  const promesaOperacionCritica = Promise.all([
-    consultarReportsPendientes(),
-    consultarViajeActivo()
-  ])
+  // Prioridad 1 (REQ-1201): Resolver primero la OT / Report Diario pendiente del día y luego el Viaje Activo contextualizado a esa OT
+  const promesaOperacionCritica = (async () => {
+    await consultarReportsPendientes()
+    await consultarViajeActivo()
+  })()
 
   await cargarRolesSesion()
   if (esVistaAsignacionesCnx.value && !hasCnxRole.value) {
@@ -3643,16 +3693,16 @@ watch(() => route.path, async () => {
     return
   }
   await getSurvey()
+  await consultarReportsPendientes()
   await consultarViajeActivo()
   await cargarDatosRealesPlataformaBsm()
-  await consultarReportsPendientes()
 })
 
 watch(() => idUser.value, async (newVal) => {
   if (newVal) {
+    await consultarReportsPendientes()
     await consultarViajeActivo()
     await cargarDatosRealesPlataformaBsm()
-    await consultarReportsPendientes()
   }
 })
 
@@ -5649,7 +5699,7 @@ const cargarPlanIzajePorProyecto = async (idPry) => {
       formPlanIzaje.peso_yugo_kg = Number(p.peso_yugo_kg) || 420
       formPlanIzaje.peso_aparejos_kg = Number(p.peso_aparejos_kg) || 180
       formPlanIzaje.capacidad_tabla_kg = Number(p.capacidad_tabla_kg) || 16800
-      urlPdfPlanIzaje.value = data.url_pdf || (p.id_file_pdf ? `/api/archivo/ver/${p.id_file_pdf}` : '')
+      urlPdfPlanIzaje.value = resolverFotoUrl(data.url_pdf || (p.id_file_pdf ? `/api/archivo/ver/${p.id_file_pdf}` : ''))
     } else {
       urlPdfPlanIzaje.value = ''
     }
@@ -5726,7 +5776,7 @@ const guardarPlanIzajeFes = async () => {
     }
     const { data } = await apiAxios.post('/operaciones/plan-izaje/guardar', payload)
     if (data?.success) {
-      urlPdfPlanIzaje.value = data.url_pdf || ''
+      urlPdfPlanIzaje.value = resolverFotoUrl(data.url_pdf || '')
       mensajePlanIzaje.value = 'Plan de Izaje firmado (FES) y PDF A4 con Croquis Vectorial generado exitosamente.'
       errorPlanIzaje.value = false
     }

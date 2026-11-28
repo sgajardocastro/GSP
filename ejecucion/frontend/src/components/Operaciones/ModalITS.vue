@@ -402,12 +402,7 @@
 
             <div class="bg-slate-900/80 p-2.5 rounded-lg border border-white/10">
               <label class="text-[10px] text-slate-400 uppercase font-mono block">Horas Mínimas Base</label>
-              <div v-if="esServicioValorFijo" class="mt-1">
-                <span class="inline-flex items-center px-2 py-0.5 rounded bg-purple-500/20 text-purple-300 border border-purple-500/40 text-[10px] font-mono font-bold">
-                  No Aplica (Valor Fijo - 0 hrs)
-                </span>
-              </div>
-              <div v-else class="flex items-center gap-1 mt-0.5">
+              <div class="flex items-center gap-1 mt-0.5">
                 <input 
                   type="number" 
                   step="0.5" 
@@ -420,28 +415,30 @@
             </div>
 
             <div class="bg-slate-900/80 p-2.5 rounded-lg border border-white/10">
-              <template v-if="esServicioValorFijo">
-                <label class="text-[10px] text-purple-300 uppercase font-mono font-bold block flex items-center gap-1">
-                  <span>💰</span> Valor Fijo Pactado ($)
-                </label>
-                <input 
-                  type="number" 
-                  step="10000" 
-                  v-model.number="its.valor_fijo_pactado" 
-                  @input="onParametroComercialInput"
-                  class="w-full bg-slate-950 border border-purple-500/50 rounded px-2 py-1 font-mono font-bold text-purple-300 text-xs mt-0.5"
-                />
-              </template>
-              <template v-else>
-                <label class="text-[10px] text-slate-400 uppercase font-mono block">Valor Hora Pactado ($/hr)</label>
-                <input 
-                  type="number" 
-                  step="1000" 
-                  v-model.number="its.valor_hora_pactado" 
-                  @input="onParametroComercialInput"
-                  class="w-full bg-slate-950 border border-blue-500/40 rounded px-2 py-1 font-mono font-bold text-blue-300 text-xs mt-0.5"
-                />
-              </template>
+              <div class="flex flex-col gap-1.5">
+                <div>
+                  <label class="text-[9px] text-blue-400 uppercase font-mono block">Valor Hora ($/hr)</label>
+                  <input 
+                    type="number" 
+                    step="1000" 
+                    v-model.number="its.valor_hora_pactado" 
+                    @input="onParametroComercialInput"
+                    class="w-full bg-slate-950 border border-blue-500/40 rounded px-2 py-0.5 font-mono font-bold text-blue-300 text-xs"
+                  />
+                </div>
+                <div>
+                  <label class="text-[9px] text-purple-300 uppercase font-mono block flex items-center gap-1">
+                    <span>💰</span> Valor Fijo ($)
+                  </label>
+                  <input 
+                    type="number" 
+                    step="10000" 
+                    v-model.number="its.valor_fijo_pactado" 
+                    @input="onParametroComercialInput"
+                    class="w-full bg-slate-950 border border-purple-500/50 rounded px-2 py-0.5 font-mono font-bold text-purple-300 text-xs"
+                  />
+                </div>
+              </div>
             </div>
 
             <div class="bg-slate-900/80 p-2.5 rounded-lg border border-white/10">
@@ -637,7 +634,9 @@
                       <option value="Hora">Hora</option>
                       <option value="Mensual">Mensual</option>
                       <option value="Valor Fijo">Valor Fijo</option>
+                      <option value="Servicio Fijo">Servicio Fijo</option>
                       <option value="Fijo">Fijo</option>
+                      <option value="Camión / Apoyo">Camión / Apoyo</option>
                       <option value="Registro de Viaje">Registro de Viaje</option>
                       <option value="Traslado">Traslado</option>
                       <option value="Flete Ida y Retorno">Flete Ida y Retorno</option>
@@ -646,6 +645,14 @@
                       <option value="Visita Terreno">Visita Terreno</option>
                       <option value="Interno">Interno</option>
                     </select>
+
+                    <input 
+                      type="text" 
+                      v-model="j.glosa_fila" 
+                      placeholder="Glosa de la fila..." 
+                      class="w-full bg-slate-900 border border-sky-500/30 rounded px-1 py-0.5 text-[9px] text-sky-200 mt-1 outline-none focus:border-sky-400 font-mono" 
+                      title="Glosa personalizada para este cobro" 
+                    />
 
                     <!-- Punto 4: Detalle compacto de Registro de Viaje / Traslado -->
                     <div v-if="j.tipo_servicio === 'Registro de Viaje' || j.tipo_servicio === 'Traslado'" class="mt-1 flex flex-col gap-1">
@@ -671,8 +678,18 @@
 
                   <td class="p-2">
                     <input type="text" v-model="j.patente" placeholder="GH-JK-88" class="w-20 bg-slate-950 border border-white/10 rounded px-1.5 py-1 text-xs text-white font-bold" />
-                    <div v-if="j.conductor_nombre || j.equipo_modelo" class="text-[9px] text-slate-400 font-mono mt-0.5 truncate max-w-[130px]" :title="j.conductor_nombre ? `${j.conductor_nombre} (${j.equipo_modelo || ''})` : j.equipo_modelo">
-                      {{ j.conductor_nombre || j.equipo_modelo }}
+                    <div class="mt-1 flex flex-col gap-0.5">
+                      <input 
+                        type="text" 
+                        v-model="j.conductor_nombre" 
+                        list="lista-conductores-its"
+                        placeholder="Conductor / Personal..." 
+                        class="w-32 bg-slate-900 border border-white/15 rounded px-1.5 py-0.5 text-[9px] text-slate-200 outline-none focus:border-cyan-500 font-mono"
+                        :title="j.equipo_modelo ? `${j.conductor_nombre || 'Sin conductor'} (${j.equipo_modelo})` : j.conductor_nombre"
+                      />
+                      <div v-if="j.equipo_modelo" class="text-[8px] text-slate-500 font-mono truncate max-w-[130px]" :title="j.equipo_modelo">
+                        {{ j.equipo_modelo }}
+                      </div>
                     </div>
                   </td>
 
@@ -765,7 +782,14 @@
                   </td>
 
                   <td class="p-2 font-mono font-bold text-emerald-400 text-right">
-                    {{ formatMoneda(j.subtotal) }}
+                    <input 
+                      type="number" 
+                      step="5000" 
+                      v-model.number="j.subtotal" 
+                      @input="onSubtotalFilaManual(j)" 
+                      class="w-24 bg-slate-950 border border-emerald-500/50 rounded px-1.5 py-1 font-mono font-bold text-emerald-300 text-xs text-right" 
+                      title="Subtotal de cobro editable ($)" 
+                    />
                   </td>
 
                   <td class="p-2">
@@ -1164,7 +1188,7 @@
                     <tr v-for="(it, idx) in costos.pensiones" :key="idx" class="hover:bg-white/[0.02]">
                       <td class="p-1.5"><input type="date" v-model="it.fecha" class="bg-slate-900 border border-white/10 rounded px-1 py-1 text-xs text-white" /></td>
                       <td class="p-1.5"><input type="text" v-model="it.numero_oc" placeholder="OC-994" class="w-20 bg-slate-900 border border-white/10 rounded px-1 py-1 text-xs text-white font-mono" /></td>
-                      <td class="p-1.5"><input type="text" v-model="it.nombre_personal" placeholder="Nombre" class="w-28 bg-slate-900 border border-white/10 rounded px-1.5 py-1 text-xs text-white" /></td>
+                      <td class="p-1.5"><input type="text" v-model="it.nombre_personal" list="lista-conductores-its" placeholder="Nombre" class="w-28 bg-slate-900 border border-white/10 rounded px-1.5 py-1 text-xs text-white" /></td>
                       <td class="p-1.5"><input type="number" v-model.number="it.monto_desayuno" @input="recalcularPension(it)" class="w-20 bg-slate-900 border border-white/10 rounded px-1 py-1 text-xs text-white text-right" /></td>
                       <td class="p-1.5"><input type="number" v-model.number="it.monto_almuerzo" @input="recalcularPension(it)" class="w-20 bg-slate-900 border border-white/10 rounded px-1 py-1 text-xs text-white text-right" /></td>
                       <td class="p-1.5"><input type="number" v-model.number="it.monto_cena" @input="recalcularPension(it)" class="w-20 bg-slate-900 border border-white/10 rounded px-1 py-1 text-xs text-white text-right" /></td>
@@ -1368,6 +1392,12 @@
                   <option value="Retorno a Planta"></option>
                 </datalist>
 
+                <datalist id="lista-conductores-its">
+                  <option v-for="p in personalAsignadoLista" :key="p.id_user || p.nombre" :value="p.nombre">
+                    {{ p.nombre }} ({{ p.rol }})
+                  </option>
+                </datalist>
+
                 <div class="overflow-x-auto">
                   <table class="w-full text-xs text-left">
                     <thead class="bg-slate-900 text-slate-400 font-mono uppercase text-[10px] border-b border-white/10">
@@ -1399,7 +1429,7 @@
                             ]">
                               {{ it.rol_personal === 'RIGGER' ? 'Rigger' : (it.rol_personal || 'Operador') }}
                             </span>
-                            <input type="text" v-model="it.nombre_personal" class="w-32 bg-slate-900 border border-white/10 rounded px-1.5 py-0.5 text-[11px] text-white font-bold" />
+                            <input type="text" v-model="it.nombre_personal" list="lista-conductores-its" class="w-32 bg-slate-900 border border-white/10 rounded px-1.5 py-0.5 text-[11px] text-white font-bold" />
                             <span v-if="it.report_validado" class="px-1 py-0.5 rounded text-[9px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40" title="Traspasado desde Report Diario Validado">
                               ✓ Report
                             </span>
@@ -1546,16 +1576,53 @@
               <div class="space-y-3 text-xs font-mono">
                 <!-- A. Resumen de Ingresos Totales (Venta) -->
                 <div class="bg-slate-950/80 p-3 rounded-xl border border-white/10 space-y-1.5">
-                  <p class="text-[11px] font-bold text-slate-400 uppercase tracking-wider mb-1.5">
-                    A. Resumen de Ingresos Totales (Venta)
-                  </p>
-                  <div class="flex justify-between py-0.5">
-                    <span class="text-slate-300">1. Ingresos Horas Trabajadas ({{ formatHorasHHMM(its.total_horas_report) }}h × {{ formatMoneda(its.valor_hora_pactado) }}):</span>
-                    <strong class="text-white">{{ formatMoneda(its.total_ingresos_horas) }} ({{ getPctSobreVenta(its.total_ingresos_horas) }}%)</strong>
+                  <div class="flex justify-between items-center mb-1.5">
+                    <p class="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
+                      A. Resumen de Ingresos Totales (Venta)
+                    </p>
+                    <button 
+                      type="button" 
+                      @click="modoAjusteIngresos = !modoAjusteIngresos" 
+                      class="text-[10px] font-mono px-2 py-0.5 rounded border border-cyan-500/40 text-cyan-300 hover:bg-cyan-500/10 cursor-pointer"
+                    >
+                      {{ modoAjusteIngresos ? '🔒 Bloquear Ingresos' : '✏️ Ajustar Ingresos' }}
+                    </button>
                   </div>
-                  <div class="flex justify-between py-0.5">
-                    <span class="text-slate-300">2. Ingreso Fletes / Traslados:</span>
-                    <strong class="text-white">{{ formatMoneda(its.total_ingresos_fletes) }} ({{ getPctSobreVenta(its.total_ingresos_fletes) }}%)</strong>
+                  <div class="flex justify-between items-center py-0.5">
+                    <span class="text-slate-300">1. Ingresos Horas Trabajadas:</span>
+                    <input 
+                      v-if="modoAjusteIngresos" 
+                      type="number" 
+                      step="5000" 
+                      v-model.number="its.total_ingresos_horas" 
+                      @input="onIngresosManualesChange"
+                      class="w-28 bg-slate-900 border border-cyan-500/50 rounded px-1.5 py-0.5 text-right font-mono text-xs text-white"
+                    />
+                    <strong v-else class="text-white">{{ formatMoneda(its.total_ingresos_horas) }} ({{ getPctSobreVenta(its.total_ingresos_horas) }}%)</strong>
+                  </div>
+                  <div class="flex justify-between items-center py-0.5">
+                    <span class="text-slate-300">2. Ingreso por Servicio Fijo:</span>
+                    <input 
+                      v-if="modoAjusteIngresos" 
+                      type="number" 
+                      step="10000" 
+                      v-model.number="its.valor_fijo_pactado" 
+                      @input="onIngresosManualesChange"
+                      class="w-28 bg-slate-900 border border-purple-500/50 rounded px-1.5 py-0.5 text-right font-mono text-xs text-white"
+                    />
+                    <strong v-else class="text-white">{{ formatMoneda(its.valor_fijo_pactado || 0) }} ({{ getPctSobreVenta(its.valor_fijo_pactado || 0) }}%)</strong>
+                  </div>
+                  <div class="flex justify-between items-center py-0.5">
+                    <span class="text-slate-300">3. Ingreso Fletes / Traslados:</span>
+                    <input 
+                      v-if="modoAjusteIngresos" 
+                      type="number" 
+                      step="5000" 
+                      v-model.number="its.total_ingresos_fletes" 
+                      @input="onIngresosManualesChange"
+                      class="w-28 bg-slate-900 border border-cyan-500/50 rounded px-1.5 py-0.5 text-right font-mono text-xs text-white"
+                    />
+                    <strong v-else class="text-white">{{ formatMoneda(its.total_ingresos_fletes) }} ({{ getPctSobreVenta(its.total_ingresos_fletes) }}%)</strong>
                   </div>
                   <div class="flex justify-between text-emerald-400 font-bold border-t border-white/10 pt-1.5 text-sm">
                     <span>TOTAL INGRESOS FACTURABLES:</span>
@@ -1984,6 +2051,17 @@ const emit = defineEmits(['close', 'actualizado', 'avanzar-edp']);
 const cargando = ref(false);
 const guardando = ref(false);
 const alertaGuardadoExito = ref('');
+const modoAjusteIngresos = ref(false);
+
+const onSubtotalFilaManual = (j) => {
+  j.subtotal_manual = true;
+  recalcularTotales();
+};
+
+const onIngresosManualesChange = () => {
+  its.value.total_ingresos_facturables = (Number(its.value.total_ingresos_horas) || 0) + (Number(its.value.valor_fijo_pactado) || 0) + (Number(its.value.total_ingresos_fletes) || 0);
+  recalcularTotales();
+};
 
 // Estados reactivos de Flujo FES (Spec 47)
 const flujoData = ref({
@@ -2087,11 +2165,21 @@ const patentesAsignadas = computed(() => {
 });
 
 const personalAsignadoLista = computed(() => {
-  return (asignaciones.value.personal || []).map(p => ({
+  const lista = (asignaciones.value.personal || []).map(p => ({
     id_user: p.id_user,
     nombre: `${p.name_frst || ''} ${p.apellido_pat || ''}`.trim() || 'Tripulante',
     rol: p.rol_personal || 'Tripulación'
   }));
+  (jornadas.value || []).forEach(j => {
+    if (j.conductor_nombre && !lista.some(p => p.nombre.toLowerCase() === j.conductor_nombre.trim().toLowerCase())) {
+      lista.push({
+        id_user: null,
+        nombre: j.conductor_nombre.trim(),
+        rol: 'Conductor'
+      });
+    }
+  });
+  return lista;
 });
 
 const resolverRolTripulante = (nombreOId) => {
@@ -2748,12 +2836,29 @@ const guardar = async (cerrarModal = false) => {
       });
     }
     recalcularTotales();
-    its.value.categorias_sin_costo = categoriasSinCosto.value;
+    const payloadEdicionLibre = {
+      total_ingresos_horas: its.value.total_ingresos_horas,
+      total_ingresos_fijo: its.value.valor_fijo_pactado,
+      total_ingresos_fletes: its.value.total_ingresos_fletes,
+      total_ingresos_facturables: its.value.total_ingresos_facturables,
+      glosas_filas: {}
+    };
+    (jornadas.value || []).forEach((j, idx) => {
+      if (j.glosa_fila) {
+        payloadEdicionLibre.glosas_filas[j.id_jornada || j.orden || (idx + 1)] = j.glosa_fila;
+      }
+    });
+    its.value.categorias_sin_costo = {
+      ...(categoriasSinCosto.value || {}),
+      edicion_libre_v1: payloadEdicionLibre
+    };
+    its.value.edicion_libre_v1 = payloadEdicionLibre;
     const payload = {
       id_proyecto: resolvedIdProyecto.value,
       cabecera: its.value,
       jornadas: jornadas.value,
-      costos: costos.value
+      costos: costos.value,
+      edicion_libre_v1: payloadEdicionLibre
     };
     const res = await api.post('/operaciones/its/guardar', payload);
     if (res.data && res.data.success) {
@@ -3078,7 +3183,9 @@ const recalcularTotales = () => {
     const hrs = parseFloat(j.horas_report || 0);
     const tarifa = parseFloat(j.tarifa_hora || 0);
 
-    if (esFlete) {
+    if (j.subtotal_manual && j.subtotal !== undefined && j.subtotal !== null && !isNaN(Number(j.subtotal))) {
+      j.subtotal = Number(j.subtotal);
+    } else if (esFlete) {
       j.subtotal = (j.subtotal !== undefined && j.subtotal !== null && !isNaN(Number(j.subtotal)) && Number(j.subtotal) > 0)
         ? Number(j.subtotal)
         : ((Number(j.tarifa_hora) || 0) * (hrs > 0 ? hrs : 1));
@@ -3125,19 +3232,25 @@ const recalcularTotales = () => {
     its.value.total_ingresos_facturables = Number(resumenFinancieroCanonica.value.total_neto || (totalIngHoras + totalIngFletes));
   } else {
     its.value.total_horas_report = totalHrs;
-    // SPEC-128: En servicio de Valor Fijo, si no hay jornadas cargadas o subtotal acumuló 0, el ingreso facturable de horas es el valor_fijo_pactado
-    if (esFijo && totalIngHoras === 0 && Number(its.value.valor_fijo_pactado || 0) > 0) {
-      totalIngHoras = Number(its.value.valor_fijo_pactado);
-    }
-    its.value.total_ingresos_horas = totalIngHoras;
-
-    // 2. Ingresos
-    if (totalIngFletes > 0) {
-      its.value.total_ingresos_fletes = totalIngFletes;
+    if (modoAjusteIngresos.value) {
+      its.value.total_ingresos_facturables = (Number(its.value.total_ingresos_horas) || 0) + (Number(its.value.valor_fijo_pactado) || 0) + (Number(its.value.total_ingresos_fletes) || 0);
     } else {
-      its.value.total_ingresos_fletes = parseFloat(its.value.valor_flete_pactado || 0);
+      // SPEC-128: En servicio de Valor Fijo, si no hay jornadas cargadas o subtotal acumuló 0, el ingreso facturable de horas es el valor_fijo_pactado
+      if (esFijo && totalIngHoras === 0 && Number(its.value.valor_fijo_pactado || 0) > 0) {
+        totalIngHoras = Number(its.value.valor_fijo_pactado);
+      }
+      its.value.total_ingresos_horas = totalIngHoras;
+
+      // 2. Ingresos
+      if (totalIngFletes > 0) {
+        its.value.total_ingresos_fletes = totalIngFletes;
+      } else {
+        its.value.total_ingresos_fletes = parseFloat(its.value.valor_flete_pactado || 0);
+      }
+      // REQ-1202: Total facturable es la suma de los 3 buckets si hay valor fijo pactado separado
+      const vFijoExtra = (!esFijo && Number(its.value.valor_fijo_pactado || 0) > 0) ? Number(its.value.valor_fijo_pactado) : 0;
+      its.value.total_ingresos_facturables = its.value.total_ingresos_horas + vFijoExtra + its.value.total_ingresos_fletes;
     }
-    its.value.total_ingresos_facturables = its.value.total_ingresos_horas + its.value.total_ingresos_fletes;
   }
 
   // 3. Costos (suma de las 9 categorías)
@@ -3181,8 +3294,10 @@ const calcularHorasReales = (j) => {
       j.horas_reales = parseFloat((minTotales / 60).toFixed(2));
     }
     j.horas_report = j.horas_reales;
-    j.tarifa_hora = 0;
-    j.subtotal = 0;
+    if (!j.subtotal_manual) {
+      j.tarifa_hora = 0;
+      j.subtotal = 0;
+    }
   } else if (tipo === 'Flete Solo Ida') {
     // Tramo de carretera de ida: Salida de Patio a Llegada a Faena
     minTotales = calcularDiferenciaMinutos(j.hora_salida, j.hora_llegada);

@@ -5,7 +5,7 @@
 * **Versión**: `1.2.0`
 * **Fecha**: `28 de Octubre de 2026`
 * **Requerimientos Asociados**: `REQ-1081` (Anticipación de Liquidación Diaria de Personal y Viáticos en Report Diario y Traspaso al ITS)
-* **Estado**: `APROBADA E IMPLEMENTADA EN PRODUCCIÓN (v1.0.170)`
+* **Estado**: `PARCIALMENTE REEMPLAZADA EN SECCIONES 3.5 Y 3.6 (EDP & FACTURACIÓN)` — **⚠️ IMPORTANTE:** Las secciones 3.5 (EDP) y 3.6 (OC y Facturación), incluyendo el antiguo candado de ITS sobre EDP y la firma comercial del EDP, están **DEPRECIADAS** y fueron unificadas en la **Especificación Maestra Única [`38_liquidacion_edp_y_facturacion_spec.md`](file:///d:/SGajardo/Google%20Drive/Antigravity/Grúas%20San%20Pablo/Propuesta%20Gestión%20Operación%20Grúas/.agents/specs/38_liquidacion_edp_y_facturacion_spec.md)**. Para ITS y eliminación de reports rige además `SPEC-142`.
 * **Autores / Stakeholders**:
   * Sergio Gajardo (Líder de Proyecto LeanGlobal)
   * Jorge Ponce (Contraparte Técnica y Patrocinador GSP)

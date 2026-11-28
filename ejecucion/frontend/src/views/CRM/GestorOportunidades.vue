@@ -3140,6 +3140,94 @@
             </div>
           </div>
 
+          <!-- BARRA DE CONTROL Y EMISIÓN DE ESTADO DE PAGO (SPEC-139 / REQ-1190) -->
+          <div class="px-5 py-3 bg-[#070c1a] border-b border-white/10 flex flex-wrap items-center justify-between gap-3">
+            <!-- Filtros Rápidos de EDP -->
+            <div class="flex items-center gap-2 flex-wrap">
+              <span class="text-xs text-slate-400 font-bold uppercase font-mono mr-1 flex items-center gap-1">
+                <span>💰</span>
+                <span>Filtro EDP:</span>
+              </span>
+              <button
+                type="button"
+                @click="filtroEdpReports = 'TODOS'"
+                :class="filtroEdpReports === 'TODOS' ? 'bg-amber-500 text-slate-950 font-black' : 'bg-white/5 text-slate-300 hover:bg-white/10 border border-white/10'"
+                class="px-3 py-1 rounded-lg text-xs font-mono transition-all cursor-pointer"
+              >
+                Todos ({{ conteoReportsEdp.todos }})
+              </button>
+              <button
+                type="button"
+                @click="filtroEdpReports = 'DISPONIBLES'"
+                :class="filtroEdpReports === 'DISPONIBLES' ? 'bg-amber-500 text-slate-950 font-black' : 'bg-white/5 text-slate-300 hover:bg-white/10 border border-white/10'"
+                class="px-3 py-1 rounded-lg text-xs font-mono transition-all cursor-pointer flex items-center gap-1.5"
+              >
+                <span>⚪ Disponibles ({{ conteoReportsEdp.disponibles }})</span>
+              </button>
+              <button
+                type="button"
+                @click="filtroEdpReports = 'CON_EDP'"
+                :class="filtroEdpReports === 'CON_EDP' ? 'bg-emerald-500 text-slate-950 font-black' : 'bg-white/5 text-slate-300 hover:bg-white/10 border border-white/10'"
+                class="px-3 py-1 rounded-lg text-xs font-mono transition-all cursor-pointer flex items-center gap-1.5"
+              >
+                <span>🟢 Con EDP ({{ conteoReportsEdp.conEdp }})</span>
+              </button>
+            </div>
+
+            <!-- Acciones de Selección y Emisión -->
+            <div class="flex items-center gap-2.5 flex-wrap">
+              <button
+                type="button"
+                @click="toggleModoSeleccionInformativo"
+                :class="modoSeleccionInformativo
+                  ? 'bg-sky-500/20 text-sky-200 border-sky-400 ring-1 ring-sky-500/40 font-black'
+                  : 'bg-white/5 text-sky-300/90 hover:bg-sky-500/10 border-sky-500/30 font-bold'"
+                class="px-3 py-1.5 rounded-lg border text-xs font-mono transition-all cursor-pointer flex items-center gap-1.5"
+                title="Habilita seleccionar también jornadas que ya tienen EDP de cobro para incluirlas en un EDP Informativo"
+              >
+                <span>ℹ️</span>
+                <span>{{ modoSeleccionInformativo ? 'Modo Informativo Activo' : 'Seleccionar para EDP Informativo' }}</span>
+              </button>
+
+              <button
+                v-if="modoSeleccionInformativo"
+                type="button"
+                @click="toggleSeleccionarTodosInformativo"
+                class="px-3 py-1.5 rounded-lg border border-sky-500/40 bg-sky-950/40 hover:bg-sky-900/50 text-sky-200 text-xs font-mono font-bold transition-all cursor-pointer flex items-center gap-1.5"
+                title="Selecciona o deselecciona todas las jornadas visibles para EDP Informativo"
+              >
+                <span>{{ sonTodosVisiblesSeleccionados ? '☑️ Deseleccionar Todas' : '☑️ Seleccionar Todas' }}</span>
+                <span class="text-[10px] text-sky-300 font-normal">({{ reportesSeleccionadosParaEdp.length }})</span>
+              </button>
+
+              <button
+                v-else
+                type="button"
+                @click="toggleSeleccionarDisponibles"
+                class="px-3 py-1.5 rounded-lg border border-slate-700 bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-mono font-bold transition-all cursor-pointer flex items-center gap-1.5"
+                title="Selecciona o deselecciona todos los reportes diarios disponibles para cobro"
+              >
+                <span>{{ sonTodosDisponiblesSeleccionados ? '☑️ Deseleccionar Disponibles' : '☑️ Seleccionar Disponibles' }}</span>
+                <span class="text-[10px] text-amber-400 font-normal">({{ reportesSeleccionadosParaEdp.length }})</span>
+              </button>
+
+              <button
+                type="button"
+                @click="abrirModalEmitirCorte"
+                :disabled="reportesSeleccionadosParaEdp.length === 0"
+                class="px-4 py-1.5 rounded-lg text-xs font-black font-mono transition-all flex items-center gap-2 cursor-pointer shadow-lg disabled:opacity-40 disabled:cursor-not-allowed"
+                :class="reportesSeleccionadosParaEdp.length > 0 
+                  ? (modoSeleccionInformativo
+                    ? 'bg-gradient-to-r from-sky-500 to-cyan-400 hover:from-sky-400 hover:to-cyan-300 text-slate-950 shadow-sky-500/20 active:scale-95'
+                    : 'bg-gradient-to-r from-amber-500 to-emerald-500 hover:from-amber-400 hover:to-emerald-400 text-slate-950 shadow-amber-500/20 active:scale-95')
+                  : 'bg-slate-800 text-slate-500 border border-white/5'"
+              >
+                <span>{{ modoSeleccionInformativo ? 'ℹ️' : '⚡' }}</span>
+                <span>{{ modoSeleccionInformativo ? `Emitir EDP Informativo (${reportesSeleccionadosParaEdp.length} Días)` : `Emitir Corte / Estado de Pago (${reportesSeleccionadosParaEdp.length} Días)` }}</span>
+              </button>
+            </div>
+          </div>
+
           <!-- FILTRO POR EQUIPO (Spec 35) -->
           <div v-if="listaEquiposUnicosReports.length > 1" class="px-5 py-2.5 bg-[#0a0f1e] border-b border-white/10 flex items-center gap-2 overflow-x-auto">
             <span class="text-xs text-slate-400 font-bold uppercase font-mono mr-2 flex items-center gap-1">
@@ -3215,6 +3303,7 @@
                   <th class="py-3 px-3.5 font-mono">Horómetro</th>
                   <th class="py-3 px-3.5">Firmante Mandante</th>
                   <th class="py-3 px-3.5 text-center">Estado</th>
+                  <th class="py-3 px-3.5 text-center font-mono">Estado de Pago (EDP)</th>
                   <th class="py-3 px-3.5 text-center">Acciones</th>
                 </tr>
               </thead>
@@ -3327,6 +3416,84 @@
                     >
                       ⏳ Pendiente Terreno
                     </span>
+                  </td>
+
+                  <!-- Estado de Pago (EDP) (SPEC-139 / SPEC-141 N:M + Trazabilidad DTE) -->
+                  <td class="py-3.5 px-3.5 text-center whitespace-nowrap">
+                    <div class="inline-flex flex-col items-center gap-1">
+                      <!-- EDP de Cobro o Disponible -->
+                      <div class="inline-flex items-center gap-1.5 flex-wrap justify-center">
+                        <template v-if="rep.id_edp || rep.numero_edp">
+                          <!-- Checkbox adicional en Modo Selección Informativa para incluir jornadas ya cobradas -->
+                          <input
+                            v-if="modoSeleccionInformativo"
+                            type="checkbox"
+                            :value="rep.id_reporte_avance"
+                            v-model="reportesSeleccionadosParaEdp"
+                            class="w-4 h-4 rounded border-sky-500/60 text-sky-400 focus:ring-sky-400 bg-slate-900 cursor-pointer"
+                            title="Incluir esta jornada en un nuevo EDP Informativo"
+                          />
+                          <button
+                            type="button"
+                            @click="abrirEdpEspecifico(rep.id_edp)"
+                            class="px-2.5 py-1 rounded-md text-xs font-bold font-mono transition-all inline-flex items-center gap-1.5 cursor-pointer shadow-sm hover:scale-105"
+                            :class="rep.estado_edp === 'FACTURADO_CONFORME'
+                              ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 hover:bg-emerald-500/30'
+                              : (rep.estado_edp === 'FACTURACION_PARCIAL'
+                                ? 'bg-purple-500/20 text-purple-300 border border-purple-500/40 hover:bg-purple-500/30'
+                                : (rep.estado_edp === 'EN_CONTABILIDAD'
+                                  ? 'bg-blue-500/20 text-blue-300 border border-blue-500/40 hover:bg-blue-500/30'
+                                  : (rep.estado_edp === 'OBSERVADO_CONTABILIDAD'
+                                    ? 'bg-rose-500/20 text-rose-300 border border-rose-500/40 hover:bg-rose-500/30'
+                                    : 'bg-amber-500/20 text-amber-300 border border-amber-500/40 hover:bg-amber-500/30')))"
+                            :title="`Abrir ${rep.numero_edp || 'EDP #' + rep.id_edp} (${rep.estado_edp || 'BORRADOR'})`"
+                          >
+                            <span>{{ rep.estado_edp === 'FACTURADO_CONFORME' ? '🟢' : (rep.estado_edp === 'FACTURACION_PARCIAL' ? '🟣' : (rep.estado_edp === 'EN_CONTABILIDAD' ? '🔵' : (rep.estado_edp === 'OBSERVADO_CONTABILIDAD' ? '🔴' : '🟡'))) }}</span>
+                            <span>{{ rep.numero_edp || 'EDP #' + rep.id_edp }}</span>
+                            <span class="text-[9px] uppercase opacity-80 font-sans">
+                              {{ rep.estado_edp === 'FACTURADO_CONFORME' ? '(Facturado)' : (rep.estado_edp === 'FACTURACION_PARCIAL' ? '🟣 Parcial' : (rep.estado_edp === 'EN_CONTABILIDAD' ? '(Conta)' : (rep.estado_edp === 'OBSERVADO_CONTABILIDAD' ? '(Obs.)' : '(Borrador)'))) }}
+                            </span>
+                          </button>
+                          <!-- Badge Folio DTE Laudus para trazabilidad inmediata línea-a-factura -->
+                          <button
+                            v-if="rep.folio_factura_erp"
+                            type="button"
+                            @click="abrirEdpEspecifico(rep.id_edp)"
+                            class="px-2 py-0.5 rounded text-[10.5px] font-mono font-black bg-emerald-500/15 text-emerald-300 border border-emerald-500/35 hover:bg-emerald-500/25 cursor-pointer inline-flex items-center gap-1 shadow-sm"
+                            :title="`Facturado en Laudus — Folio DTE #${rep.folio_factura_erp}`"
+                          >
+                            <span>🧾 DTE #{{ rep.folio_factura_erp }}</span>
+                          </button>
+                        </template>
+                        <template v-else>
+                          <label class="inline-flex items-center gap-2 cursor-pointer select-none">
+                            <input
+                              type="checkbox"
+                              :value="rep.id_reporte_avance"
+                              v-model="reportesSeleccionadosParaEdp"
+                              class="w-4 h-4 rounded border-slate-700 text-amber-500 focus:ring-amber-400 bg-slate-900 cursor-pointer"
+                            />
+                            <span class="px-2 py-0.5 rounded text-[11px] font-mono font-bold bg-white/5 text-slate-300 border border-white/10">
+                              ⚪ Disponible
+                            </span>
+                          </label>
+                        </template>
+                      </div>
+
+                      <!-- Memoria relacional N:M de EDPs Informativos (SPEC-141) -->
+                      <div v-if="Array.isArray(rep.edps_informativos) && rep.edps_informativos.length > 0" class="inline-flex items-center gap-1 flex-wrap justify-center">
+                        <button
+                          v-for="inf in rep.edps_informativos"
+                          :key="inf.id_edp"
+                          type="button"
+                          @click="abrirEdpEspecifico(inf.id_edp)"
+                          class="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-sky-500/15 text-sky-300 border border-sky-500/30 hover:bg-sky-500/25 transition-colors cursor-pointer inline-flex items-center gap-1"
+                          :title="`Abrir EDP Informativo ${inf.numero_edp} (No bloquea cobro)`"
+                        >
+                          <span>ℹ️ {{ inf.numero_edp }}</span>
+                        </button>
+                      </div>
+                    </div>
                   </td>
 
                   <!-- Acciones -->
@@ -3599,6 +3766,75 @@
             </span>
           </div>
 
+          <!-- TIRA MULTI-EDP DEL PROYECTO (SPEC-139 / SPEC-141) -->
+          <div v-if="estadosPagoProyecto.length > 0" class="bg-[#050810] border border-white/15 rounded-xl p-4 space-y-2.5 shadow-md">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-xs font-mono font-bold uppercase text-slate-300 tracking-wider flex items-center gap-2">
+                <span>📑</span>
+                <span>Estados de Pago Emitidos para este Proyecto ({{ estadosPagoProyecto.length }} Cortes):</span>
+              </span>
+              <span class="text-[11px] font-mono text-slate-400">
+                Selecciona un corte para auditar su liquidación y respaldos
+              </span>
+            </div>
+
+            <div class="flex items-center gap-2.5 overflow-x-auto pb-1">
+              <button
+                v-for="edpItem in estadosPagoProyecto"
+                :key="edpItem.id_edp"
+                type="button"
+                @click="seleccionarEdpActivo(edpItem)"
+                class="px-3.5 py-2 rounded-xl text-xs font-mono font-bold border transition-all cursor-pointer flex items-center gap-2 shadow-sm shrink-0"
+                :class="edpItemActivoId === edpItem.id_edp
+                  ? (edpItem.naturaleza_edp === 'INFORMATIVO'
+                    ? 'bg-sky-500/25 text-sky-200 border-sky-400 ring-2 ring-sky-500/30 font-black'
+                    : (edpItem.estado_edp === 'FACTURACION_PARCIAL'
+                      ? 'bg-purple-500/25 text-purple-200 border-purple-400 ring-2 ring-purple-500/30 font-black'
+                      : 'bg-emerald-500/20 text-emerald-300 border-emerald-500 ring-2 ring-emerald-500/30 font-black'))
+                  : (edpItem.naturaleza_edp === 'INFORMATIVO'
+                    ? 'bg-sky-950/25 text-sky-300 border-sky-500/30 hover:border-sky-400/50'
+                    : 'bg-[#080d1a] text-slate-300 border-white/10 hover:border-white/20')"
+              >
+                <span>{{ edpItem.naturaleza_edp === 'INFORMATIVO'
+                  ? 'ℹ️'
+                  : (edpItem.estado_edp === 'FACTURADO_CONFORME'
+                    ? '🟢'
+                    : (edpItem.estado_edp === 'FACTURACION_PARCIAL'
+                      ? '🟣'
+                      : (edpItem.estado_edp === 'EN_CONTABILIDAD' ? '🔵' : '🟡'))) }}</span>
+                <span>{{ edpItem.numero_edp || 'EDP #' + edpItem.id_edp }}</span>
+                <span
+                  v-if="edpItem.naturaleza_edp === 'INFORMATIVO'"
+                  class="text-[10px] px-1.5 py-0.5 rounded font-sans uppercase bg-sky-500/20 text-sky-300 border border-sky-500/30 font-bold"
+                >
+                  Informativo
+                </span>
+                <span
+                  v-else-if="edpItem.estado_edp === 'FACTURACION_PARCIAL'"
+                  class="text-[10px] px-1.5 py-0.5 rounded font-sans uppercase bg-purple-500/20 text-purple-300 border border-purple-500/30 font-bold"
+                >
+                  Fact. Parcial
+                </span>
+                <span
+                  v-else
+                  class="text-[10px] px-1.5 py-0.5 rounded font-sans uppercase"
+                  :class="edpItem.tipo_emision === 'PARCIAL_AVANCE' ? 'bg-indigo-500/20 text-indigo-300' : 'bg-white/10 text-slate-300'"
+                >
+                  {{ edpItem.tipo_emision === 'PARCIAL_AVANCE' ? 'Parcial' : (edpItem.tipo_emision === 'TERMINO_ANTICIPADO' ? 'Término' : 'Cierre') }}
+                </span>
+                <span
+                  v-if="edpItem.naturaleza_edp !== 'INFORMATIVO' && (edpItem.estado_edp === 'FACTURADO_CONFORME' || edpItem.estado_edp === 'FACTURACION_PARCIAL') && edpItem.folio_factura_erp"
+                  class="text-[10px] px-1.5 py-0.5 rounded font-mono font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
+                >
+                  DTE #{{ edpItem.folio_factura_erp }}
+                </span>
+                <span :class="edpItem.naturaleza_edp === 'INFORMATIVO' ? 'text-sky-300 font-bold ml-1' : 'text-emerald-400 font-bold ml-1'">
+                  {{ formatCurrency(edpItem.monto_neto || edpItem.resumen_financiero?.total_neto || 0) }}
+                </span>
+              </button>
+            </div>
+          </div>
+
           <!-- CABECERA DE LIQUIDACIÓN Y ESTADO DE CIERRE (PASO 2) -->
           <div class="bg-[#050810] border border-white/10 rounded-xl p-5 flex flex-wrap justify-between items-center gap-4">
           <div class="flex items-center gap-4">
@@ -3634,7 +3870,24 @@
               <span>🔏</span>
               <span>Abrir Carátula EDP / Firmar (3 Pasos)</span>
             </button>
+            <span
+              v-if="!esUsuarioAutorizadoBorradorEdp && !edpActivoVisadoHito1"
+              class="px-3 py-2 rounded-lg bg-amber-500/15 text-amber-300 border border-amber-500/40 text-xs font-mono font-bold flex items-center gap-1.5"
+              title="Documento bloqueado hasta que Control de Gestión firme el Hito 1 FES"
+            >
+              ⏳ En Revisión por Control de Gestión (Yiara Mendoza) — Documento no disponible hasta visación FES
+            </span>
             <button
+              v-else-if="!esUsuarioAutorizadoBorradorEdp && edpActivoVisadoHito1"
+              @click="descargarDossierPdfGlobal"
+              :disabled="descargandoPdfEDP"
+              class="px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white border border-emerald-400/40 disabled:opacity-50 text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer shadow-lg shadow-emerald-900/30"
+              title="Descargar EDP Oficial Firmado"
+            >
+              <span>{{ descargandoPdfEDP ? '⏳ Generando...' : '📄 Descargar EDP Oficial Firmado' }}</span>
+            </button>
+            <button
+              v-else
               @click="descargarDossierPdfGlobal"
               :disabled="descargandoPdfEDP"
               class="px-3 py-2 rounded-lg bg-red-600/20 hover:bg-red-600 text-red-200 hover:text-white border border-red-500/40 disabled:opacity-50 text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer"
@@ -3746,10 +3999,35 @@
                 </tr>
               </tbody>
               <tfoot>
-                <tr class="bg-[#0b1021] text-slate-200 border-t-2 border-white/20 font-mono font-bold">
-                  <td colspan="5" class="py-3 px-4 text-right text-slate-400 uppercase">SUBTOTAL NETO DEVENGADO:</td>
-                  <td class="py-3 px-4 text-right text-white font-black text-sm">{{ formatCurrency(edpData?.resumen_financiero?.total_neto || 0) }}</td>
-                </tr>
+                <!-- Si hay deducción por EDPs anteriores facturados (SPEC-139 / REQ-1190) -->
+                <template v-if="Number(edpData?.resumen_financiero?.monto_descuento_edp_anteriores) > 0">
+                  <tr class="bg-[#0b1021] text-slate-200 border-t-2 border-white/20 font-mono font-bold">
+                    <td colspan="5" class="py-2.5 px-4 text-right text-slate-400 uppercase">SUBTOTAL ACUMULADO OBRA / FAENA:</td>
+                    <td class="py-2.5 px-4 text-right text-white font-bold text-sm">
+                      {{ formatCurrency(edpData?.resumen_financiero?.monto_acumulado_obra_neto || 0) }}
+                    </td>
+                  </tr>
+                  <tr class="bg-rose-950/20 text-rose-300 font-mono font-bold border-t border-rose-500/20">
+                    <td colspan="5" class="py-2 px-4 text-right uppercase">
+                      <span>(-) DEDUCCIÓN EDPS ANTERIORES FACTURADOS:</span>
+                    </td>
+                    <td class="py-2 px-4 text-right text-rose-400 font-black text-sm">
+                      -{{ formatCurrency(edpData?.resumen_financiero?.monto_descuento_edp_anteriores || 0) }}
+                    </td>
+                  </tr>
+                  <tr class="bg-[#080d1a] text-amber-400 font-mono font-black text-sm border-t border-amber-500/30">
+                    <td colspan="5" class="py-2.5 px-4 text-right uppercase">(=) SALDO NETO A FACTURAR ESTE PERÍODO:</td>
+                    <td class="py-2.5 px-4 text-right text-amber-300 text-sm font-black">
+                      {{ formatCurrency(edpData?.resumen_financiero?.total_neto || 0) }}
+                    </td>
+                  </tr>
+                </template>
+                <template v-else>
+                  <tr class="bg-[#0b1021] text-slate-200 border-t-2 border-white/20 font-mono font-bold">
+                    <td colspan="5" class="py-3 px-4 text-right text-slate-400 uppercase">SUBTOTAL NETO DEVENGADO:</td>
+                    <td class="py-3 px-4 text-right text-white font-black text-sm">{{ formatCurrency(edpData?.resumen_financiero?.total_neto || 0) }}</td>
+                  </tr>
+                </template>
                 <tr class="bg-[#0b1021] text-slate-200 font-mono">
                   <td colspan="5" class="py-2 px-4 text-right text-slate-400 uppercase">IVA (19%):</td>
                   <td class="py-2 px-4 text-right text-slate-300">{{ formatCurrency(edpData?.resumen_financiero?.iva_19 || 0) }}</td>
@@ -7065,8 +7343,421 @@
     :edp-data="edpData"
     :solo-lectura="false"
     @close="modalCaratulaEDPAbierto = false"
-    @edp-actualizado="cargarResumenEDP"
+    @edp-actualizado="onEdpActualizado"
+    @abrir-gestion-jornadas="irAGestionJornadas"
   />
+
+  <!-- MODAL EMISIÓN DE CORTE / ESTADO DE PAGO (SPEC-139 / SPEC-141) -->
+  <div
+    v-if="mostrarModalEmitirCorte"
+    class="fixed inset-0 z-[120] flex items-center justify-center bg-black/85 backdrop-blur-sm p-4 animate-fadeIn"
+  >
+    <div class="bg-[#0b1021] border border-amber-500/40 rounded-2xl w-full max-w-xl max-h-[92vh] overflow-hidden shadow-2xl flex flex-col">
+      <!-- Header -->
+      <div class="bg-[#050810] px-6 py-4 border-b border-white/10 flex justify-between items-center shrink-0">
+        <div class="flex items-center gap-3">
+          <span class="text-2xl">⚡</span>
+          <div>
+            <h3 class="text-base font-black text-white uppercase tracking-wider font-mono">
+              Emitir Corte / Estado de Pago
+            </h3>
+            <p class="text-xs text-slate-400 mt-0.5">
+              Genera un borrador formal de EDP agrupando las jornadas seleccionadas.
+            </p>
+          </div>
+        </div>
+        <button
+          @click="mostrarModalEmitirCorte = false"
+          class="text-slate-400 hover:text-white text-xl font-bold cursor-pointer transition-colors"
+        >
+          ✕
+        </button>
+      </div>
+
+      <!-- Body -->
+      <div class="p-6 space-y-5 text-slate-200 overflow-y-auto flex-1">
+        <!-- Tarjeta de Resumen Previo -->
+        <div class="bg-[#050810] border border-white/10 rounded-xl p-4 grid grid-cols-3 gap-3 text-center">
+          <div class="space-y-0.5">
+            <span class="text-[10px] font-mono uppercase text-slate-400 block font-bold">Días Seleccionados</span>
+            <span class="text-xl font-mono font-black text-amber-400">{{ resumenCorteSeleccionado.cantidadDias }} Días</span>
+          </div>
+          <div class="space-y-0.5 border-x border-white/10">
+            <span class="text-[10px] font-mono uppercase text-slate-400 block font-bold">Horas Acumuladas</span>
+            <span class="text-xl font-mono font-black text-emerald-400">{{ resumenCorteSeleccionado.totalHoras }} hrs</span>
+          </div>
+          <div class="space-y-0.5">
+            <span class="text-[10px] font-mono uppercase text-slate-400 block font-bold">Período de Corte</span>
+            <span class="text-xs font-mono font-bold text-white block mt-1.5">{{ resumenCorteSeleccionado.rangoTexto }}</span>
+          </div>
+        </div>
+
+        <!-- Rango Formal de Fechas del Período (SPEC-141 / INV-EDP-1) -->
+        <div class="bg-[#050810] border border-white/10 rounded-xl p-4 space-y-2.5">
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+            <div>
+              <label class="block text-[10.5px] font-mono font-bold uppercase tracking-wider text-slate-300 mb-1">
+                Fecha Inicio Período *
+              </label>
+              <input
+                v-model="formEmitirCorte.fecha_corte_inicio"
+                type="date"
+                required
+                class="w-full bg-[#080d1a] border border-white/15 rounded-lg px-3 py-2 text-xs text-white font-mono outline-none focus:border-amber-400"
+              />
+            </div>
+            <div>
+              <label class="block text-[10.5px] font-mono font-bold uppercase tracking-wider text-slate-300 mb-1">
+                Fecha Término Período *
+              </label>
+              <input
+                v-model="formEmitirCorte.fecha_corte_fin"
+                type="date"
+                :min="formEmitirCorte.fecha_corte_inicio || undefined"
+                required
+                class="w-full bg-[#080d1a] border border-white/15 rounded-lg px-3 py-2 text-xs text-white font-mono outline-none focus:border-amber-400"
+              />
+            </div>
+          </div>
+          <div v-if="errorRangoFechasCorte" class="text-[11px] text-rose-400 font-mono font-bold">
+            ⚠️ {{ errorRangoFechasCorte }}
+          </div>
+        </div>
+
+        <!-- Selector de Naturaleza de EDP (SPEC-141 / INV-EDP-2) -->
+        <div class="space-y-2">
+          <label class="block text-xs font-mono font-bold uppercase tracking-wider text-slate-300">
+            Naturaleza del Documento *
+          </label>
+          <div class="grid grid-cols-2 gap-3 text-xs">
+            <label
+              class="flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer transition-all"
+              :class="formEmitirCorte.naturaleza_edp === 'DE_COBRO'
+                ? 'bg-emerald-500/10 border-emerald-500/50 shadow-md ring-1 ring-emerald-500/30'
+                : 'bg-[#080d1a] border-white/10 hover:border-white/20'"
+            >
+              <input
+                type="radio"
+                name="naturaleza_edp"
+                value="DE_COBRO"
+                v-model="formEmitirCorte.naturaleza_edp"
+                class="mt-0.5 text-emerald-500 focus:ring-emerald-400 bg-slate-900 cursor-pointer shrink-0"
+              />
+              <div>
+                <span class="font-bold text-emerald-400 block font-mono">💵 De Cobro / Facturación</span>
+                <span class="text-slate-400 text-[10.5px] block mt-0.5">
+                  Bloquea las jornadas para cobro. Circuito FES completo y facturación Laudus.
+                </span>
+              </div>
+            </label>
+
+            <label
+              class="flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer transition-all"
+              :class="formEmitirCorte.naturaleza_edp === 'INFORMATIVO'
+                ? 'bg-sky-500/10 border-sky-500/50 shadow-md ring-1 ring-sky-500/30'
+                : 'bg-[#080d1a] border-white/10 hover:border-white/20'"
+            >
+              <input
+                type="radio"
+                name="naturaleza_edp"
+                value="INFORMATIVO"
+                v-model="formEmitirCorte.naturaleza_edp"
+                class="mt-0.5 text-sky-500 focus:ring-sky-400 bg-slate-900 cursor-pointer shrink-0"
+              />
+              <div>
+                <span class="font-bold text-sky-400 block font-mono">ℹ️ Informativo / Avance</span>
+                <span class="text-slate-400 text-[10.5px] block mt-0.5">
+                  Emite dossier formal para mandante. <strong>Las jornadas quedan libres</strong> para cobro futuro.
+                </span>
+              </div>
+            </label>
+          </div>
+
+          <!-- Asistente de selección de jornadas en rango cuando es INFORMATIVO -->
+          <div
+            v-if="formEmitirCorte.naturaleza_edp === 'INFORMATIVO' && reportesEnRangoModalIds.length > reportesSeleccionadosParaEdp.length"
+            class="bg-sky-950/30 border border-sky-500/35 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2 text-xs"
+          >
+            <span class="text-sky-200 text-[11px]">
+              ℹ️ Hay <strong>{{ reportesEnRangoModalIds.length }}</strong> jornadas del proyecto en el rango seleccionado (incluyendo días ya cobrados).
+            </span>
+            <button
+              type="button"
+              @click="incluirTodasJornadasDelRangoInformativo"
+              class="px-2.5 py-1 rounded-lg bg-sky-500/25 hover:bg-sky-500 text-sky-200 hover:text-slate-950 border border-sky-400/50 text-[11px] font-mono font-bold transition-colors cursor-pointer"
+            >
+              Incluir las {{ reportesEnRangoModalIds.length }} jornadas del rango
+            </button>
+          </div>
+
+          <!-- Advertencia de candado de doble cobro si DE_COBRO incluye días ya cobrados -->
+          <div
+            v-if="formEmitirCorte.naturaleza_edp === 'DE_COBRO' && reportesSeleccionadosYaCobrados.length > 0"
+            class="bg-rose-950/40 border border-rose-500/50 rounded-xl p-3 flex flex-wrap items-center justify-between gap-2 text-xs"
+          >
+            <span class="text-rose-200 text-[11px]">
+              ⚠️ Hay <strong>{{ reportesSeleccionadosYaCobrados.length }}</strong> jornada(s) seleccionada(s) que ya pertenecen a un EDP de Cobro. Cámbialo a <strong>Informativo</strong> o quítalas de la selección.
+            </span>
+            <button
+              type="button"
+              @click="quitarJornadasYaCobradasSeleccion"
+              class="px-2.5 py-1 rounded-lg bg-rose-600/30 hover:bg-rose-600 text-rose-200 hover:text-white border border-rose-500/50 text-[11px] font-mono font-bold transition-colors cursor-pointer"
+            >
+              Quitar días ya cobrados ({{ reportesSeleccionadosYaCobrados.length }})
+            </button>
+          </div>
+        </div>
+
+        <!-- Selector de Tipo de Emisión -->
+        <div class="space-y-2.5">
+          <label class="block text-xs font-mono font-bold uppercase tracking-wider text-slate-300">
+            Tipo de Emisión del Estado de Pago *
+          </label>
+
+          <div class="space-y-3 text-xs">
+            <!-- Opción 1: Avance Parcial -->
+            <label
+              class="flex flex-col p-3 rounded-xl border cursor-pointer transition-all"
+              :class="formEmitirCorte.tipo_emision === 'PARCIAL_AVANCE'
+                ? 'bg-amber-500/10 border-amber-500/50 shadow-md ring-1 ring-amber-500/30'
+                : 'bg-[#080d1a] border-white/10 hover:border-white/20'"
+            >
+              <div class="flex items-start gap-3">
+                <input
+                  type="radio"
+                  name="tipo_emision"
+                  value="PARCIAL_AVANCE"
+                  v-model="formEmitirCorte.tipo_emision"
+                  class="mt-1 text-amber-500 focus:ring-amber-400 bg-slate-900 cursor-pointer shrink-0"
+                />
+                <div class="flex-1">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="font-bold text-amber-300 block font-mono">1. Avance Parcial (Sin piso mínimo mensual)</span>
+                    <span class="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                      ⚡ Horas Reales
+                    </span>
+                  </div>
+                  <span class="text-slate-400 text-[11px] block mt-0.5">
+                    Factura estrictamente las horas trabajadas en las jornadas seleccionadas. <strong>No cierra la OT</strong> y permite emitir nuevos avances posteriores.
+                  </span>
+                </div>
+              </div>
+
+              <!-- Simulación Financiera en Vivo: Avance Parcial -->
+              <div v-if="cargandoSimulacion" class="mt-2.5 p-2.5 rounded-lg bg-[#050810] border border-white/5 animate-pulse flex items-center gap-2 text-slate-400 font-mono text-[11px]">
+                <span class="animate-spin text-amber-400">⏳</span>
+                <span>Calculando valorización en vivo...</span>
+              </div>
+              <div v-else-if="simulacionesCorte?.PARCIAL_AVANCE" class="mt-2.5 p-2.5 rounded-lg bg-[#050810] border border-amber-500/25 space-y-1.5 font-mono">
+                <div class="flex flex-wrap items-baseline justify-between gap-2 border-b border-white/5 pb-1">
+                  <span class="text-slate-400 text-[11px] uppercase">💰 Neto Estimado:</span>
+                  <span class="text-sm font-black text-amber-400">{{ formatCurrency(simulacionesCorte.PARCIAL_AVANCE.monto_neto || 0) }}</span>
+                </div>
+                <div class="grid grid-cols-2 gap-2 text-[10px] text-slate-400">
+                  <div>IVA (19%): <span class="text-slate-200 font-bold">{{ formatCurrency(simulacionesCorte.PARCIAL_AVANCE.monto_iva || 0) }}</span></div>
+                  <div class="text-right">Total Bruto: <span class="text-white font-bold">{{ formatCurrency(simulacionesCorte.PARCIAL_AVANCE.monto_total || 0) }}</span></div>
+                </div>
+                <div class="flex flex-wrap items-center justify-between text-[10px] pt-1 border-t border-white/5 gap-1">
+                  <span class="text-emerald-400 font-bold">⏱️ {{ simulacionesCorte.PARCIAL_AVANCE.total_horas || resumenCorteSeleccionado.totalHoras }} hrs reales</span>
+                  <span class="text-slate-500 italic">Sin deducción de EDPs previos ni piso de 180 hrs</span>
+                </div>
+              </div>
+            </label>
+
+            <!-- Opción 2: Cierre Mensual -->
+            <label
+              class="flex flex-col p-3 rounded-xl border cursor-pointer transition-all"
+              :class="formEmitirCorte.tipo_emision === 'CIERRE_MENSUAL'
+                ? 'bg-teal-500/10 border-teal-500/50 shadow-md ring-1 ring-teal-500/30'
+                : 'bg-[#080d1a] border-white/10 hover:border-white/20'"
+            >
+              <div class="flex items-start gap-3">
+                <input
+                  type="radio"
+                  name="tipo_emision"
+                  value="CIERRE_MENSUAL"
+                  v-model="formEmitirCorte.tipo_emision"
+                  class="mt-1 text-teal-500 focus:ring-teal-400 bg-slate-900 cursor-pointer shrink-0"
+                />
+                <div class="flex-1">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="font-bold text-teal-300 block font-mono">2. Cierre Mensual (Con piso contractual de 180 hrs)</span>
+                    <span class="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-teal-500/20 text-teal-300 border border-teal-500/30">
+                      📅 Bolsa 180 hrs
+                    </span>
+                  </div>
+                  <span class="text-slate-400 text-[11px] block mt-0.5">
+                    Aplica la bolsa mínima mensual estipulada en la cotización, deduciendo de forma automática los montos ya facturados en EDPs anteriores.
+                  </span>
+                </div>
+              </div>
+
+              <!-- Simulación Financiera en Vivo: Cierre Mensual -->
+              <div v-if="cargandoSimulacion" class="mt-2.5 p-2.5 rounded-lg bg-[#050810] border border-white/5 animate-pulse flex items-center gap-2 text-slate-400 font-mono text-[11px]">
+                <span class="animate-spin text-teal-400">⏳</span>
+                <span>Calculando valorización en vivo...</span>
+              </div>
+              <div v-else-if="simulacionesCorte?.CIERRE_MENSUAL" class="mt-2.5 p-2.5 rounded-lg bg-[#050810] border border-teal-500/25 space-y-1.5 font-mono">
+                <div class="flex flex-wrap items-baseline justify-between gap-2 border-b border-white/5 pb-1">
+                  <span class="text-slate-400 text-[11px] uppercase">💰 Saldo Neto a Facturar:</span>
+                  <span class="text-sm font-black text-teal-400">{{ formatCurrency(simulacionesCorte.CIERRE_MENSUAL.monto_neto || 0) }}</span>
+                </div>
+                <div v-if="Number(simulacionesCorte.CIERRE_MENSUAL.monto_descuento_edp_anteriores) > 0" class="flex flex-wrap justify-between text-[10px] text-slate-400 gap-1">
+                  <span>Base Acumulada: <strong class="text-slate-300">{{ formatCurrency(simulacionesCorte.CIERRE_MENSUAL.monto_subtotal || simulacionesCorte.CIERRE_MENSUAL.monto_base_acumulado || 0) }}</strong></span>
+                  <span class="text-rose-400 font-bold">(-) Deducción Previos: -{{ formatCurrency(simulacionesCorte.CIERRE_MENSUAL.monto_descuento_edp_anteriores) }}</span>
+                </div>
+                <div class="grid grid-cols-2 gap-2 text-[10px] text-slate-400">
+                  <div>IVA (19%): <span class="text-slate-200 font-bold">{{ formatCurrency(simulacionesCorte.CIERRE_MENSUAL.monto_iva || 0) }}</span></div>
+                  <div class="text-right">Total Bruto: <span class="text-white font-bold">{{ formatCurrency(simulacionesCorte.CIERRE_MENSUAL.monto_total || 0) }}</span></div>
+                </div>
+                <div class="flex flex-wrap items-center justify-between text-[10px] pt-1 border-t border-white/5 gap-1">
+                  <span class="text-teal-400 font-bold">📅 Bolsa Mínima Contractual</span>
+                  <span class="text-slate-500 italic">Aplica bolsa mínima contractual de 180 hrs</span>
+                </div>
+              </div>
+            </label>
+
+            <!-- Opción 3: Término Anticipado -->
+            <label
+              class="flex flex-col p-3 rounded-xl border cursor-pointer transition-all"
+              :class="formEmitirCorte.tipo_emision === 'TERMINO_ANTICIPADO'
+                ? 'bg-red-500/10 border-red-500/50 shadow-md ring-1 ring-red-500/30'
+                : 'bg-[#080d1a] border-white/10 hover:border-white/20'"
+            >
+              <div class="flex items-start gap-3">
+                <input
+                  type="radio"
+                  name="tipo_emision"
+                  value="TERMINO_ANTICIPADO"
+                  v-model="formEmitirCorte.tipo_emision"
+                  class="mt-1 text-red-500 focus:ring-red-400 bg-slate-900 cursor-pointer shrink-0"
+                />
+                <div class="flex-1">
+                  <div class="flex items-center justify-between gap-2">
+                    <span class="font-bold text-red-300 block font-mono">3. Término Anticipado (Cierre definitivo de OT)</span>
+                    <span class="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-red-500/20 text-red-300 border border-red-500/30">
+                      🛑 Cierre OT
+                    </span>
+                  </div>
+                  <span class="text-slate-400 text-[11px] block mt-0.5">
+                    Excepción auditable que liquida las horas a la fecha acordada y marca la OT para cierre final al facturar en Laudus. Requiere motivo justificado.
+                  </span>
+                </div>
+              </div>
+
+              <!-- Simulación Financiera en Vivo: Término Anticipado -->
+              <div v-if="cargandoSimulacion" class="mt-2.5 p-2.5 rounded-lg bg-[#050810] border border-white/5 animate-pulse flex items-center gap-2 text-slate-400 font-mono text-[11px]">
+                <span class="animate-spin text-red-400">⏳</span>
+                <span>Calculando valorización en vivo...</span>
+              </div>
+              <div v-else-if="simulacionesCorte?.TERMINO_ANTICIPADO" class="mt-2.5 p-2.5 rounded-lg bg-[#050810] border border-red-500/25 space-y-1.5 font-mono">
+                <div class="flex flex-wrap items-baseline justify-between gap-2 border-b border-white/5 pb-1">
+                  <span class="text-slate-400 text-[11px] uppercase">💰 Saldo Neto a Facturar:</span>
+                  <span class="text-sm font-black text-red-400">{{ formatCurrency(simulacionesCorte.TERMINO_ANTICIPADO.monto_neto || 0) }}</span>
+                </div>
+                <div v-if="Number(simulacionesCorte.TERMINO_ANTICIPADO.monto_descuento_edp_anteriores) > 0" class="flex flex-wrap justify-between text-[10px] text-slate-400 gap-1">
+                  <span>Horas a la fecha: <strong class="text-slate-300">{{ simulacionesCorte.TERMINO_ANTICIPADO.total_horas || resumenCorteSeleccionado.totalHoras }} hrs</strong></span>
+                  <span class="text-rose-400 font-bold">(-) Deducción Previos: -{{ formatCurrency(simulacionesCorte.TERMINO_ANTICIPADO.monto_descuento_edp_anteriores) }}</span>
+                </div>
+                <div class="grid grid-cols-2 gap-2 text-[10px] text-slate-400">
+                  <div>IVA (19%): <span class="text-slate-200 font-bold">{{ formatCurrency(simulacionesCorte.TERMINO_ANTICIPADO.monto_iva || 0) }}</span></div>
+                  <div class="text-right">Total Bruto: <span class="text-white font-bold">{{ formatCurrency(simulacionesCorte.TERMINO_ANTICIPADO.monto_total || 0) }}</span></div>
+                </div>
+                <div class="flex flex-wrap items-center justify-between text-[10px] pt-1 border-t border-white/5 gap-1">
+                  <span class="text-red-400 font-bold">🛑 Cierre Definitivo</span>
+                  <span class="text-slate-500 italic">Cierre definitivo de OT al facturar en Laudus</span>
+                </div>
+              </div>
+            </label>
+          </div>
+        </div>
+
+        <!-- Motivo Excepción (Obligatorio en Término Anticipado) -->
+        <div v-if="formEmitirCorte.tipo_emision === 'TERMINO_ANTICIPADO'" class="space-y-1.5 animate-fadeIn">
+          <label class="block text-xs font-mono font-bold uppercase tracking-wider text-red-400">
+            Motivo o Justificación de la Excepción *
+          </label>
+          <textarea
+            v-model="formEmitirCorte.motivo_excepcion"
+            rows="3"
+            placeholder="Indica el motivo por el cual se concluye anticipadamente el servicio (ej. Desmovilización anticipada autorizada por el cliente por término de obra)..."
+            class="w-full bg-[#050810] border border-red-500/40 rounded-xl p-3 text-xs text-white placeholder:text-slate-600 focus:border-red-400 outline-none resize-none"
+          ></textarea>
+        </div>
+
+        <!-- INV-EDP-08: Control Discrecional de Cobro de Traslado / Flete -->
+        <div v-if="tieneLineaTrasladoProyecto" class="p-3 bg-[#050810] border border-amber-500/20 rounded-xl space-y-1.5 animate-fadeIn">
+          <label class="flex items-center gap-2 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              v-model="formEmitirCorte.incluir_traslado"
+              @change="refrescarSimulacionCorte"
+              class="rounded accent-amber-500 w-4 h-4 cursor-pointer"
+            />
+            <span class="text-xs font-mono font-bold text-amber-400">
+              🚚 Incluir cobro de Traslado / Flete en este corte
+            </span>
+          </label>
+          <p class="text-[10.5px] text-slate-400 pl-6 leading-relaxed">
+            Si se desmarca, este corte facturará exclusivamente las horas de equipo operadas, postergando el cobro del traslado para un corte posterior o fin de faena.
+          </p>
+        </div>
+
+        <!-- REQ-1198: Switch Dossier Ejecutivo vs Extendido -->
+        <div class="p-3 bg-[#050810] border border-emerald-500/25 rounded-xl space-y-1.5 animate-fadeIn">
+          <label class="flex items-center gap-2 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              v-model="formEmitirCorte.excluir_anexos_dossier"
+              class="rounded accent-emerald-500 w-4 h-4 cursor-pointer"
+            />
+            <span class="text-xs font-mono font-bold text-emerald-300">
+              Excluir respaldos escaneados y adjuntos secundarios (Dossier Ejecutivo para Cliente)
+            </span>
+          </label>
+          <p class="text-[10.5px] text-slate-400 pl-6 leading-relaxed">
+            Marcado por defecto: genera un Dossier 100% limpio (solo Carátula y 1 plana oficial FES por Report Diario, sin adjuntos ni borradores).
+          </p>
+        </div>
+
+        <!-- Observaciones opcionales -->
+        <div class="space-y-1">
+          <label class="block text-[11px] font-mono text-slate-400 uppercase tracking-wider">
+            Observaciones del Corte (Opcional)
+          </label>
+          <input
+            v-model="formEmitirCorte.observaciones"
+            type="text"
+            placeholder="ej. Corte de avance quincenal 01 al 15..."
+            class="w-full bg-[#050810] border border-white/15 rounded-lg px-3 py-2 text-xs text-white outline-none focus:border-amber-400"
+          />
+        </div>
+      </div>
+
+      <!-- Footer -->
+      <div class="bg-[#050810] px-6 py-4 border-t border-white/10 flex justify-end gap-3 shrink-0">
+        <button
+          type="button"
+          @click="mostrarModalEmitirCorte = false"
+          class="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-xs font-bold uppercase transition-colors cursor-pointer"
+        >
+          Cancelar
+        </button>
+        <button
+          type="button"
+          @click="confirmarEmitirCorteEDP"
+          :disabled="emitiendoCorteEdp || Boolean(errorRangoFechasCorte) || reportesSeleccionadosParaEdp.length === 0 || (formEmitirCorte.tipo_emision === 'TERMINO_ANTICIPADO' && !formEmitirCorte.motivo_excepcion.trim()) || (formEmitirCorte.naturaleza_edp === 'DE_COBRO' && reportesSeleccionadosYaCobrados.length > 0)"
+          class="px-5 py-2.5 disabled:opacity-40 text-slate-950 font-black rounded-lg text-xs uppercase tracking-wider transition-all flex items-center gap-2 cursor-pointer shadow-lg"
+          :class="formEmitirCorte.naturaleza_edp === 'INFORMATIVO'
+            ? 'bg-gradient-to-r from-sky-400 to-cyan-400 hover:from-sky-300 hover:to-cyan-300 shadow-sky-500/20'
+            : 'bg-gradient-to-r from-amber-500 to-emerald-500 hover:from-amber-400 hover:to-emerald-400 shadow-amber-500/20'"
+        >
+          <span>{{ formEmitirCorte.naturaleza_edp === 'INFORMATIVO' ? 'ℹ️' : '⚡' }}</span>
+          <span>{{ emitiendoCorteEdp ? 'Emitiendo...' : (formEmitirCorte.naturaleza_edp === 'INFORMATIVO' ? 'Confirmar y Emitir EDP Informativo' : 'Confirmar y Emitir Borrador EDP') }}</span>
+        </button>
+      </div>
+    </div>
+  </div>
 
   <!-- MODAL DESPACHO WHATSAPP (Spec 50) -->
   <ModalDespachoWhatsApp
@@ -7320,6 +8011,56 @@ const modalCaratulaEDPAbierto = ref(false)
 const modalITSAbierto = ref(false)
 const itsEstadoActual = ref('BORRADOR')
 const itsAprobadoPorOperaciones = computed(() => ['EN_REVISION_CONTABILIDAD', 'CONCLUIDO'].includes(itsEstadoActual.value))
+
+const edpItemActivoId = ref(null)
+const estadosPagoProyecto = ref([])
+const filtroEdpReports = ref('TODOS') // 'TODOS' | 'DISPONIBLES' | 'CON_EDP'
+const modoSeleccionInformativo = ref(false)
+const reportesSeleccionadosParaEdp = ref([])
+const mostrarModalEmitirCorte = ref(false)
+const emitiendoCorteEdp = ref(false)
+const simulacionesCorte = ref(null)
+const cargandoSimulacion = ref(false)
+const formEmitirCorte = reactive({
+  tipo_emision: 'PARCIAL_AVANCE',
+  naturaleza_edp: 'DE_COBRO',
+  fecha_corte_inicio: '',
+  fecha_corte_fin: '',
+  motivo_excepcion: '',
+  observaciones: '',
+  incluir_traslado: true,
+  excluir_anexos_dossier: true
+})
+
+// REQ-1200: Candado RBAC Pre-Hito 1 FES para Perfil Comercial en Borradores EDP
+const esUsuarioAutorizadoBorradorEdp = computed(() => {
+  try {
+    const u = JSON.parse(localStorage.getItem('user') || '{}')
+    if (Boolean(u.es_admin) || Boolean(u.isAdmin)) return true
+    const idRol = Number(u.id_rol)
+    if ([1, 6, 31, 32, 33, 35].includes(idRol)) return true
+    const email = String(u.email || '').toLowerCase()
+    const emailsAutorizados = ['sgajardo', 'controlflota@', 'mseguel@', 'pamela', 'jponce@', 'logistica@', 'omar.ghiselini@']
+    if (emailsAutorizados.some(e => email.includes(e))) return true
+    const rolesArr = Array.isArray(u.roles) ? u.roles : []
+    const rolesStr = [...rolesArr, u.name_rol, u.rol]
+      .filter(Boolean)
+      .map(r => String(r).toUpperCase())
+      .join(' ')
+    const tokensAutorizados = ['ADMIN', 'CONTROL', 'GESTION', 'PMO', 'OPERAC', 'LOGIST', 'APROB', 'CONTA', 'TESOR']
+    if (tokensAutorizados.some(t => rolesStr.includes(t))) return true
+    return false
+  } catch {
+    return false
+  }
+})
+
+const edpActivoVisadoHito1 = computed(() => {
+  return Boolean(
+    (edpData.value?.edp_flujo_v1?.firma_1_analista || edpData.value?.id_user_firma_1 || edpData.value?.edp_activo?.id_user_firma_1) &&
+    String(edpData.value?.estado_edp || edpData.value?.edp_activo?.estado_edp || 'BORRADOR').toUpperCase() !== 'BORRADOR'
+  )
+})
 
 const urlPdfItsDirecto = computed(() => {
   const id = activeProjectId.value
@@ -8531,6 +9272,11 @@ const tieneLineaTrasladoOExtra = computed(() => {
   const tieneComercial = (linesValidas.value || []).some(l => isTrasladoLine(l)) || (parseFloat(opportunity.value?.distancia_km) || 0) > 30
   const tieneExtras = Array.isArray(operacionesAssignment.value.equipos_extra) && operacionesAssignment.value.equipos_extra.length > 0
   return tieneComercial || tieneExtras
+})
+
+const tieneLineaTrasladoProyecto = computed(() => {
+  const lineas = Array.isArray(lines.value) ? lines.value : []
+  return lineas.some(l => isTrasladoLine(l))
 })
 
 // 2. Personal Comercial: Requerimientos de personas vendidas en la cotización
@@ -14183,16 +14929,26 @@ const buildPayload = () => {
         tipo_proceso:          antecedentes.value.tipo_proceso,
         n_licitacion:          antecedentes.value.identificador || '',
         archivos_licitacion:   antecedentes.value.archivos,
-        lineas_servicio:       (lines.value || []).map(l => {
-          const {
-            equipo_asignado_id: _discardEq,
-            operador_asignado_id: _discardOp,
-            turnos_operadores: _discardTurnos,
-            rigger_asignado_id: _discardRig,
-            ...cleanComercialLine
-          } = l
-          return cleanComercialLine
-        }),
+        lineas_servicio:       (lines.value || [])
+          .filter(l => {
+            const val = Number(l.valorUnitario || l.valor_unitario || 0)
+            const isBase = l.is_linea_base
+            const uid = String(l._uid || '')
+            if ((isBase === false || uid.startsWith('rel-eq-') || uid.startsWith('op-')) && val <= 0) {
+              return false
+            }
+            return true
+          })
+          .map(l => {
+            const {
+              equipo_asignado_id: _discardEq,
+              operador_asignado_id: _discardOp,
+              turnos_operadores: _discardTurnos,
+              rigger_asignado_id: _discardRig,
+              ...cleanComercialLine
+            } = l
+            return cleanComercialLine
+          }),
         servicios:             serviciosArbol.value,
         lineas_servicio_activas: Array.from(new Set((serviciosArbol.value || []).map(s => s.linea_servicio).filter(Boolean))),
         cotizaciones_historicas: cotizaciones_historicas.value,
@@ -14639,8 +15395,11 @@ const getOperadorAsignadoAEquipo = (eqId) => {
   }
 
   // 5. Fallback a operacionesAssignment.operador_id si es el único equipo principal (y no es plataforma)
-  if (!targetUserId && lPrincipal.length === 1 && !esCasoSoloPlataformas.value && operacionesAssignment.value?.operador_id) {
-    targetUserId = operacionesAssignment.value.operador_id
+  if (!targetUserId && lPrincipal.length === 1 && !esLineaPlataforma(lPrincipal[0]) && operacionesAssignment.value?.operador_id) {
+    const eqPrincipalId = lPrincipal[0]?.equipo_asignado_id || lPrincipal[0]?.equipo_id
+    if (String(eqPrincipalId).trim().toUpperCase() === idStr || (patStr && String(eqPrincipalId).trim().toUpperCase() === patStr)) {
+      targetUserId = operacionesAssignment.value.operador_id
+    }
   }
 
   if (!targetUserId) return null
@@ -15084,7 +15843,8 @@ const cargarReportsProyecto = async (projId) => {
     const [repRes, actaRes] = await Promise.allSettled([
       apiAxios.get(`/operaciones/report/proyecto/${id}`),
       apiAxios.get(`/operaciones/acta-plataforma/proyecto/${id}`),
-      cargarViajesProyecto(id)
+      cargarViajesProyecto(id),
+      cargarEstadosPagoProyecto(id)
     ])
     if (repRes.status === 'fulfilled') {
       reportsProyecto.value = Array.isArray(repRes.value?.data?.data) ? repRes.value.data.data : []
@@ -15149,93 +15909,19 @@ const equiposParaStatusTraslado = computed(() => {
   return listaEquiposUnicosReports.value
 })
 
-// Líneas de traslado del proyecto para control de devengado (Regla 50% Ida / 50% Vuelta)
+// Líneas de traslado del proyecto para control de devengado (REQ-1199: 100% Pactado Comercial)
 const lineasTraslado = computed(() => {
   return (lines.value || []).filter(l => l.tipo === 'TRASLADOS' || (l.unidad || '').toUpperCase().startsWith('TRASLADO'))
 })
 
 const calcularDevengadoTraslado = (line) => {
   const montoTotal = Number(calcularSubtotalLinea(line)) || 0
-  const unidadNorm = String(line.unidad || '').trim().toUpperCase()
-  const esIdaYVuelta = unidadNorm.includes('VUELTA') || unidadNorm === 'TRASLADO'
-  const esSoloRetorno = !esIdaYVuelta && unidadNorm.includes('RETORNO')
-
-  const viajes = viajesProyecto.value || []
-  
-  // Viaje de Ida realizado hacia faena
-  const idaRealizada = viajes.some(v => 
-    (v.tipo_trayecto === 'IDA' || !v.tipo_trayecto) && 
-    (v.estado_trayecto === 'LLEGADO' || v.fecha_llegada_faena || v.estado_viaje === 'ARRIBADO_FAENA' || v.fecha_llegada)
-  ) || (equiposParaStatusTraslado.value || []).some(eq => tieneViajeCompletado(eq.id_equipo))
-
-  // Viaje de Retorno realizado a base/patio
-  const retornoRealizado = viajes.some(v => 
-    (v.tipo_trayecto === 'RETORNO') && 
-    (v.estado_trayecto === 'LLEGADO' || v.fecha_llegada_patio || v.fecha_llegada_faena || v.estado_viaje === 'ARRIBADO_BASE' || v.estado_viaje === 'ARRIBADO_FAENA' || v.estado_viaje === 'CONCLUIDO')
-  ) || (esSoloRetorno && (equiposParaStatusTraslado.value || []).some(eq => tieneViajeCompletado(eq.id_equipo)))
-
-  if (esSoloRetorno) {
-    if (!retornoRealizado) {
-      return {
-        porcentaje: 0,
-        devengado: 0,
-        pendiente: montoTotal,
-        estado: 'PENDIENTE_RETORNO',
-        label: '⏳ 0% Devengado (Retorno a Base Pendiente)',
-        badgeClass: 'bg-white/5 text-slate-400 border border-white/10'
-      }
-    }
-    return {
-      porcentaje: 100,
-      devengado: montoTotal,
-      pendiente: 0,
-      estado: 'COMPLETO',
-      label: '✓ 100% Devengado (Traslado Retorno Realizado)',
-      badgeClass: 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-bold'
-    }
-  }
-
-  if (!idaRealizada) {
-    return {
-      porcentaje: 0,
-      devengado: 0,
-      pendiente: montoTotal,
-      estado: 'PENDIENTE_SALIDA',
-      label: '⏳ 0% Devengado (Salida a Faena Pendiente)',
-      badgeClass: 'bg-white/5 text-slate-400 border border-white/10'
-    }
-  }
-
-  if (esIdaYVuelta) {
-    if (retornoRealizado) {
-      return {
-        porcentaje: 100,
-        devengado: montoTotal,
-        pendiente: 0,
-        estado: 'COMPLETO',
-        label: '✓ 100% Devengado (Ida y Retorno Concluidos)',
-        badgeClass: 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-bold'
-      }
-    } else {
-      const dev50 = Math.round(montoTotal * 0.5)
-      return {
-        porcentaje: 50,
-        devengado: dev50,
-        pendiente: montoTotal - dev50,
-        estado: 'PARCIAL_IDA',
-        label: '🟢 50% Devengado (Ida Concluida) — ⏳ 50% Pendiente (Retorno)',
-        badgeClass: 'bg-blue-500/20 text-blue-300 border border-blue-500/40 font-bold'
-      }
-    }
-  }
-
-  // TRASLADO IDA
   return {
     porcentaje: 100,
     devengado: montoTotal,
     pendiente: 0,
     estado: 'COMPLETO',
-    label: '✓ 100% Devengado (Traslado Ida Realizado)',
+    label: '✓ 100% Pactado Comercial',
     badgeClass: 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-bold'
   }
 }
@@ -15296,10 +15982,154 @@ const esProyectoPlataforma = computed(() => {
   return tienePlat || Number(opportunity.value?.id_empresa) === 11 || String(opportunity.value?.codi_proyecto || '').toUpperCase().startsWith('BMQ')
 })
 
-const reportsFiltrados = computed(() => {
+const conteoReportsEdp = computed(() => {
   const list = reportsProyecto.value || []
-  if (filtroEquipoReports.value === 'TODOS') return list
-  return list.filter(r => Number(r.id_equipo) === Number(filtroEquipoReports.value))
+  const disponibles = list.filter(r => !r.id_edp && !r.numero_edp)
+  const conEdp = list.filter(r => Boolean(r.id_edp || r.numero_edp))
+  return {
+    todos: list.length,
+    disponibles: disponibles.length,
+    conEdp: conEdp.length
+  }
+})
+
+const sonTodosDisponiblesSeleccionados = computed(() => {
+  const disponibles = (reportsProyecto.value || []).filter(r => !r.id_edp && !r.numero_edp).map(r => r.id_reporte_avance)
+  return disponibles.length > 0 && disponibles.every(id => reportesSeleccionadosParaEdp.value.includes(id))
+})
+
+const toggleSeleccionarDisponibles = () => {
+  const disponibles = (reportsProyecto.value || []).filter(r => !r.id_edp && !r.numero_edp).map(r => r.id_reporte_avance)
+  if (disponibles.length === 0) return
+  if (sonTodosDisponiblesSeleccionados.value) {
+    reportesSeleccionadosParaEdp.value = reportesSeleccionadosParaEdp.value.filter(id => !disponibles.includes(id))
+  } else {
+    reportesSeleccionadosParaEdp.value = Array.from(new Set([...reportesSeleccionadosParaEdp.value, ...disponibles]))
+  }
+}
+
+const toggleModoSeleccionInformativo = () => {
+  modoSeleccionInformativo.value = !modoSeleccionInformativo.value
+  if (!modoSeleccionInformativo.value) {
+    const idsYaCobrados = new Set(
+      (reportsProyecto.value || [])
+        .filter(r => Boolean(r.id_edp || r.numero_edp))
+        .map(r => r.id_reporte_avance)
+    )
+    reportesSeleccionadosParaEdp.value = reportesSeleccionadosParaEdp.value.filter(id => !idsYaCobrados.has(id))
+  }
+}
+
+const sonTodosVisiblesSeleccionados = computed(() => {
+  const visibles = (reportsFiltrados.value || []).map(r => r.id_reporte_avance)
+  return visibles.length > 0 && visibles.every(id => reportesSeleccionadosParaEdp.value.includes(id))
+})
+
+const toggleSeleccionarTodosInformativo = () => {
+  const visibles = (reportsFiltrados.value || []).map(r => r.id_reporte_avance)
+  if (visibles.length === 0) return
+  if (sonTodosVisiblesSeleccionados.value) {
+    reportesSeleccionadosParaEdp.value = reportesSeleccionadosParaEdp.value.filter(id => !visibles.includes(id))
+  } else {
+    reportesSeleccionadosParaEdp.value = Array.from(new Set([...reportesSeleccionadosParaEdp.value, ...visibles]))
+  }
+}
+
+const extraerIsoFechaReporte = (fStr) => {
+  if (!fStr) return ''
+  const s = String(fStr).trim()
+  const m = s.match(/^(\d{4}-\d{2}-\d{2})/)
+  if (m) return m[1]
+  const d = new Date(s)
+  if (!isNaN(d.getTime())) {
+    return d.toISOString().split('T')[0]
+  }
+  return ''
+}
+
+const sincronizarFechasCorteDesdeSeleccion = () => {
+  const ids = reportesSeleccionadosParaEdp.value || []
+  const list = (reportsProyecto.value || []).filter(r => ids.includes(r.id_reporte_avance))
+  const fechasIso = list.map(r => extraerIsoFechaReporte(r.fecha_reporte)).filter(Boolean).sort()
+  if (fechasIso.length > 0) {
+    formEmitirCorte.fecha_corte_inicio = fechasIso[0]
+    formEmitirCorte.fecha_corte_fin = fechasIso[fechasIso.length - 1]
+  } else {
+    formEmitirCorte.fecha_corte_inicio = ''
+    formEmitirCorte.fecha_corte_fin = ''
+  }
+}
+
+watch(
+  () => [...reportesSeleccionadosParaEdp.value],
+  () => {
+    sincronizarFechasCorteDesdeSeleccion()
+  }
+)
+
+const errorRangoFechasCorte = computed(() => {
+  if (!formEmitirCorte.fecha_corte_inicio || !formEmitirCorte.fecha_corte_fin) {
+    return 'Debe indicar la fecha de inicio y de término del período de corte.'
+  }
+  if (formEmitirCorte.fecha_corte_fin < formEmitirCorte.fecha_corte_inicio) {
+    return 'La Fecha Término Período no puede ser menor que la Fecha Inicio Período.'
+  }
+  return ''
+})
+
+const reportesSeleccionadosYaCobrados = computed(() => {
+  const ids = new Set(reportesSeleccionadosParaEdp.value || [])
+  return (reportsProyecto.value || []).filter(
+    r => ids.has(r.id_reporte_avance) && Boolean(r.id_edp || r.numero_edp) && r.estado_edp !== 'ANULADO'
+  )
+})
+
+const reportesEnRangoModalIds = computed(() => {
+  const ini = formEmitirCorte.fecha_corte_inicio
+  const fin = formEmitirCorte.fecha_corte_fin
+  if (!ini || !fin || fin < ini) return []
+  return (reportsProyecto.value || [])
+    .filter(r => {
+      const f = extraerIsoFechaReporte(r.fecha_reporte)
+      return f && f >= ini && f <= fin
+    })
+    .map(r => r.id_reporte_avance)
+})
+
+const reportsFiltrados = computed(() => {
+  let list = reportsProyecto.value || []
+  if (filtroEquipoReports.value !== 'TODOS') {
+    list = list.filter(r => Number(r.id_equipo) === Number(filtroEquipoReports.value))
+  }
+  if (filtroEdpReports.value === 'DISPONIBLES') {
+    list = list.filter(r => !r.id_edp && !r.numero_edp)
+  } else if (filtroEdpReports.value === 'CON_EDP') {
+    list = list.filter(r => Boolean(r.id_edp || r.numero_edp))
+  }
+  return list
+})
+
+const resumenCorteSeleccionado = computed(() => {
+  const ids = reportesSeleccionadosParaEdp.value
+  const list = (reportsProyecto.value || []).filter(r => ids.includes(r.id_reporte_avance))
+  const cantidadDias = list.length
+  const totalHoras = list.reduce((sum, r) => sum + (Number(r.horas_facturables) || Number(r.horas_operadas) || 0), 0)
+  
+  let fechaInicio = '---'
+  let fechaFin = '---'
+  if (list.length > 0) {
+    const sorted = [...list].sort((a, b) => new Date(a.fecha_reporte) - new Date(b.fecha_reporte))
+    fechaInicio = formatearFechaCorta(sorted[0].fecha_reporte)
+    fechaFin = formatearFechaCorta(sorted[sorted.length - 1].fecha_reporte)
+  }
+  
+  return {
+    cantidadDias,
+    totalHoras: totalHoras.toFixed(1),
+    fechaInicio,
+    fechaFin,
+    rangoTexto: fechaInicio === fechaFin ? fechaInicio : `${fechaInicio} al ${fechaFin}`
+  }
 })
 
 const resumenKpiReports = computed(() => {
@@ -15503,14 +16333,23 @@ const guardarRegularizacionManual = async () => {
 const descargandoPdfEDP = ref(false)
 
 const descargarDossierPdfGlobal = () => {
+  if (!esUsuarioAutorizadoBorradorEdp.value && !edpActivoVisadoHito1.value) {
+    alert('⏳ En Revisión por Control de Gestión (Yiara Mendoza) — Documento no disponible hasta visación FES')
+    return
+  }
   let id = activeProjectId.value || props.proyectoId || currentProyectoId.value || route?.query?.id_proyecto || route?.query?.id
   if (typeof id === 'object' && id !== null) {
     id = id.id_proyecto || id.id || id.id_cotizacion
   }
-  if (!id) return
+  if (!id && !edpItemActivoId.value && !edpData.value?.id_edp) return
   const isProd = typeof window !== 'undefined' && window.location.pathname.startsWith('/lg-gsp-prod')
   const base = (apiAxios.defaults.baseURL || (isProd ? 'https://servidor.leanglobal.cl/lg-gsp-prod/api' : 'https://servidor.leanglobal.cl/lg-gsp-dev/api')).replace(/\/$/, '')
-  const pdfUrl = `${base}/operaciones/edp/proyecto/${id}/pdf`
+  const targetEdp = edpData.value?.id_edp || edpItemActivoId.value || null
+  const basePdfUrl = targetEdp
+    ? `${base}/operaciones/edp/${targetEdp}/pdf`
+    : `${base}/operaciones/edp/proyecto/${id}/pdf`
+  const tokenParam = `?token=${encodeURIComponent(localStorage.getItem('token') || '')}`
+  const pdfUrl = `${basePdfUrl}${tokenParam}`
   
   descargandoPdfEDP.value = true
   window.open(pdfUrl, '_blank')
@@ -15519,7 +16358,26 @@ const descargarDossierPdfGlobal = () => {
   }, 2500)
 }
 
-const cargarResumenEDP = async (projId) => {
+const cargarEstadosPagoProyecto = async (projId) => {
+  let id = projId || activeProjectId.value || props.proyectoId || currentProyectoId.value || route?.query?.id_proyecto || route?.query?.id
+  if (typeof id === 'object' && id !== null) {
+    id = id.id_proyecto || id.id || id.id_cotizacion
+  }
+  if (!id) return
+  try {
+    const { data } = await apiAxios.get(`/operaciones/edp/proyecto/${id}`)
+    if (data?.success && Array.isArray(data.data)) {
+      estadosPagoProyecto.value = data.data
+      if (!edpItemActivoId.value && estadosPagoProyecto.value.length > 0) {
+        edpItemActivoId.value = estadosPagoProyecto.value[0].id_edp
+      }
+    }
+  } catch (err) {
+    console.warn('Error al cargar lista de EDPs del proyecto:', err)
+  }
+}
+
+const cargarResumenEDP = async (projId, idEdp = null) => {
   let id = projId || activeProjectId.value || props.proyectoId || currentProyectoId.value || route?.query?.id_proyecto || route?.query?.id
   if (typeof id === 'object' && id !== null) {
     id = id.id_proyecto || id.id || id.id_cotizacion
@@ -15527,9 +16385,16 @@ const cargarResumenEDP = async (projId) => {
   if (!id) return
   cargandoEDP.value = true
   try {
-    const { data } = await apiAxios.get(`/operaciones/report/edp/resumen/${id}`)
+    const targetEdp = idEdp || edpItemActivoId.value
+    const url = targetEdp 
+      ? `/operaciones/report/edp/resumen/${id}?id_edp=${targetEdp}`
+      : `/operaciones/report/edp/resumen/${id}`
+    const { data } = await apiAxios.get(url)
     if (data?.success) {
       edpData.value = data.data
+      if (data.data?.id_edp) {
+        edpItemActivoId.value = data.data.id_edp
+      }
       if (data.data.liquidacion_guardada) {
         const liq = data.data.liquidacion_guardada
         formFacturacion.hes_oc_numero = liq.hes_oc_numero || ''
@@ -15538,6 +16403,9 @@ const cargarResumenEDP = async (projId) => {
         formFacturacion.observaciones_facturacion = liq.observaciones_facturacion || ''
       }
     }
+    // Sincronizar lista multi-EDP
+    await cargarEstadosPagoProyecto(id)
+
     // Candado Criptográfico FES en EDP (Spec 47)
     try {
       const itsRes = await apiAxios.get(`/operaciones/its/${id}`)
@@ -15557,6 +16425,229 @@ const cargarResumenEDP = async (projId) => {
     console.warn('Error al cargar resumen EDP:', err)
   } finally {
     cargandoEDP.value = false
+  }
+}
+
+const generarSimulacionFallback = () => {
+  const horas = Number(resumenCorteSeleccionado.value.totalHoras) || 0
+  const tarifaEstimada = Number(edpData.value?.detalle_servicios?.[0]?.tarifa_acordada) || 
+                         Number(edpData.value?.proyecto?.tarifa_hora) || 
+                         Number(opportunity.value?.tarifa_hora) || 
+                         75000
+  const netoParcial = Math.round(horas * tarifaEstimada)
+  const ivaParcial = Math.round(netoParcial * 0.19)
+  const totalParcial = netoParcial + ivaParcial
+
+  const descPrev = Number(edpData.value?.resumen_financiero?.monto_descuento_edp_anteriores) || 0
+  const horasMensual = Math.max(horas, 180)
+  const baseMensual = Math.round(horasMensual * tarifaEstimada)
+  const netoMensual = Math.max(0, baseMensual - descPrev)
+  const ivaMensual = Math.round(netoMensual * 0.19)
+  const totalMensual = netoMensual + ivaMensual
+
+  const netoAnticipado = Math.max(0, netoParcial - descPrev)
+  const ivaAnticipado = Math.round(netoAnticipado * 0.19)
+  const totalAnticipado = netoAnticipado + ivaAnticipado
+
+  simulacionesCorte.value = {
+    PARCIAL_AVANCE: {
+      monto_neto: netoParcial,
+      monto_iva: ivaParcial,
+      monto_total: totalParcial,
+      total_horas: horas
+    },
+    CIERRE_MENSUAL: {
+      monto_neto: netoMensual,
+      monto_iva: ivaMensual,
+      monto_total: totalMensual,
+      monto_subtotal: baseMensual,
+      monto_base_acumulado: baseMensual,
+      monto_descuento_edp_anteriores: descPrev,
+      total_horas: horasMensual
+    },
+    TERMINO_ANTICIPADO: {
+      monto_neto: netoAnticipado,
+      monto_iva: ivaAnticipado,
+      monto_total: totalAnticipado,
+      monto_descuento_edp_anteriores: descPrev,
+      total_horas: horas
+    }
+  }
+}
+
+const refrescarSimulacionCorte = async () => {
+  const pId = activeProjectId.value || props.proyectoId || currentProyectoId.value
+  if (!pId || reportesSeleccionadosParaEdp.value.length === 0) {
+    simulacionesCorte.value = null
+    return
+  }
+  cargandoSimulacion.value = true
+  try {
+    const { data } = await apiAxios.post('/operaciones/report/edp/simular-opciones', {
+      id_proyecto: Number(pId),
+      reportes_ids: reportesSeleccionadosParaEdp.value,
+      incluir_traslado: Boolean(formEmitirCorte.incluir_traslado)
+    })
+    if (data?.success && data?.data) {
+      simulacionesCorte.value = data.data
+    } else {
+      generarSimulacionFallback()
+    }
+  } catch (err) {
+    console.warn('Error al obtener simulación en vivo de opciones EDP, usando fallback local:', err)
+    generarSimulacionFallback()
+  } finally {
+    cargandoSimulacion.value = false
+  }
+}
+
+const incluirTodasJornadasDelRangoInformativo = async () => {
+  const idsRango = reportesEnRangoModalIds.value
+  if (idsRango.length === 0) return
+  reportesSeleccionadosParaEdp.value = Array.from(new Set([...reportesSeleccionadosParaEdp.value, ...idsRango]))
+  await refrescarSimulacionCorte()
+}
+
+const quitarJornadasYaCobradasSeleccion = async () => {
+  const idsCobrados = new Set(reportesSeleccionadosYaCobrados.value.map(r => r.id_reporte_avance))
+  reportesSeleccionadosParaEdp.value = reportesSeleccionadosParaEdp.value.filter(id => !idsCobrados.has(id))
+  sincronizarFechasCorteDesdeSeleccion()
+  await refrescarSimulacionCorte()
+}
+
+const abrirModalEmitirCorte = async () => {
+  if (reportesSeleccionadosParaEdp.value.length === 0) {
+    alert('Debe seleccionar al menos 1 reporte diario para emitir un Estado de Pago.')
+    return
+  }
+  formEmitirCorte.tipo_emision = 'PARCIAL_AVANCE'
+  formEmitirCorte.naturaleza_edp = (modoSeleccionInformativo.value || reportesSeleccionadosYaCobrados.value.length > 0)
+    ? 'INFORMATIVO'
+    : 'DE_COBRO'
+  sincronizarFechasCorteDesdeSeleccion()
+  formEmitirCorte.motivo_excepcion = ''
+  formEmitirCorte.observaciones = ''
+
+  // INV-EDP-08: Control Discrecional de Cobro de Traslados en Cortes Parciales
+  // Si en los reportes seleccionados NO hay ningún camión de transporte/traslado, por defecto false
+  const selIds = new Set(reportesSeleccionadosParaEdp.value.map(Number))
+  const reportsSel = (reportsProyecto.value || []).filter(r => selIds.has(Number(r.id_reporte_avance)))
+  const hayReporteCamionTraslado = reportsSel.some(r => {
+    const te = (r.tipo_equipo || r.modelo || '').toUpperCase()
+    return te.includes('RAMPLA') || te.includes('CAMIÓN PLATAFORMA') || te.includes('CAMION PLATAFORMA') || te.includes('CAMA BAJA') || te.includes('TRACTO')
+  })
+  formEmitirCorte.incluir_traslado = hayReporteCamionTraslado
+  formEmitirCorte.excluir_anexos_dossier = true
+
+  mostrarModalEmitirCorte.value = true
+  simulacionesCorte.value = null
+  await refrescarSimulacionCorte()
+}
+
+const irAGestionJornadas = () => {
+  modalCaratulaEDPAbierto.value = false
+  topTab.value = 'operaciones'
+  operacionesSubTab.value = 'reports'
+  cargarReportsProyecto()
+}
+
+const confirmarEmitirCorteEDP = async () => {
+  const pId = activeProjectId.value || props.proyectoId || currentProyectoId.value
+  if (!pId) {
+    alert('No se pudo identificar el proyecto.')
+    return
+  }
+  if (reportesSeleccionadosParaEdp.value.length === 0) {
+    alert('No hay reportes seleccionados.')
+    return
+  }
+  if (!formEmitirCorte.fecha_corte_inicio || !formEmitirCorte.fecha_corte_fin) {
+    alert('⚠️ Debe indicar la Fecha Inicio Período y la Fecha Término Período del corte.')
+    return
+  }
+  if (formEmitirCorte.fecha_corte_fin < formEmitirCorte.fecha_corte_inicio) {
+    alert('⚠️ La Fecha Término Período debe ser mayor o igual a la Fecha Inicio Período.')
+    return
+  }
+  if (formEmitirCorte.naturaleza_edp === 'DE_COBRO' && reportesSeleccionadosYaCobrados.value.length > 0) {
+    alert('⚠️ Algunas jornadas seleccionadas ya están incluidas en un EDP de Cobro. Quite esas jornadas o emita como EDP Informativo.')
+    return
+  }
+  if (formEmitirCorte.tipo_emision === 'TERMINO_ANTICIPADO' && !formEmitirCorte.motivo_excepcion.trim()) {
+    alert('⚠️ Para la modalidad "Término Anticipado", el motivo o justificación de la excepción es obligatorio.')
+    return
+  }
+
+  emitiendoCorteEdp.value = true
+  try {
+    const payload = {
+      id_proyecto: Number(pId),
+      tipo_emision: formEmitirCorte.tipo_emision,
+      naturaleza_edp: formEmitirCorte.naturaleza_edp || 'DE_COBRO',
+      fecha_corte_inicio: formEmitirCorte.fecha_corte_inicio,
+      fecha_corte_fin: formEmitirCorte.fecha_corte_fin,
+      reportes_ids: reportesSeleccionadosParaEdp.value,
+      motivo_excepcion: formEmitirCorte.tipo_emision === 'TERMINO_ANTICIPADO' ? formEmitirCorte.motivo_excepcion.trim() : null,
+      observaciones: formEmitirCorte.observaciones.trim() || undefined,
+      incluir_traslado: Boolean(formEmitirCorte.incluir_traslado),
+      incluir_anexos_dossier: !Boolean(formEmitirCorte.excluir_anexos_dossier),
+      excluir_anexos: Boolean(formEmitirCorte.excluir_anexos_dossier)
+    }
+
+    const { data } = await apiAxios.post('/operaciones/edp/emitir-corte', payload)
+    if (data?.success) {
+      alert(`🎉 ${data.message || 'Borrador de Estado de Pago emitido exitosamente.'}`)
+      mostrarModalEmitirCorte.value = false
+      reportesSeleccionadosParaEdp.value = []
+      modoSeleccionInformativo.value = false
+      
+      const nuevoEdpId = data.data?.edp?.id_edp || data.data?.id_edp || null
+      if (nuevoEdpId) {
+        edpItemActivoId.value = nuevoEdpId
+      }
+      await cargarReportsProyecto(pId)
+      await cargarResumenEDP(pId, nuevoEdpId)
+      await cargarEstadosPagoProyecto(pId)
+
+      modalCaratulaEDPAbierto.value = true
+    } else {
+      alert(`❌ Error al emitir corte: ${data?.error || data?.message || 'Error desconocido'}`)
+    }
+  } catch (err) {
+    console.error('Error al emitir corte EDP:', err)
+    alert(`❌ Error al emitir corte EDP: ${err.response?.data?.error || err.response?.data?.message || err.message}`)
+  } finally {
+    emitiendoCorteEdp.value = false
+  }
+}
+
+const seleccionarEdpActivo = async (edpItem) => {
+  if (!edpItem?.id_edp) return
+  edpItemActivoId.value = edpItem.id_edp
+  await cargarResumenEDP(activeProjectId.value, edpItem.id_edp)
+}
+
+const abrirEdpEspecifico = async (idEdp) => {
+  if (idEdp) {
+    edpItemActivoId.value = idEdp
+    await cargarResumenEDP(activeProjectId.value, idEdp)
+  }
+  modalCaratulaEDPAbierto.value = true
+}
+
+const onEdpActualizado = async () => {
+  const pId = activeProjectId.value || props.proyectoId || currentProyectoId.value
+  if (pId) {
+    await cargarEstadosPagoProyecto(pId)
+    const sigueActivo = estadosPagoProyecto.value.some(
+      e => Number(e.id_edp) === Number(edpItemActivoId.value) && e.estado_edp !== 'ANULADO'
+    )
+    if (!sigueActivo) {
+      const otroActivo = estadosPagoProyecto.value.find(e => e.estado_edp !== 'ANULADO')
+      edpItemActivoId.value = otroActivo ? otroActivo.id_edp : null
+    }
+    await cargarResumenEDP(pId, edpItemActivoId.value)
+    await cargarReportsProyecto(pId)
   }
 }
 

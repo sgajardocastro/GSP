@@ -122,6 +122,7 @@ function buildItsHtml(data) {
   const folio = its?.folio_its || `ITS-${proyecto?.id_proyecto || '00'}`;
   const version = its?.version || 1;
   const fEmision = formatDateCL(its?.fecha_creacion || new Date());
+  const edicionLibreMeta = its?.categorias_sin_costo?.edicion_libre_v1;
 
   const jfProy = proyecto?.json_field ? (typeof proyecto.json_field === 'string' ? JSON.parse(proyecto.json_field) : proyecto.json_field) : {};
   const crmV1 = jfProy?.crm_v1 || {};
@@ -441,11 +442,26 @@ function buildItsHtml(data) {
           ? `REP-${proyecto?.id_proyecto || 'OT'}-${j.id_reporte_avance || (idx + 1)}`
           : j.numero_report);
 
+    const glosaTexto = j.glosa_fila ||
+      edicionLibreMeta?.glosas_filas?.[j.id_jornada] ||
+      edicionLibreMeta?.glosas_filas?.[j.orden] ||
+      edicionLibreMeta?.glosas_filas?.[idx + 1] ||
+      edicionLibreMeta?.glosas_filas?.[String(j.orden)] ||
+      edicionLibreMeta?.glosas_filas?.[String(idx + 1)] || '';
+    const glosaExtra = glosaTexto ? `<br/><span style="font-size: 7.5px; color: #0284c7; font-weight: 700;">${glosaTexto}</span>` : '';
     const tipoServicioLabel = esViajeJornada
-      ? `Registro de Viaje${j.tipo_viaje ? `<br/><span style="font-size: 7.5px; color: #475569; font-weight: bold;">(${String(j.tipo_viaje).replace(/_/g, ' ')})</span>` : ''}${j.comentario_viaje ? `<br/><span style="font-size: 7px; color: #64748b; font-style: italic;">${j.comentario_viaje}</span>` : ''}`
-      : ((esValorFijo || String(j.tipo_servicio || '').includes('Fijo')) ? 'Valor Fijo' : (j.tipo_servicio || 'Hora'));
+      ? `Registro de Viaje${j.tipo_viaje ? `<br/><span style="font-size: 7.5px; color: #475569; font-weight: bold;">(${String(j.tipo_viaje).replace(/_/g, ' ')})</span>` : ''}${j.comentario_viaje ? `<br/><span style="font-size: 7px; color: #64748b; font-style: italic;">${j.comentario_viaje}</span>` : ''}${glosaExtra}`
+      : `${((esValorFijo || String(j.tipo_servicio || '').includes('Fijo')) ? 'Valor Fijo' : (j.tipo_servicio || 'Hora'))}${glosaExtra}`;
 
-    const choferOpNombre = j.conductor_nombre || j.operador_nombre || '';
+    const condTexto = j.conductor_nombre ||
+      edicionLibreMeta?.conductores?.[j.id_jornada] ||
+      edicionLibreMeta?.conductores?.[j.orden] ||
+      edicionLibreMeta?.conductores?.[idx + 1] ||
+      edicionLibreMeta?.conductores?.[String(j.orden)] ||
+      edicionLibreMeta?.conductores?.[String(idx + 1)] ||
+      (j.patente && edicionLibreMeta?.conductores?.[j.patente]) || '';
+
+    const choferOpNombre = condTexto || j.operador_nombre || '';
 
     return `
       <tr style="border-bottom: 1px solid #e2e8f0; ${idx % 2 === 0 ? 'background-color: #ffffff;' : 'background-color: #f8fafc;'}">
@@ -478,7 +494,11 @@ function buildItsHtml(data) {
     if (!r) return 0;
     if (r.monto_total !== undefined && r.monto_total !== null && r.monto_total !== '') return Number(r.monto_total) || 0;
     if (r.monto !== undefined && r.monto !== null && r.monto !== '') return Number(r.monto) || 0;
-    const fineSum = (Number(r.desayuno) || 0) + (Number(r.almuerzo) || 0) + (Number(r.cena) || 0) + (Number(r.alojamiento) || 0) + (Number(r.traslado) || 0);
+    const fineSum = (Number(r.monto_desayuno ?? r.desayuno) || 0) +
+                    (Number(r.monto_almuerzo ?? r.almuerzo) || 0) +
+                    (Number(r.monto_cena ?? r.cena) || 0) +
+                    (Number(r.monto_alojamiento ?? r.alojamiento) || 0) +
+                    (Number(r.monto_traslado ?? r.traslado) || 0);
     return fineSum;
   };
 
@@ -575,51 +595,47 @@ function buildItsHtml(data) {
   }
 
   if (pensionRows.length > 0) {
-    const hasPensionBreakdown = pensionRows.some(r =>
-      r.desayuno !== undefined || r.almuerzo !== undefined || r.cena !== undefined || r.alojamiento !== undefined
-    );
-
-    const pensionHeaderHtml = hasPensionBreakdown ? `
+    const pensionHeaderHtml = `
       <thead>
-        <tr style="background-color: #f8fafc; font-weight: 800; border-bottom: 1px solid #e2e8f0;">
-          <th style="padding: 3px 4px; text-align: center; width: 13%; border-right: 1px solid #e2e8f0;">Fecha</th>
-          <th style="padding: 3px 4px; text-align: left; width: 27%; border-right: 1px solid #e2e8f0;">Personal</th>
-          <th style="padding: 3px 4px; text-align: right; width: 11%; border-right: 1px solid #e2e8f0;">Desayuno</th>
-          <th style="padding: 3px 4px; text-align: right; width: 11%; border-right: 1px solid #e2e8f0;">Almuerzo</th>
-          <th style="padding: 3px 4px; text-align: right; width: 11%; border-right: 1px solid #e2e8f0;">Cena</th>
-          <th style="padding: 3px 4px; text-align: right; width: 13%; border-right: 1px solid #e2e8f0;">Alojamiento</th>
-          <th style="padding: 3px 4px; text-align: right; width: 14%;">Total ($)</th>
-        </tr>
-      </thead>
-    ` : `
-      <thead>
-        <tr style="background-color: #f8fafc; font-weight: 800; border-bottom: 1px solid #e2e8f0;">
-          <th style="padding: 3px 4px; text-align: center; width: 14%; border-right: 1px solid #e2e8f0;">Fecha</th>
-          <th style="padding: 3px 4px; text-align: left; width: 28%; border-right: 1px solid #e2e8f0;">Personal</th>
-          <th style="padding: 3px 4px; text-align: left; border-right: 1px solid #e2e8f0;">Detalle / Alojamiento</th>
-          <th style="padding: 3px 4px; text-align: right; width: 18%;">Monto ($)</th>
+        <tr style="background-color: #f8fafc; font-weight: 800; border-bottom: 1px solid #e2e8f0; font-size: 8px;">
+          <th style="padding: 3px 4px; text-align: center; width: 10%; border-right: 1px solid #e2e8f0;">Fecha</th>
+          <th style="padding: 3px 4px; text-align: left; width: 22%; border-right: 1px solid #e2e8f0;">Personal</th>
+          <th style="padding: 3px 4px; text-align: center; width: 8%; border-right: 1px solid #e2e8f0;">N° OC</th>
+          <th style="padding: 3px 4px; text-align: right; width: 10%; border-right: 1px solid #e2e8f0;">Desayuno</th>
+          <th style="padding: 3px 4px; text-align: right; width: 10%; border-right: 1px solid #e2e8f0;">Almuerzo</th>
+          <th style="padding: 3px 4px; text-align: right; width: 10%; border-right: 1px solid #e2e8f0;">Cena</th>
+          <th style="padding: 3px 4px; text-align: right; width: 10%; border-right: 1px solid #e2e8f0;">Alojamiento</th>
+          <th style="padding: 3px 4px; text-align: right; width: 8%; border-right: 1px solid #e2e8f0;">Traslado</th>
+          <th style="padding: 3px 4px; text-align: right; width: 12%;">Total ($)</th>
         </tr>
       </thead>
     `;
 
-    const pensionBodyHtml = hasPensionBreakdown ? pensionRows.map(r => `
-      <tr style="border-bottom: 1px solid #f1f5f9;">
-        <td style="padding: 2px 4px; text-align: center; border-right: 1px solid #e2e8f0;">${formatDateCL(r.fecha)}</td>
-        <td style="padding: 2px 4px; font-weight: bold; border-right: 1px solid #e2e8f0;">${r.personal || r.nombre_personal || '—'}</td>
-        <td style="padding: 2px 4px; text-align: right; border-right: 1px solid #e2e8f0;">$${formatCLP(r.desayuno || 0)}</td>
-        <td style="padding: 2px 4px; text-align: right; border-right: 1px solid #e2e8f0;">$${formatCLP(r.almuerzo || 0)}</td>
-        <td style="padding: 2px 4px; text-align: right; border-right: 1px solid #e2e8f0;">$${formatCLP(r.cena || 0)}</td>
-        <td style="padding: 2px 4px; text-align: right; border-right: 1px solid #e2e8f0;">$${formatCLP(r.alojamiento || 0)}</td>
-        <td style="padding: 2px 4px; text-align: right; font-weight: 800;">$${formatCLP(getRowAmount(r))}</td>
-      </tr>
-    `).join('') : pensionRows.map(r => `
-      <tr style="border-bottom: 1px solid #f1f5f9;">
-        <td style="padding: 2px 4px; text-align: center; border-right: 1px solid #e2e8f0;">${formatDateCL(r.fecha)}</td>
-        <td style="padding: 2px 4px; font-weight: bold; border-right: 1px solid #e2e8f0;">${r.personal || r.nombre_personal || '—'}</td>
-        <td style="padding: 2px 4px; border-right: 1px solid #e2e8f0;">${r.concepto_detalle || r.detalle || r.concepto || r.glosa || 'Pensión / Hospedaje'}</td>
-        <td style="padding: 2px 4px; text-align: right; font-weight: 800;">$${formatCLP(getRowAmount(r))}</td>
-      </tr>
-    `).join('');
+    const pensionBodyHtml = pensionRows.map(r => {
+      const des = Number(r.monto_desayuno ?? r.desayuno ?? 0);
+      const alm = Number(r.monto_almuerzo ?? r.almuerzo ?? 0);
+      const cen = Number(r.monto_cena ?? r.cena ?? 0);
+      const alo = Number(r.monto_alojamiento ?? r.alojamiento ?? 0);
+      const tra = Number(r.monto_traslado ?? r.traslado ?? 0);
+      const sumItems = des + alm + cen + alo + tra;
+      const totRow = getRowAmount(r) || sumItems;
+      const ocStr = r.numero_oc || r.numero_comprobante || '—';
+      const perStr = r.nombre_personal || r.personal || 'Personal Faena';
+
+      return `
+        <tr style="border-bottom: 1px solid #f1f5f9; font-size: 8px;">
+          <td style="padding: 2.5px 4px; text-align: center; border-right: 1px solid #e2e8f0;">${formatDateCL(r.fecha)}</td>
+          <td style="padding: 2.5px 4px; font-weight: bold; border-right: 1px solid #e2e8f0;">${perStr}</td>
+          <td style="padding: 2.5px 4px; text-align: center; font-family: monospace; border-right: 1px solid #e2e8f0;">${ocStr}</td>
+          <td style="padding: 2.5px 4px; text-align: right; border-right: 1px solid #e2e8f0;">$${formatCLP(des)}</td>
+          <td style="padding: 2.5px 4px; text-align: right; border-right: 1px solid #e2e8f0;">$${formatCLP(alm)}</td>
+          <td style="padding: 2.5px 4px; text-align: right; border-right: 1px solid #e2e8f0;">$${formatCLP(cen)}</td>
+          <td style="padding: 2.5px 4px; text-align: right; border-right: 1px solid #e2e8f0;">$${formatCLP(alo)}</td>
+          <td style="padding: 2.5px 4px; text-align: right; border-right: 1px solid #e2e8f0;">$${formatCLP(tra)}</td>
+          <td style="padding: 2.5px 4px; text-align: right; font-weight: 800;">$${formatCLP(totRow)}</td>
+        </tr>
+      `;
+    }).join('');
 
     bloquesCostosHtml += `
       <div style="border: 1px solid #cbd5e1; margin-bottom: 5px; page-break-inside: avoid; break-inside: avoid;">
@@ -852,18 +868,31 @@ function buildItsHtml(data) {
   const totalIngresosHorasDirect = (jornadas || [])
     .filter(j => !j.es_oculta && j.tipo_servicio !== 'Registro de Viaje' && !String(j.tipo_servicio || '').toLowerCase().includes('flete') && !String(j.tipo_servicio || '').toLowerCase().includes('traslado') && String(j.numero_report || '').toUpperCase() !== 'TRASLADO')
     .reduce((acc, j) => acc + (Number(j.subtotal) || (Number(j.horas_report || 0) * Number(j.tarifa_hora || valorHora || 0))), 0);
-  const totalVenta = (its?.total_ingresos_facturables !== undefined && its?.total_ingresos_facturables !== null && Number(its.total_ingresos_facturables) > 0)
-    ? Number(its.total_ingresos_facturables)
-    : (esValorFijo ? (valorFijo + valorFlete) : ((totalIngresosHorasDirect > 0 ? totalIngresosHorasDirect : (totalHoras * valorHora)) + valorFijo + valorFlete));
-  const ingresoHoras = (its?.total_ingresos_horas !== undefined && its?.total_ingresos_horas !== null)
-    ? Number(its.total_ingresos_horas)
-    : Math.max(0, totalVenta - valorFijo - valorFlete);
-  const ingresoFijo = (its?.valor_fijo_pactado !== undefined && its?.valor_fijo_pactado !== null && its.es_valor_fijo)
-    ? Number(its.valor_fijo_pactado)
-    : valorFijo;
-  const ingresoFletes = (its?.total_ingresos_fletes !== undefined && its?.total_ingresos_fletes !== null)
-    ? Number(its.total_ingresos_fletes)
-    : valorFlete;
+
+  let totalVenta = 0;
+  let ingresoHoras = 0;
+  let ingresoFijo = 0;
+  let ingresoFletes = 0;
+
+  if (edicionLibreMeta && edicionLibreMeta.total_ingresos_facturables !== undefined) {
+    totalVenta = Number(edicionLibreMeta.total_ingresos_facturables) || 0;
+    ingresoHoras = Number(edicionLibreMeta.total_ingresos_horas) || 0;
+    ingresoFijo = Number(edicionLibreMeta.total_ingresos_fijo) || 0;
+    ingresoFletes = Number(edicionLibreMeta.total_ingresos_fletes) || 0;
+  } else {
+    totalVenta = (its?.total_ingresos_facturables !== undefined && its?.total_ingresos_facturables !== null && Number(its.total_ingresos_facturables) > 0)
+      ? Number(its.total_ingresos_facturables)
+      : (esValorFijo ? (valorFijo + valorFlete) : ((totalIngresosHorasDirect > 0 ? totalIngresosHorasDirect : (totalHoras * valorHora)) + valorFijo + valorFlete));
+    ingresoHoras = (its?.total_ingresos_horas !== undefined && its?.total_ingresos_horas !== null)
+      ? Number(its.total_ingresos_horas)
+      : Math.max(0, totalVenta - valorFijo - valorFlete);
+    ingresoFijo = (its?.valor_fijo_pactado !== undefined && its?.valor_fijo_pactado !== null && its.es_valor_fijo)
+      ? Number(its.valor_fijo_pactado)
+      : valorFijo;
+    ingresoFletes = (its?.total_ingresos_fletes !== undefined && its?.total_ingresos_fletes !== null)
+      ? Number(its.total_ingresos_fletes)
+      : valorFlete;
+  }
   const totalCostos = Number(its?.total_costos_operacionales) || (totAlim + totPeajes + totPension + totMovil + totPext + totFeriados + totSubcont + totExtra + totComb + totCostoOperadores);
   const utilidad = (its?.utilidad_bruta !== undefined && its?.utilidad_bruta !== null && Number(its?.total_ingresos_facturables) === totalVenta)
     ? Number(its.utilidad_bruta)
@@ -1166,10 +1195,10 @@ function buildItsHtml(data) {
                             </div>
                             <table style="width: 100%; border-collapse: collapse; font-size: 9.5px;">
                                 <tbody>
-                                ${esValorFijo ? `
+                                ${(esValorFijo && (!edicionLibreMeta || Number(edicionLibreMeta.total_ingresos_horas || 0) === 0)) ? `
                                     <tr style="border-bottom: 1px solid #f1f5f9;">
                                         <td style="padding: 3px 5px; font-weight: bold;">1. Servicio Valor Fijo / Suma Alzada</td>
-                                        <td style="padding: 3px 5px; text-align: right; font-weight: 800;">$${formatCLP(valorFijo)} (${getPct(valorFijo)}%)</td>
+                                        <td style="padding: 3px 5px; text-align: right; font-weight: 800;">$${formatCLP(ingresoFijo || valorFijo)} (${getPct(ingresoFijo || valorFijo)}%)</td>
                                     </tr>
                                     <tr style="border-bottom: 1px solid #f1f5f9;">
                                         <td style="padding: 3px 5px; font-weight: bold;">2. Ingresos por Horas Trabajadas</td>

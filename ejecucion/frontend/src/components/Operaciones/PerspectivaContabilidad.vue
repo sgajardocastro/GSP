@@ -381,6 +381,16 @@
         </div>
 
         <button
+          v-if="submenuActivo === 'operadores'"
+          @click="exportarExcelFormatoOmarRRHH"
+          class="px-3 py-1.5 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 font-black rounded-lg text-xs flex items-center gap-1.5 shadow-sm transition-all cursor-pointer"
+          title="Descargar planilla exacta formato revisión en papel de Omar Ghiselini / Cierre RRHH"
+        >
+          <span>🖨️</span>
+          <span>Excel Revisión Omar / RRHH (.xlsx)</span>
+        </button>
+
+        <button
           @click="exportarExcelActivo"
           class="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-lg text-xs flex items-center gap-1.5 shadow-sm transition-all cursor-pointer"
         >
@@ -793,6 +803,47 @@
               ✕
             </button>
           </div>
+
+          <!-- REQ-1194: Selector de Píldoras de Validación Firma Yiara (Control de Gestión) -->
+          <div class="flex items-center gap-1 bg-[#070b14] p-1 rounded-lg border border-emerald-500/30 text-xs">
+            <button
+              @click="filtroValidacionPersonal = 'SOLO_VALIDADOS'"
+              :class="filtroValidacionPersonal === 'SOLO_VALIDADOS' ? 'bg-emerald-600 text-white font-black shadow-md' : 'text-emerald-400 hover:bg-white/5 font-semibold'"
+              class="px-2.5 py-1 rounded transition-all cursor-pointer flex items-center gap-1.5 text-[11px]"
+              title="Mostrar únicamente jornadas auditadas y validadas con firma FES de Yiara (Control de Gestión)"
+            >
+              <span>✓ Validados Firma Yiara</span>
+              <span class="px-1.5 py-0.2 rounded-full bg-black/40 font-mono text-[10px]">{{ countValidadosPersonal }}</span>
+            </button>
+            <button
+              @click="filtroValidacionPersonal = 'SOLO_PENDIENTES'"
+              :class="filtroValidacionPersonal === 'SOLO_PENDIENTES' ? 'bg-amber-600 text-white font-black shadow-md' : 'text-amber-300 hover:bg-white/5 font-semibold'"
+              class="px-2.5 py-1 rounded transition-all cursor-pointer flex items-center gap-1.5 text-[11px]"
+              title="Mostrar únicamente jornadas pendientes de validación FES"
+            >
+              <span>⏳ Pendientes Validar</span>
+              <span class="px-1.5 py-0.2 rounded-full bg-black/40 font-mono text-[10px]">{{ countPendientesValidacionPersonal }}</span>
+            </button>
+            <button
+              @click="filtroValidacionPersonal = 'TODOS'"
+              :class="filtroValidacionPersonal === 'TODOS' ? 'bg-slate-700 text-white font-black shadow-md' : 'text-slate-300 hover:bg-white/5 font-semibold'"
+              class="px-2.5 py-1 rounded transition-all cursor-pointer flex items-center gap-1.5 text-[11px]"
+              title="Mostrar todas las jornadas sin filtrar por validación"
+            >
+              <span>Todos</span>
+              <span class="px-1.5 py-0.2 rounded-full bg-black/40 font-mono text-[10px]">{{ countTotalPersonal }}</span>
+            </button>
+          </div>
+
+          <!-- REQ-1194: Botón Excel Revisión Omar / RRHH -->
+          <button
+            @click="exportarExcelFormatoOmarRRHH"
+            class="px-3 py-1 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 font-black rounded-lg text-xs flex items-center gap-1.5 shadow-md transition-all cursor-pointer"
+            title="Descargar planilla exacta formato revisión en papel de Omar Ghiselini / Cierre RRHH (Hoja Consolidado + 1 Hoja por Operador)"
+          >
+            <span>🖨️</span>
+            <span>Excel Revisión Omar / RRHH (.xlsx)</span>
+          </button>
         </div>
 
         <div class="text-xs font-mono text-slate-400 flex flex-wrap items-center gap-3">
@@ -800,6 +851,29 @@
           <span>Total Servicio: <strong class="text-cyan-300">{{ fmtCLP(resumenHorasPersonal.totalServicio) }}</strong></span>
           <span>Total Operador: <strong class="text-emerald-400">{{ fmtCLP(resumenHorasPersonal.totalOperador) }}</strong></span>
         </div>
+      </div>
+
+      <!-- REQ-1194: Franja Informativa Ámbar de Advertencia de Jornadas Pendientes de Validación FES -->
+      <div
+        v-if="countPendientesValidacionPersonal > 0"
+        class="bg-amber-500/10 border-b border-amber-500/20 px-3.5 py-2 flex flex-wrap items-center justify-between text-xs text-amber-200 gap-2"
+      >
+        <div class="flex items-center gap-2">
+          <span class="text-base">⚠️</span>
+          <span>
+            <strong>Atención Cierre de Mes:</strong> Existen <strong>{{ countPendientesValidacionPersonal }}</strong> jornada(s) pendientes de validación FES por Control de Gestión (Yiara).
+            <span v-if="filtroValidacionPersonal === 'SOLO_VALIDADOS'"> La vista y descarga actual incluyen únicamente reportes validados (puedes alternar el filtro si deseas auditar pendientes).</span>
+            <span v-else-if="filtroValidacionPersonal === 'SOLO_PENDIENTES'"> Estás auditando únicamente jornadas pendientes de validación FES.</span>
+            <span v-else> Estás visualizando todas las jornadas (validadas y pendientes).</span>
+          </span>
+        </div>
+        <button
+          v-if="filtroValidacionPersonal !== 'SOLO_VALIDADOS'"
+          @click="filtroValidacionPersonal = 'SOLO_VALIDADOS'"
+          class="px-2.5 py-0.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold cursor-pointer transition-colors"
+        >
+          Filtrar Solo Validados
+        </button>
       </div>
 
       <div class="overflow-x-auto">
@@ -861,7 +935,7 @@
                 </button>
               </td>
               <td class="py-2.5 px-2.5 text-right font-mono text-slate-300">{{ fmtCLP(d.valor_hora_servicio) }}</td>
-              <td class="py-2.5 px-2 text-right font-mono text-cyan-300">{{ Number(d.horas_maq || 0).toFixed(1) }}</td>
+              <td class="py-2.5 px-2 text-right font-mono text-cyan-300">{{ Number(d.horas_maq_reales ?? d.horas_maq ?? 0).toFixed(1) }}</td>
               <td class="py-2.5 px-2 text-right font-mono text-amber-300">{{ Number(d.horas_flete || 0).toFixed(1) }}</td>
               <td class="py-2.5 px-2 text-right font-mono font-bold text-white">{{ Number(d.horas || d.horas_totales || 0).toFixed(1) }}</td>
               <td class="py-2.5 px-2.5 text-right font-mono font-semibold text-cyan-300">{{ fmtCLP(d.total_servicio) }}</td>
@@ -1315,6 +1389,27 @@
                   {{ t.nombre_completo }} {{ t.rut ? `(${t.rut})` : '' }} — {{ t.cargo }}
                 </option>
               </select>
+            </div>
+
+            <!-- REQ-1193: Píldoras de Tripulación Asociada a la OT Seleccionada -->
+            <div v-if="tripulacionProyectoSeleccionadoRh.length > 0" class="p-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/25 space-y-1.5">
+              <div class="flex items-center gap-1.5 text-[11px] font-bold text-emerald-300 font-mono">
+                <span>⚡ Personal de esta OT ({{ tripulacionProyectoSeleccionadoRh.length }}):</span>
+                <span class="text-[10px] text-slate-400 font-normal">Haz clic para autocompletar trabajador</span>
+              </div>
+              <div class="flex flex-wrap gap-1.5">
+                <button
+                  v-for="trip in tripulacionProyectoSeleccionadoRh"
+                  :key="trip.key_unico"
+                  type="button"
+                  @click="autocompletarDesdeTripulacionRh(trip)"
+                  class="px-2.5 py-1 rounded bg-[#070b14] hover:bg-emerald-600 hover:text-white border border-emerald-500/40 text-emerald-200 text-xs font-medium cursor-pointer transition-colors flex items-center gap-1.5"
+                  :title="`RUT: ${trip.rut || 'S/R'} · Cargo: ${trip.cargo}`"
+                >
+                  <span class="font-bold">{{ trip.nombre_completo }}</span>
+                  <span class="text-[10px] px-1 py-0.2 rounded bg-black/40 text-amber-300 font-mono">{{ trip.rol }}</span>
+                </button>
+              </div>
             </div>
 
             <div class="grid grid-cols-1 sm:grid-cols-12 gap-3">
@@ -2139,6 +2234,7 @@ const vistaPersonal = ref('detalle');
 const trabajadorFiltro = ref('TODOS');
 const fechaDesdePersonal = ref('');
 const fechaHastaPersonal = ref('');
+const filtroValidacionPersonal = ref('SOLO_VALIDADOS'); // 'SOLO_VALIDADOS' (por defecto) | 'SOLO_PENDIENTES' | 'TODOS'
 const vistaCombustible = ref('resumen');
 const vistaBodega = ref('resumen');
 
@@ -2562,8 +2658,8 @@ function contarFirmasEdp(p) {
   return [p.firma_1_analista, p.firma_2_contabilidad].filter(Boolean).length;
 }
 
-// Submenú 2, 3, 4 y 5 filtrados por búsqueda, selector de trabajador y rango de fechas (Desde - Hasta)
-const jornadasPersonalFiltradas = computed(() => {
+// Submenú 2: Base de jornadas filtradas por trabajador, rango de fechas y texto de búsqueda
+const jornadasPersonalBase = computed(() => {
   const q = busquedaTexto.value.trim().toLowerCase();
   const fDesde = fechaDesdePersonal.value;
   const fHasta = fechaHastaPersonal.value;
@@ -2575,11 +2671,37 @@ const jornadasPersonalFiltradas = computed(() => {
     return (
       (d.trabajador || '').toLowerCase().includes(q) ||
       (d.codi_proyecto || '').toLowerCase().includes(q) ||
+      (d.orden || '').toLowerCase().includes(q) ||
       (d.cliente_nombre || '').toLowerCase().includes(q) ||
       (d.equipo_patente || '').toLowerCase().includes(q) ||
+      (d.patente || '').toLowerCase().includes(q) ||
       (d.factura_nro || '').toLowerCase().includes(q)
     );
   });
+});
+
+// REQ-1194: Contadores reactivos para píldoras de validación de firma FES Yiara
+const countValidadosPersonal = computed(() => {
+  return jornadasPersonalBase.value.filter(d => (d.report_validado ?? d.its_validado) === true).length;
+});
+
+const countPendientesValidacionPersonal = computed(() => {
+  return jornadasPersonalBase.value.filter(d => !(d.report_validado ?? d.its_validado)).length;
+});
+
+const countTotalPersonal = computed(() => {
+  return jornadasPersonalBase.value.length;
+});
+
+// Jornadas filtradas finales aplicando el filtro reactivo de validación (por defecto 'SOLO_VALIDADOS')
+const jornadasPersonalFiltradas = computed(() => {
+  if (filtroValidacionPersonal.value === 'SOLO_VALIDADOS') {
+    return jornadasPersonalBase.value.filter(d => (d.report_validado ?? d.its_validado) === true);
+  }
+  if (filtroValidacionPersonal.value === 'SOLO_PENDIENTES') {
+    return jornadasPersonalBase.value.filter(d => !(d.report_validado ?? d.its_validado));
+  }
+  return jornadasPersonalBase.value;
 });
 
 function infoBadgeTipoLinea(d) {
@@ -2602,79 +2724,74 @@ function infoBadgeTipoLinea(d) {
   };
 }
 
+// REQ-1194: Consolidado por trabajador recalculado SIEMPRE a partir de jornadasPersonalFiltradas
+// garantizando cuadratura matemática al 100% con los filtros activos
 const trabajadoresFiltrados = computed(() => {
   const q = busquedaTexto.value.trim().toLowerCase();
-  const fDesde = fechaDesdePersonal.value;
-  const fHasta = fechaHastaPersonal.value;
+  const mapa = new Map();
 
-  // Si hay filtro de fechas activo, recalcular consolidado de cada trabajador directamente sobre las jornadas del rango
-  let baseTrabajadores = resumenTrabajadoresRaw.value;
-  if (fDesde || fHasta) {
-    const mapa = new Map();
-    for (const d of detalleJornadasRaw.value) {
-      if (fDesde && d.fecha && d.fecha < fDesde) continue;
-      if (fHasta && d.fecha && d.fecha > fHasta) continue;
-      const key = `${d.rol}-${d.trabajador}`;
-      if (!mapa.has(key)) {
-        mapa.set(key, {
-          key,
-          nombre_completo: d.trabajador,
-          rut: d.rut || 'S/R',
-          rol: d.rol || 'OPERADOR',
-          empresa_holding: d.empresa_emisora || 'Grúas San Pablo',
-          ots_set: new Set(),
-          fechas_set: new Set(),
-          reports_set: new Set(),
-          reports_validados_set: new Set(),
-          reports_count: 0,
-          horas_normales: 0,
-          horas_sobretiempo: 0,
-          horas_maquina: 0,
-          horas_flete: 0,
-          horas_totales: 0,
-          valor_hora_operador_ref: Number(d.valor_hora_operador || 0),
-          total_servicio_clp: 0,
-          total_operador_clp: 0,
-          viaticos_clp: 0,
-          reports_validados_count: 0
-        });
-      }
-      const item = mapa.get(key);
-      if (d.codi_proyecto) item.ots_set.add(d.codi_proyecto);
-      if (d.fecha) item.fechas_set.add(d.fecha);
-      const repKey = d.id_reporte || `${d.fecha}-${d.report_nro || '0'}`;
-      if (!item.reports_set.has(repKey)) {
-        item.reports_set.add(repKey);
-        item.reports_count = item.reports_set.size;
-        if (d.report_validado ?? d.its_validado) {
-          item.reports_validados_set.add(repKey);
-          item.reports_validados_count = item.reports_validados_set.size;
-        }
-      }
-      item.horas_normales = Number((item.horas_normales + Number(d.horas_normales || 0)).toFixed(1));
-      item.horas_sobretiempo = Number((item.horas_sobretiempo + Number(d.horas_sobretiempo || 0)).toFixed(1));
-      item.horas_maquina = Number((item.horas_maquina + Number(d.horas_maq || 0)).toFixed(1));
-      item.horas_flete = Number((item.horas_flete + Number(d.horas_flete || 0)).toFixed(1));
-      item.horas_totales = Number((item.horas_totales + Number(d.horas || d.horas_totales || 0)).toFixed(1));
-      if (Number(d.valor_hora_operador) > 0) item.valor_hora_operador_ref = Number(d.valor_hora_operador);
-      item.total_servicio_clp += Number(d.total_servicio || 0);
-      item.total_operador_clp += Number(d.total_operador || 0);
-      item.viaticos_clp += Number(d.viatico_estimado_clp || 0);
+  for (const d of jornadasPersonalFiltradas.value) {
+    const key = `${d.rol || 'OPERADOR'}-${d.trabajador}`;
+    if (!mapa.has(key)) {
+      mapa.set(key, {
+        key,
+        nombre_completo: d.trabajador,
+        rut: d.rut || 'S/R',
+        rol: d.rol || 'OPERADOR',
+        empresa_holding: d.empresa_emisora || 'Grúas San Pablo',
+        ots_set: new Set(),
+        fechas_set: new Set(),
+        reports_set: new Set(),
+        reports_validados_set: new Set(),
+        reports_count: 0,
+        horas_normales: 0,
+        horas_sobretiempo: 0,
+        horas_maquina: 0,
+        horas_flete: 0,
+        horas_totales: 0,
+        valor_hora_operador_ref: Number(d.valor_hora_operador || 0),
+        total_servicio_clp: 0,
+        total_operador_clp: 0,
+        viaticos_clp: 0,
+        reports_validados_count: 0
+      });
     }
-    baseTrabajadores = Array.from(mapa.values()).map(t => ({
-      ...t,
-      ots_count: t.ots_set.size,
-      ots_lista: Array.from(t.ots_set).join(', '),
-      dias_trabajados: t.fechas_set.size,
-      report_validado_label: t.reports_validados_count === t.reports_count && t.reports_count > 0
-        ? 'SÍ'
-        : (t.reports_validados_count > 0 ? 'PARCIAL' : 'NO'),
-      its_validados_count: t.reports_validados_count,
-      its_validado_label: t.reports_validados_count === t.reports_count && t.reports_count > 0
-        ? 'SÍ'
-        : (t.reports_validados_count > 0 ? 'PARCIAL' : 'NO')
-    })).sort((a, b) => b.horas_totales - a.horas_totales);
+    const item = mapa.get(key);
+    if (d.orden || d.codi_proyecto) item.ots_set.add(d.orden || d.codi_proyecto);
+    if (d.fecha) item.fechas_set.add(d.fecha);
+    const repKey = d.id_reporte || `${d.fecha}-${d.report_nro || '0'}`;
+    if (!item.reports_set.has(repKey)) {
+      item.reports_set.add(repKey);
+      item.reports_count = item.reports_set.size;
+      if (d.report_validado ?? d.its_validado) {
+        item.reports_validados_set.add(repKey);
+        item.reports_validados_count = item.reports_validados_set.size;
+      }
+    }
+    item.horas_normales = Number((item.horas_normales + Number(d.horas_normales || 0)).toFixed(1));
+    item.horas_sobretiempo = Number((item.horas_sobretiempo + Number(d.horas_sobretiempo || 0)).toFixed(1));
+    item.horas_maquina = Number((item.horas_maquina + Number(d.horas_maq_reales ?? d.horas_maq ?? 0)).toFixed(1));
+    item.horas_flete = Number((item.horas_flete + Number(d.horas_flete || 0)).toFixed(1));
+    item.horas_totales = Number((item.horas_totales + Number(d.horas || d.horas_totales || 0)).toFixed(1));
+    if (Number(d.valor_hora_operador) > 0) item.valor_hora_operador_ref = Number(d.valor_hora_operador);
+    item.total_servicio_clp += Number(d.total_servicio || 0);
+    item.total_operador_clp += Number(d.total_operador || 0);
+    item.viaticos_clp += Number(d.viatico_estimado_clp || 0);
   }
+
+  const baseTrabajadores = Array.from(mapa.values()).map(t => ({
+    ...t,
+    ots_count: t.ots_set.size,
+    ots_lista: Array.from(t.ots_set).join(', '),
+    dias_trabajados: t.fechas_set.size,
+    report_validado_label: t.reports_validados_count === t.reports_count && t.reports_count > 0
+      ? 'SÍ'
+      : (t.reports_validados_count > 0 ? 'PARCIAL' : 'NO'),
+    its_validados_count: t.reports_validados_count,
+    its_validado_label: t.reports_validados_count === t.reports_count && t.reports_count > 0
+      ? 'SÍ'
+      : (t.reports_validados_count > 0 ? 'PARCIAL' : 'NO')
+  })).sort((a, b) => b.horas_totales - a.horas_totales);
 
   return baseTrabajadores.filter(t => {
     if (trabajadorFiltro.value !== 'TODOS' && t.nombre_completo !== trabajadorFiltro.value) return false;
@@ -2692,7 +2809,7 @@ const resumenHorasPersonal = computed(() => {
   for (const d of jornadasPersonalFiltradas.value) {
     norm += Number(d.horas_normales || 0);
     st += Number(d.horas_sobretiempo || 0);
-    maq += Number(d.horas_maq || 0);
+    maq += Number(d.horas_maq_reales ?? d.horas_maq ?? 0);
     flete += Number(d.horas_flete || 0);
     tot += Number(d.horas || d.horas_totales || 0);
     totServ += Number(d.total_servicio || 0);
@@ -3213,7 +3330,7 @@ function exportarExcelActivo() {
       'Nombre CLiente': d.cliente_nombre,
       'Report': d.report_nro || d.id_reporte,
       'Valor Hora Servcio': d.valor_hora_servicio,
-      'Horas Maquina': Number(d.horas_maq || 0),
+      'Horas Maquina': Number(d.horas_maq_reales ?? d.horas_maq ?? 0),
       'Horas Flete': Number(d.horas_flete || 0),
       'Horas': Number(d.horas || d.horas_totales || 0),
       'Total Servicio': d.total_servicio,
@@ -3422,6 +3539,301 @@ function exportarPlanillaServicios() {
   XLSX.writeFile(wb, `SERVICIOS_${fechaStr}.xlsx`);
 }
 
+function formatearFechaLegible(fechaStr) {
+  if (!fechaStr) return '';
+  const s = String(fechaStr).trim();
+  const m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (m) return `${m[3]}-${m[2]}-${m[1]}`;
+  return s;
+}
+
+function limpiarNombrePestanaExcel(nombre, usados) {
+  let clean = String(nombre || 'Trabajador')
+    .replace(/[\\/?*\[\]:]/g, '')
+    .trim()
+    .slice(0, 28);
+  if (!clean) clean = 'Trabajador';
+  let finalName = clean;
+  let counter = 1;
+  while (usados.has(finalName.toLowerCase())) {
+    const sufijo = `_${counter}`;
+    finalName = `${clean.slice(0, 28 - sufijo.length)}${sufijo}`;
+    counter++;
+  }
+  usados.add(finalName.toLowerCase());
+  return finalName;
+}
+
+// REQ-1194: Exportación Excel Exacta "Formato Revisión Omar / Cierre RRHH"
+// Clona 1:1 la estructura de Contabilidad/reportes contabilidad/Horas Operadores.xlsx
+// Hoja 1: Consolidado_RRHH + 1 Hoja Individual por cada Trabajador con fórmulas dinámicas y resumen agrupado
+function exportarExcelFormatoOmarRRHH() {
+  const wb = XLSX.utils.book_new();
+
+  // 1. Hoja 1: Consolidado_RRHH
+  const rowsConsolidado = [
+    [
+      'Trabajador',
+      'RUT',
+      'Rol',
+      'Empresa',
+      'OTs',
+      'Días',
+      'Hrs Máquina',
+      'Hrs Flete',
+      'Hrs Totales',
+      'Valor Hora Ref ($)',
+      'Total Operador ($)',
+      'Viáticos ($)',
+      'Estado Validación'
+    ]
+  ];
+
+  for (const t of trabajadoresFiltrados.value) {
+    rowsConsolidado.push([
+      t.nombre_completo,
+      t.rut || 'S/R',
+      t.rol || 'OPERADOR',
+      t.empresa_holding || 'Grúas San Pablo',
+      t.ots_count || 0,
+      t.dias_trabajados || 0,
+      Number(t.horas_maquina ?? 0),
+      Number(t.horas_flete ?? 0),
+      Number(t.horas_totales ?? 0),
+      Number(t.valor_hora_operador_ref || 0),
+      Number(t.total_operador_clp || 0),
+      Number(t.viaticos_clp || 0),
+      t.report_validado_label || t.its_validado_label || 'NO'
+    ]);
+  }
+
+  const wsConsolidado = XLSX.utils.aoa_to_sheet(rowsConsolidado);
+  wsConsolidado['!cols'] = [
+    { wch: 32 }, // Trabajador
+    { wch: 14 }, // RUT
+    { wch: 14 }, // Rol
+    { wch: 24 }, // Empresa
+    { wch: 10 }, // OTs
+    { wch: 10 }, // Días
+    { wch: 13 }, // Hrs Máquina
+    { wch: 13 }, // Hrs Flete
+    { wch: 13 }, // Hrs Totales
+    { wch: 18 }, // Valor Hora Ref ($)
+    { wch: 18 }, // Total Operador ($)
+    { wch: 16 }, // Viáticos ($)
+    { wch: 18 }  // Estado Validación
+  ];
+  XLSX.utils.book_append_sheet(wb, wsConsolidado, 'Consolidado_RRHH');
+
+  // 2. Agrupar jornadas filtradas por trabajador
+  const jornadasPorTrabajador = new Map();
+  for (const d of jornadasPersonalFiltradas.value) {
+    const nombre = (d.trabajador || 'TRABAJADOR').trim();
+    if (!jornadasPorTrabajador.has(nombre)) {
+      jornadasPorTrabajador.set(nombre, []);
+    }
+    jornadasPorTrabajador.get(nombre).push(d);
+  }
+
+  const trabajadoresNombres = Array.from(jornadasPorTrabajador.keys()).sort((a, b) => a.localeCompare(b));
+  const pestanasUsadas = new Set(['consolidado_rrhh']);
+
+  // 3. 1 Hoja individual por cada trabajador
+  for (const nombreTrabajador of trabajadoresNombres) {
+    const jornadasTrabajador = jornadasPorTrabajador.get(nombreTrabajador).slice().sort((a, b) => {
+      const fA = String(a.fecha || '');
+      const fB = String(b.fecha || '');
+      if (fA !== fB) return fA.localeCompare(fB);
+      const oA = String(a.orden || a.codi_proyecto || '');
+      const oB = String(b.orden || b.codi_proyecto || '');
+      return oA.localeCompare(oB);
+    });
+
+    const aoa = [];
+
+    // Fila 1 (A1): Nombre del trabajador en mayúsculas
+    aoa.push([nombreTrabajador.toUpperCase()]);
+
+    // Fila 2: En blanco
+    aoa.push([]);
+
+    // Fila 3: Encabezados exactos A..P
+    aoa.push([
+      'Orden',
+      'Fecha',
+      'Vehiculo',
+      'Patente',
+      'Valor Hrs Operador',
+      'Nombre Cliente',
+      'Report',
+      'Valor Hora Servicio',
+      'Horas',
+      'Horas Maq',
+      'Total Servicio',
+      'Total Operador',
+      'Factura Nro',
+      'Validado Yiara',
+      'Hrs Dobles / Ajuste',
+      'Obs. Revisión'
+    ]);
+
+    // Filas 4 .. N: Detalle cronológico
+    let sumHoras = 0;
+    let sumHorasMaq = 0;
+    let sumTotalServ = 0;
+    let sumTotalOp = 0;
+    const startDataRow = 4;
+
+    for (let i = 0; i < jornadasTrabajador.length; i++) {
+      const d = jornadasTrabajador[i];
+      const excelRow = startDataRow + i; // Fila 1-based en Excel
+      const valHoraOp = Number(d.valor_hora_operador || 0);
+      const horas = Number(d.horas || d.horas_totales || 0);
+      const horasMaq = Number(d.horas_maq_reales ?? d.horas_maq ?? 0);
+      const totServ = Number(d.total_servicio || 0);
+      const totOp = Number(d.total_operador || 0);
+
+      sumHoras += horas;
+      sumHorasMaq += horasMaq;
+      sumTotalServ += totServ;
+      sumTotalOp += totOp;
+
+      const colLCell = valHoraOp > 0
+        ? { t: 'n', f: `I${excelRow}*E${excelRow}`, v: totOp }
+        : totOp;
+
+      aoa.push([
+        d.orden || d.codi_proyecto || '',
+        formatearFechaLegible(d.fecha),
+        d.vehiculo || 'GRUA',
+        d.patente || d.equipo_patente || 'S/P',
+        valHoraOp,
+        d.cliente_nombre || '',
+        d.report_nro || d.id_reporte || '',
+        Number(d.valor_hora_servicio || 0),
+        horas,
+        horasMaq,
+        totServ,
+        colLCell,
+        d.factura_nro || '',
+        (d.report_validado ?? d.its_validado) ? 'SÍ' : 'NO',
+        '',
+        ''
+      ]);
+    }
+
+    const lastDataRow = jornadasTrabajador.length > 0 ? (startDataRow + jornadasTrabajador.length - 1) : startDataRow;
+
+    // Fila N+1: Fila en blanco
+    aoa.push([]);
+
+    // Fila N+2: Fila Totales
+    aoa.push([
+      '', '', '', '', '', '', '',
+      'Totales',
+      { t: 'n', f: `SUM(I${startDataRow}:I${lastDataRow})`, v: Number(sumHoras.toFixed(1)) },
+      { t: 'n', f: `SUM(J${startDataRow}:J${lastDataRow})`, v: Number(sumHorasMaq.toFixed(1)) },
+      { t: 'n', f: `SUM(K${startDataRow}:K${lastDataRow})`, v: sumTotalServ },
+      { t: 'n', f: `SUM(L${startDataRow}:L${lastDataRow})`, v: sumTotalOp },
+      '', '', '', ''
+    ]);
+
+    // Fila N+3: RESUMEN (con merge A..D)
+    const rowIndexResumen = aoa.length;
+    aoa.push(['RESUMEN', '', '', '']);
+
+    // Fila N+4: Encabezados del resumen por equipo
+    aoa.push(['EQUIPO', 'HORAS', 'VALOR HRS OPERADOR', 'TOTAL']);
+
+    // Filas N+5 .. M: Agrupación por ${patente} ${vehiculo}||${valorHoraOp}
+    const mapaEquipos = new Map();
+    for (const d of jornadasTrabajador) {
+      const veh = d.vehiculo || 'GRUA';
+      const pat = d.patente || d.equipo_patente || 'S/P';
+      const vHo = Number(d.valor_hora_operador || 0);
+      const keyEq = `${pat} ${veh}||${vHo}`;
+      if (!mapaEquipos.has(keyEq)) {
+        mapaEquipos.set(keyEq, {
+          equipoLabel: `${pat} ${veh}`.trim(),
+          valorHoraOp: vHo,
+          horas: 0
+        });
+      }
+      const item = mapaEquipos.get(keyEq);
+      item.horas += Number(d.horas || d.horas_totales || 0);
+    }
+
+    let totalHorasResumen = 0;
+    let totalOperadorResumen = 0;
+
+    for (const eq of mapaEquipos.values()) {
+      const h = Number(eq.horas.toFixed(1));
+      const subtotal = Math.round(h * eq.valorHoraOp);
+      totalHorasResumen += h;
+      totalOperadorResumen += subtotal;
+      aoa.push([
+        eq.equipoLabel,
+        h,
+        eq.valorHoraOp,
+        subtotal
+      ]);
+    }
+
+    // Fila M+1: Total resumen
+    aoa.push([
+      'Total',
+      Number(totalHorasResumen.toFixed(1)),
+      null,
+      totalOperadorResumen
+    ]);
+
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+
+    // Merge A..D en la fila RESUMEN
+    ws['!merges'] = [
+      { s: { r: rowIndexResumen, c: 0 }, e: { r: rowIndexResumen, c: 3 } }
+    ];
+
+    // Ancho de columnas para impresión limpia (16 columnas A..P)
+    ws['!cols'] = [
+      { wch: 14 }, // A: Orden
+      { wch: 12 }, // B: Fecha
+      { wch: 16 }, // C: Vehiculo
+      { wch: 14 }, // D: Patente
+      { wch: 18 }, // E: Valor Hrs Operador
+      { wch: 28 }, // F: Nombre Cliente
+      { wch: 12 }, // G: Report
+      { wch: 18 }, // H: Valor Hora Servicio
+      { wch: 11 }, // I: Horas
+      { wch: 12 }, // J: Horas Maq
+      { wch: 16 }, // K: Total Servicio
+      { wch: 16 }, // L: Total Operador
+      { wch: 14 }, // M: Factura Nro
+      { wch: 15 }, // N: Validado Yiara
+      { wch: 20 }, // O: Hrs Dobles / Ajuste
+      { wch: 24 }  // P: Obs. Revisión
+    ];
+
+    const sheetName = limpiarNombrePestanaExcel(nombreTrabajador, pestanasUsadas);
+    XLSX.utils.book_append_sheet(wb, ws, sheetName);
+  }
+
+  let rangoNombre = 'Completo';
+  if (fechaDesdePersonal.value && fechaHastaPersonal.value) {
+    rangoNombre = `${fechaDesdePersonal.value}_a_${fechaHastaPersonal.value}`;
+  } else if (fechaDesdePersonal.value) {
+    rangoNombre = `desde_${fechaDesdePersonal.value}`;
+  } else if (fechaHastaPersonal.value) {
+    rangoNombre = `hasta_${fechaHastaPersonal.value}`;
+  } else {
+    rangoNombre = new Date().toISOString().slice(0, 10);
+  }
+
+  const fileName = `Horas_Operadores_Revision_Omar_${rangoNombre}.xlsx`;
+  XLSX.writeFile(wb, fileName);
+  emit('notificar', `Planilla ${fileName} generada exitosamente en formato de revisión Omar / Cierre RRHH.`);
+}
+
 // =========================================================================
 // LÓGICA SUBMENÚ 6: RH — ANEXO DE CONTRATO POR CAMBIO DE OBRA (REQ-1094)
 // =========================================================================
@@ -3485,6 +3897,85 @@ function fmtFechaGuionCL(dateStr) {
 
 function seleccionarEmpresaEmpleadoraRh(idEmp) {
   formAnexoRh.value.id_empresa_empleadora = Number(idEmp || 9);
+}
+
+// REQ-1193: Tripulación detectada en el proyecto/OT seleccionado (cruza tripulacion_ot, detalleJornadasRaw y reports_lista con padrón)
+const tripulacionProyectoSeleccionadoRh = computed(() => {
+  if (!proyectoSeleccionadoIdRh.value) return [];
+  const idProy = Number(proyectoSeleccionadoIdRh.value);
+  const p = procesosRaw.value.find(x => Number(x.id_proyecto) === idProy);
+  const codiProy = (p?.codi_proyecto || '').trim().toLowerCase();
+
+  const mapa = new Map();
+
+  function registrar(nombre, rol, rut, idUserParam = null, cargoParam = null) {
+    if (!nombre) return;
+    const cleanName = String(nombre).trim();
+    if (!cleanName || cleanName === 'Sin Asignar') return;
+    const norm = cleanName.toUpperCase();
+    if (mapa.has(norm)) return;
+
+    // Buscar en padrón combinado para obtener RUT y Cargo oficiales si están disponibles
+    const enPadron = padronTrabajadoresCombinadoRh.value.find(
+      x => x.nombre_completo.toUpperCase() === norm ||
+           (rut && x.rut && x.rut.replace(/[^0-9kK]/g, '').toUpperCase() === String(rut).replace(/[^0-9kK]/g, '').toUpperCase())
+    );
+
+    const cargoOficial = cargoParam || enPadron?.cargo || (rol === 'RIGGER' ? 'RIGGER CALIFICADO' : 'OPERADOR GRUA TELESCOPICA');
+    const rutOficial = enPadron?.rut || rut || '';
+    const idUserOficial = idUserParam || enPadron?.id_user || null;
+
+    mapa.set(norm, {
+      key_unico: enPadron?.key_unico || (idUserOficial ? `U-${idUserOficial}` : `TRIP-${norm}`),
+      id_user: idUserOficial,
+      nombre_completo: norm,
+      rut: rutOficial,
+      cargo: cargoOficial,
+      rol: rol || (cargoOficial.includes('RIGGER') ? 'RIGGER' : 'OPERADOR')
+    });
+  }
+
+  // 1. REQ-1193: Registrar primero personal programado/asignado a la OT antes de operar (tpry_rel_persona)
+  if (p && Array.isArray(p.tripulacion_ot)) {
+    for (const per of p.tripulacion_ot) {
+      registrar(per.nombre_completo, per.rol, per.rut, per.id_user, per.cargo);
+    }
+  }
+
+  // 2. Extraer desde detalleJornadasRaw (jornadas de la OT)
+  for (const d of detalleJornadasRaw.value) {
+    const matchId = d.id_proyecto && Number(d.id_proyecto) === idProy;
+    const matchCod = codiProy && (
+      (d.codi_proyecto && String(d.codi_proyecto).toLowerCase() === codiProy) ||
+      (d.orden && String(d.orden).toLowerCase() === codiProy)
+    );
+    if (matchId || matchCod) {
+      registrar(d.trabajador, d.rol, d.rut);
+    }
+  }
+
+  // 3. Extraer desde reports_lista del proyecto (soportando tanto operador como operador_nombre)
+  if (p && Array.isArray(p.reports_lista)) {
+    for (const rep of p.reports_lista) {
+      const opName = rep.operador || rep.operador_nombre;
+      const rigName = rep.rigger || rep.rigger_nombre;
+      const chofName = rep.chofer || rep.chofer_nombre;
+      if (opName) registrar(opName, 'OPERADOR', rep.operador_rut);
+      if (rigName) registrar(rigName, 'RIGGER', rep.rigger_rut);
+      if (chofName) registrar(chofName, 'OPERADOR', rep.chofer_rut);
+    }
+  }
+
+  return Array.from(mapa.values()).sort((a, b) => a.nombre_completo.localeCompare(b.nombre_completo));
+});
+
+function autocompletarDesdeTripulacionRh(trip) {
+  if (!trip) return;
+  formAnexoRh.value.id_user = trip.id_user || null;
+  formAnexoRh.value.trabajador_nombre = (trip.nombre_completo || '').toUpperCase();
+  if (trip.rut) formAnexoRh.value.trabajador_rut = trip.rut;
+  if (trip.cargo) formAnexoRh.value.trabajador_cargo = trip.cargo.toUpperCase();
+  trabajadorSeleccionadoIdRh.value = trip.key_unico || '';
 }
 
 function onAutocompletarTrabajadorRh() {
@@ -3568,9 +4059,49 @@ async function generarYDescargarAnexoRh() {
     alert('Por favor completa todos los campos obligatorios: Nombre, RUT y Cargo del empleado, Proyecto/Obra, Empresa Cliente y Ubicación.');
     return;
   }
+
+  // REQ-1193: Pre-apertura sincrónica de pestaña emergente para evitar bloqueo en Chrome/Edge
+  let popupWin = null;
+  try {
+    popupWin = window.open('', '_blank');
+    if (popupWin) {
+      popupWin.document.write(`
+        <!DOCTYPE html>
+        <html lang="es">
+          <head>
+            <meta charset="utf-8">
+            <title>Generando Anexo de Contrato - Grúas San Pablo</title>
+            <style>
+              body { background: #0a0f1d; color: #f1f5f9; font-family: system-ui, -apple-system, sans-serif; display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; margin: 0; text-align: center; }
+              .spinner { width: 44px; height: 44px; border: 4px solid rgba(245, 158, 11, 0.2); border-top-color: #f59e0b; border-radius: 50%; animation: spin 0.8s linear infinite; margin-bottom: 20px; }
+              @keyframes spin { to { transform: rotate(360deg); } }
+              h2 { font-size: 18px; margin: 0 0 8px 0; color: #fbbf24; font-weight: 800; letter-spacing: 0.5px; }
+              p { font-size: 13px; color: #94a3b8; margin: 0; }
+            </style>
+          </head>
+          <body>
+            <div class="spinner"></div>
+            <h2>Generando PDF Oficial de Anexo de Contrato...</h2>
+            <p>Por favor espera un momento mientras se estampa la firma y se archiva en la biblioteca.</p>
+          </body>
+        </html>
+      `);
+      popupWin.document.close();
+    }
+  } catch (e) {
+    console.warn('[PerspectivaContabilidad] No se pudo pre-abrir ventana emergente:', e);
+  }
+
+  // Sanitizar trabajador_rut quitando puntos antes de enviar en payload
+  const rutSanitizado = String(f.trabajador_rut || '').replace(/\./g, '').trim();
+  const payload = {
+    ...f,
+    trabajador_rut: rutSanitizado
+  };
+
   generandoAnexoRh.value = true;
   try {
-    const res = await api.post('/operaciones/edp/anexos-contrato', f);
+    const res = await api.post('/operaciones/edp/anexos-contrato', payload);
     if (res.data?.success && res.data.data) {
       if (Array.isArray(res.data.data.anexos)) {
         anexosRhRaw.value = res.data.data.anexos;
@@ -3579,13 +4110,28 @@ async function generarYDescargarAnexoRh() {
       }
       const nuevoAnexo = res.data.data.anexo;
       if (nuevoAnexo) {
-        abrirPdfAnexoRh(nuevoAnexo);
+        const urlRel = nuevoAnexo.url_pdf || ('/api/archivo/ver/' + nuevoAnexo.id_doc);
+        const resolvedUrl = resolverUrlArchivo(urlRel);
+        if (popupWin && !popupWin.closed) {
+          popupWin.location.href = resolvedUrl;
+        } else {
+          abrirPdfAnexoRh(nuevoAnexo);
+        }
+      } else if (popupWin && !popupWin.closed) {
+        popupWin.close();
       }
       emit('notificar', `Anexo de Contrato (${nuevoAnexo?.folio_anexo || 'RH'}) generado, archivado en Biblioteca de Persona y abierto para impresión.`);
+    } else {
+      if (popupWin && !popupWin.closed) popupWin.close();
     }
   } catch (err) {
+    if (popupWin && !popupWin.closed) {
+      try { popupWin.close(); } catch (_) {}
+    }
     console.error('[PerspectivaContabilidad] Error generando anexo RH:', err);
-    alert('Error al generar el Anexo de Contrato: ' + (err.response?.data?.message || err.message));
+    const msg = err.response?.data?.message || err.message;
+    const det = err.response?.data?.error;
+    alert('Error al generar el Anexo de Contrato: ' + msg + (det ? ` (${det})` : ''));
   } finally {
     generandoAnexoRh.value = false;
   }

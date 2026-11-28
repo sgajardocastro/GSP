@@ -348,9 +348,11 @@
                 ]"
                 :title="d.es_laboral === false
                   ? `${d.motivo_no_laboral || 'Fin de Semana / Feriado'} (${d.fecha}) — NO LABORAL. Usa el botón [+] de la esquina para habilitarlo como laboral.`
-                  : `Día ${d.dia} (${d.fecha}) — Clic para ver/editar horas. Usa la [✕] de la esquina para marcar como No Laboral.`"
+                  : (d.bloqueado_por_edp
+                      ? `Día ${d.dia} (${d.fecha}) — Protegido por Estado de Pago ${d.numero_edp || ('#' + d.id_edp)} (${d.estado_edp || 'EMITIDO'}). Clic para ver/editar horas.`
+                      : `Día ${d.dia} (${d.fecha}) — Clic para ver/editar horas. ${(d.id_reporte_avance || d.tiene_report) ? 'Usa la [✕] para anular report y marcar sin servicio.' : 'Usa la [✕] de la esquina para marcar como No Laboral.'}`)"
               >
-                <!-- Botón esquina independiente: [+] para pasar a Laboral | [✕] para pasar a No Laboral -->
+                <!-- Botón esquina independiente: [+] para pasar a Laboral | [🔒] Bloqueado por EDP | [✕] para pasar a No Laboral / Anular Report -->
                 <span
                   v-if="d.es_laboral === false"
                   @click.stop="cambiarEstadoLaboralDia(s, d, true)"
@@ -358,10 +360,18 @@
                   title="Habilitar este día como Día Laboral"
                 >+</span>
                 <span
+                  v-else-if="d.bloqueado_por_edp"
+                  @click.stop="cambiarEstadoLaboralDia(s, d, false)"
+                  class="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-amber-900/90 text-amber-200 border border-amber-400/60 text-[9px] font-bold flex items-center justify-center shadow cursor-pointer transition-transform hover:scale-110"
+                  :title="`🔒 Seguridad Contable: Incluido en EDP ${d.numero_edp || ('#' + d.id_edp)} (${d.estado_edp || 'EMITIDO'}). No puede ser anulado.`"
+                >🔒</span>
+                <span
                   v-else
                   @click.stop="cambiarEstadoLaboralDia(s, d, false)"
                   class="absolute -top-1 -right-1 w-3.5 h-3.5 rounded-full bg-slate-800 hover:bg-red-600 text-slate-300 hover:text-white text-[8px] font-black flex items-center justify-center shadow border border-white/20 cursor-pointer transition-transform hover:scale-110"
-                  title="Marcar este día como No Laboral (FDS / Festivo / Sin Faena)"
+                  :title="(d.id_reporte_avance || d.tiene_report)
+                    ? 'Anular report de este día y marcar jornada sin servicio (reenumera días de la OT)'
+                    : 'Marcar este día como No Laboral (FDS / Festivo / Sin Faena)'"
                 >✕</span>
 
                 <!-- Contenido Día No Laboral (Rojo: SÁB FDS / DOM FDS / FERIADO) -->
@@ -811,6 +821,18 @@
           </button>
 
           <div class="flex items-center gap-1.5">
+            <!-- Cierre Administrativo PMO 1 Clic para Viajes Pendientes -->
+            <button
+              v-if="puedeCerrarViajePmoCard(s)"
+              @click.stop="cerrarViajePmoDesdeTarjeta(s)"
+              :disabled="cerrandoViajeId === getViajeAbiertoTarjeta(s)?.id_log_desplazamiento"
+              type="button"
+              class="px-2.5 py-1 rounded bg-emerald-600/20 hover:bg-emerald-600 text-emerald-300 hover:text-white text-[11px] font-bold border border-emerald-500/40 transition-all flex items-center gap-1 cursor-pointer disabled:opacity-50"
+              title="Cerrar administrativamente este viaje pendiente desde Control de Gestión"
+            >
+              <span>{{ cerrandoViajeId === getViajeAbiertoTarjeta(s)?.id_log_desplazamiento ? '⏳ Cerrando...' : '✓ Cerrar Viaje (PMO)' }}</span>
+            </button>
+
             <!-- Botón Telemetría GPS de Ruta (REQ-1012) -->
             <button 
               v-if="tieneViajeDisponible(s)"
@@ -1175,8 +1197,10 @@
       v-if="modalMapaViajeAbierto"
       :visible="modalMapaViajeAbierto"
       :viaje="viajeSeleccionadoTelemetria"
+      :viajes-lista="viajesListaTelemetria"
       @close="modalMapaViajeAbierto = false"
       @update:visible="modalMapaViajeAbierto = $event"
+      @viaje-cerrado="onViajeCerradoPmo"
     />
 
     <!-- 6. Modal Visor de Report Diario FES Directo (REQ-1012 / SPEC-066) -->
@@ -1340,7 +1364,35 @@ const facturaDataModal = ref(null)
 // Modales de Telemetría GPS y Visor Report Directo (REQ-1012 / SPEC-066)
 const modalMapaViajeAbierto = ref(false)
 const viajeSeleccionadoTelemetria = ref(null)
+const viajesListaTelemetria = ref([])
 const cargandoViaje = ref(false)
+const cerrandoViajeId = ref(null)
+
+const currentUserControl = computed(() => {
+  try {
+    return JSON.parse(localStorage.getItem('user') || '{}')
+  } catch {
+    return {}
+  }
+})
+
+const esAutorizadoCerrarViajePmo = computed(() => {
+  const u = currentUserControl.value || {}
+  if (Boolean(u.es_admin) || Boolean(u.isAdmin)) return true
+  const idRol = Number(u.id_rol)
+  if ([1, 6, 31, 32, 35].includes(idRol)) return true
+  const email = String(u.email || '').toLowerCase()
+  const emailsAuth = ['sgajardo', 'controlflota@', 'jponce@', 'logistica@', 'omar.ghiselini@']
+  if (emailsAuth.some(e => email.includes(e))) return true
+  const rolesArr = Array.isArray(u.roles) ? u.roles : []
+  const rolesStr = [...rolesArr, u.name_rol, u.rol]
+    .filter(Boolean)
+    .map(r => String(r).toUpperCase())
+    .join(' ')
+  const tokensAuth = ['ADMIN', 'ADM_COM', 'COORD', 'GSP_PROG', 'GSP_APROB', 'CONTROL', 'GESTION', 'PMO', 'OPERAC', 'LOGIST', 'APROB']
+  if (tokensAuth.some(t => rolesStr.includes(t))) return true
+  return false
+})
 
 const modalVisorReportAbierto = ref(false)
 const reportSeleccionadoVisor = ref(null)
@@ -1394,21 +1446,119 @@ const esCapsulaSeleccionada = (s, d) => {
 
 const cambiarEstadoLaboralDia = async (s, d, nuevoEstadoLaboral) => {
   if (!s || !d || !d.fecha) return
+
+  // Nivel 0 (Seguridad Contable EDP — Req 3):
+  if (!nuevoEstadoLaboral && d.bloqueado_por_edp) {
+    const refEdp = d.numero_edp || ('#' + (d.id_edp || 'EDP'))
+    const stEdp = d.estado_edp ? ` (${d.estado_edp})` : ''
+    alert(`🔒 Seguridad Contable: El report de este día está incluido en el Estado de Pago ${refEdp}${stEdp} y no puede ser anulado ni eliminado para proteger la contabilidad.`)
+    return
+  }
+
+  const eq = getEquipoActivo(s)
+  const eqId = eq?.id_equipo || 0
+  const tieneReport = Boolean(d.id_reporte_avance || d.tiene_report)
+
+  // Nivel 1 (Detección previa en cliente cuando !nuevoEstadoLaboral y el día tiene report):
+  if (!nuevoEstadoLaboral && tieneReport) {
+    const horasOp = Number(d.horas_operadas_report || 0)
+    const esReforzada = Boolean(
+      horasOp > 0 ||
+      (d.tiene_termino_report && d.tiene_respaldo_firma) ||
+      d.report_firmado
+    )
+
+    if (!esReforzada) {
+      // Caso típico de report con 0 horas o JORNADA_EN_CURSO abierto por equivocación
+      const aceptar = confirm(
+        `Se detectó un Report con 0 horas en el Día ${d.dia || ''} (${d.fecha}).\n\n¿Desea anular este report, marcar el día sin servicio y reenumerar automáticamente los días correlativos de la OT?`
+      )
+      if (!aceptar) return
+    } else {
+      // Report con > 0 horas operadas o respaldado/firmado, sin EDP
+      const resumenActividad = horasOp > 0 ? `${horasOp} hrs operadas` : 'cierre/respaldo de jornada'
+      const stReport = d.estado_reporte || 'EMITIDO'
+      const confirmarReforzada = confirm(
+        `⚠️ ADVERTENCIA REFORZADA — REPORT CON ACTIVIDAD REGISTRADA\n\n` +
+        `El Día ${d.dia || ''} (${d.fecha}) registra ${resumenActividad} (Estado: ${stReport}).\n\n` +
+        `Al continuar, este report será ARCHIVADO/ANULADO y los días correlativos restantes de la OT se reenumerarán automáticamente.\n\n` +
+        `¿Confirma que desea anular definitivamente este report?`
+      )
+      if (!confirmarReforzada) return
+    }
+  }
+
   try {
     guardandoOverride.value = true
-    const { data } = await apiAxios.post('/operaciones/control-vivo/override-hito', {
+    const payload = {
       id_proyecto: s.id_proyecto,
+      id_equipo: eqId,
       fecha: d.fecha,
       clave_actividad: 'TOGGLE_DIA_LABORAL',
-      es_laboral: Boolean(nuevoEstadoLaboral)
-    })
+      es_laboral: Boolean(nuevoEstadoLaboral),
+      confirmar_anulacion_report: Boolean(!nuevoEstadoLaboral && tieneReport),
+      motivo: !nuevoEstadoLaboral && tieneReport ? 'Anulación de report y día sin servicio desde Ribbon PMO' : undefined
+    }
+
+    const { data } = await apiAxios.post('/operaciones/control-vivo/override-hito', payload)
+
+    // Nivel 2 (Fallback si el backend responde requires_confirmation):
+    if (data?.requires_confirmation) {
+      const repDet = data.report_detectado || {}
+      const repHoras = Number(repDet.horas_operadas || 0)
+      let aceptar = false
+      if (data.requiere_advertencia_reforzada) {
+        const actDesc = repHoras > 0 ? `${repHoras} hrs operadas` : 'cierre/respaldo de jornada'
+        aceptar = confirm(
+          `⚠️ ADVERTENCIA REFORZADA — REPORT CON ACTIVIDAD REGISTRADA\n\n` +
+          `El Día ${repDet.dia_correlativo || d.dia || ''} (${repDet.fecha_reporte_iso || d.fecha}) registra ${actDesc} (Estado: ${repDet.estado_reporte || 'EMITIDO'}).\n\n` +
+          `Al continuar, este report será ARCHIVADO/ANULADO y los días correlativos restantes de la OT se reenumerarán automáticamente.\n\n` +
+          `¿Confirma que desea anular definitivamente este report?`
+        )
+      } else {
+        aceptar = confirm(
+          `Se detectó un Report con 0 horas en el Día ${repDet.dia_correlativo || d.dia || ''} (${repDet.fecha_reporte_iso || d.fecha}).\n\n` +
+          `¿Desea anular este report, marcar el día sin servicio y reenumerar automáticamente los días correlativos de la OT?`
+        )
+      }
+      if (!aceptar) return
+
+      const { data: dataConf } = await apiAxios.post('/operaciones/control-vivo/override-hito', {
+        ...payload,
+        confirmar_anulacion_report: true,
+        motivo: 'Anulación de report y día sin servicio desde Ribbon PMO'
+      })
+
+      if (dataConf && dataConf.success) {
+        if (!nuevoEstadoLaboral) {
+          const copia = { ...selectedFechaByOt.value }
+          delete copia[s.id_proyecto]
+          selectedFechaByOt.value = copia
+        } else {
+          selectedFechaByOt.value = { ...selectedFechaByOt.value, [s.id_proyecto]: d.fecha }
+        }
+        await cargarDatos()
+        return
+      }
+    }
+
     if (data && data.success) {
-      selectedFechaByOt.value = { ...selectedFechaByOt.value, [s.id_proyecto]: d.fecha }
+      if (!nuevoEstadoLaboral) {
+        const copia = { ...selectedFechaByOt.value }
+        delete copia[s.id_proyecto]
+        selectedFechaByOt.value = copia
+      } else {
+        selectedFechaByOt.value = { ...selectedFechaByOt.value, [s.id_proyecto]: d.fecha }
+      }
       await cargarDatos()
     }
   } catch (err) {
     console.error('Error cambiando estado laboral del día:', err)
-    alert('❌ No se pudo cambiar el estado del día: ' + (err.response?.data?.message || err.message))
+    if (err.response?.status === 409 || err.response?.data?.codigo === 'BLOQUEADO_POR_EDP') {
+      alert('🔒 ' + (err.response?.data?.error || err.response?.data?.message || 'Bloqueado por Estado de Pago emitido.'))
+    } else {
+      alert('❌ No se pudo cambiar el estado del día: ' + (err.response?.data?.error || err.response?.data?.message || err.message))
+    }
   } finally {
     guardandoOverride.value = false
   }
@@ -1953,28 +2103,80 @@ const abrirExpedienteDesdeModal = (idProyecto) => {
   emit('abrir-proyecto', idProyecto)
 }
 
+// Cierre Administrativo PMO de Viajes Pendientes en 1 Clic
+const getViajeAbiertoTarjeta = (s) => {
+  if (!s) return null
+  const jornada = getJornadaSeleccionada(s)
+  const eq = getEquipoActivo(s)
+  const candidatos = [jornada?.viaje_resumen, eq?.viaje_resumen, s?.viaje_resumen].filter(Boolean)
+  return candidatos.find(v => {
+    if (!v?.id_log_desplazamiento) return false
+    const estTray = String(v.estado_trayecto || '').toUpperCase()
+    const estViaje = String(v.estado_viaje || '').toUpperCase()
+    return ['ASIGNADO', 'EN_RUTA'].includes(estTray) || ['ASIGNADO', 'EN_RUTA'].includes(estViaje)
+  }) || null
+}
+
+const puedeCerrarViajePmoCard = (s) => {
+  return esAutorizadoCerrarViajePmo.value && Boolean(getViajeAbiertoTarjeta(s))
+}
+
+const cerrarViajePmoDesdeTarjeta = async (s) => {
+  const v = getViajeAbiertoTarjeta(s)
+  if (!v?.id_log_desplazamiento) return
+  if (!window.confirm(`¿Cerrar administrativamente el viaje pendiente (${v.tipo_trayecto || 'VIAJE'} • OT ${s.codigo_ot || s.id_proyecto}) desde Control de Gestión (PMO)?`)) {
+    return
+  }
+  cerrandoViajeId.value = v.id_log_desplazamiento
+  try {
+    const { data } = await apiAxios.post(`/operaciones/viaje/cerrar-administrativo/${v.id_log_desplazamiento}`, {
+      id_user: currentUserControl.value?.id_user,
+      motivo: 'Cerrado administrativamente por Control de Gestión (PMO)'
+    })
+    if (data?.success !== false) {
+      alert('✅ Viaje cerrado administrativamente por Control de Gestión (PMO).')
+      await cargarDatos()
+    } else {
+      alert(`❌ No se pudo cerrar el viaje: ${data?.error || data?.message || 'Error desconocido'}`)
+    }
+  } catch (err) {
+    console.error('Error al cerrar viaje administrativamente:', err)
+    alert('❌ Error al cerrar viaje: ' + (err.response?.data?.error || err.response?.data?.message || err.message))
+  } finally {
+    cerrandoViajeId.value = null
+  }
+}
+
+const onViajeCerradoPmo = () => {
+  cargarDatos()
+}
+
 // Métodos de Telemetría GPS y Visor Report Directo (REQ-1012 / SPEC-066)
 const abrirTelemetriaViaje = async (s, jornadaParam = null) => {
   if (!s) return
   const jornada = jornadaParam || getJornadaSeleccionada(s)
   cargandoViaje.value = true
+  viajesListaTelemetria.value = []
   try {
-    // Si la jornada ya contiene el viaje_resumen con token
-    const token = jornada?.viaje_resumen?.token_viaje
-    if (token) {
-      const { data } = await apiAxios.get(`/operaciones/viaje/${token}`)
-      if (data) {
-        viajeSeleccionadoTelemetria.value = data
-        modalMapaViajeAbierto.value = true
-        return
-      }
+    const [resProyecto, resToken] = await Promise.all([
+      apiAxios.get(`/operaciones/viaje/proyecto/${s.id_proyecto}`).catch(() => null),
+      jornada?.viaje_resumen?.token_viaje
+        ? apiAxios.get(`/operaciones/viaje/${jornada.viaje_resumen.token_viaje}`).catch(() => null)
+        : Promise.resolve(null)
+    ])
+
+    const viajes = Array.isArray(resProyecto?.data)
+      ? resProyecto.data
+      : (Array.isArray(resProyecto?.data?.data) ? resProyecto.data.data : [])
+    viajesListaTelemetria.value = viajes
+
+    if (resToken?.data) {
+      viajeSeleccionadoTelemetria.value = resToken.data
+      modalMapaViajeAbierto.value = true
+      return
     }
 
-    // Consulta de respaldo por ID de Proyecto
-    const { data } = await apiAxios.get(`/operaciones/viaje/proyecto/${s.id_proyecto}`)
-    const viajes = Array.isArray(data) ? data : (data.data || [])
     if (viajes.length > 0) {
-      // Si tenemos jornada con id_log_desplazamiento específico
       let viajeTarget = null
       if (jornada?.viaje_resumen?.id_log_desplazamiento) {
         viajeTarget = viajes.find(v => v.id_log_desplazamiento === jornada.viaje_resumen.id_log_desplazamiento)

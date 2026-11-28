@@ -3,7 +3,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const notificacionService = require('../services/notificacionService');
-const { generarPdfReportDiario } = require('../services/reportDiarioPdfService');
+const { generarPdfReportDiario, esBorradorReportObsoleto } = require('../services/reportDiarioPdfService');
 const { isLineaCobroUnico, calcularSubtotalLinea } = require('../utils/lineaCobroUnico');
 const { conciliarEdpProyectoCanonica, calcularLiquidacionProyecto } = require('../services/motorValorizacionService');
 const { formatearCondicionPagoCrm } = require('../services/edpPdfService');
@@ -74,25 +74,103 @@ function obtenerLineasOperativasVigentes(jsonField = {}) {
   if (enviadas.length > 0 && Array.isArray(enviadas[0].lineas_snapshot) && enviadas[0].lineas_snapshot.length > 0) {
     return enviadas[0].lineas_snapshot;
   }
-  return Array.isArray(crmV1.lineas_servicio) ? crmV1.lineas_servicio : (Array.isArray(jf.lineas_servicio) ? jf.lineas_servicio : []);
+  if (Array.isArray(crmV1.lineas_servicio) && crmV1.lineas_servicio.length > 0) return crmV1.lineas_servicio;
+  if (Array.isArray(crmV1.lineas) && crmV1.lineas.length > 0) return crmV1.lineas;
+  if (Array.isArray(crmV1.snapshot_comercial?.lines) && crmV1.snapshot_comercial.lines.length > 0) return crmV1.snapshot_comercial.lines;
+  return Array.isArray(jf.lineas_servicio) ? jf.lineas_servicio : (Array.isArray(jf.lineas) ? jf.lineas : []);
 }
 
-function resolverPisoMinimoContractualOT(jsonField = {}, targetIdEquipo = null) {
+function esModalidadValorFijoOT(jsonField = {}, targetIdEquipo = null) {
   try {
     const jf = typeof jsonField === 'string' ? JSON.parse(jsonField || '{}') : (jsonField || {});
     const lineas = obtenerLineasOperativasVigentes(jf);
     const eqIdNum = Number(targetIdEquipo || 0);
 
     let lineaEquipo = eqIdNum > 0
-      ? lineas.find(l => l && (Number(l.equipo_asignado_id) === eqIdNum || Number(l.id_equipo) === eqIdNum) && (Number(l.pisoMinimo || l.cantidad_horas || 0) > 0 || String(l.unidad || '').toUpperCase().includes('MES')))
+      ? lineas.find(l => l && (Number(l.equipo_asignado_id) === eqIdNum || Number(l.id_equipo) === eqIdNum))
+      : null;
+
+    if (lineaEquipo) {
+      const u = String(lineaEquipo.unidad || lineaEquipo.unidad_medida || lineaEquipo.um || '').toUpperCase();
+      const d = String(lineaEquipo.descripcion || lineaEquipo.glosa || lineaEquipo.detalle || '').toUpperCase();
+      if (u.includes('FIJO') || u.includes('GLOBAL') || u.includes('SUMA ALZADA') || d.includes('VALOR FIJO')) {
+        return true;
+      }
+    }
+
+    const tieneLineaValorFijo = lineas.some(l => {
+      if (!l) return false;
+      const u = String(l.unidad || l.unidad_medida || l.um || '').toUpperCase();
+      const d = String(l.descripcion || l.glosa || l.detalle || '').toUpperCase();
+      return u.includes('FIJO') || u.includes('GLOBAL') || u.includes('SUMA ALZADA') || d.includes('VALOR FIJO');
+    });
+    if (tieneLineaValorFijo) return true;
+
+    const crm = jf.crm_v1 || {};
+    const cotiz = crm.cotizacion || {};
+    const snap = crm.snapshot_comercial || {};
+    const ejec = jf.ejecucion_v1 || {};
+    const serv = ejec.servicio || {};
+    const crmUnidad = String(
+      cotiz.unidad ||
+      snap.unidad ||
+      jf.unidad_cobro ||
+      serv.unidad_cobro ||
+      ''
+    ).toUpperCase();
+    if (crmUnidad.includes('FIJO') || crmUnidad.includes('GLOBAL') || crmUnidad.includes('SUMA ALZADA')) {
+      return true;
+    }
+  } catch (e) {
+    console.warn('[SPEC-088] Error en esModalidadValorFijoOT:', e.message);
+  }
+  return false;
+}
+
+function resolverModalidadCobroOT(jsonField = {}, targetIdEquipo = null) {
+  try {
+    const jf = typeof jsonField === 'string' ? JSON.parse(jsonField || '{}') : (jsonField || {});
+    if (esModalidadValorFijoOT(jf, targetIdEquipo)) {
+      return 'VALOR_FIJO';
+    }
+    const lineas = obtenerLineasOperativasVigentes(jf);
+    const eqIdNum = Number(targetIdEquipo || 0);
+    const lineaEquipo = eqIdNum > 0
+      ? lineas.find(l => l && (Number(l.equipo_asignado_id) === eqIdNum || Number(l.id_equipo) === eqIdNum))
+      : null;
+    const esUnidadMensual = lineaEquipo
+      ? String(lineaEquipo?.unidad || '').toUpperCase().includes('MES')
+      : lineas.some(l => String(l?.unidad || '').toUpperCase().includes('MES'));
+    if (esUnidadMensual) {
+      return 'HRS_MES';
+    }
+  } catch (e) {
+    console.warn('[SPEC-088] Error en resolverModalidadCobroOT:', e.message);
+  }
+  return 'HRS_DIA';
+}
+
+function resolverPisoMinimoContractualOT(jsonField = {}, targetIdEquipo = null) {
+  try {
+    const jf = typeof jsonField === 'string' ? JSON.parse(jsonField || '{}') : (jsonField || {});
+
+    // SPEC-088 INV-9: En servicios de Valor Fijo, el piso mínimo diario de cobro al cliente es estrictamente 0.00
+    if (esModalidadValorFijoOT(jf, targetIdEquipo)) {
+      return 0.0;
+    }
+
+    const lineas = obtenerLineasOperativasVigentes(jf);
+    const eqIdNum = Number(targetIdEquipo || 0);
+
+    let lineaEquipo = eqIdNum > 0
+      ? lineas.find(l => l && (Number(l.equipo_asignado_id) === eqIdNum || Number(l.id_equipo) === eqIdNum))
       : null;
 
     if (!lineaEquipo) {
       lineaEquipo = lineas.find(l => {
         if (!l) return false;
         const t = String(l.tipo || '').toUpperCase();
-        return (t.includes('GRUA') || t.includes('GRÚA') || t.includes('CAMION') || t.includes('CAMIÓN') || t.includes('MAQUINARIA')) &&
-               (Number(l.pisoMinimo || l.cantidad_horas || 0) > 0 || String(l.unidad || '').toUpperCase().includes('MES'));
+        return (t.includes('GRUA') || t.includes('GRÚA') || t.includes('CAMION') || t.includes('CAMIÓN') || t.includes('MAQUINARIA'));
       });
     }
     if (!lineaEquipo) {
@@ -105,10 +183,10 @@ function resolverPisoMinimoContractualOT(jsonField = {}, targetIdEquipo = null) 
 
     // REQ-1109: Servicios mensuales no aplican piso mínimo diario de horas (acumulan horas reales al mes)
     if (esUnidadMensual) {
-      return 0;
+      return 0.0;
     }
 
-    if (lineaEquipo && lineaEquipo.pisoMinimo !== undefined && lineaEquipo.pisoMinimo !== null && Number(lineaEquipo.pisoMinimo) > 0 && Number(lineaEquipo.pisoMinimo) <= 24) {
+    if (lineaEquipo && lineaEquipo.pisoMinimo !== undefined && lineaEquipo.pisoMinimo !== null && Number(lineaEquipo.pisoMinimo) >= 0 && Number(lineaEquipo.pisoMinimo) <= 24) {
       return Number(lineaEquipo.pisoMinimo);
     }
     if (lineaEquipo && lineaEquipo.cantidad_horas && Number(lineaEquipo.cantidad_horas) > 0 && Number(lineaEquipo.cantidad_horas) <= 24) {
@@ -409,6 +487,7 @@ async function getReportesConsumidosOT(id_proyecto, dbClient) {
     FROM tedp_reporte_avance
     WHERE id_proyecto = $1
       AND estado_reporte != 'JORNADA_EN_CURSO'
+      AND COALESCE(estado_reporte, '') != 'ANULADO'
       AND (token_report IS NULL OR token_report NOT LIKE 'FLT-%')
   `;
   const res = await dbClient.query(q, [id_proyecto]);
@@ -435,7 +514,8 @@ async function resolverJornadaActiva(dbClient, id_proyecto, { id_reporte_avance 
   if (id_reporte_avance) {
     const byId = await dbClient.query(
       `SELECT ${selectCols} FROM tedp_reporte_avance ra
-       WHERE ra.id_reporte_avance = $1 AND ra.id_proyecto = $2 AND ra.estado_reporte = 'JORNADA_EN_CURSO'`,
+       WHERE ra.id_reporte_avance = $1 AND ra.id_proyecto = $2 AND ra.estado_reporte = 'JORNADA_EN_CURSO'
+         AND COALESCE(ra.estado_reporte, '') != 'ANULADO'`,
       [id_reporte_avance, id_proyecto]
     );
     if (byId.rows.length > 0) {
@@ -451,12 +531,14 @@ async function resolverJornadaActiva(dbClient, id_proyecto, { id_reporte_avance 
          WHERE c.id_proyecto = ra.id_proyecto
            AND c.id_reporte_avance <> ra.id_reporte_avance
            AND c.estado_reporte <> 'JORNADA_EN_CURSO'
+           AND COALESCE(c.estado_reporte, '') != 'ANULADO'
            AND c.fecha_reporte = ra.fecha_reporte
            AND (c.id_equipo = ra.id_equipo OR ra.id_equipo IS NULL)
            AND (c.token_report IS NULL OR c.token_report NOT LIKE 'FLT-%')
        ) AS tiene_cierre_mismo_dia
      FROM tedp_reporte_avance ra
      WHERE ra.id_proyecto = $1 AND ra.estado_reporte = 'JORNADA_EN_CURSO'
+       AND COALESCE(ra.estado_reporte, '') != 'ANULADO'
      ORDER BY ra.id_reporte_avance DESC`,
     [id_proyecto]
   );
@@ -560,12 +642,13 @@ const reportDiarioController = {
       const eqRes = await db.query(eqSql, [id_proyecto]);
       let equipos = eqRes.rows;
       if (equipos.length > 1) {
-        const hoyCl = new Date(Date.now() - 3 * 3600 * 1000).toISOString().slice(0, 10);
-        const vigentesHoy = equipos.filter(eq =>
-          (!eq.fecha_ini_cl || hoyCl >= eq.fecha_ini_cl) &&
-          (!eq.fecha_fin_cl || hoyCl <= eq.fecha_fin_cl)
+        // SPEC-088 INV-11: Control estricto de periodo de asignación por fecha_reporte o fecha solicitada
+        const fechaRef = (req.query.fecha || req.query.fecha_reporte || '').trim() || new Date(Date.now() - 3 * 3600 * 1000).toISOString().slice(0, 10);
+        const vigentesFecha = equipos.filter(eq =>
+          (!eq.fecha_ini_cl || fechaRef >= eq.fecha_ini_cl) &&
+          (!eq.fecha_fin_cl || fechaRef <= eq.fecha_fin_cl)
         );
-        if (vigentesHoy.length > 0) equipos = vigentesHoy;
+        if (vigentesFecha.length > 0) equipos = vigentesFecha;
       }
 
       // SPEC-136: Erradicación total de fallbacks a json_field (crm_v1 / ejecucion_v1).
@@ -678,6 +761,7 @@ const reportDiarioController = {
           token_report
         FROM tedp_reporte_avance
         WHERE id_proyecto = $1
+          AND COALESCE(estado_reporte, '') != 'ANULADO'
           AND (token_report IS NULL OR token_report NOT LIKE 'FLT-%')
         ORDER BY fecha_reporte ASC, dia_correlativo ASC, id_reporte_avance ASC;
       `;
@@ -755,12 +839,14 @@ const reportDiarioController = {
       }
 
       // Horas mínimas contractuales configuradas en la propuesta / OT (REQ-1100: cotización enviada vigente)
+      const modalidadCobro = resolverModalidadCobroOT(proyecto.json_field || {}, targetIdEquipo);
       let horasMinimas = resolverPisoMinimoContractualOT(proyecto.json_field || {}, targetIdEquipo);
 
-      // Sincronizar jornada en curso si tenía un piso antiguo
-      if (jornadaActiva && Number(jornadaActiva.horas_minimas) !== Number(horasMinimas)) {
+      // Sincronizar jornada en curso si tenía un piso antiguo o unidad incorrecta
+      if (jornadaActiva && (Number(jornadaActiva.horas_minimas) !== Number(horasMinimas) || (modalidadCobro === 'VALOR_FIJO' && jornadaActiva.unidad_cobro !== 'VALOR_FIJO'))) {
         jornadaActiva.horas_minimas = horasMinimas;
-        await db.query('UPDATE tedp_reporte_avance SET horas_minimas = $1 WHERE id_reporte_avance = $2', [horasMinimas, jornadaActiva.id_reporte_avance]);
+        jornadaActiva.unidad_cobro = modalidadCobro;
+        await db.query('UPDATE tedp_reporte_avance SET horas_minimas = $1, unidad_cobro = $2 WHERE id_reporte_avance = $3', [horasMinimas, modalidadCobro, jornadaActiva.id_reporte_avance]);
       }
 
       // Calcular total de días autorizados de la OT (Spec 63 / REQ-042)
@@ -850,11 +936,13 @@ const reportDiarioController = {
       const fechaBase = fecha_reporte.split('T')[0];
       const fecha_inicio_servicio = hora_inicio ? `${fechaBase} ${hora_inicio}:00` : null;
 
-      // Resolver pisoMinimo contractual del Estructurador Comercial de la OT (REQ-1100)
+      // Resolver modalidad y pisoMinimo contractual del Estructurador Comercial de la OT (REQ-1100 / SPEC-088)
       let horasMinimasOT = 8.0;
+      let modalidadCobroOT = 'HRS_DIA';
       try {
         const pryRes = await db.query('SELECT json_field FROM tpry_proyecto WHERE id_proyecto = $1', [id_proyecto]);
         if (pryRes.rows.length > 0) {
+          modalidadCobroOT = resolverModalidadCobroOT(pryRes.rows[0].json_field || {}, id_equipo);
           horasMinimasOT = resolverPisoMinimoContractualOT(pryRes.rows[0].json_field || {}, id_equipo);
         }
       } catch (e) {
@@ -867,7 +955,7 @@ const reportDiarioController = {
       if (id_equipo && (horometro_inicio !== undefined && horometro_inicio !== null && horometro_inicio !== '')) {
         const eqAcumRes = await db.query(
           `SELECT COALESCE(horometro_grua_acumulado, 0) AS h_grua, COALESCE(odometro_acumulado, 0) AS odo,
-                  (SELECT MAX(horometro_termino) FROM tedp_reporte_avance WHERE id_equipo = $1 AND horometro_termino IS NOT NULL) AS max_rep_horo
+                  (SELECT MAX(horometro_termino) FROM tedp_reporte_avance WHERE id_equipo = $1 AND horometro_termino IS NOT NULL AND COALESCE(estado_reporte, '') != 'ANULADO') AS max_rep_horo
            FROM tequ_equipo WHERE id_equipo = $1`,
           [id_equipo]
         );
@@ -892,6 +980,7 @@ const reportDiarioController = {
           FROM tedp_reporte_avance
           WHERE id_proyecto = $1 
             AND (id_equipo = $2 OR $2 IS NULL)
+            AND COALESCE(estado_reporte, '') != 'ANULADO'
             AND (token_report IS NULL OR token_report NOT LIKE 'FLT-%')
           ORDER BY fecha_reporte DESC, id_reporte_avance DESC;
         `;
@@ -956,11 +1045,12 @@ const reportDiarioController = {
             foto_tablero_inicio = COALESCE($7, foto_tablero_inicio),
             foto_odometro_inicio = COALESCE($8, foto_odometro_inicio),
             horas_minimas = $9,
-            device_timestamp = COALESCE($10, device_timestamp),
-            id_doc_foto_inicio = COALESCE($11, id_doc_foto_inicio),
-            id_doc_foto_odometro_inicio = COALESCE($12, id_doc_foto_odometro_inicio),
+            unidad_cobro = $10,
+            device_timestamp = COALESCE($11, device_timestamp),
+            id_doc_foto_inicio = COALESCE($12, id_doc_foto_inicio),
+            id_doc_foto_odometro_inicio = COALESCE($13, id_doc_foto_odometro_inicio),
             estado_jornada = 'JORNADA_EN_CURSO'
-          WHERE id_reporte_avance = $13
+          WHERE id_reporte_avance = $14
           RETURNING *;
         `;
         const upRes = await db.query(updateSql, [
@@ -973,6 +1063,7 @@ const reportDiarioController = {
           fotoTableroIniFinal,
           fotoOdometroIniFinal,
           horasMinimasOT,
+          modalidadCobroOT,
           deviceTs,
           idDocFotoIni,
           idDocOdoIni,
@@ -1025,7 +1116,7 @@ const reportDiarioController = {
           id_user_rigger || null,
           dia_correlativo || 1,
           fecha_reporte,
-          'HRS_DIA',
+          modalidadCobroOT,
           fecha_inicio_servicio,
           horometro_inicio || null,
           odometro_inicio || null,
@@ -1139,7 +1230,44 @@ const reportDiarioController = {
           COALESCE(u_val.name_frst || ' ' || u_val.apellido_pat, 'Analista GSP') AS validador_nombre,
           p.codi_proyecto,
           COALESCE(p.json_field->'crm_v1'->>'obra_nombre', p.json_field->>'obra_nombre', p.nombre_proyecto, 'Faena') AS obra_nombre,
-          p.json_field AS proyecto_json
+          p.json_field AS proyecto_json,
+          COALESCE(p.json_field->'crm_v1'->'contacto_obj'->>'correo', p.json_field->'crm_v1'->>'contacto_email', p.json_field->'crm_v1'->>'cliente_email', p.json_field->>'cliente_email', '') AS cliente_email,
+          COALESCE(p.json_field->'crm_v1'->'contacto_obj'->>'telefono', p.json_field->'crm_v1'->>'representante_telefono', p.json_field->'crm_v1'->>'telefono_contacto', p.json_field->'cliente'->>'telefono', '') AS cliente_telefono,
+          edp.numero_edp,
+          edp.estado_edp,
+          edp.tipo_emision AS tipo_emision_edp,
+          edp.correlativo_edp,
+          edp.folio_factura_erp,
+          (
+            SELECT COALESCE(
+              json_agg(
+                json_build_object(
+                  'id_edp', ei.id_edp,
+                  'numero_edp', ei.numero_edp,
+                  'estado_edp', ei.estado_edp,
+                  'fecha_emision', ei.fecha_emision
+                )
+                ORDER BY ei.correlativo_edp ASC, ei.id_edp ASC
+              ),
+              '[]'::json
+            )
+            FROM tedp_estado_pago_reporte epr
+            JOIN tedp_estado_pago ei ON epr.id_edp = ei.id_edp
+            WHERE epr.id_reporte_avance = r.id_reporte_avance
+              AND ei.naturaleza_edp = 'INFORMATIVO'
+              AND COALESCE(ei.estado_edp, '') != 'ANULADO'
+          ) AS edps_informativos,
+          CASE WHEN edp.id_edp IS NOT NULL AND COALESCE(edp.estado_edp, '') != 'ANULADO' THEN edp.id_edp ELSE NULL END AS edp_id_activo,
+          CASE 
+            WHEN (edp.id_edp IS NOT NULL AND COALESCE(edp.estado_edp, '') != 'ANULADO')
+              OR EXISTS (
+                SELECT 1 FROM tedp_estado_pago_reporte epr_b
+                JOIN tedp_estado_pago ei_b ON epr_b.id_edp = ei_b.id_edp
+                WHERE epr_b.id_reporte_avance = r.id_reporte_avance
+                  AND COALESCE(ei_b.estado_edp, '') != 'ANULADO'
+              ) THEN true
+            ELSE false
+          END AS bloqueado_por_edp
         FROM tedp_reporte_avance r
         JOIN tpry_proyecto p ON r.id_proyecto = p.id_proyecto
         LEFT JOIN tpar_empresas clt ON p.id_empresa_cliente = clt.id_empresa
@@ -1147,7 +1275,9 @@ const reportDiarioController = {
         LEFT JOIN tsec_users u_op ON r.id_user_operador = u_op.id_user
         LEFT JOIN tsec_users u_rig ON r.id_user_rigger = u_rig.id_user
         LEFT JOIN tsec_users u_val ON r.id_user_validador = u_val.id_user
+        LEFT JOIN tedp_estado_pago edp ON r.id_edp = edp.id_edp
         WHERE r.id_proyecto = $1
+          AND COALESCE(r.estado_reporte, '') != 'ANULADO'
         ORDER BY r.fecha_reporte ASC, r.dia_correlativo ASC;
       `;
       const [result, viajesRes, catalogoTarifas] = await Promise.all([
@@ -1241,6 +1371,8 @@ const reportDiarioController = {
           ra.ajustes_analista,
           p.codi_proyecto,
           p.json_field AS proyecto_json,
+          COALESCE(p.json_field->'crm_v1'->'contacto_obj'->>'correo', p.json_field->'crm_v1'->>'contacto_email', p.json_field->'crm_v1'->>'cliente_email', p.json_field->>'cliente_email', '') AS cliente_email,
+          COALESCE(p.json_field->'crm_v1'->'contacto_obj'->>'telefono', p.json_field->'crm_v1'->>'representante_telefono', p.json_field->'crm_v1'->>'telefono_contacto', p.json_field->'cliente'->>'telefono', '') AS cliente_telefono,
           COALESCE(p.nombre_proyecto, 'Servicio') AS nombre_proyecto,
           COALESCE(clt.razon_social, clt.name_empresa, p.json_field->'crm_v1'->>'cliente_nombre', 'Cliente') AS cliente_nombre,
           COALESCE(p.json_field->'crm_v1'->>'obra_nombre', p.json_field->>'obra_nombre', 'Faena') AS obra_nombre,
@@ -1248,7 +1380,14 @@ const reportDiarioController = {
           COALESCE(e.modelo, '') AS equipo_modelo,
           COALESCE(u_op.name_frst || ' ' || u_op.apellido_pat, 'Operador') AS operador_nombre,
           CASE WHEN ra.id_user_rigger IS NOT NULL THEN (u_rig.name_frst || ' ' || u_rig.apellido_pat) ELSE NULL END AS rigger_nombre,
-          COALESCE(u_val.name_frst || ' ' || u_val.apellido_pat, 'Analista GSP') AS validador_nombre
+          COALESCE(u_val.name_frst || ' ' || u_val.apellido_pat, 'Analista GSP') AS validador_nombre,
+          ra.id_edp,
+          edp.numero_edp,
+          edp.estado_edp,
+          edp.tipo_emision AS tipo_emision_edp,
+          edp.correlativo_edp,
+          CASE WHEN edp.id_edp IS NOT NULL AND COALESCE(edp.estado_edp, '') != 'ANULADO' THEN edp.id_edp ELSE NULL END AS edp_id_activo,
+          CASE WHEN edp.id_edp IS NOT NULL AND COALESCE(edp.estado_edp, '') != 'ANULADO' THEN true ELSE false END AS bloqueado_por_edp
         FROM tedp_reporte_avance ra
         LEFT JOIN tpry_proyecto p ON ra.id_proyecto = p.id_proyecto
         LEFT JOIN tpar_empresas clt ON p.id_empresa_cliente = clt.id_empresa
@@ -1256,6 +1395,9 @@ const reportDiarioController = {
         LEFT JOIN tsec_users u_op ON ra.id_user_operador = u_op.id_user
         LEFT JOIN tsec_users u_rig ON ra.id_user_rigger = u_rig.id_user
         LEFT JOIN tsec_users u_val ON ra.id_user_validador = u_val.id_user
+        LEFT JOIN tedp_estado_pago edp ON ra.id_edp = edp.id_edp
+        WHERE COALESCE(ra.estado_reporte, '') != 'ANULADO'
+          AND (ra.token_report IS NULL OR ra.token_report NOT LIKE 'FLT-%')
         ORDER BY 
           CASE WHEN ra.estado_reporte = 'PENDIENTE_VALIDACION' THEN 0 ELSE 1 END,
           ra.fecha_reporte DESC,
@@ -1317,9 +1459,11 @@ const reportDiarioController = {
         LEFT JOIN tpar_empresas clt ON p.id_empresa_cliente = clt.id_empresa
         LEFT JOIN tits_informe_termino its ON p.id_proyecto = its.id_proyecto
         LEFT JOIN tedp_reporte_avance ra ON p.id_proyecto = ra.id_proyecto
+          AND COALESCE(ra.estado_reporte, '') != 'ANULADO'
+          AND (ra.token_report IS NULL OR ra.token_report NOT LIKE 'FLT-%')
         WHERE p.id_proyecto_estado >= 4
           AND (
-            its.id_its IS NOT NULL
+            UPPER(COALESCE(its.estado_its, '')) IN ('CONCLUIDO', 'APROBADO', 'EN_REVISION_OPERACIONES', 'EN_REVISION_CONTABILIDAD')
             OR p.id_proyecto_estado >= 6
             OR (p.json_field->'ejecucion_v1'->>'retorno_concluido')::boolean = true
             OR (
@@ -1332,11 +1476,43 @@ const reportDiarioController = {
         LIMIT 50;
       `;
       const otsRes = await db.query(otsQuery);
+      const otIdsList = otsRes.rows.map(o => Number(o.id_proyecto)).filter(Boolean);
+      const edpPorOtMap = new Map();
+      if (otIdsList.length > 0) {
+        const edpOtsRes = await db.query(`
+          SELECT e.id_edp, e.id_proyecto, e.numero_edp, e.estado_edp, e.paso_actual,
+                 e.id_user_firma_1, e.codigo_fes_1, e.fecha_firma_1, e.firma_1_analista,
+                 e.id_user_firma_2, e.codigo_fes_2, e.fecha_firma_2, e.firma_2_contabilidad,
+                 e.folio_factura_erp
+          FROM tedp_estado_pago e
+          WHERE e.id_proyecto = ANY($1::int[])
+            AND COALESCE(e.estado_edp, '') != 'ANULADO'
+            AND COALESCE(e.naturaleza_edp, 'DE_COBRO') != 'INFORMATIVO'
+          ORDER BY e.correlativo_edp DESC, e.id_edp DESC;
+        `, [otIdsList]);
+        for (const er of edpOtsRes.rows) {
+          if (!edpPorOtMap.has(er.id_proyecto)) {
+            edpPorOtMap.set(er.id_proyecto, er);
+          }
+        }
+      }
 
       const otsEnriquecidas = otsRes.rows.map(o => {
         const jf = typeof o.json_field === 'string' ? JSON.parse(o.json_field || '{}') : (o.json_field || {});
         const crmV1 = jf.crm_v1 || {};
-        const edpFlujo = jf.edp_flujo_v1 || null;
+        const edpRel = edpPorOtMap.get(o.id_proyecto) || null;
+        const f1Rel = edpRel ? (edpRel.id_user_firma_1 ? { id_user: edpRel.id_user_firma_1, codigo_fes: edpRel.codigo_fes_1, fecha_firma: edpRel.fecha_firma_1 } : (edpRel.firma_1_analista || null)) : null;
+        const f2Rel = edpRel ? (edpRel.id_user_firma_2 ? { id_user: edpRel.id_user_firma_2, codigo_fes: edpRel.codigo_fes_2, fecha_firma: edpRel.fecha_firma_2 } : (edpRel.firma_2_contabilidad || null)) : null;
+        const edpFlujo = edpRel
+          ? {
+              id_edp_activo: edpRel.id_edp,
+              numero_edp: edpRel.numero_edp,
+              estado: edpRel.estado_edp,
+              paso_actual: edpRel.paso_actual || 1,
+              firma_1_analista: f1Rel,
+              firma_2_contabilidad: f2Rel
+            }
+          : null;
         const requiereOc = Boolean(crmV1.requiere_oc_hes ?? jf.datos_generales?.requiere_oc_hes ?? false);
         const ocs = Array.isArray(jf.ordenes_compra)
           ? jf.ordenes_compra
@@ -1352,13 +1528,13 @@ const reportDiarioController = {
           ...o,
           total_ingresos_facturables: Number(o.total_ingresos_facturables) > 0 ? Number(o.total_ingresos_facturables) : montoCotizadoNeto,
           edp_flujo_v1: edpFlujo,
-          estado_edp: edpFlujo?.estado || (jf.liquidacion_v1?.factura_numero ? 'FACTURADO' : 'BORRADOR'),
+          estado_edp: edpRel?.estado_edp || 'BORRADOR',
           requiere_oc_hes: requiereOc,
           tiene_oc: tieneOc,
           numero_oc_principal: numeroOcPrincipal,
           monto_total_ocs: montoTotalOcs,
           ordenes_compra: ocs,
-          factura_numero: jf.liquidacion_v1?.factura_numero || null,
+          factura_numero: edpRel?.folio_factura_erp || null,
           habilitado_facturar: habilitadoFacturar
         };
       });
@@ -1443,6 +1619,7 @@ const reportDiarioController = {
               AND ra.id_user_operador = $1
               AND ra.estado_jornada = 'INICIADA'
               AND ra.estado_reporte = 'JORNADA_EN_CURSO'
+              AND COALESCE(ra.estado_reporte, '') != 'ANULADO'
           )
         )
         AND p.id_proyecto_estado IN (4, 5, 6)
@@ -1468,6 +1645,7 @@ const reportDiarioController = {
            FROM tedp_reporte_avance
            WHERE id_proyecto = $1 
              AND estado_reporte != 'JORNADA_EN_CURSO'
+             AND COALESCE(estado_reporte, '') != 'ANULADO'
              AND (token_report IS NULL OR token_report NOT LIKE 'FLT-%')
            ORDER BY dia_correlativo ASC`,
           [r.id_proyecto]
@@ -1915,12 +2093,26 @@ const reportDiarioController = {
       } catch (e) {
         console.warn('Error resolviendo pisoMinimo en guardarReportDiario:', e.message);
       }
-      horas_minimas = (horas_minimas !== undefined && horas_minimas !== null && String(horas_minimas).trim() !== '' && !Number.isNaN(Number(horas_minimas)))
-        ? Number(horas_minimas)
-        : 8.0;
 
-      const esModalidadMensualOT = (Number(horas_minimas) === 0);
-      const unidad_cobro = esModalidadMensualOT ? 'HRS_MES' : 'HRS_DIA';
+      let modalidadCobroOT = 'HRS_DIA';
+      try {
+        const pryResMod = await db.query('SELECT json_field FROM tpry_proyecto WHERE id_proyecto = $1', [id_proyecto]);
+        if (pryResMod.rows.length > 0) {
+          modalidadCobroOT = resolverModalidadCobroOT(pryResMod.rows[0].json_field || {}, id_equipo);
+        }
+      } catch (e) {
+        console.warn('Error resolviendo modalidadCobro en guardarReportDiario:', e.message);
+      }
+
+      if (modalidadCobroOT === 'VALOR_FIJO' || modalidadCobroOT === 'HRS_MES') {
+        horas_minimas = 0.0;
+      } else {
+        horas_minimas = (horas_minimas !== undefined && horas_minimas !== null && String(horas_minimas).trim() !== '' && !Number.isNaN(Number(horas_minimas)))
+          ? Number(horas_minimas)
+          : 8.0;
+      }
+
+      const unidad_cobro = modalidadCobroOT;
 
       // Si se enviaron tiempos de salida/llegada de patio en el payload, sincronizar en tequ_log_desplazamiento para trazabilidad integral (Report + ITS + RRHH)
       if (req.body.hora_salida_patio || req.body.hora_llegada_patio) {
@@ -2023,6 +2215,23 @@ const reportDiarioController = {
       }
 
       if (id_reporte_avance) {
+        // Candado duro de inmutabilidad EDP (SPEC-139 / REQ-1190)
+        const checkEdpLock = await db.query(`
+          SELECT r.id_reporte_avance, r.id_edp, edp.numero_edp, edp.estado_edp
+          FROM tedp_reporte_avance r
+          LEFT JOIN tedp_estado_pago edp ON r.id_edp = edp.id_edp
+          WHERE r.id_reporte_avance = $1;
+        `, [id_reporte_avance]);
+        if (checkEdpLock.rows.length > 0 && checkEdpLock.rows[0].id_edp) {
+          const edpActivo = checkEdpLock.rows[0];
+          if (['BORRADOR', 'OBSERVADO_CONTABILIDAD', 'EN_CONTABILIDAD', 'FACTURACION_PARCIAL', 'FACTURADO_CONFORME'].includes(edpActivo.estado_edp)) {
+            return res.status(409).json({
+              success: false,
+              error: `INMUTABILIDAD_EDP: Este reporte se encuentra liquidado en el Estado de Pago ${edpActivo.numero_edp || ('EDP #' + edpActivo.id_edp)} y no puede ser modificado. Para editarlo, anule el borrador del EDP en Control de Gestión.`
+            });
+          }
+        }
+
         // Actualizar el registro existente de Momento 1
         const updateSql = `
           UPDATE tedp_reporte_avance SET
@@ -2454,6 +2663,21 @@ const reportDiarioController = {
 
       const rep = repRes.rows[0];
 
+      // Candado duro de inmutabilidad EDP (SPEC-139 / REQ-1190)
+      if (rep.id_edp) {
+        const edpCheck = await db.query(`
+          SELECT id_edp, numero_edp, estado_edp 
+          FROM tedp_estado_pago 
+          WHERE id_edp = $1 AND COALESCE(estado_edp, '') != 'ANULADO';
+        `, [rep.id_edp]);
+        if (edpCheck.rows.length > 0 && ['BORRADOR', 'OBSERVADO_CONTABILIDAD', 'EN_CONTABILIDAD', 'FACTURACION_PARCIAL', 'FACTURADO_CONFORME'].includes(edpCheck.rows[0].estado_edp)) {
+          return res.status(409).json({
+            success: false,
+            error: `INMUTABILIDAD_EDP: Este reporte se encuentra liquidado en el Estado de Pago ${edpCheck.rows[0].numero_edp} (Estado: ${edpCheck.rows[0].estado_edp}) y no puede ser modificado. Para editarlo, anule el borrador del EDP en Control de Gestión.`
+          });
+        }
+      }
+
       // 4.4 Evaluar si el analista realizó ajustes numéricos
       let huboAjustes = false;
       let nuevoHorasOperadas = parseFloat(rep.horas_operadas || 0);
@@ -2470,6 +2694,9 @@ const reportDiarioController = {
       let nuevoSobretiempo = parseFloat(rep.horas_sobretiempo || 0);
       let nuevoIdOperador = rep.id_user_operador ? Number(rep.id_user_operador) : null;
       let nuevoIdRigger = rep.id_user_rigger ? Number(rep.id_user_rigger) : null;
+      let nuevoIdEquipo = rep.id_equipo ? Number(rep.id_equipo) : null;
+      let nuevoEquipoPatente = rep.equipo_patente || '';
+      let nuevoEquipoModelo = rep.equipo_modelo || '';
       let nuevoOpNombre = rep.op_nombre || '';
       let nuevoOpApellido = rep.op_apellido || '';
       let nuevoOpEmail = rep.op_email || '';
@@ -2496,6 +2723,10 @@ const reportDiarioController = {
         const reqOpId = ajustes.id_user_operador !== undefined && ajustes.id_user_operador !== null && ajustes.id_user_operador !== ''
           ? Number(ajustes.id_user_operador)
           : null;
+        const reqEqId = ajustes.id_equipo !== undefined && ajustes.id_equipo !== null && ajustes.id_equipo !== ''
+          ? Number(ajustes.id_equipo)
+          : null;
+        const difEquipo = reqEqId !== null && reqEqId > 0 && reqEqId !== nuevoIdEquipo;
         const tieneAjusteRigger = Object.prototype.hasOwnProperty.call(ajustes, 'id_user_rigger');
         const reqRigId = tieneAjusteRigger && ajustes.id_user_rigger !== null && ajustes.id_user_rigger !== ''
           ? Number(ajustes.id_user_rigger)
@@ -2534,7 +2765,7 @@ const reportDiarioController = {
         const difOperador = reqOpId !== null && reqOpId !== nuevoIdOperador;
         const difRigger = tieneAjusteRigger && reqRigId !== nuevoIdRigger;
 
-        if (difHInicio || difHTermino || difCol || difHoroIni || difHoroFin || difOdoIni || difOdoFin || difFact || difOper || difOperador || difRigger || difObsCliente) {
+        if (difHInicio || difHTermino || difCol || difHoroIni || difHoroFin || difOdoIni || difOdoFin || difFact || difOper || difOperador || difRigger || difEquipo || difObsCliente) {
           huboAjustes = true;
 
           const fechaBase = rep.fecha_reporte ? (new Date(rep.fecha_reporte).toISOString().split('T')[0]) : (new Date().toISOString().split('T')[0]);
@@ -2543,6 +2774,29 @@ const reportDiarioController = {
 
           const origOperadorNombre = `${rep.op_nombre || ''} ${rep.op_apellido || ''}`.trim() || 'Sin Operador';
           const origRiggerNombre = rep.id_user_rigger ? (`${rep.rig_nombre || ''} ${rep.rig_apellido || ''}`.trim() || 'Rigger') : 'Sin Rigger';
+          const origEquipoPatente = rep.equipo_patente || 'S/P';
+          const origEquipoModelo = rep.equipo_modelo || '';
+
+          if (difEquipo && reqEqId) {
+            const uEqRes = await db.query('SELECT id_equipo, patente, modelo, marca FROM tequ_equipo WHERE id_equipo = $1', [reqEqId]);
+            if (uEqRes.rows.length > 0) {
+              nuevoIdEquipo = uEqRes.rows[0].id_equipo;
+              nuevoEquipoPatente = uEqRes.rows[0].patente || '';
+              nuevoEquipoModelo = uEqRes.rows[0].modelo || '';
+              // SPEC-022: Asegurar vinculación relacional en tpry_rel_equipo
+              const relCheck = await db.query(
+                'SELECT id_rel_equipo FROM tpry_rel_equipo WHERE id_proyecto = $1 AND id_equipo = $2',
+                [rep.id_proyecto, nuevoIdEquipo]
+              );
+              if (relCheck.rows.length === 0) {
+                await db.query(
+                  `INSERT INTO tpry_rel_equipo (id_proyecto, id_equipo, activo, estado_real, fecha_registro)
+                   VALUES ($1, $2, true, 'CONFIRMADO', CURRENT_TIMESTAMP)`,
+                  [rep.id_proyecto, nuevoIdEquipo]
+                );
+              }
+            }
+          }
 
           if (difOperador && reqOpId) {
             const uOpRes = await db.query('SELECT id_user, name_frst, apellido_pat, email FROM tsec_users WHERE id_user = $1', [reqOpId]);
@@ -2591,6 +2845,9 @@ const reportDiarioController = {
               operador_nombre: origOperadorNombre,
               id_user_rigger: rep.id_user_rigger ? Number(rep.id_user_rigger) : null,
               rigger_nombre: origRiggerNombre,
+              id_equipo: rep.id_equipo ? Number(rep.id_equipo) : null,
+              equipo_patente: origEquipoPatente,
+              equipo_modelo: origEquipoModelo,
               observaciones_cliente: origObsCliente
             },
             valores_ajustados: {
@@ -2607,6 +2864,9 @@ const reportDiarioController = {
               operador_nombre: ajustadoOperadorNombre,
               id_user_rigger: nuevoIdRigger,
               rigger_nombre: ajustadoRiggerNombre,
+              id_equipo: nuevoIdEquipo,
+              equipo_patente: nuevoEquipoPatente,
+              equipo_modelo: nuevoEquipoModelo,
               observaciones_cliente: obsCliReq !== null ? String(obsCliReq).trim() : origObsCliente
             },
             observacion_ajuste: obs_validador || 'Ajustes validados por Control de Gestión'
@@ -2740,6 +3000,20 @@ const reportDiarioController = {
       // Código de certificación digital FES
       const codigoFes = `FES-REP-${id}-${Date.now().toString(36).toUpperCase()}`;
 
+      // SPEC-088 INV-9: Resolver modalidad para asegurar que Valor Fijo preserve horas_minimas = 0 y unidad_cobro = VALOR_FIJO
+      let modalidadCobroOT = 'HRS_DIA';
+      try {
+        const pryResMod = await db.query('SELECT json_field FROM tpry_proyecto WHERE id_proyecto = $1', [rep.id_proyecto]);
+        if (pryResMod.rows.length > 0) {
+          modalidadCobroOT = resolverModalidadCobroOT(pryResMod.rows[0].json_field || {}, nuevoIdEquipo || rep.id_equipo);
+        }
+      } catch (e) {
+        console.warn('Error resolviendo modalidadCobro en validarReportDiario:', e.message);
+      }
+      if (modalidadCobroOT === 'VALOR_FIJO') {
+        nuevoSobretiempo = 0;
+      }
+
       // 4.5 Actualizar en BD el estado y firma FES
       const updateSql = `
         UPDATE tedp_reporte_avance
@@ -2762,8 +3036,11 @@ const reportDiarioController = {
           horas_sobretiempo = $13,
           ajustes_analista = $14,
           id_user_operador = $15,
-          id_user_rigger = $16
-        WHERE id_reporte_avance = $17
+          id_user_rigger = $16,
+          id_equipo = COALESCE($17, id_equipo),
+          horas_minimas = CASE WHEN $18 = 'VALOR_FIJO' THEN 0.00 ELSE horas_minimas END,
+          unidad_cobro = CASE WHEN $18 = 'VALOR_FIJO' THEN 'VALOR_FIJO' ELSE unidad_cobro END
+        WHERE id_reporte_avance = $19
         RETURNING *;
       `;
 
@@ -2784,6 +3061,8 @@ const reportDiarioController = {
         payloadAjustes ? JSON.stringify(payloadAjustes) : null,
         nuevoIdOperador,
         nuevoIdRigger,
+        nuevoIdEquipo,
+        modalidadCobroOT,
         id
       ]);
 
@@ -2798,9 +3077,10 @@ const reportDiarioController = {
       let idDocPdf = null;
       let urlPdfView = '';
       let urlPdfDownload = '';
+      let pdfBuffer = null;
 
       try {
-        const pdfBuffer = await generarPdfReportDiario({
+        pdfBuffer = await generarPdfReportDiario({
           report: {
             ...rep,
             ...reportActualizado,
@@ -3032,6 +3312,140 @@ const reportDiarioController = {
         console.warn('[NOTIF-REPORT] Aviso: Fallo en envío de correo de validación:', errNotif.message);
       }
 
+      // 4.9.1 Despacho Omnicanal Gestionable al Mandante (REQ-1191 / SPEC-140)
+      const resultadoDespachoCliente = {
+        enviado_cliente: false,
+        email: null,
+        whatsapp: null
+      };
+
+      try {
+        const enviarCopiaCliente = req.body.enviar_copia_cliente === true;
+        const crmJson = rep.proyecto_json?.crm_v1 || {};
+        const emailClienteRaw = (req.body.cliente_email || rep.cliente_email || crmJson.contacto_obj?.correo || crmJson.contacto_email || '').trim();
+        const telClienteRaw = (req.body.cliente_telefono || rep.cliente_telefono || crmJson.contacto_obj?.telefono || crmJson.representante_telefono || crmJson.telefono_contacto || '').trim();
+        const codiOT = rep.codi_proyecto || `OT-${rep.id_proyecto}`;
+        const diaNum = rep.dia_correlativo || 1;
+        const fechaFormat = rep.fecha_reporte ? new Date(rep.fecha_reporte).toLocaleDateString('es-CL', { timeZone: 'UTC' }) : 'Hoy';
+        const baseUrlApp = process.env.APP_BASE_URL || 'https://servidor.leanglobal.cl';
+        const envPrefix = (process.env.APP_ENV === 'prod') ? '/lg-gsp-prod' : '/lg-gsp-dev';
+        const linkPdfCompleto = idDocPdf ? `${baseUrlApp}${envPrefix}/api/archivo/ver/${idDocPdf}` : (urlPdfView ? `${baseUrlApp}${envPrefix}${urlPdfView}` : '');
+
+        if (enviarCopiaCliente && emailClienteRaw) {
+          const emailsDest = emailClienteRaw.split(',').map(e => e.trim()).filter(e => e && e.includes('@'));
+          const enviosEmail = [];
+          for (const emailDest of emailsDest) {
+            try {
+              const resMail = await notificacionService.despacharEmailSmtp({
+                para: emailDest,
+                asunto: `[GSP] Copia Oficial Report Diario de Faena — ${codiOT} (Día ${diaNum})`,
+                titulo: `Report Diario Oficial de Faena: ${codiOT}`,
+                subtitulo: `Día ${diaNum} — Validado y Certificado por Control de Gestión`,
+                contenido: `
+                  <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; line-height: 1.5; color: #334155;">
+                    <p style="font-size: 14px; margin-bottom: 12px;">
+                      Estimado(a) Cliente:<br/>
+                      Adjunto a este correo remitimos la copia oficial digital del <strong>Report Diario de Faena</strong> correspondiente al servicio prestado por <strong>Grúas San Pablo S.A.</strong>
+                    </p>
+                    <ul style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px 24px; font-size: 13px; list-style-type: none; margin: 0 0 16px 0;">
+                      <li style="margin-bottom: 4px;">📌 <strong>Orden de Trabajo:</strong> <span style="font-family: monospace; color: #0284c7; font-weight: bold;">${codiOT}</span></li>
+                      <li style="margin-bottom: 4px;">🏢 <strong>Obra / Faena:</strong> ${rep.obra_nombre}</li>
+                      <li style="margin-bottom: 4px;">🚚 <strong>Equipo:</strong> ${rep.equipo_patente} (${rep.equipo_modelo})</li>
+                      <li style="margin-bottom: 4px;">📅 <strong>Fecha Faena:</strong> ${fechaFormat} (Día ${diaNum})</li>
+                      <li style="margin-bottom: 4px;">⏱️ <strong>Horas Facturables Validadas:</strong> <strong style="color: #10b981;">${nuevoHorasFacturables} hrs</strong></li>
+                      <li style="margin-bottom: 4px;">🔒 <strong>Certificación FES:</strong> <span style="font-family: monospace; color: #166534;">${codigoFes}</span></li>
+                    </ul>
+                    <p style="font-size: 12px; color: #64748b; margin-top: 16px;">
+                      Este documento cuenta con validez legal y trazabilidad de acuerdo a los estándares de certificación de Grúas San Pablo S.A.
+                    </p>
+                  </div>
+                `,
+                botonTexto: 'DESCARGAR REPORTE PDF',
+                botonUrl: linkPdfCompleto,
+                attachments: pdfBuffer ? [{
+                  filename: `Report_Diario_${codiOT}_D${diaNum}.pdf`,
+                  content: pdfBuffer
+                }] : []
+              });
+              enviosEmail.push({ destinatario: emailDest, exitoso: Boolean(resMail?.success), ...resMail, fecha: new Date().toISOString() });
+              if (typeof notificacionService.registrarLogAuditoria === 'function') {
+                await notificacionService.registrarLogAuditoria({
+                  evento: 'REPORT_DIARIO_MANDANTE_EMAIL',
+                  canal: 'EMAIL',
+                  destinatario: emailDest,
+                  payload: { codiOT, diaNum, linkPdfCompleto, id_reporte_avance: id },
+                  resultado: resMail
+                });
+              }
+            } catch (errEmailSingle) {
+              console.warn(`[NOTIF-REPORT-CLIENTE] Error enviando correo a ${emailDest}:`, errEmailSingle.message);
+              enviosEmail.push({ destinatario: emailDest, exitoso: false, error: errEmailSingle.message, fecha: new Date().toISOString() });
+            }
+          }
+          resultadoDespachoCliente.email = {
+            solicitado: true,
+            destinatarios: emailClienteRaw,
+            envios: enviosEmail,
+            exitoso: enviosEmail.some(e => e.exitoso)
+          };
+        }
+
+        if (enviarCopiaCliente && telClienteRaw) {
+          const telE164 = notificacionService.normalizarTelefono(telClienteRaw);
+          if (telE164) {
+            const mensajeWsp = `Estimado(a) Cliente:\nGrúas San Pablo le informa que ha sido validado el Report Diario Oficial de su servicio:\n\n📋 OT: ${codiOT}\n🏢 Obra: ${rep.obra_nombre}\n🚚 Equipo: ${rep.equipo_patente} (${rep.equipo_modelo})\n📅 Fecha: ${fechaFormat} (Día ${diaNum})\n⏱️ Horas Facturables: ${nuevoHorasFacturables} hrs\n\nPuede descargar su copia oficial certificada en el siguiente enlace:\n${linkPdfCompleto}\n\nAtentamente,\nControl de Gestión — Grúas San Pablo S.A.`;
+            try {
+              const resWsp = await notificacionService.despacharWhatsAppHttp({
+                telefono: telE164,
+                mensaje: mensajeWsp
+              });
+              resultadoDespachoCliente.whatsapp = {
+                solicitado: true,
+                telefono: telE164,
+                exitoso: Boolean(resWsp?.success),
+                fecha: new Date().toISOString(),
+                ...resWsp
+              };
+              if (typeof notificacionService.registrarLogAuditoria === 'function') {
+                await notificacionService.registrarLogAuditoria({
+                  evento: 'REPORT_DIARIO_MANDANTE_WHATSAPP',
+                  canal: 'WHATSAPP',
+                  destinatario: telE164,
+                  payload: { codiOT, diaNum, linkPdfCompleto, id_reporte_avance: id },
+                  resultado: resWsp
+                });
+              }
+            } catch (errWspSingle) {
+              console.warn(`[NOTIF-REPORT-CLIENTE] Error enviando WhatsApp a ${telE164}:`, errWspSingle.message);
+              resultadoDespachoCliente.whatsapp = {
+                solicitado: true,
+                telefono: telE164,
+                exitoso: false,
+                error: errWspSingle.message,
+                fecha: new Date().toISOString()
+              };
+            }
+          }
+        }
+
+        resultadoDespachoCliente.enviado_cliente = enviarCopiaCliente;
+
+        // Persistir trazabilidad de despacho en ajustes_analista del reporte
+        if (enviarCopiaCliente && (resultadoDespachoCliente.email || resultadoDespachoCliente.whatsapp)) {
+          payloadAjustes = {
+            ...(payloadAjustes || {}),
+            despacho_mandante: resultadoDespachoCliente
+          };
+          await db.query(
+            'UPDATE tedp_reporte_avance SET ajustes_analista = $1 WHERE id_reporte_avance = $2',
+            [JSON.stringify(payloadAjustes), id]
+          );
+          reportActualizado.ajustes_analista = payloadAjustes;
+        }
+      } catch (errCli) {
+        console.warn('[NOTIF-REPORT-CLIENTE] Aviso: Error en bloque de despacho a mandante:', errCli.message);
+      }
+
       res.json({
         success: true,
         message: huboAjustes 
@@ -3042,6 +3456,7 @@ const reportDiarioController = {
         id_doc_pdf: idDocPdf,
         url_pdf_view: urlPdfView,
         url_pdf_download: urlPdfDownload,
+        despacho_mandante: resultadoDespachoCliente,
         data: reportActualizado
       });
     } catch (err) {
@@ -3050,7 +3465,7 @@ const reportDiarioController = {
     }
   },
 
-  // 5. Obtener Resumen y Conciliación Financiera para Estado de Pago (EDP) (Spec 38)
+  // 5. Obtener Resumen y Conciliación Financiera para Estado de Pago (EDP) (Spec 38 / SPEC-139 / SPEC-141)
   async getResumenEDP(req, res) {
     try {
       const { id_proyecto } = req.params;
@@ -3058,8 +3473,40 @@ const reportDiarioController = {
         return res.status(400).json({ error: 'id_proyecto es requerido' });
       }
 
+      const options = {};
+      if (req.query.id_edp) {
+        options.idEdp = Number(req.query.id_edp);
+      } else {
+        // Resolver automáticamente el EDP activo más reciente de la OT antes de calcular (preferir DE_COBRO activo)
+        const preEdpRes = await db.query(`
+          SELECT id_edp, estado_edp, COALESCE(naturaleza_edp, 'DE_COBRO') AS naturaleza_edp
+          FROM tedp_estado_pago
+          WHERE id_proyecto = $1 AND COALESCE(estado_edp, '') != 'ANULADO'
+          ORDER BY correlativo_edp DESC, id_edp DESC;
+        `, [id_proyecto]);
+        if (preEdpRes.rows.length > 0) {
+          const activo = preEdpRes.rows.find(e =>
+            e.naturaleza_edp !== 'INFORMATIVO' &&
+            ['BORRADOR', 'EN_CONTABILIDAD', 'OBSERVADO_CONTABILIDAD', 'FACTURACION_PARCIAL'].includes(e.estado_edp)
+          ) || preEdpRes.rows.find(e => e.naturaleza_edp !== 'INFORMATIVO') || preEdpRes.rows[0];
+          if (activo) {
+            options.idEdp = Number(activo.id_edp);
+          }
+        }
+      }
+      if (req.query.modo_edp) options.modoEdp = req.query.modo_edp;
+      if (req.query.excepcion_piso_minimo !== undefined) {
+        options.excepcionPisoMinimo = req.query.excepcion_piso_minimo === 'true' || req.query.excepcion_piso_minimo === true;
+      }
+      if (req.query.reportes_ids) {
+        options.reportesIdsSeleccionados = String(req.query.reportes_ids).split(',').map(n => Number(n.trim())).filter(n => !isNaN(n) && n > 0);
+      }
+      if (req.query.incluir_traslado !== undefined) {
+        options.incluirTraslado = req.query.incluir_traslado === 'true' || req.query.incluir_traslado === true;
+      }
+
       // 5.1 Motor Único Canónico SSOT (Cálculo Backend Único)
-      const liquidacion = await calcularLiquidacionProyecto(id_proyecto, db);
+      const liquidacion = await calcularLiquidacionProyecto(id_proyecto, db, options);
 
       // 5.2 Datos del proyecto y flujo EDP
       const proySql = `
@@ -3068,6 +3515,7 @@ const reportDiarioController = {
           p.codi_proyecto,
           p.nombre_proyecto,
           p.id_proyecto_estado,
+          p.id_empresa,
           p.json_field,
           COALESCE(clt.razon_social, clt.name_empresa, 'Cliente Mandante') AS cliente_nombre,
           COALESCE(clt.rut_empresa, '') AS cliente_rut,
@@ -3083,28 +3531,305 @@ const reportDiarioController = {
       }
       const proyecto = proyRes.rows[0];
 
-      const jfProy = proyecto.json_field || {};
+      // 5.3 Obtener lista 100% relacional de EDPs activos del proyecto con firmantes y saldos DTE (SPEC-141)
+      const buildEdpsQuery = (conColAnexos) => `
+        SELECT 
+          e.id_edp, e.id_proyecto, e.numero_edp, e.correlativo_edp, e.tipo_emision,
+          COALESCE(e.naturaleza_edp, 'DE_COBRO') AS naturaleza_edp,
+          COALESCE(e.es_pago_anticipado, false) AS es_pago_anticipado,
+          e.cerrar_ot_al_facturar, e.excepcion_piso_minimo, e.motivo_excepcion,
+          e.incluir_traslado,
+          ${conColAnexos ? 'COALESCE(e.incluir_anexos_dossier, false) AS incluir_anexos_dossier,' : 'false AS incluir_anexos_dossier,'}
+          e.fecha_emision, e.fecha_corte_inicio, e.fecha_corte_fin,
+          e.monto_subtotal_base, e.descuento_tesoreria, e.motivo_descuento,
+          e.monto_neto, e.monto_iva, e.monto_total,
+          e.monto_acumulado_obra_neto, e.monto_descuento_edp_anteriores,
+          e.folio_factura_erp, e.fecha_facturacion_erp, e.archivo_factura_pdf_path,
+          e.estado_edp, e.paso_actual,
+          e.firma_1_analista, e.firma_2_contabilidad, e.firma_3_comercial,
+          e.id_user_firma_1, e.fecha_firma_1, e.codigo_fes_1, e.obs_firma_1,
+          e.copia_cliente_enviada, e.email_cliente_copia,
+          e.id_user_firma_2, e.fecha_firma_2, e.codigo_fes_2, e.obs_firma_2,
+          e.id_user_devolucion, e.fecha_devolucion, e.motivo_devolucion,
+          e.id_doc_pdf_edp,
+          u1.name_frst AS u1_name, u1.apellido_pat AS u1_apellido, u1.email AS u1_email, u1.rut AS u1_rut,
+          u2.name_frst AS u2_name, u2.apellido_pat AS u2_apellido, u2.email AS u2_email, u2.rut AS u2_rut,
+          ud.name_frst AS ud_name, ud.apellido_pat AS ud_apellido, ud.email AS ud_email,
+          COALESCE((SELECT SUM(d2.monto_neto) FROM tedp_factura_dte d2 WHERE d2.id_edp = e.id_edp), 0) AS monto_facturado_edp,
+          GREATEST(
+            0,
+            COALESCE(e.monto_neto, 0) - COALESCE((SELECT SUM(d3.monto_neto) FROM tedp_factura_dte d3 WHERE d3.id_edp = e.id_edp), 0)
+          ) AS saldo_pendiente_edp,
+          (
+            SELECT COALESCE(array_agg(rep_id), ARRAY[]::bigint[])
+            FROM (
+              SELECT r.id_reporte_avance AS rep_id
+              FROM tedp_reporte_avance r
+              WHERE r.id_edp = e.id_edp AND COALESCE(r.estado_reporte, '') != 'ANULADO'
+              UNION
+              SELECT epr.id_reporte_avance AS rep_id
+              FROM tedp_estado_pago_reporte epr
+              WHERE epr.id_edp = e.id_edp
+            ) u
+          ) AS reportes_ids,
+          (
+            SELECT COUNT(DISTINCT rep_id)
+            FROM (
+              SELECT r.id_reporte_avance AS rep_id
+              FROM tedp_reporte_avance r
+              WHERE r.id_edp = e.id_edp AND COALESCE(r.estado_reporte, '') != 'ANULADO'
+              UNION
+              SELECT epr.id_reporte_avance AS rep_id
+              FROM tedp_estado_pago_reporte epr
+              WHERE epr.id_edp = e.id_edp
+            ) u
+          ) AS total_reportes_agrupados
+        FROM tedp_estado_pago e
+        LEFT JOIN tsec_users u1 ON e.id_user_firma_1 = u1.id_user
+        LEFT JOIN tsec_users u2 ON e.id_user_firma_2 = u2.id_user
+        LEFT JOIN tsec_users ud ON e.id_user_devolucion = ud.id_user
+        WHERE e.id_proyecto = $1 AND COALESCE(e.estado_edp, '') != 'ANULADO'
+        ORDER BY e.correlativo_edp ASC, e.id_edp ASC;
+      `;
+      let edpsRes;
+      try {
+        edpsRes = await db.query(buildEdpsQuery(true), [id_proyecto]);
+      } catch (errEdpsQ) {
+        if (String(errEdpsQ.message || '').includes('incluir_anexos_dossier')) {
+          edpsRes = await db.query(buildEdpsQuery(false), [id_proyecto]);
+        } else {
+          throw errEdpsQ;
+        }
+      }
+
+      const estadosPago = (edpsRes.rows || []).map(row => ({
+        ...row,
+        monto_facturado_edp: Number(row.monto_facturado_edp || 0),
+        saldo_pendiente_edp: Number(row.saldo_pendiente_edp || 0)
+      }));
+
+      const edpActivo = options.idEdp
+        ? estadosPago.find(e => Number(e.id_edp) === Number(options.idEdp)) || null
+        : (
+            estadosPago.find(e =>
+              e.naturaleza_edp !== 'INFORMATIVO' &&
+              ['BORRADOR', 'EN_CONTABILIDAD', 'OBSERVADO_CONTABILIDAD', 'FACTURACION_PARCIAL'].includes(e.estado_edp)
+            ) ||
+            [...estadosPago].reverse().find(e => e.naturaleza_edp !== 'INFORMATIVO') ||
+            estadosPago[estadosPago.length - 1] ||
+            null
+          );
+
+      const normalizarUrlDteRel = (u) => {
+        const s = String(u || '').trim();
+        if (!s) return null;
+        if (s.startsWith('/uploads/dte_facturas/')) {
+          return '/api/operaciones/edp/dte-pdf/' + path.basename(s);
+        }
+        return s;
+      };
+
+      // Facturas DTE estrictamente desde tedp_factura_dte para edpActivo.id_edp (NUNCA jfProy.facturas_dte)
+      let facturasDteActivas = [];
+      if (edpActivo?.id_edp) {
+        try {
+          const dteRes = await db.query(
+            'SELECT * FROM tedp_factura_dte WHERE id_edp = $1 ORDER BY id_factura_dte ASC',
+            [edpActivo.id_edp]
+          );
+          facturasDteActivas = (dteRes.rows || []).map(f => ({
+            ...f,
+            monto_neto: Math.round(Number(f.monto_neto || 0)),
+            monto_iva: Math.round(Number(f.monto_iva || 0)),
+            monto_total: Math.round(Number(f.monto_total || 0)),
+            archivo_url: normalizarUrlDteRel(f.archivo_url)
+          }));
+        } catch (_) {}
+      }
+
+      const repCountRes = await db.query(`
+        SELECT 
+          COUNT(CASE WHEN id_edp IS NULL THEN 1 END) AS disponibles,
+          COUNT(CASE WHEN id_edp IS NOT NULL THEN 1 END) AS liquidados
+        FROM tedp_reporte_avance
+        WHERE id_proyecto = $1 AND COALESCE(estado_reporte, '') != 'ANULADO';
+      `, [id_proyecto]);
+      const reportesDisponiblesCount = Number(repCountRes.rows[0]?.disponibles || 0);
+      const reportesLiquidadosCount = Number(repCountRes.rows[0]?.liquidados || 0);
+
+      const jfProyRaw = typeof proyecto.json_field === 'string'
+        ? JSON.parse(proyecto.json_field || '{}')
+        : (proyecto.json_field || {});
+      // Sanear copias en memoria para impedir contaminación desde llaves legacy de EDP en json_field
+      const {
+        edp_flujo_v1: _depEdpFlujo,
+        liquidacion_v1: _depLiqV1,
+        liquidacion_guardada: _depLiqGuardada,
+        facturas_dte: _depFacturasDte,
+        ...jfProy
+      } = jfProyRaw;
+
       const crmV1Proy = jfProy.crm_v1 || {};
       const requiereOc = Boolean(crmV1Proy.requiere_oc_hes ?? jfProy.datos_generales?.requiere_oc_hes ?? false);
       const ocsProy = Array.isArray(jfProy.ordenes_compra)
         ? jfProy.ordenes_compra
         : (Array.isArray(crmV1Proy.ordenes_compra) ? crmV1Proy.ordenes_compra : []);
       const tieneOc = ocsProy.length > 0 || Boolean(jfProy.oc_v1?.numero_oc);
-      const edpFlujo = jfProy.edp_flujo_v1 || null;
-      const edpValidado = Boolean(edpFlujo?.firma_2_contabilidad || edpFlujo?.firma_1_analista);
-      const habilitadoFacturar = Boolean(edpValidado && (!requiereOc || tieneOc));
-      const liquidacionGuardada = jfProy.liquidacion_v1 || null;
+
+      const foliosEdpActivo = facturasDteActivas.length > 0
+        ? facturasDteActivas.map(f => f.folio_dte).filter(Boolean).join(', ')
+        : (edpActivo?.folio_factura_erp || null);
+
+      const montoFacturadoEdp = facturasDteActivas.reduce((acc, f) => acc + Math.round(Number(f.monto_neto || 0)), 0);
+      const montoNetoRefEdp = Number(edpActivo?.monto_neto ?? liquidacion.resumen_financiero?.total_neto ?? 0);
+      const saldoPendienteEdp = Math.max(0, Math.round(montoNetoRefEdp - montoFacturadoEdp));
+
+      // Reconstruir edp_flujo_v1 100% desde la fila relacional edpActivo + joins a tsec_users
+      let edpFlujo = null;
+      if (edpActivo) {
+        let firma1Rel = null;
+        if (edpActivo.id_user_firma_1) {
+          const nomF1 = `${edpActivo.u1_name || ''} ${edpActivo.u1_apellido || ''}`.trim() || edpActivo.u1_email || `Usuario #${edpActivo.id_user_firma_1}`;
+          firma1Rel = {
+            paso: 1,
+            id_user: Number(edpActivo.id_user_firma_1),
+            nombre_firmante: nomF1,
+            rut_firmante: edpActivo.u1_rut || '',
+            email_firmante: edpActivo.u1_email || '',
+            cargo: 'Control de Gestión / Analista Operativo',
+            codigo_fes: edpActivo.codigo_fes_1 || null,
+            fecha_firma: edpActivo.fecha_firma_1 || edpActivo.fecha_emision || null,
+            observaciones: edpActivo.obs_firma_1 || null
+          };
+        } else if (edpActivo.firma_1_analista && edpActivo.estado_edp !== 'OBSERVADO_CONTABILIDAD') {
+          // Fallback exclusivo para los 18 EDPs históricos migrados sin id_user_firma_1
+          firma1Rel = typeof edpActivo.firma_1_analista === 'string'
+            ? (() => { try { return JSON.parse(edpActivo.firma_1_analista); } catch (_) { return null; } })()
+            : edpActivo.firma_1_analista;
+        }
+
+        let firma2Rel = null;
+        if (edpActivo.id_user_firma_2) {
+          const nomF2 = `${edpActivo.u2_name || ''} ${edpActivo.u2_apellido || ''}`.trim() || edpActivo.u2_email || `Usuario #${edpActivo.id_user_firma_2}`;
+          firma2Rel = {
+            paso: 2,
+            id_user: Number(edpActivo.id_user_firma_2),
+            nombre_firmante: nomF2,
+            rut_firmante: edpActivo.u2_rut || '',
+            email_firmante: edpActivo.u2_email || '',
+            cargo: 'Contabilidad y Facturación',
+            codigo_fes: edpActivo.codigo_fes_2 || null,
+            fecha_firma: edpActivo.fecha_firma_2 || edpActivo.fecha_facturacion_erp || null,
+            observaciones: edpActivo.obs_firma_2 || null,
+            factura_numero: foliosEdpActivo
+          };
+        } else if (edpActivo.firma_2_contabilidad) {
+          firma2Rel = typeof edpActivo.firma_2_contabilidad === 'string'
+            ? (() => { try { return JSON.parse(edpActivo.firma_2_contabilidad); } catch (_) { return null; } })()
+            : edpActivo.firma_2_contabilidad;
+        }
+
+        let obsDevolucionRel = null;
+        if (edpActivo.estado_edp === 'OBSERVADO_CONTABILIDAD' || edpActivo.motivo_devolucion) {
+          const nomDev = `${edpActivo.ud_name || ''} ${edpActivo.ud_apellido || ''}`.trim() || edpActivo.ud_email || 'Contabilidad';
+          obsDevolucionRel = {
+            id_user: edpActivo.id_user_devolucion ? Number(edpActivo.id_user_devolucion) : null,
+            nombre_usuario: nomDev,
+            email_usuario: edpActivo.ud_email || '',
+            fecha: edpActivo.fecha_devolucion || null,
+            motivo: edpActivo.motivo_devolucion || ''
+          };
+        }
+
+        const esInfoActivo = (edpActivo.naturaleza_edp || 'DE_COBRO') === 'INFORMATIVO';
+        const edpValidado = Boolean(firma2Rel || firma1Rel);
+        const habFacturar = Boolean(!esInfoActivo && edpValidado && (!requiereOc || tieneOc));
+
+        edpFlujo = {
+          id_edp_activo: edpActivo.id_edp,
+          numero_edp: edpActivo.numero_edp,
+          correlativo_edp: edpActivo.correlativo_edp,
+          tipo_emision: edpActivo.tipo_emision,
+          naturaleza_edp: edpActivo.naturaleza_edp || 'DE_COBRO',
+          estado: edpActivo.estado_edp || 'BORRADOR',
+          paso_actual: Number(edpActivo.paso_actual || 1),
+          monto_edp_neto: Number(edpActivo.monto_neto || 0),
+          requiere_oc: requiereOc,
+          tiene_oc: tieneOc,
+          habilitado_facturar: habFacturar,
+          estado_facturacion_inmediata: esInfoActivo
+            ? 'NO_FACTURABLE_INFORMATIVO'
+            : (habFacturar ? 'HABILITADO_FACTURAR' : 'ESPERANDO_OC_CLIENTE'),
+          firma_1_analista: firma1Rel,
+          firma_2_contabilidad: firma2Rel,
+          firma_3_comercial: edpActivo.firma_3_comercial || null,
+          observacion_devolucion: obsDevolucionRel,
+          copia_cliente: edpActivo.copia_cliente_enviada
+            ? {
+                enviado: true,
+                email: edpActivo.email_cliente_copia || null,
+                motivo: 'ENVIADO',
+                fecha: edpActivo.fecha_firma_1 || null
+              }
+            : null
+        };
+      }
+
+      const habilitadoFacturar = Boolean(edpFlujo?.habilitado_facturar);
+
+      // liquidacion_guardada construida estrictamente desde facturasDteActivas de este id_edp (null si tiene 0 facturas)
+      const ultDte = facturasDteActivas.length > 0 ? facturasDteActivas[facturasDteActivas.length - 1] : null;
+      const liquidacionGuardada = facturasDteActivas.length > 0
+        ? {
+            id_edp: edpActivo.id_edp,
+            hes_oc_numero: jfProy.oc_v1?.numero_oc || ocsProy[0]?.numero_oc || 'S/OC - ASUME EDP',
+            factura_numero: foliosEdpActivo,
+            fecha_facturacion: ultDte?.fecha_emision || edpActivo?.fecha_facturacion_erp || null,
+            monto_facturado_neto: montoFacturadoEdp,
+            monto_facturado_iva: facturasDteActivas.reduce((acc, f) => acc + Math.round(Number(f.monto_iva || 0)), 0),
+            monto_facturado_bruto: facturasDteActivas.reduce((acc, f) => acc + Math.round(Number(f.monto_total || 0)), 0),
+            cantidad_facturas: facturasDteActivas.length,
+            observaciones_facturacion: ultDte?.observaciones || edpActivo?.obs_firma_2 || '',
+            archivo_factura: ultDte?.archivo_url
+              ? {
+                  url: ultDte.archivo_url,
+                  nombre: ultDte.nombre_archivo || `Factura_${ultDte.folio_dte}.pdf`
+                }
+              : null,
+            estado_financiero: edpActivo?.estado_edp === 'FACTURADO_CONFORME' ? 'FACTURADO_CONFORME' : 'FACTURACION_PARCIAL'
+          }
+        : null;
 
       res.json({
         success: true,
         data: {
           id_proyecto: proyecto.id_proyecto,
+          id_edp: edpActivo?.id_edp || null,
+          numero_edp: edpActivo?.numero_edp || null,
+          correlativo_edp: edpActivo?.correlativo_edp || null,
+          tipo_emision: edpActivo?.tipo_emision || liquidacion.modo_edp || null,
+          naturaleza_edp: edpActivo?.naturaleza_edp || 'DE_COBRO',
+          estado_edp: edpActivo?.estado_edp || 'BORRADOR',
+          es_facturado: edpActivo?.estado_edp === 'FACTURADO_CONFORME',
+          incluir_anexos_dossier: Boolean(edpActivo?.incluir_anexos_dossier),
+          fecha_corte_inicio: edpActivo?.fecha_corte_inicio || null,
+          fecha_corte_fin: edpActivo?.fecha_corte_fin || null,
+          monto_facturado_edp: montoFacturadoEdp,
+          saldo_pendiente_edp: saldoPendienteEdp,
+          edps_anteriores_json: liquidacion.cuadro_acumulativo?.edps_anteriores || [],
           modalidad: liquidacion.modalidad,
+          estados_pago: estadosPago,
+          edp_activo: edpActivo,
+          facturas_dte: facturasDteActivas,
+          cuadro_acumulativo: liquidacion.cuadro_acumulativo || liquidacion.resumen_financiero?.cuadro_acumulativo || null,
+          reportes_disponibles_count: reportesDisponiblesCount,
+          reportes_liquidados_count: reportesLiquidadosCount,
           proyecto: {
             id_proyecto: proyecto.id_proyecto,
             codi_proyecto: proyecto.codi_proyecto,
             nombre_proyecto: proyecto.nombre_proyecto,
             id_proyecto_estado: proyecto.id_proyecto_estado,
+            id_empresa: proyecto.id_empresa,
             cliente_nombre: proyecto.cliente_nombre,
             cliente_rut: proyecto.cliente_rut,
             obra_nombre: proyecto.obra_nombre,
@@ -3129,6 +3854,78 @@ const reportDiarioController = {
     } catch (err) {
       console.error('Error al obtener resumen de EDP:', err);
       res.status(500).json({ error: err.message });
+    }
+  },
+
+  // 5.1 Simulación rápida de opciones de corte EDP (SPEC-139 / REQ-1190)
+  async simularOpcionesCorte(req, res) {
+    try {
+      const { id_proyecto, reportes_ids, incluir_traslado } = req.body || {};
+      if (!id_proyecto) {
+        return res.status(400).json({ success: false, message: 'id_proyecto es requerido' });
+      }
+
+      let repIds = [];
+      if (Array.isArray(reportes_ids)) {
+        repIds = reportes_ids.map(n => Number(n)).filter(n => !isNaN(n) && n > 0);
+      } else if (typeof reportes_ids === 'string' && reportes_ids.trim()) {
+        repIds = reportes_ids.split(',').map(n => Number(n.trim())).filter(n => !isNaN(n) && n > 0);
+      }
+
+      const incTraslado = incluir_traslado !== undefined ? Boolean(incluir_traslado) : true;
+
+      const extraerResumenOpcion = (liq) => {
+        const rf = liq?.resumen_financiero || {};
+        return {
+          monto_subtotal: Number(rf.subtotal_base ?? rf.monto_subtotal ?? 0),
+          monto_acumulado_obra_neto: Number(rf.monto_acumulado_obra_neto ?? rf.subtotal_base ?? 0),
+          monto_descuento_edp_anteriores: Number(rf.monto_descuento_edp_anteriores ?? 0),
+          descuento_tesoreria: Number(rf.descuento_tesoreria ?? 0),
+          monto_neto: Number(rf.monto_neto ?? rf.total_neto ?? 0),
+          monto_iva: Number(rf.monto_iva ?? rf.iva_19 ?? 0),
+          monto_total: Number(rf.monto_total ?? rf.total_bruto ?? 0),
+          total_horas: Number(rf.horas_facturables_totales ?? 0),
+          horas_sobretiempo: Number(rf.horas_sobretiempo_totales ?? 0),
+          dias_totales: Number(rf.dias_totales ?? 0),
+          modalidad: liq?.modalidad || null
+        };
+      };
+
+      const [liqParcial, liqMensual, liqAnticipado] = await Promise.all([
+        calcularLiquidacionProyecto(id_proyecto, db, {
+          reportesIdsSeleccionados: repIds,
+          modoEdp: 'PARCIAL_AVANCE',
+          incluirTraslado: incTraslado
+        }),
+        calcularLiquidacionProyecto(id_proyecto, db, {
+          reportesIdsSeleccionados: repIds,
+          modoEdp: 'CIERRE_MENSUAL',
+          incluirTraslado: incTraslado
+        }),
+        calcularLiquidacionProyecto(id_proyecto, db, {
+          reportesIdsSeleccionados: repIds,
+          modoEdp: 'TERMINO_ANTICIPADO',
+          excepcionPisoMinimo: true,
+          incluirTraslado: incTraslado
+        })
+      ]);
+
+      return res.json({
+        success: true,
+        id_proyecto: Number(id_proyecto),
+        total_reportes_evaluados: repIds.length,
+        data: {
+          PARCIAL_AVANCE: extraerResumenOpcion(liqParcial),
+          CIERRE_MENSUAL: extraerResumenOpcion(liqMensual),
+          TERMINO_ANTICIPADO: extraerResumenOpcion(liqAnticipado)
+        }
+      });
+    } catch (err) {
+      console.error('[EDP Simular Opciones] Error:', err);
+      return res.status(500).json({
+        success: false,
+        message: 'Error al simular opciones de corte EDP: ' + err.message
+      });
     }
   },
 
@@ -3162,25 +3959,15 @@ const reportDiarioController = {
         estado_financiero: 'FACTURADO_CONFORME'
       };
 
-      // Actualizar estado a 7 (Facturado / Cerrado) y guardar liquidacion_v1
+      // Actualizar estado a 7 (Facturado / Cerrado) sin contaminar tpry_proyecto.json_field con liquidacion_v1 (SPEC-141)
       const updateSql = `
         UPDATE tpry_proyecto
-        SET 
-          id_proyecto_estado = 7,
-          json_field = jsonb_set(
-            COALESCE(json_field, '{}'::jsonb),
-            '{liquidacion_v1}',
-            $1::jsonb,
-            true
-          )
-        WHERE id_proyecto = $2
+        SET id_proyecto_estado = 7
+        WHERE id_proyecto = $1
         RETURNING id_proyecto, codi_proyecto, id_proyecto_estado, json_field;
       `;
 
-      const result = await db.query(updateSql, [
-        JSON.stringify(liquidacionData),
-        id_proyecto
-      ]);
+      const result = await db.query(updateSql, [id_proyecto]);
 
       if (result.rows.length === 0) {
         return res.status(404).json({ error: 'Proyecto no encontrado' });
@@ -3243,6 +4030,21 @@ const reportDiarioController = {
       }
       const rep = repRes.rows[0];
 
+      // Candado duro de inmutabilidad EDP (SPEC-139 / REQ-1190)
+      if (rep.id_edp) {
+        const edpCheck = await db.query(`
+          SELECT id_edp, numero_edp, estado_edp 
+          FROM tedp_estado_pago 
+          WHERE id_edp = $1 AND COALESCE(estado_edp, '') != 'ANULADO';
+        `, [rep.id_edp]);
+        if (edpCheck.rows.length > 0 && ['BORRADOR', 'OBSERVADO_CONTABILIDAD', 'EN_CONTABILIDAD', 'FACTURACION_PARCIAL', 'FACTURADO_CONFORME'].includes(edpCheck.rows[0].estado_edp)) {
+          return res.status(409).json({
+            success: false,
+            error: `INMUTABILIDAD_EDP: Este reporte se encuentra liquidado en el Estado de Pago ${edpCheck.rows[0].numero_edp} (Estado: ${edpCheck.rows[0].estado_edp}) y no puede ser modificado. Para editarlo, anule el borrador del EDP en Control de Gestión.`
+          });
+        }
+      }
+
       let idDocFinal = id_doc ? parseInt(id_doc, 10) : null;
       let archivoInfo = null;
       const idUserValidador = id_user || req.user?.id_user || 55;
@@ -3250,6 +4052,22 @@ const reportDiarioController = {
       // 2. Si se subió un archivo físico
       const uploadedFile = req.files?.archivo || req.files?.file;
       if (uploadedFile) {
+        const mimeUp = String(uploadedFile.mimetype || '').toLowerCase();
+        const extUp = path.extname(uploadedFile.name || '').toLowerCase();
+        if (mimeUp.includes('pdf') || extUp === '.pdf') {
+          let bufCheck = uploadedFile.data || null;
+          if (!bufCheck && uploadedFile.tempFilePath && fs.existsSync(uploadedFile.tempFilePath)) {
+            bufCheck = fs.readFileSync(uploadedFile.tempFilePath);
+          }
+          if (esBorradorReportObsoleto({ name_doc_orig: uploadedFile.name, mimetype: uploadedFile.mimetype }, bufCheck, rep, { codi_proyecto: rep.codi_proyecto }, uploadedFile.tempFilePath || null)) {
+            return res.status(400).json({
+              success: false,
+              code: 'RESPALDO_INVALIDO_BORRADOR_SISTEMA',
+              error: 'No se permite adjuntar un PDF borrador o duplicado de Report Diario emitido por el sistema. Adjunte únicamente el respaldo físico escaneado, guía firmada o fotografía.'
+            });
+          }
+        }
+
         const path_relativo = buildStoragePath('GSP', 'reports');
         const targetDir = path.join(STORAGE_ROOT, path_relativo);
         if (!fs.existsSync(targetDir)) {
@@ -3278,6 +4096,24 @@ const reportDiarioController = {
         );
         idDocFinal = docFile.id_doc;
         archivoInfo = docFile;
+      } else if (idDocFinal) {
+        const docExistRes = await db.query('SELECT id_doc, mimetype, name_doc_orig, name_doc_interno, path_doc, tipo_doc FROM tfmg_file WHERE id_doc = $1', [idDocFinal]);
+        if (docExistRes.rows.length > 0) {
+          const fRowCheck = docExistRes.rows[0];
+          const mimeEx = String(fRowCheck.mimetype || '').toLowerCase();
+          const extEx = path.extname(fRowCheck.name_doc_interno || fRowCheck.name_doc_orig || '').toLowerCase();
+          if (mimeEx.includes('pdf') || extEx === '.pdf') {
+            const diskCheck = resolveStoragePath(fRowCheck.path_doc || '', fRowCheck.name_doc_interno);
+            const bufCheck = (diskCheck && fs.existsSync(diskCheck)) ? fs.readFileSync(diskCheck) : null;
+            if (esBorradorReportObsoleto(fRowCheck, bufCheck, rep, { codi_proyecto: rep.codi_proyecto }, diskCheck)) {
+              return res.status(400).json({
+                success: false,
+                code: 'RESPALDO_INVALIDO_BORRADOR_SISTEMA',
+                error: 'El documento indicado corresponde a un PDF borrador o duplicado de Report Diario emitido por el sistema. Adjunte únicamente un respaldo físico escaneado, guía firmada o fotografía.'
+              });
+            }
+          }
+        }
       }
 
       if (!idDocFinal) {
@@ -3487,6 +4323,20 @@ const reportDiarioController = {
         }
       }
 
+      if (finalEqId) {
+        const linkCheck = await db.query(
+          `SELECT id_rel_equipo FROM tpry_rel_equipo WHERE id_proyecto = $1 AND id_equipo = $2`,
+          [id_proyecto, finalEqId]
+        );
+        if (linkCheck.rows.length === 0) {
+          await db.query(
+            `INSERT INTO tpry_rel_equipo (id_proyecto, id_equipo, activo, estado_real, fecha_registro)
+             VALUES ($1, $2, true, 'CONFIRMADO', CURRENT_TIMESTAMP)`,
+            [id_proyecto, finalEqId]
+          );
+        }
+      }
+
       const rigRes = await db.query(`
         SELECT u.id_user FROM tpry_rel_persona rp
         JOIN tsec_users u ON rp.id_user = u.id_user
@@ -3568,13 +4418,14 @@ const reportDiarioController = {
             : 0.0)
         : 0;
       const operadas = tieneTerminoReal ? Math.max(0, parseFloat(((diffMin - colac * 60) / 60).toFixed(2))) : 0;
+      const modalidadCobroAdmin = resolverModalidadCobroOT(proyecto?.json_field || {}, finalEqId);
       const pisoContractualOT = resolverPisoMinimoContractualOT(proyecto?.json_field || {}, finalEqId);
       const minimas = (horas_minimas !== undefined && horas_minimas !== null && String(horas_minimas).trim() !== '' && !isNaN(Number(horas_minimas)))
-        ? parseFloat(horas_minimas)
-        : (pisoContractualOT !== undefined && pisoContractualOT !== null ? parseFloat(pisoContractualOT) : 8.0);
-      const unidadRegularizacion = (minimas === 0 || pisoContractualOT === 0) ? 'HRS_MES' : 'HRS_DIA';
+        ? (modalidadCobroAdmin === 'VALOR_FIJO' ? 0.0 : parseFloat(horas_minimas))
+        : (pisoContractualOT !== undefined && pisoContractualOT !== null ? parseFloat(pisoContractualOT) : (modalidadCobroAdmin === 'VALOR_FIJO' ? 0.0 : 8.0));
+      const unidadRegularizacion = modalidadCobroAdmin === 'VALOR_FIJO' ? 'VALOR_FIJO' : ((minimas === 0 || pisoContractualOT === 0) ? 'HRS_MES' : 'HRS_DIA');
       const facturables = tieneTerminoReal ? (minimas > 0 ? Math.max(operadas, minimas) : operadas) : 0;
-      const sobretiempo = tieneTerminoReal ? (minimas > 0 ? Math.max(0, parseFloat((operadas - minimas).toFixed(2))) : 0) : 0;
+      const sobretiempo = tieneTerminoReal ? ((modalidadCobroAdmin === 'VALOR_FIJO' || minimas === 0) ? 0 : Math.max(0, parseFloat((operadas - minimas).toFixed(2)))) : 0;
 
       const estadoReporte = !tieneTerminoReal
         ? 'JORNADA_EN_CURSO'
@@ -3596,17 +4447,43 @@ const reportDiarioController = {
 
       // SPEC-136: COMPUERTA DE UNICIDAD E IDEMPOTENCIA (ANTI-DUPLICADOS):
       const existingRepRes = await db.query(`
-        SELECT id_reporte_avance, ajustes_analista 
+        SELECT id_reporte_avance, id_edp, ajustes_analista 
         FROM tedp_reporte_avance 
         WHERE id_proyecto = $1 AND dia_correlativo = $2 
           AND ($3::int IS NULL OR id_equipo = $3::int)
-          AND estado_reporte != 'ANULADO'
+          AND COALESCE(estado_reporte, '') != 'ANULADO'
         ORDER BY id_reporte_avance ASC
         LIMIT 1
       `, [id_proyecto, diaCorr, finalEqId]);
 
       if (existingRepRes.rows.length > 0) {
         const repExistente = existingRepRes.rows[0];
+
+        // Candado duro de inmutabilidad EDP (SPEC-139 / SPEC-142 / REQ-1190)
+        const edpCheck = await db.query(`
+          SELECT ep.id_edp, ep.numero_edp, ep.estado_edp
+          FROM (
+            SELECT e1.id_edp, e1.numero_edp, e1.estado_edp, 1 AS prioridad
+            FROM tedp_estado_pago e1
+            WHERE e1.id_edp = $1 AND COALESCE(e1.estado_edp, '') != 'ANULADO'
+            UNION ALL
+            SELECT ei.id_edp, ei.numero_edp, ei.estado_edp,
+                   CASE WHEN UPPER(COALESCE(ei.naturaleza_edp, 'DE_COBRO')) = 'DE_COBRO' THEN 1 ELSE 2 END AS prioridad
+            FROM tedp_estado_pago_reporte epr
+            JOIN tedp_estado_pago ei ON epr.id_edp = ei.id_edp
+            WHERE epr.id_reporte_avance = $2 AND COALESCE(ei.estado_edp, '') != 'ANULADO'
+          ) ep
+          ORDER BY ep.prioridad ASC, ep.id_edp DESC
+          LIMIT 1;
+        `, [repExistente.id_edp || null, repExistente.id_reporte_avance]);
+        if (edpCheck.rows.length > 0) {
+          const numEdp = edpCheck.rows[0].numero_edp || ('#' + edpCheck.rows[0].id_edp);
+          const estEdp = edpCheck.rows[0].estado_edp || 'ACTIVO';
+          return res.status(409).json({
+            success: false,
+            error: `INMUTABILIDAD_EDP: Este reporte se encuentra liquidado en el Estado de Pago ${numEdp} (Estado: ${estEdp}) y no puede ser modificado. Para editarlo, anule el borrador del EDP en Control de Gestión.`
+          });
+        }
         const ajExistente = typeof repExistente.ajustes_analista === 'string'
           ? JSON.parse(repExistente.ajustes_analista || '{}')
           : (repExistente.ajustes_analista || {});
@@ -3642,8 +4519,10 @@ const reportDiarioController = {
             estado_reporte = CASE WHEN estado_reporte = 'VALIDADO_ANALISTA' THEN 'VALIDADO_ANALISTA' ELSE $15 END,
             estado_jornada = COALESCE($16, estado_jornada),
             ajustes_analista = $17,
-            fecha_validacion = COALESCE(fecha_validacion, $18)
-          WHERE id_reporte_avance = $19
+            fecha_validacion = COALESCE(fecha_validacion, $18),
+            horas_minimas = COALESCE($19, horas_minimas),
+            unidad_cobro = COALESCE($20, unidad_cobro)
+          WHERE id_reporte_avance = $21
           RETURNING *;
         `;
         const updRes = await db.query(updSql, [
@@ -3665,6 +4544,8 @@ const reportDiarioController = {
           estadoJornada,
           JSON.stringify(ajConsolidado),
           tieneDoc ? new Date().toISOString() : null,
+          minimas,
+          unidadRegularizacion,
           repExistente.id_reporte_avance
         ]);
 
@@ -3776,22 +4657,30 @@ const reportDiarioController = {
 
       let opInfo = null;
       if (id_user_operador_nuevo) {
-        const uRes = await pool.query(`SELECT id_user, user_name, user_lastname, activo FROM tsec_users WHERE id_user = $1`, [id_user_operador_nuevo]);
+        const uRes = await db.query(`SELECT id_user, name_frst, apellido_pat, activo FROM tsec_users WHERE id_user = $1`, [id_user_operador_nuevo]);
         if (uRes.rows.length > 0) {
           if (uRes.rows[0].activo === false) {
             return res.status(400).json({ success: false, error: 'El operador seleccionado se encuentra INACTIVO y no puede ser asignado.' });
           }
-          opInfo = uRes.rows[0];
+          opInfo = {
+            id_user: uRes.rows[0].id_user,
+            user_name: uRes.rows[0].name_frst,
+            user_lastname: uRes.rows[0].apellido_pat
+          };
         }
       }
       let rigInfo = null;
       if (id_user_rigger_nuevo) {
-        const rRes = await pool.query(`SELECT id_user, user_name, user_lastname, activo FROM tsec_users WHERE id_user = $1`, [id_user_rigger_nuevo]);
+        const rRes = await db.query(`SELECT id_user, name_frst, apellido_pat, activo FROM tsec_users WHERE id_user = $1`, [id_user_rigger_nuevo]);
         if (rRes.rows.length > 0) {
           if (rRes.rows[0].activo === false) {
             return res.status(400).json({ success: false, error: 'El rigger seleccionado se encuentra INACTIVO y no puede ser asignado.' });
           }
-          rigInfo = rRes.rows[0];
+          rigInfo = {
+            id_user: rRes.rows[0].id_user,
+            user_name: rRes.rows[0].name_frst,
+            user_lastname: rRes.rows[0].apellido_pat
+          };
         }
       }
 
@@ -3808,23 +4697,23 @@ const reportDiarioController = {
         whereClause += ` AND ra.estado_reporte != 'VALIDADO_ANALISTA'`;
       }
 
-      const repsRes = await pool.query(`
+      const repsRes = await db.query(`
         SELECT ra.*,
                eq.codigo_interno, eq.patente, eq.marca, eq.modelo, eq.capacidad_ton,
-               u.user_name as op_nombre, u.user_lastname as op_apellido, u.email as op_email,
-               ur.user_name as rig_nombre, ur.user_lastname as rig_apellido,
-               val.user_name as val_nombre, val.user_lastname as val_apellido, val.email as val_email,
-               p.nombre_proyecto, p.codigo_proyecto, p.json_field as pry_json,
+               u.name_frst as op_nombre, u.apellido_pat as op_apellido, u.email as op_email,
+               ur.name_frst as rig_nombre, ur.apellido_pat as rig_apellido,
+               val.name_frst as val_nombre, val.apellido_pat as val_apellido, val.email as val_email,
+               p.nombre_proyecto, p.codi_proyecto as codigo_proyecto, p.json_field as pry_json,
                cli.razon_social as cliente_razon_social, cli.rut_empresa as cliente_rut
         FROM tedp_reporte_avance ra
-        LEFT JOIN tlog_equipo eq ON ra.id_equipo = eq.id_equipo
+        LEFT JOIN tequ_equipo eq ON ra.id_equipo = eq.id_equipo
         LEFT JOIN tsec_users u ON ra.id_user_operador = u.id_user
         LEFT JOIN tsec_users ur ON ra.id_user_rigger = ur.id_user
-        LEFT JOIN tsec_users val ON ra.id_user_validador_interno = val.id_user
+        LEFT JOIN tsec_users val ON ra.id_user_validador = val.id_user
         LEFT JOIN tpry_proyecto p ON ra.id_proyecto = p.id_proyecto
-        LEFT JOIN tcrm_cliente cli ON p.id_cliente = cli.id_cliente
+        LEFT JOIN tpar_empresas cli ON p.id_empresa_cliente = cli.id_empresa
         WHERE ${whereClause}
-        ORDER BY ra.fecha_reporte ASC, ra.id_reporte ASC
+        ORDER BY ra.fecha_reporte ASC, ra.id_reporte_avance ASC
       `, params);
 
       let reportesActualizados = 0;
@@ -3893,7 +4782,7 @@ const reportDiarioController = {
 
             const pdfGen = await generarPdfReportDiario(pdfData);
             if (pdfGen && pdfGen.filePath) {
-              const docRes = await pool.query(`
+              const docRes = await db.query(`
                 INSERT INTO tdoc_documento (
                   nombre_archivo, ruta_almacenamiento, mime_type, tamano_bytes,
                   id_user_creador, origen_cargado
@@ -3903,43 +4792,45 @@ const reportDiarioController = {
               idDocPdf = docRes.rows[0].id_documento;
               pdfsRegenerados++;
 
-              await pool.query(`
+              await db.query(`
                 INSERT INTO trel_documento (id_documento, tabla_rel, id_registro_rel, tipo_relacion)
                 VALUES ($1, 'tpry_proyecto', $2, 'REPORT_DIARIO_FIRMADO')
               `, [idDocPdf, rep.id_proyecto]);
             }
           } catch (pdfErr) {
-            console.error('[Rectificar Tripulación] Error regenerando PDF reporte', rep.id_reporte, pdfErr);
+            console.error('[Rectificar Tripulación] Error regenerando PDF reporte', rep.id_reporte_avance, pdfErr);
           }
         }
 
-        await pool.query(`
+        await db.query(`
           UPDATE tedp_reporte_avance
           SET id_user_operador = $1,
               id_user_rigger = $2,
               ajustes_analista = $3::jsonb,
               id_doc_pdf = $4
-          WHERE id_reporte = $5
-        `, [finalOpId, finalRigId, JSON.stringify(nuevoAjustes), idDocPdf, rep.id_reporte]);
+          WHERE id_reporte_avance = $5
+        `, [finalOpId, finalRigId, JSON.stringify(nuevoAjustes), idDocPdf, rep.id_reporte_avance]);
 
         reportesActualizados++;
       }
 
-      // Sincronizar también despachos de flota (tlog_despacho_flota) si se rectificó el operador
+      // Sincronizar también desplazamientos si se rectificó el operador
       let despachosActualizados = 0;
       if (id_user_operador_nuevo) {
-        const despParams = [id_user_operador_nuevo, id_proyecto];
-        let despWhere = `id_proyecto = $2`;
-        if (id_equipo) {
-          despParams.push(id_equipo);
-          despWhere += ` AND id_equipo = $3`;
-        }
-        const despRes = await pool.query(`
-          UPDATE tlog_despacho_flota
-          SET id_user_operador = $1
-          WHERE ${despWhere}
-        `, despParams);
-        despachosActualizados = despRes.rowCount || 0;
+        try {
+          const despParams = [id_user_operador_nuevo, id_proyecto];
+          let despWhere = `id_proyecto = $2`;
+          if (id_equipo) {
+            despParams.push(id_equipo);
+            despWhere += ` AND id_equipo = $3`;
+          }
+          const despRes = await db.query(`
+            UPDATE tequ_log_desplazamiento
+            SET id_user_chofer = $1
+            WHERE ${despWhere}
+          `, despParams);
+          despachosActualizados = despRes.rowCount || 0;
+        } catch (_) {}
       }
 
       return res.json({
@@ -3957,25 +4848,29 @@ const reportDiarioController = {
     }
   },
 
-  // [SPEC-098] Streaming de PDF con Auto-Reparación para Reportes Diarios
+  // [SPEC-098 / REQ-1198] Streaming de PDF con Auto-Reparación y Soporte ?excluir_anexos=true|false
   async obtenerPdfReportDiario(req, res) {
     try {
       const { id } = req.params;
+      const excluirAnexos = req.query?.excluir_anexos !== undefined
+        ? (String(req.query.excluir_anexos).toLowerCase() !== 'false' && String(req.query.excluir_anexos) !== '0')
+        : false;
+
       const repRes = await db.query('SELECT * FROM tedp_reporte_avance WHERE id_reporte_avance = $1', [id]);
       if (repRes.rows.length === 0) {
         return res.status(404).send('Reporte diario no encontrado');
       }
       const rep = repRes.rows[0];
 
-      // Si ya tiene PDF oficial compilado (y no apunta únicamente al respaldo bruto sin el formato oficial), servirlo directamente
+      // Si ya tiene PDF oficial compilado (y no se pidió regenerar limpio con excluir_anexos=true), servirlo directamente
       const idEvidenciaBruta = rep.ajustes_analista?.id_doc_evidencia || null;
-      if (rep.id_doc_pdf && Number(rep.id_doc_pdf) !== Number(idEvidenciaBruta)) {
+      if (!excluirAnexos && rep.id_doc_pdf && Number(rep.id_doc_pdf) !== Number(idEvidenciaBruta)) {
         req.params.id = rep.id_doc_pdf;
         const archivoController = require('./archivoController');
         return archivoController.verArchivoById(req, res);
       }
 
-      // Si no tiene id_doc_pdf, compilar al vuelo y auto-reparar en base de datos
+      // Compilar al vuelo (con o sin anexos según ?excluir_anexos)
       const proyRes = await db.query(
         `SELECT p.id_proyecto, p.codi_proyecto, p.nombre_proyecto, p.json_field,
                 COALESCE(clt.name_empresa, clt.razon_social, p.json_field->'crm_v1'->'cliente'->>'razon_social', 'CLIENTE MANDANTE') AS cliente_nombre,
@@ -3991,6 +4886,8 @@ const reportDiarioController = {
       const eqRes = await db.query('SELECT patente, modelo FROM tequ_equipo WHERE id_equipo = $1', [rep.id_equipo]);
       const opRes = await db.query('SELECT name_frst, apellido_pat FROM tsec_users WHERE id_user = $1', [rep.id_user_operador]);
       const rigRes = rep.id_user_rigger ? await db.query('SELECT name_frst, apellido_pat FROM tsec_users WHERE id_user = $1', [rep.id_user_rigger]) : { rows: [] };
+      const valRes = rep.id_user_validador ? await db.query('SELECT name_frst, apellido_pat, rut FROM tsec_users WHERE id_user = $1', [rep.id_user_validador]) : { rows: [] };
+      const valUser = valRes.rows[0] || (rep.estado_reporte === 'VALIDADO_ANALISTA' ? { name_frst: rep.validador_nombre || 'Analista PMO', apellido_pat: '' } : null);
 
       const pdfBuffer = await generarPdfReportDiario({
         report: {
@@ -4009,34 +4906,37 @@ const reportDiarioController = {
           obra_nombre: proyRow.obra_nombre,
           obra_direccion: proyRow.obra_direccion
         },
-        validador: rep.estado_reporte === 'VALIDADO_ANALISTA' ? { name_frst: rep.validador_nombre || 'Analista PMO' } : null,
-        codigoFes: rep.codigo_validacion_fes || null
+        validador: valUser,
+        codigoFes: rep.codigo_validacion_fes || null,
+        excluirAnexos
       });
 
-      // Auto-reparar en base de datos para la próxima consulta
-      try {
-        const path_relativo = buildStoragePath('GSP', 'reports');
-        const targetDir = path.join(STORAGE_ROOT, path_relativo);
-        if (!fs.existsSync(targetDir)) fs.mkdirSync(targetDir, { recursive: true });
-        const fileName = `Report_Diario_OT_${proyRow.codi_proyecto || rep.id_proyecto}_D${rep.dia_correlativo || 1}_${Date.now()}.pdf`;
-        const filePath = path.join(targetDir, fileName);
-        fs.writeFileSync(filePath, pdfBuffer);
+      // Auto-reparar en base de datos solo cuando se compila el PDF completo estándar (sin excluir_anexos)
+      if (!excluirAnexos) {
+        try {
+          const path_relativo = buildStoragePath('GSP', 'reports');
+          const targetDir = path.join(STORAGE_ROOT, path_relativo);
+          if (!fs.existsSync(targetDir)) fs.mkdirSync(targetDir, { recursive: true });
+          const fileName = `Report_Diario_OT_${proyRow.codi_proyecto || rep.id_proyecto}_D${rep.dia_correlativo || 1}_${Date.now()}.pdf`;
+          const filePath = path.join(targetDir, fileName);
+          fs.writeFileSync(filePath, pdfBuffer);
 
-        const archivoM = new archivoModel();
-        const docFile = await archivoM.insertarTfmgFile(
-          'REPORT_DIARIO',
-          'application/pdf',
-          `Report_Diario_OT_${proyRow.codi_proyecto || rep.id_proyecto}_D${rep.dia_correlativo || 1}.pdf`,
-          fileName,
-          path_relativo,
-          rep.id_user_operador || 1,
-          'A'
-        );
-        if (docFile?.id_doc) {
-          await db.query('UPDATE tedp_reporte_avance SET id_doc_pdf = $1 WHERE id_reporte_avance = $2', [docFile.id_doc, id]);
+          const archivoM = new archivoModel();
+          const docFile = await archivoM.insertarTfmgFile(
+            'REPORT_DIARIO',
+            'application/pdf',
+            `Report_Diario_OT_${proyRow.codi_proyecto || rep.id_proyecto}_D${rep.dia_correlativo || 1}.pdf`,
+            fileName,
+            path_relativo,
+            rep.id_user_operador || 1,
+            'A'
+          );
+          if (docFile?.id_doc) {
+            await db.query('UPDATE tedp_reporte_avance SET id_doc_pdf = $1 WHERE id_reporte_avance = $2', [docFile.id_doc, id]);
+          }
+        } catch (saveErr) {
+          console.warn('[SPEC-098] Auto-reparación storage warning:', saveErr.message);
         }
-      } catch (saveErr) {
-        console.warn('[SPEC-098] Auto-reparación storage warning:', saveErr.message);
       }
 
       res.setHeader('Content-Type', 'application/pdf');
@@ -4128,8 +5028,162 @@ const reportDiarioController = {
       console.error('[RetornoAutonomo] Error:', err);
       return res.status(500).json({ success: false, error: err.message });
     }
+  },
+
+  // SPEC-142: Anulación directa de report y reenumeración 1..N con candado EDP
+  anularReportDiario: async (req, res) => {
+    const idReporte = parseInt(req.params.id, 10);
+    const motivo = req.body?.motivo || 'Anulación individual de report desde Bandeja / PMO';
+    const modificadoPor = req.user?.name_frst ? `${req.user.name_frst} ${req.user.apellido_pat || ''}`.trim() : (req.user?.email || 'Control Gestión');
+    const userId = req.user?.id_user || null;
+    const isoNow = new Date().toISOString();
+
+    if (!idReporte || isNaN(idReporte)) {
+      return res.status(400).json({ success: false, message: 'ID de reporte inválido' });
+    }
+
+    const client = await db.connect();
+    try {
+      await client.query('BEGIN');
+
+      // 1. Verificar existencia del report
+      const repRes = await client.query(
+        `SELECT id_reporte_avance, id_proyecto, id_equipo, dia_correlativo, fecha_reporte, estado_reporte, horas_operadas, id_edp
+         FROM tedp_reporte_avance
+         WHERE id_reporte_avance = $1
+         FOR UPDATE`,
+        [idReporte]
+      );
+
+      if (repRes.rows.length === 0) {
+        await client.query('ROLLBACK');
+        return res.status(404).json({ success: false, message: 'Reporte no encontrado' });
+      }
+
+      const rep = repRes.rows[0];
+
+      if (rep.estado_reporte === 'ANULADO') {
+        await client.query('ROLLBACK');
+        return res.status(400).json({ success: false, message: 'El reporte ya se encuentra anulado' });
+      }
+
+      // 2. Validar candado contable EDP (DE_COBRO e INFORMATIVO no anulados)
+      const edpCheck = await client.query(`
+        SELECT ep.id_edp, ep.numero_edp, ep.estado_edp, ep.naturaleza_edp
+        FROM (
+          SELECT e1.id_edp, e1.numero_edp, e1.estado_edp, e1.naturaleza_edp, 1 AS prioridad
+          FROM tedp_estado_pago e1
+          WHERE e1.id_edp = $1 AND COALESCE(e1.estado_edp, '') != 'ANULADO'
+          UNION ALL
+          SELECT ei.id_edp, ei.numero_edp, ei.estado_edp, ei.naturaleza_edp,
+                 CASE WHEN UPPER(COALESCE(ei.naturaleza_edp, 'DE_COBRO')) = 'DE_COBRO' THEN 1 ELSE 2 END AS prioridad
+          FROM tedp_estado_pago_reporte epr
+          JOIN tedp_estado_pago ei ON epr.id_edp = ei.id_edp
+          WHERE epr.id_reporte_avance = $2 AND COALESCE(ei.estado_edp, '') != 'ANULADO'
+        ) ep
+        ORDER BY ep.prioridad ASC, ep.id_edp DESC
+        LIMIT 1;
+      `, [rep.id_edp || null, idReporte]);
+
+      if (edpCheck.rows.length > 0) {
+        await client.query('ROLLBACK');
+        const edpBloq = edpCheck.rows[0];
+        const numEdp = edpBloq.numero_edp || ('#' + edpBloq.id_edp);
+        const estEdp = edpBloq.estado_edp || 'ACTIVO';
+        const msg = `Inmutabilidad EDP: El reporte está vinculado al Estado de Pago ${numEdp} (Estado: ${estEdp}). No se permite anular un reporte que forme parte de un Estado de Pago activo. Anule previamente el borrador del EDP en CRM.`;
+        return res.status(409).json({
+          success: false,
+          codigo: 'BLOQUEADO_POR_EDP',
+          numero_edp: numEdp,
+          estado_edp: estEdp,
+          message: msg,
+          error: msg
+        });
+      }
+
+      // 3. Archivar con estado_reporte = 'ANULADO', estado_jornada = 'ANULADO' + auditoría forense en ajustes_analista.anulacion_pmo
+      await client.query(`
+        UPDATE tedp_reporte_avance
+        SET estado_reporte = 'ANULADO',
+            estado_jornada = 'ANULADO',
+            dia_correlativo = NULL,
+            ajustes_analista = COALESCE(ajustes_analista, '{}'::jsonb) || jsonb_build_object(
+              'anulacion_pmo', jsonb_build_object(
+                'anulado_por', $1::text,
+                'id_user', $2::integer,
+                'fecha_anulacion', $3::text,
+                'motivo', $4::text,
+                'horas_operadas_previas', COALESCE(horas_operadas, 0),
+                'estado_previo', estado_reporte,
+                'dia_correlativo_previo', dia_correlativo
+              )
+            )
+        WHERE id_reporte_avance = $5
+      `, [modificadoPor, userId, isoNow, motivo, idReporte]);
+
+      // 4. Limpiar filas huérfanas en tits_jornada_detalle si el ITS está en borrador/corrección
+      await client.query(`
+        DELETE FROM tits_jornada_detalle jd
+        USING tits_informe_termino i
+        WHERE jd.id_its = i.id_its
+          AND i.id_proyecto = $1
+          AND UPPER(COALESCE(i.estado_its, 'BORRADOR')) IN ('BORRADOR', 'BORRADOR_INCREMENTAL', 'EN_CORRECCION')
+          AND jd.id_reporte_avance = $2
+      `, [rep.id_proyecto, idReporte]);
+
+      // Desfase temporal a valores negativos para garantizar cero colisiones con uq_tedp_proyecto_dia_equipo
+      await client.query(`
+        UPDATE tedp_reporte_avance
+        SET dia_correlativo = -id_reporte_avance
+        WHERE id_proyecto = $1
+          AND COALESCE(estado_reporte, '') != 'ANULADO'
+          AND (token_report IS NULL OR token_report NOT LIKE 'FLT-%')
+      `, [rep.id_proyecto]);
+
+      // 5. Reenumeración 1..N sobre los reports activos restantes de la OT
+      const reenumRes = await client.query(`
+        WITH renum AS (
+          SELECT id_reporte_avance,
+                 ROW_NUMBER() OVER (
+                   PARTITION BY COALESCE(id_equipo, 0)
+                   ORDER BY fecha_reporte::date ASC, id_reporte_avance ASC
+                 ) AS nuevo_correlativo
+          FROM tedp_reporte_avance
+          WHERE id_proyecto = $1
+            AND COALESCE(estado_reporte, '') != 'ANULADO'
+            AND (token_report IS NULL OR token_report NOT LIKE 'FLT-%')
+        )
+        UPDATE tedp_reporte_avance r
+        SET dia_correlativo = renum.nuevo_correlativo
+        FROM renum
+        WHERE r.id_reporte_avance = renum.id_reporte_avance
+        RETURNING r.id_reporte_avance, r.id_equipo, r.dia_correlativo, r.fecha_reporte
+      `, [rep.id_proyecto]);
+
+      await client.query('COMMIT');
+
+      return res.status(200).json({
+        success: true,
+        message: `Reporte #${idReporte} (Día ${rep.dia_correlativo}) anulado exitosamente. Correlativos reenumerados.`,
+        data: {
+          id_reporte_avance: idReporte,
+          id_proyecto: rep.id_proyecto,
+          reports_reenumerados: reenumRes.rows
+        }
+      });
+    } catch (err) {
+      await client.query('ROLLBACK');
+      console.error('[anularReportDiario] Error:', err);
+      return res.status(500).json({ success: false, error: err.message });
+    } finally {
+      client.release();
+    }
   }
 };
+
+reportDiarioController.esModalidadValorFijoOT = esModalidadValorFijoOT;
+reportDiarioController.resolverModalidadCobroOT = resolverModalidadCobroOT;
+reportDiarioController.resolverPisoMinimoContractualOT = resolverPisoMinimoContractualOT;
 
 module.exports = reportDiarioController;
 

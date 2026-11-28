@@ -81,6 +81,8 @@ flowchart TD
 ### 2.2. Nivel 2: Lógica Intermedia y Servicios (`itsController.js`)
 1. **Detección Determinista de Flota (`consolidarMovimientosProyecto`):**
    - Consulta `tedp_reporte_avance` (reports de operación) y `tequ_log_desplazamiento` (registros de viaje de tracto camiones y vehículos motorizados) vinculados a `id_proyecto`.
+   - **Exclusión Estricta de Equipos Reemplazados:** Quedan absolutamente descartados de la consolidación de flota y de la generación de jornadas aquellos equipos cuyo `estado_real` en `tpry_rel_equipo` sea `'REEMPLAZADO'` o `'CANCELADO'`.
+   - **Aislamiento de Viajes Huérfanos de Equipos Reemplazados:** Si un equipo fue sustituido en patio/OT, sus registros de viaje previos (`tequ_log_desplazamiento`) no pueden generar jornadas adicionales ni "equipos fantasmas" en la Sección 2 del ITS. Todo viaje válido debe pertenecer a la máquina efectivamente autorizada y vigente para la fecha del servicio.
    - Evalúa `esAccesorioSinMotor(eq)` verificando `Number(eq.id_subcategoria) === 84` o coincidencia taxonómica de catálogo (`SEMIRREMOLQUE`, `CAMA BAJA`, `RAMPLA`) cuando carece de `tedp_reporte_avance` y `tequ_log_desplazamiento` propios.
    - Si un equipo tiene registros en `tedp_reporte_avance`, se clasifica con `origen_registro = 'REPORT_DIARIO'`.
    - Si un equipo tiene únicamente registros en `tequ_log_desplazamiento`, se clasifica con `origen_registro = 'REGISTRO_VIAJE'` y `tipo_servicio = 'REGISTRO_VIAJE'`, exponiendo `tipo_viaje` y `comentario_viaje`.
