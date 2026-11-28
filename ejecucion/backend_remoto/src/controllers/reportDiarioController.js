@@ -1091,6 +1091,7 @@ async function ejecutarRolloverJornadasProyecto(dbClient, id_proyecto) {
       );
       idOp = despOp.rows[0]?.id_user_chofer || null;
     }
+    if (!idOp) continue;
 
     let maxDiaEq = repsEq.reduce((m, r) => Math.max(m, Number(r.dia_correlativo || 0)), 0);
     const modCobro = resolverModalidadCobroOT(jf, idEq);
