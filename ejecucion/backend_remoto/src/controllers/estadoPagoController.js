@@ -1673,8 +1673,7 @@ exports.actualizarFechasEdp = async (req, res) => {
       `UPDATE tedp_estado_pago
        SET fecha_emision = COALESCE($1::date, fecha_emision),
            fecha_corte_inicio = COALESCE($2::date, fecha_corte_inicio),
-           fecha_corte_fin = COALESCE($3::date, fecha_corte_fin),
-           updated_at = NOW()
+           fecha_corte_fin = COALESCE($3::date, fecha_corte_fin)
        WHERE id_edp = $4
        RETURNING id_edp, numero_edp,
                  TO_CHAR(fecha_emision, 'YYYY-MM-DD') AS fecha_emision,
@@ -1831,7 +1830,6 @@ exports.guardarAjustesTesoreria = async (req, res) => {
                 fecha_emision = CASE WHEN $9::boolean THEN COALESCE($10::date, fecha_emision) ELSE fecha_emision END,
                 fecha_corte_inicio = CASE WHEN $9::boolean THEN COALESCE($11::date, fecha_corte_inicio) ELSE fecha_corte_inicio END,
                 fecha_corte_fin = CASE WHEN $9::boolean THEN COALESCE($12::date, fecha_corte_fin) ELSE fecha_corte_fin END,
-                updated_at = NOW(),
                 snapshot_conciliacion_json = jsonb_set(
                   COALESCE(snapshot_conciliacion_json, '{}'::jsonb),
                   '{edicion_manual_lineas}',

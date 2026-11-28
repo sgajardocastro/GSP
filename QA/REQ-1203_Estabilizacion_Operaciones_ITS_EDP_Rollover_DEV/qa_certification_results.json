@@ -1,0 +1,814 @@
+{
+  "requerimiento": "REQ-1203",
+  "ambiente": "DEV",
+  "esquema_bd": "sch_leangsp",
+  "api_base": "https://servidor.leanglobal.cl/lg-gsp-dev/api",
+  "web_base": "https://servidor.leanglobal.cl/lg-gsp-dev",
+  "fecha_ejecucion": "2026-11-28T21:06:07.324Z",
+  "pm2": {
+    "before": {
+      "dev_id_10": {
+        "status": "online",
+        "version": "2.0.8",
+        "uptime": 1795899902366
+      },
+      "prod_id_13": {
+        "status": "online",
+        "version": "2.0.7",
+        "uptime": 1795814553041
+      }
+    },
+    "after": {
+      "prod_id_13": {
+        "status": "online",
+        "version": "2.0.7",
+        "uptime": 1795814553041
+      }
+    }
+  },
+  "aserciones": [
+    {
+      "code": "PRE-01-ENV-ISOLATION",
+      "description": "Backend DEV activo en PM2 ID 10 y PROD PM2 ID 13 intacto",
+      "passed": true,
+      "detail": {
+        "dev_id_10": {
+          "status": "online",
+          "version": "2.0.8",
+          "uptime": 1795899902366
+        },
+        "prod_id_13": {
+          "status": "online",
+          "version": "2.0.7",
+          "uptime": 1795814553041
+        }
+      }
+    },
+    {
+      "code": "TC-05A-FECHA-REPORT",
+      "description": "Edición gobernada de fecha_reporte en Report Diario (2026-11-26 -> 2026-11-25), reenumeración día=1 y PDF impreso 25/11/2026",
+      "passed": true,
+      "detail": {
+        "http_status": 200,
+        "fecha_bd": "2026-11-25",
+        "dia_correlativo": 1,
+        "pdf_contiene_25_11_2026": true
+      }
+    },
+    {
+      "code": "TC-07A-OPTIN-DEFAULT-FALSE",
+      "description": "Validación sin flags de cliente retorna despacho_mandante.enviado_cliente === false (email: null, whatsapp: null) y cero envíos externos",
+      "passed": true,
+      "detail": {
+        "despacho_mandante_api": {
+          "enviado_cliente": false,
+          "email": null,
+          "whatsapp": null
+        },
+        "notifs_cliente_disparadas": 0
+      }
+    },
+    {
+      "code": "TC-07B-DESPACHO-DIFERIDO",
+      "description": "Despacho manual diferido (enviar_email: true, enviar_whatsapp: false) ejecuta Email sandbox DEV (sgajardoc@gmail.com) y WhatsApp null",
+      "passed": true,
+      "detail": {
+        "http_status": 200,
+        "sandbox_redirect": "sgajardoc@gmail.com",
+        "email_exitoso": true,
+        "whatsapp_result": null
+      }
+    },
+    {
+      "code": "TC-01-ITS-MULTI-OPERADOR",
+      "description": "Paridad 1:1 Personal Asignado (3 personas: Hardy Cares, Osvaldo Balboa, Diego Opazo) en API ITS y PDF Oficial ITS Sección 1 (/proyecto/:id/pdf)",
+      "passed": true,
+      "detail": {
+        "api_personal_count": 3,
+        "api_personal_names": [
+          "HARDY CARES",
+          "OSVALDO ELIAS BALBOA MARQUEZ",
+          "DIEGO OPAZO"
+        ],
+        "pdf_proyecto_status": 200,
+        "pdf_alias_id_pdf_status": 200,
+        "pdf_has_hardy": true,
+        "pdf_has_osvaldo_balboa": true,
+        "pdf_has_diego_opazo": true
+      }
+    },
+    {
+      "code": "TC-01B-RUTA-ALIAS-ITS-PDF",
+      "description": "Ruta alias GET /api/operaciones/its/:id_proyecto/pdf responde HTTP 200 OK con buffer PDF válido",
+      "passed": true,
+      "detail": {
+        "route_tested": "/api/operaciones/its/145/pdf",
+        "http_status": 200,
+        "buffer_length": 139597
+      }
+    },
+    {
+      "code": "TC-03-FOLIO-CANONICO-UNICO",
+      "description": "Folio canónico único REP-GSP-2611-91201-D1 idéntico en API Reports, API ITS, Header PDF y Pie PDF (0 legacy)",
+      "passed": true,
+      "detail": {
+        "folio_esperado": "REP-GSP-2611-91201-D1",
+        "api_report_proyecto": "REP-GSP-2611-91201-D1",
+        "api_its_numero_report": "REP-GSP-2611-91201-D1",
+        "pdf_header_folio": true,
+        "pdf_total_ocurrencias": 2,
+        "tiene_legacy_rep_operativo_o_reg": false
+      }
+    },
+    {
+      "code": "TC-02A-EDP-DESGLOSE-COMERCIAL",
+      "description": "EDP emitido persiste desglose horario real en BD y PDF (concepto, subtítulo, Horas, 9.0 hrs, $ 85.000, $ 765.000)",
+      "passed": true,
+      "detail": {
+        "http_status": 201,
+        "id_edp": "35",
+        "numero_edp": "EDP-145-01",
+        "detalle_bd": {
+          "id_edp_detalle": "65",
+          "orden_linea": 1,
+          "concepto": "GRUAS TELESCOPICAS — GRUA 50 TON",
+          "subtitulo": "HORAS MINIMAS DIARIAS GRUA 50 TONELADAS SIN RIGGER",
+          "unidad_cobro": "Horas",
+          "cantidad": "9.00",
+          "precio_unitario": "85000.00",
+          "monto_subtotal": "765000.00"
+        },
+        "pdf_ok": true
+      }
+    },
+    {
+      "code": "TC-02B-AUTO-REPARACION-GL",
+      "description": "Prueba adversaria: fila sintética 1.00 GL es auto-reparada en BD y PDF imprime Horas | 9.0 hrs | $85.000",
+      "passed": true,
+      "detail": {
+        "detalle_reparado_bd": {
+          "id_edp_detalle": "67",
+          "orden_linea": 1,
+          "concepto": "GRUAS TELESCOPICAS — GRUA 50 TON",
+          "subtitulo": "HORAS MINIMAS DIARIAS GRUA 50 TONELADAS SIN RIGGER",
+          "unidad_cobro": "Horas",
+          "cantidad": "9.00",
+          "precio_unitario": "85000.00",
+          "monto_subtotal": "765000.00"
+        },
+        "pdf_tiene_9_hrs": true,
+        "pdf_tiene_placeholder": false
+      }
+    },
+    {
+      "code": "TC-05B-FECHAS-EDP",
+      "description": "Edición de fechas EDP: rechaza HTTP 400 si fin < inicio, acepta HTTP 200 válidas y refleja DD/MM/YYYY exacto en BD y PDF",
+      "passed": true,
+      "detail": {
+        "neg_http_status": 400,
+        "pos_http_status": 200,
+        "pos_error_body": {
+          "success": true,
+          "message": "Fechas de carátula EDP actualizadas exitosamente.",
+          "data": {
+            "id_edp": "35",
+            "numero_edp": "EDP-145-01",
+            "fecha_emision": "2026-11-28",
+            "fecha_corte_inicio": "2026-11-24",
+            "fecha_corte_fin": "2026-11-25",
+            "estado_edp": "BORRADOR"
+          }
+        },
+        "fechas_bd": {
+          "fecha_emision": "2026-11-28",
+          "fecha_corte_inicio": "2026-11-24",
+          "fecha_corte_fin": "2026-11-25"
+        },
+        "pdf_contiene_28_11_2026": true,
+        "pdf_contiene_periodo_exacto": true
+      }
+    },
+    {
+      "code": "TC-04A-CANDADO-COMERCIAL-409",
+      "description": "Negative Path Comercial: intentar modificar horas_facturables/hora_termino con EDP activo retorna HTTP 409 INMUTABILIDAD_COMERCIAL_EDP",
+      "passed": true,
+      "detail": {
+        "http_status": 409,
+        "body": {
+          "success": false,
+          "codigo": "INMUTABILIDAD_COMERCIAL_EDP",
+          "error": "INMUTABILIDAD_COMERCIAL_EDP: Este reporte se encuentra liquidado en el Estado de Pago EDP-145-01 (Estado: BORRADOR) y sus datos comerciales no pueden ser modificados."
+        }
+      }
+    },
+    {
+      "code": "TC-04B-RRHH-SYNC-ITS",
+      "description": "Positive Path RRHH/Viáticos sobre Report liquidado en EDP: HTTP 200 OK, preserva horas_facturables/id_doc_pdf y actualiza tits_costo_operacional + total_costos_operacionales",
+      "passed": true,
+      "detail": {
+        "http_status": 200,
+        "horas_fact_intactas": "9.00 -> 9.00",
+        "id_doc_pdf_intacto": "2581 -> 2581",
+        "op_costo": {
+          "id_costo_item": "405",
+          "categoria": "COSTO_HORA_OPERADOR",
+          "fecha": "2026-11-25",
+          "nombre_personal": "HARDY CARES",
+          "cantidad_unidades": "10.00",
+          "precio_unitario": "6000.00",
+          "monto_total": "60000.00"
+        },
+        "op_viatico": {
+          "id_costo_item": "403",
+          "categoria": "ALIMENTACION",
+          "fecha": "2026-11-25",
+          "nombre_personal": "HARDY CARES",
+          "cantidad_unidades": "9.00",
+          "precio_unitario": "10000.00",
+          "monto_total": "10000.00"
+        },
+        "rig_viatico": {
+          "id_costo_item": "404",
+          "categoria": "ALIMENTACION",
+          "fecha": "2026-11-25",
+          "nombre_personal": "DIEGO OPAZO",
+          "cantidad_unidades": "9.00",
+          "precio_unitario": "10000.00",
+          "monto_total": "10000.00"
+        },
+        "its_total_costos": 80000,
+        "sum_costos_bd": 80000
+      }
+    },
+    {
+      "code": "TC-04C-ITS-CERRADO-409",
+      "description": "Negative Path ITS Cerrado (RECIBIDO_CONTABILIDAD): intentar modificar liquidacion_personal_dia responde HTTP 409 INMUTABILIDAD_COSTOS_ITS",
+      "passed": true,
+      "detail": {
+        "estado_its_bd": "RECIBIDO_CONTABILIDAD",
+        "http_status": 409,
+        "body": {
+          "success": false,
+          "codigo": "INMUTABILIDAD_COSTOS_ITS",
+          "error": "INMUTABILIDAD_COSTOS_ITS: El Informe de Término de Servicio (ITS) ya fue cerrado por Contabilidad y los costos/viáticos no pueden modificarse."
+        }
+      }
+    },
+    {
+      "code": "TC-06A-NOCTURNO-MENOR-12H",
+      "description": "Turno nocturno < 12h no se cierra en contexto y al cerrar 21:00->08:00 (1h colación) calcula horas_operadas = 10.0 (+1 día)",
+      "passed": true,
+      "detail": {
+        "contexto_jornada_abierta_id": "251",
+        "contexto_estado": "JORNADA_EN_CURSO",
+        "guardar_status": 201,
+        "horas_operadas_bd": 10,
+        "horas_facturables_bd": 10,
+        "ini_cl": "2026-11-27 21:00",
+        "fin_cl": "2026-11-28 08:00"
+      }
+    },
+    {
+      "code": "TC-06B-ROLLOVER-12H",
+      "description": "Jornada olvidada >= 12h se auto-cierra en CERRADO_POR_DEFECTO (TOPE_TURNO_12H) y abre nueva jornada de hoy con HTTP 200 OK (cero 409)",
+      "passed": true,
+      "detail": {
+        "inicio_hoy_status": 200,
+        "old_estado": "CERRADO_POR_DEFECTO",
+        "old_motivo": "TOPE_TURNO_12H",
+        "new_id": "253",
+        "new_fecha": "2026-11-28",
+        "new_estado": "JORNADA_EN_CURSO"
+      }
+    },
+    {
+      "code": "UI-PUPPETEER-EVIDENCE",
+      "description": "Capturas visuales reales en DEV (6 PNGs en evidencia/) generadas sin errores",
+      "passed": true,
+      "detail": {
+        "total_screenshots": 6
+      }
+    },
+    {
+      "code": "POST-PROD-CANDADO",
+      "description": "Producción (PM2 ID 13) permaneció intacta sin reinicios ni alteraciones durante toda la auditoría",
+      "passed": true,
+      "detail": {
+        "uptime_before": 1795814553041,
+        "uptime_after": 1795814553041
+      }
+    }
+  ],
+  "casos_testigo": [
+    {
+      "escenario": "Escenario 1: Grúa 50T Multi-Operador (3 personas), Desglose EDP, Folio Único, Doble Candado Abierto y Despacho Opt-In",
+      "folio": "GSP-2611-91201",
+      "id_proyecto": 145,
+      "id_reporte_avance": "249",
+      "id_edp": "35",
+      "numero_edp": "EDP-145-01",
+      "id_its": "25",
+      "folio_its": "ITS-GSP-2611-91201-001",
+      "estado_dev": "EDP BORRADOR | ITS BORRADOR abierto ($80.000 costos RRHH) | Report VALIDADO_ANALISTA",
+      "url_dev": "https://servidor.leanglobal.cl/lg-gsp-dev/crm?id_proyecto=145"
+    },
+    {
+      "escenario": "Escenario 2: ITS Cerrado Contabilidad (RECIBIDO_CONTABILIDAD) — Candado Costos ITS HTTP 409",
+      "folio": "GSP-2611-91202",
+      "id_proyecto": 146,
+      "id_reporte_avance": "250",
+      "id_edp": "36",
+      "numero_edp": "EDP-146-01",
+      "id_its": "26",
+      "folio_its": "ITS-GSP-2611-91202-001",
+      "estado_dev": "EDP BORRADOR | ITS RECIBIDO_CONTABILIDAD | Report bloqueado comercial y RRHH",
+      "url_dev": "https://servidor.leanglobal.cl/lg-gsp-dev/crm?id_proyecto=146"
+    },
+    {
+      "escenario": "Escenario 3: Turno Nocturno < 12h protegido y cerrado 21:00 -> 08:00 (10.0 hrs)",
+      "folio": "GSP-2611-91203",
+      "id_proyecto": 147,
+      "id_reporte_avance": "251",
+      "estado_dev": "Report cerrado en CONCLUIDO / PENDIENTE_VALIDACION con 10.0 hrs operadas",
+      "url_dev": "https://servidor.leanglobal.cl/lg-gsp-dev/crm?id_proyecto=147"
+    },
+    {
+      "escenario": "Escenario 4: [QA-REQ1203 - ESCENARIO ROLLOVER] Turno olvidado >= 12h auto-cerrado (TOPE_TURNO_12H) + nueva jornada hoy",
+      "folio": "GSP-2611-91204",
+      "id_proyecto": 148,
+      "id_reporte_old": "252",
+      "id_reporte_new": "253",
+      "estado_dev": "Día previo CERRADO_POR_DEFECTO (TOPE_TURNO_12H) + Hoy JORNADA_EN_CURSO",
+      "url_dev": "https://servidor.leanglobal.cl/lg-gsp-dev/crm?id_proyecto=148"
+    }
+  ],
+  "sql_evidencia": {
+    "escenario_1_report": {
+      "horas_facturables": "9.00",
+      "id_doc_pdf": "2581",
+      "ajustes_analista": {
+        "modificado": true,
+        "fecha_ajuste": "2026-11-28T21:06:11.318Z",
+        "privacidad_pdf": {
+          "docs_incluidos_pdf": [],
+          "incluir_foto_inicio": false,
+          "incluir_foto_termino": false
+        },
+        "nombre_analista": "Sergio Gajardo",
+        "id_user_analista": 55,
+        "despacho_mandante": {
+          "email": {
+            "fecha": "2026-11-28T21:06:16.981Z",
+            "envios": [
+              {
+                "res": {
+                  "ehlo": [
+                    "SIZE 52428800",
+                    "LIMITS MAILMAX=1000 RCPTMAX=50000",
+                    "8BITMIME",
+                    "PIPELINING",
+                    "PIPECONNECT",
+                    "AUTH PLAIN LOGIN",
+                    "HELP"
+                  ],
+                  "accepted": [
+                    "sgajardoc@gmail.com"
+                  ],
+                  "envelope": {
+                    "to": [
+                      "sgajardoc@gmail.com"
+                    ],
+                    "from": "notificaciones.gsp@leanglobal.cl"
+                  },
+                  "rejected": [],
+                  "response": "250 OK id=1xXPcf-00000001Int-1VY6",
+                  "messageId": "<6a845683-5ef7-986e-e2b5-81bb8542808b@leanglobal.cl>",
+                  "messageSize": 56544,
+                  "messageTime": 184,
+                  "original_to": "cliente.qa@test.cl",
+                  "envelopeTime": 24,
+                  "sandbox_dev_redirected_to": "sgajardoc@gmail.com"
+                },
+                "fecha": "2026-11-28T21:06:16.976Z",
+                "exitoso": true,
+                "success": true,
+                "destinatario": "cliente.qa@test.cl"
+              }
+            ],
+            "exitoso": true,
+            "usuario": "Control de Gestión",
+            "solicitado": true,
+            "destinatarios": "cliente.qa@test.cl"
+          },
+          "whatsapp": null,
+          "enviado_cliente": true,
+          "historial_envios": [
+            {
+              "email": {
+                "fecha": "2026-11-28T21:06:16.981Z",
+                "envios": [
+                  {
+                    "res": {
+                      "ehlo": [
+                        "SIZE 52428800",
+                        "LIMITS MAILMAX=1000 RCPTMAX=50000",
+                        "8BITMIME",
+                        "PIPELINING",
+                        "PIPECONNECT",
+                        "AUTH PLAIN LOGIN",
+                        "HELP"
+                      ],
+                      "accepted": [
+                        "sgajardoc@gmail.com"
+                      ],
+                      "envelope": {
+                        "to": [
+                          "sgajardoc@gmail.com"
+                        ],
+                        "from": "notificaciones.gsp@leanglobal.cl"
+                      },
+                      "rejected": [],
+                      "response": "250 OK id=1xXPcf-00000001Int-1VY6",
+                      "messageId": "<6a845683-5ef7-986e-e2b5-81bb8542808b@leanglobal.cl>",
+                      "messageSize": 56544,
+                      "messageTime": 184,
+                      "original_to": "cliente.qa@test.cl",
+                      "envelopeTime": 24,
+                      "sandbox_dev_redirected_to": "sgajardoc@gmail.com"
+                    },
+                    "fecha": "2026-11-28T21:06:16.976Z",
+                    "exitoso": true,
+                    "success": true,
+                    "destinatario": "cliente.qa@test.cl"
+                  }
+                ],
+                "exitoso": true,
+                "usuario": "Control de Gestión",
+                "solicitado": true,
+                "destinatarios": "cliente.qa@test.cl"
+              },
+              "fecha": "2026-11-28T21:06:16.691Z",
+              "whatsapp": null,
+              "ejecutado_por": "Control de Gestión"
+            }
+          ],
+          "ultimo_envio_por": "Control de Gestión",
+          "ultimo_envio_fecha": "2026-11-28T21:06:16.691Z"
+        },
+        "valores_ajustados": {
+          "id_equipo": 36,
+          "hora_inicio": "08:00",
+          "hora_termino": "18:00",
+          "equipo_modelo": "LTM-1055",
+          "fecha_reporte": "2026-11-25",
+          "rigger_nombre": "DIEGO OPAZO",
+          "equipo_patente": "CCCB.38-1",
+          "horas_colacion": 1,
+          "horas_operadas": 9,
+          "id_user_rigger": 102,
+          "odometro_inicio": 0,
+          "operador_nombre": "HARDY CARES",
+          "horometro_inicio": 1200,
+          "id_user_operador": 32,
+          "odometro_termino": 0,
+          "horas_facturables": 9,
+          "horometro_termino": 1209,
+          "observaciones_cliente": ""
+        },
+        "historial_rrhh_fes": [
+          {
+            "fecha": "2026-11-28T21:06:55.944Z",
+            "validador": "Sergio Gajardo",
+            "valores_nuevos": {
+              "regimen": "URBANO",
+              "hora_inicio": "08:00",
+              "hora_salida": "08:00",
+              "distancia_km": 15,
+              "hora_llegada": "08:00",
+              "hora_retorno": "18:00",
+              "hora_termino": "18:00",
+              "tiene_rigger": true,
+              "condicion_dia": "IDA_Y_REGRESO",
+              "desde_viatico": "08:00",
+              "hasta_viatico": "18:00",
+              "rigger_nombre": "DIEGO OPAZO",
+              "validado_rrhh": true,
+              "colacion_horas": 1,
+              "id_user_rigger": 102,
+              "modificado_por": null,
+              "condicion_label": "Ida y Regreso en el Día",
+              "glosa_comercial": "GRUA 50 TON",
+              "operador_nombre": "HARDY CARES",
+              "precio_unitario": 6000,
+              "tarifa_sugerida": 5000,
+              "id_user_operador": 32,
+              "viatico_sugerido": 8000,
+              "horas_faena_pagar": 9,
+              "horas_flete_pagar": 1,
+              "horas_modificadas": false,
+              "monto_faena_total": 54000,
+              "monto_flete_total": 6000,
+              "tarifa_modificada": true,
+              "total_dia_operador": 53000,
+              "viatico_modificado": true,
+              "horas_totales_pagar": 10,
+              "toneladas_comercial": 50,
+              "horas_totales_rigger": 10,
+              "monto_viatico_rigger": 10000,
+              "fecha_validacion_rrhh": "2026-11-28T21:06:55.944Z",
+              "horas_faena_sugeridas": 9,
+              "horas_flete_sugeridas": 0,
+              "nombre_validador_rrhh": "Sergio Gajardo",
+              "id_user_validador_rrhh": 55,
+              "monto_viatico_operador": 10000,
+              "horas_efectivas_viatico": 9,
+              "horas_totales_sugeridas": 9,
+              "horas_redondeadas_viatico": 9,
+              "monto_total_hora_operador": 60000,
+              "viatico_rigger_modificado": true,
+              "monto_viatico_sugerido_rigger": 8000,
+              "monto_viatico_sugerido_operador": 8000
+            },
+            "codigo_fes_rrhh": "FES-RRHH-249-MX0WI0Y0",
+            "valores_previos": {
+              "regimen": "URBANO",
+              "hora_inicio": "08:00",
+              "hora_salida": "08:00",
+              "distancia_km": 15,
+              "hora_llegada": "08:00",
+              "hora_retorno": "18:00",
+              "hora_termino": "18:00",
+              "tiene_rigger": true,
+              "condicion_dia": "IDA_Y_REGRESO",
+              "desde_viatico": "08:00",
+              "hasta_viatico": "18:00",
+              "rigger_nombre": "DIEGO OPAZO",
+              "validado_rrhh": true,
+              "colacion_horas": 1,
+              "id_user_rigger": 102,
+              "modificado_por": null,
+              "condicion_label": "Ida y Regreso en el Día",
+              "glosa_comercial": "GRUA 50 TON",
+              "operador_nombre": "HARDY CARES",
+              "precio_unitario": 5000,
+              "tarifa_sugerida": 5000,
+              "id_user_operador": 32,
+              "viatico_sugerido": 8000,
+              "horas_faena_pagar": 9,
+              "horas_flete_pagar": 0,
+              "horas_modificadas": false,
+              "monto_faena_total": 45000,
+              "monto_flete_total": 0,
+              "tarifa_modificada": false,
+              "total_dia_operador": 53000,
+              "viatico_modificado": false,
+              "horas_totales_pagar": 9,
+              "toneladas_comercial": 50,
+              "horas_totales_rigger": 9,
+              "monto_viatico_rigger": 8000,
+              "fecha_validacion_rrhh": "2026-11-28T21:06:11.326Z",
+              "horas_faena_sugeridas": 9,
+              "horas_flete_sugeridas": 0,
+              "nombre_validador_rrhh": "Sergio Gajardo",
+              "id_user_validador_rrhh": 55,
+              "monto_viatico_operador": 8000,
+              "horas_efectivas_viatico": 9,
+              "horas_totales_sugeridas": 9,
+              "horas_redondeadas_viatico": 9,
+              "monto_total_hora_operador": 45000,
+              "viatico_rigger_modificado": false,
+              "monto_viatico_sugerido_rigger": 8000,
+              "monto_viatico_sugerido_operador": 8000
+            },
+            "id_user_validador": 55
+          }
+        ],
+        "observacion_ajuste": "Validación inicial QA-REQ1203 con ajuste fecha_reporte a 2026-11-25 y Opt-In cliente false",
+        "valores_originales": {
+          "id_equipo": 36,
+          "hora_inicio": "08:00",
+          "hora_termino": "18:00",
+          "equipo_modelo": "LTM-1055",
+          "fecha_reporte": "2026-11-26",
+          "rigger_nombre": "DIEGO OPAZO",
+          "equipo_patente": "CCCB.38-1",
+          "horas_colacion": 1,
+          "horas_operadas": 9,
+          "id_user_rigger": 102,
+          "odometro_inicio": 0,
+          "operador_nombre": "HARDY CARES",
+          "horometro_inicio": 1200,
+          "id_user_operador": 32,
+          "odometro_termino": 0,
+          "horas_facturables": 9,
+          "horometro_termino": 1209,
+          "observaciones_cliente": ""
+        },
+        "observaciones_cliente": "",
+        "requiere_revision_pmo": false,
+        "contingencia_sin_firma": true,
+        "liquidacion_personal_dia": {
+          "regimen": "URBANO",
+          "hora_inicio": "08:00",
+          "hora_salida": "08:00",
+          "distancia_km": 15,
+          "hora_llegada": "08:00",
+          "hora_retorno": "18:00",
+          "hora_termino": "18:00",
+          "tiene_rigger": true,
+          "condicion_dia": "IDA_Y_REGRESO",
+          "desde_viatico": "08:00",
+          "hasta_viatico": "18:00",
+          "rigger_nombre": "DIEGO OPAZO",
+          "validado_rrhh": true,
+          "colacion_horas": 1,
+          "id_user_rigger": 102,
+          "modificado_por": null,
+          "codigo_fes_rrhh": "FES-RRHH-249-MX0WI0Y0",
+          "condicion_label": "Ida y Regreso en el Día",
+          "glosa_comercial": "GRUA 50 TON",
+          "operador_nombre": "HARDY CARES",
+          "precio_unitario": 6000,
+          "tarifa_sugerida": 5000,
+          "id_user_operador": 32,
+          "viatico_sugerido": 8000,
+          "horas_faena_pagar": 9,
+          "horas_flete_pagar": 1,
+          "horas_modificadas": false,
+          "monto_faena_total": 54000,
+          "monto_flete_total": 6000,
+          "tarifa_modificada": true,
+          "total_dia_operador": 53000,
+          "viatico_modificado": true,
+          "horas_totales_pagar": 10,
+          "toneladas_comercial": 50,
+          "horas_totales_rigger": 10,
+          "monto_viatico_rigger": 10000,
+          "fecha_validacion_rrhh": "2026-11-28T21:06:55.944Z",
+          "horas_faena_sugeridas": 9,
+          "horas_flete_sugeridas": 0,
+          "nombre_validador_rrhh": "Sergio Gajardo",
+          "id_user_validador_rrhh": 55,
+          "monto_viatico_operador": 10000,
+          "horas_efectivas_viatico": 9,
+          "horas_totales_sugeridas": 9,
+          "horas_redondeadas_viatico": 9,
+          "monto_total_hora_operador": 60000,
+          "viatico_rigger_modificado": true,
+          "monto_viatico_sugerido_rigger": 8000,
+          "monto_viatico_sugerido_operador": 8000
+        },
+        "motivo_sin_firma_cliente": "Caso testigo QA"
+      }
+    },
+    "escenario_1_edp_detalle_reparado": [
+      {
+        "id_edp_detalle": "67",
+        "orden_linea": 1,
+        "concepto": "GRUAS TELESCOPICAS — GRUA 50 TON",
+        "subtitulo": "HORAS MINIMAS DIARIAS GRUA 50 TONELADAS SIN RIGGER",
+        "unidad_cobro": "Horas",
+        "cantidad": "9.00",
+        "precio_unitario": "85000.00",
+        "monto_subtotal": "765000.00"
+      }
+    ],
+    "escenario_1_edp_fechas": {
+      "fecha_emision": "2026-11-28",
+      "fecha_corte_inicio": "2026-11-24",
+      "fecha_corte_fin": "2026-11-25"
+    },
+    "escenario_1_its_cabecera": {
+      "id_its": "25",
+      "folio_its": "ITS-GSP-2611-91201-001",
+      "estado_its": "BORRADOR",
+      "total_costos_operacionales": "80000.00",
+      "utilidad_bruta": "685000.00",
+      "margen_porcentaje": "89.54"
+    },
+    "escenario_1_its_costos": [
+      {
+        "id_costo_item": "403",
+        "categoria": "ALIMENTACION",
+        "fecha": "2026-11-25",
+        "nombre_personal": "HARDY CARES",
+        "cantidad_unidades": "9.00",
+        "precio_unitario": "10000.00",
+        "monto_total": "10000.00"
+      },
+      {
+        "id_costo_item": "404",
+        "categoria": "ALIMENTACION",
+        "fecha": "2026-11-25",
+        "nombre_personal": "DIEGO OPAZO",
+        "cantidad_unidades": "9.00",
+        "precio_unitario": "10000.00",
+        "monto_total": "10000.00"
+      },
+      {
+        "id_costo_item": "405",
+        "categoria": "COSTO_HORA_OPERADOR",
+        "fecha": "2026-11-25",
+        "nombre_personal": "HARDY CARES",
+        "cantidad_unidades": "10.00",
+        "precio_unitario": "6000.00",
+        "monto_total": "60000.00"
+      },
+      {
+        "id_costo_item": "406",
+        "categoria": "COSTO_HORA_OPERADOR",
+        "fecha": "2026-11-25",
+        "nombre_personal": "DIEGO OPAZO",
+        "cantidad_unidades": "10.00",
+        "precio_unitario": "0.00",
+        "monto_total": "0.00"
+      }
+    ],
+    "escenario_2_its_cabecera": {
+      "id_its": "26",
+      "folio_its": "ITS-GSP-2611-91202-001",
+      "estado_its": "RECIBIDO_CONTABILIDAD"
+    },
+    "escenario_3_nocturno": {
+      "estado_reporte": "PENDIENTE_VALIDACION",
+      "estado_jornada": "FINALIZADA",
+      "horas_operadas": "10.00",
+      "horas_facturables": "10.00",
+      "ini_cl": "2026-11-27 21:00",
+      "fin_cl": "2026-11-28 08:00"
+    },
+    "escenario_4_rollover_old": {
+      "id_reporte_avance": "252",
+      "estado_reporte": "CERRADO_POR_DEFECTO",
+      "estado_jornada": "CONCLUIDO",
+      "ajustes_analista": {
+        "fecha_cierre_auto": "2026-11-28T21:07:05.287Z",
+        "motivo_cierre_auto": "TOPE_TURNO_12H",
+        "sin_firma_mandante": true,
+        "requiere_revision_pmo": true,
+        "cierre_automatico_sistema": true
+      }
+    },
+    "escenario_4_rollover_new": {
+      "id_reporte_avance": "253",
+      "fecha_iso": "2026-11-28",
+      "estado_reporte": "JORNADA_EN_CURSO",
+      "dia_correlativo": 2
+    }
+  },
+  "cuadraturas": {
+    "edp_escenario_1": {
+      "horas_facturables": 9,
+      "tarifa_unitaria": 85000,
+      "neto_esperado": 765000,
+      "neto_obtenido": 765000,
+      "iva_19": 145350,
+      "total_bruto": 910350
+    },
+    "rrhh_its_escenario_1": {
+      "horas_faena": 9,
+      "horas_flete": 1,
+      "horas_totales_operador": 10,
+      "tarifa_hora_operador": 6000,
+      "monto_hora_operador": 60000,
+      "viatico_operador": 10000,
+      "viatico_rigger": 10000,
+      "total_costos_esperado": 80000,
+      "total_costos_bd_its": 80000,
+      "utilidad_bruta_its": 685000,
+      "margen_pct_its": 89.54
+    }
+  },
+  "screenshots": [
+    {
+      "fileName": "01_escenario1_visor_report_doble_candado_rrhh.png",
+      "path": "D:\\SGajardo\\Google Drive\\Antigravity\\Grúas San Pablo\\Propuesta Gestión Operación Grúas\\QA\\REQ-1203_Estabilizacion_Operaciones_ITS_EDP_Rollover_DEV\\evidencia\\01_escenario1_visor_report_doble_candado_rrhh.png",
+      "description": "Modal Visor Report Escenario 1: Secciones 1-2 bloqueadas por EDP, Sección 3 RRHH/Viáticos abierta y badge Copia Mandante"
+    },
+    {
+      "fileName": "02_escenario1_caratula_edp_desglose_y_fechas.png",
+      "path": "D:\\SGajardo\\Google Drive\\Antigravity\\Grúas San Pablo\\Propuesta Gestión Operación Grúas\\QA\\REQ-1203_Estabilizacion_Operaciones_ITS_EDP_Rollover_DEV\\evidencia\\02_escenario1_caratula_edp_desglose_y_fechas.png",
+      "description": "Modal Carátula EDP Escenario 1: Desglose horario GRUAS TELESCOPICAS - GRUA 50 TON (9.0 hrs x $85.000 = $765.000)"
+    },
+    {
+      "fileName": "03_escenario1_modal_its_dotacion_y_costos.png",
+      "path": "D:\\SGajardo\\Google Drive\\Antigravity\\Grúas San Pablo\\Propuesta Gestión Operación Grúas\\QA\\REQ-1203_Estabilizacion_Operaciones_ITS_EDP_Rollover_DEV\\evidencia\\03_escenario1_modal_its_dotacion_y_costos.png",
+      "description": "Vista ITS Escenario 1: 3 personas asignadas (Hardy Cares, Osvaldo Balboa, Diego Opazo) y costos RRHH sincronizados ($80.000)"
+    },
+    {
+      "fileName": "04_escenario2_visor_report_its_cerrado.png",
+      "path": "D:\\SGajardo\\Google Drive\\Antigravity\\Grúas San Pablo\\Propuesta Gestión Operación Grúas\\QA\\REQ-1203_Estabilizacion_Operaciones_ITS_EDP_Rollover_DEV\\evidencia\\04_escenario2_visor_report_its_cerrado.png",
+      "description": "Modal Visor Report Escenario 2: Candado doble cerrado (EDP + ITS en RECIBIDO_CONTABILIDAD)"
+    },
+    {
+      "fileName": "05_escenario4_rollover_12h_y_nueva_jornada.png",
+      "path": "D:\\SGajardo\\Google Drive\\Antigravity\\Grúas San Pablo\\Propuesta Gestión Operación Grúas\\QA\\REQ-1203_Estabilizacion_Operaciones_ITS_EDP_Rollover_DEV\\evidencia\\05_escenario4_rollover_12h_y_nueva_jornada.png",
+      "description": "Escenario Rollover 12h: jornada previa auto-cerrada en CERRADO_POR_DEFECTO y nueva jornada de hoy abierta"
+    },
+    {
+      "fileName": "06_pdf_oficial_its_3_personas_dev.png",
+      "path": "D:\\SGajardo\\Google Drive\\Antigravity\\Grúas San Pablo\\Propuesta Gestión Operación Grúas\\QA\\REQ-1203_Estabilizacion_Operaciones_ITS_EDP_Rollover_DEV\\evidencia\\06_pdf_oficial_its_3_personas_dev.png",
+      "description": "Previsualizador PDF Oficial ITS en Web DEV mostrando dotación multi-operador y folio canónico"
+    }
+  ]
+}

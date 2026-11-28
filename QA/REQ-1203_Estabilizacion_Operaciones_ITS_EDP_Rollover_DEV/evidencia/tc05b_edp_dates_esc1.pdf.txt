@@ -1,0 +1,110 @@
+LUIS OMAR GHISELLINI JARA ARRENDAMIENTO DE MAQUINARIAS Y VEHICULOS
+                                                                                                                                         MOTORIZADOS EN GENERAL E.I.R.L.
+                                                                                                                                                                                RUT: 52004162-1
+                                                                                                                                                                Giro: ARRIENDO DE MAQUINARIAS
+                                                                                                                                                  BOTROLHUE KM 9.5 HIJUELA 24 CAMINO LABRANZA
+
+DOCUMENTO DE COBRO CONTRACTUAL Y CONCILIACIÓN                                                                                                                                     OT: GSP-2611-91201
+ESTADO DE PAGO N° 1 — AVANCE PARCIAL                                                                                                                                Respaldo ITS: ITS-GSP-2611-91201-001
+Folio Sistema: EDP-145-01                                                                                                                                                       Fecha Emisión: 28/11/2026
+
+
+ 1. DATOS DEL CLIENTE MANDANTE                                                                             2. DATOS DE FAENA Y PERÍODO
+ FORESTAL MININCO S.A.                                                                                     [QA-REQ1203 - ESCENARIO 1] ARRIENDO GRUA 50 TON MULTI-
+ RUT: 91440000-7                                                                                           OPERADOR & EDP/ITS
+ Contacto: Contacto Mandante QA                                                                            Ubicación: Parque Industrial Temuco S/N
+ Condición de Pago: Crédito 30 Días                                                                        Período Cobro: 24/11/2026 al 25/11/2026
+                                                                                                           Ejecutivo Comercial: Wilson Navarrete
+
+
+            JORNADAS RESPALDADAS                                              DESGLOSE HORAS (BASE + SOBRETIEMPO)                                              TOTAL HORAS FACTURABLES
+
+                  1 DÍAS                                                    9.0 HRS BASE + 0.0 HRS EXTRA                                               = 9.0 HRS FACTURABLES
+
+ 3. LIQUIDACIÓN FINANCIERA DEL ESTADO DE PAGO                                                                                                                   VALORES EN MONEDA NACIONAL (CLP)
+
+ CONCEPTO / SERVICIO                                                                                UNIDAD            CANTIDAD                       TARIFA UNITARIA                   SUBTOTAL NETO
+
+ GRUAS TELESCOPICAS — GRUA 50 TON
+                                                                                                     Horas             9.0 hrs                                  $ 85.000                      $ 765.000
+ HORAS MINIMAS DIARIAS GRUA 50 TONELADAS SIN RIGGER
+
+                                                                                                                                   SUBTOTAL NETO A FACTURAR:                                  $ 765.000
+
+                                                                                                                                                            I.V.A. (19%):                     $ 145.350
+
+                                                                                                                    TOTAL GENERAL A FACTURAR (BRUTO):                                       $ 910.350
+
+
+  OBSERVACIONES DEL ESTADO DE PAGO
+  [QA-REQ1203 - ESCENARIO 1] Corte Avance Parcial Grúa 50 TON (9.0 hrs x $85.000 = $765.000)
+
+
+
+ 4. CERTIFICACIÓN Y EMISIÓN DE ESTADO DE PAGO (CIRCUITO FES INTERNO)
+
+
+
+                                        V°B° Control de Gestión                                                                   Pendiente Facturación y Firma Contabilidad
+
+
+                                         1. Control de Gestión                                                                           2. Contabilidad y Facturación
+                                    Conciliación de Reports y Emisión FES                                                         Emisión Factura Laudus, Carga DTE y Firma FES
+                                                ARRIENDO DE GRÚAS SAN PABLO SPA                                                                                                                                                        REPORT DIARIO DIGITAL
+GRÚAS SAN                                       RUT: 76.209.534-3 • Panamericana Norte #1020, Temuco
+                                                                                                                                                                                                                     FOLIO: REP-GSP-2611-91201-D1
+PABLO                                           Servicios de Izaje Industrial, Grúas Telescópicas & Transportes Especiales
+                                                Fono: +56 9 8414 1422 • contacto@arriendosanpablo.cl • www.arriendosanpablo.cl                                                                                                                 Fecha Emisión: 25/11/2026
+
+
+1. ANTECEDENTES DE LA ORDEN DE TRABAJO & FAENA
+
+ORDEN DE TRABAJO (OT):                                GSP-2611-91201                                                                   FECHA DE OPERACIÓN:                                   25/11/2026 (Día Correlativo 1)
+
+CLIENTE MANDANTE:                                     FORESTAL MININCO S.A.                                                            RUT CLIENTE:                                          91440000-7
+
+                                                      [QA-REQ1203 - ESCENARIO 1] ARRIENDO GRUA 50
+OBRA / FAENA:                                                                                                                          UBICACIÓN / DIRECCIÓN:                                Parque Industrial Temuco S/N
+                                                      TON MULTI-OPERADOR & EDP/ITS
+
+
+2. RECURSOS OPERACIONALES & FLOTA ASIGNADA
+
+GRÚA MÓVIL / PATENTE:                                 CCCB.38-1 (LTM-1055)                                                             OPERADOR RESPONSABLE:                                 HARDY CARES
+
+RIGGER / ASISTENTE:                                   DIEGO OPAZO                                                                      PISO MÍNIMO CONTRACTUAL:                              9.0 hrs base (según OT formal)
+
+
+3. LIQUIDACIÓN DE JORNADA Y TIEMPOS DE SERVICIO
+
+         HORARIO INICIO FAENA                                   HORARIO TÉRMINO FAENA                                     COLACIÓN                          PISO MÍNIMO OT                          TOTAL FACTURABLE                              SOBRETIEMPO
+
+                                                                                                                            1.0 hrs                              9.0 hrs                                   9.0 hrs                                   0.0 hrs
+                    08:00                                                    18:00
+                                                                                                                       1.0 hrs colación                       Base pactada                            Para Estado Pago                            Excedente base
+
+
+4. DETALLE DE MANIOBRAS DE IZAJE & OBSERVACIONES
+
+Maniobras Realizadas en Faena:
+Maniobra de izaje industrial LTM-1055 (Escenario 1 QA-REQ1203)
+
+
+RECEPCIÓN CONFORME MANDANTE FAENA TERRENO                                                                                                 CERTIFICACIÓN DIGITAL ANALISTA PMO CONTROL GESTIÓN
+
+                        CONTINGENCIA TERRENO — SIN FIRMA PRESENCIAL MANDANTE                                                                                                     FIRMA ELECTRÓNICA SIMPLE (FES)
+                                         Motivo: Caso testigo QA                                                                                                                           REP-GSP-2611-91201-D1
+                                                                                                                                                                                       Sello FES: FES-REP-249-MX0WH2IM
+                                                                                                                                                                         Validado con Clave Secreta PIN y Trazabilidad Criptográfica SHA-256
+
+
+
+Nombre: Supervisor Mandante QA                                                                                                            Analista: Sergio Gajardo
+RUT: 91440000-7 • Cargo: ITO Obra                                                                                                         RUT: 9161957-1 • Área: Control Operacional GSP
+    GPS: Capturado y sellado en faena                                                                                                     Fecha/Hora Validación: 28-11-2026 18:06
+Sello Digital: Touchscreen Faena • 25/11/2026                                                                                             Certificado conforme a Ley N° 19.799 sobre Documentos Electrónicos
+
+
+
+                                                     Este documento es una copia oficial generada y archivada en el Dossier Operacional del Proyecto GSP-2611-91201 en la plataforma LeanGlobal / Grúas San Pablo S.A.
+                                                                                   Verificación de validez y descarga oficial en: https://servidor.leanglobal.cl/lg-gsp-dev/validador-doc

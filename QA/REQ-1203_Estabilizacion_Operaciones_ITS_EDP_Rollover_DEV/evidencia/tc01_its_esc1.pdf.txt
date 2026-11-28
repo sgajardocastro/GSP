@@ -1,0 +1,113 @@
+FOLIO N° ITS-GSP-2611-91201-001 (V1)
+                                                                                 INFORME TÉRMINO DE SERVICIO
+                                                                                                                                                                                               Cotización #GSP-2611-91201
+                                                                                                  (RÉGIMEN URBANO)
+                                                                                                                                                                                                          Fecha Emisión: 28/11/2026
+
+
+ 1. DATOS DEL SERVICIO INTEGRAL
+
+ NOMBRE CLIENTE:                                         FORESTAL MININCO S.A.                                     RUT CLIENTE:                                             91440000-7
+
+                                                         LUIS OMAR GHISELLINI JARA
+                                                         ARRENDAMIENTO DE MAQUINARIAS Y
+ EMPRESA FACTURACIÓN:                                                                                              EJECUTIVO COMERCIAL:                                     WILSON NAVARRETE
+                                                         VEHICULOS MOTORIZADOS EN GENERAL
+                                                         E.I.R.L.
+
+ FECHAS DEL SERVICIO:                                    25/11/2026 AL 25/11/2026                                  CIUDAD DE LA OBRA:                                       TEMUCO
+
+ TIPO DE SERVICIO:                                       SERVICIO POR HORA / JORNADA
+
+ VALOR FIJO: $0                                                                                                    VALOR FLETE / TRASLADO: $0
+
+ EQUIPO Y SUBCATEGORÍA                                         HRS MÍNIMAS                                     VALOR HORA         OT(S) ASOCIADA(S)                     PERSONAL Y CARGO ASIGNADO
+
+ CCCB.38-1                                                                                                                                                              HARDY CARES (OPERADOR GRÚA), OSVALDO
+ GRUAS TELESCOPICAS / LTM-1055                               9 HORAS DIARIAS                                        $85.000       GSP-2611-91201                        ELIAS BALBOA MARQUEZ (OPERADOR GRÚA),
+ [QA-REQ1203 - ESCENARIO 1] ARRIENDO GRUA 50 TON
+ MULTI-OPERADOR & EDP/ITS                                                                                                                                               DIEGO OPAZO (RIGGER)
+
+
+
+ 2. CONTROL DE FLOTA Y VALIDACION DE HORAS
+   FECHA                 N° OT           TIPO SERV.       PATENTE      SALIDA     LLEGADA          TÉRMINO         RETORNO        COLACIÓN        HRS SERV.      HRS VIÁT.      HRS REPORT                    N° REPORT
+
+                                                         CCCB.38-1
+  25/11/2026      GSP-2611-91201            Hora                        08:00         08:00            18:00          —              01:00            09:00         09:00            09:00           REP-GSP-2611-91201-D1
+                                                         HARDY CARES
+
+                                                                                                                       TOTALES JORNADAS:              09:00         09:00            09:00
+
+
+ 3. PLANILLA DE COSTOS OPERACIONALES A PAGAR (PARA CONTABILIDAD)
+
+ ⬢ VIATICO ALIMENTACION PERSONAL Total: $16.000
+
+                 Fecha                    Personal                                                                        Concepto                                                                                      Monto ($)
+
+                                                                                                                          Ida y Regreso en el Día (08:00 a 18:00, Col: 1h -> 9h
+               25/11/2026                 HARDY CARES                                                                                                                                                                      $8.000
+                                                                                                                          ef.)
+
+                                                                                                                          Ida y Regreso en el Día (08:00 a 18:00, Col: 1h -> 9h
+               25/11/2026                 DIEGO OPAZO                                                                                                                                                                      $8.000
+                                                                                                                          ef.)
+
+ ⬢ COSTO VALOR HORA OPERADOR (HORAS REPORT) Total: $45.000
+
+Equipo (Patente / Subcat)                                Categoría Equipo / Maestra                                                Valor Hora ($)                    Horas Report                    Total Costo Operador ($)
+CCCB.38-1
+                                                         HARDY CARES (OPERADOR)                                                              $5.000                          09:00                                        $45.000
+LTM-1055
+
+
+
+ 4. RESULTADO DEL SERVICIO
+
+  A. RESUMEN DE INGRESOS TOTALES (VENTA)                                                                                             OBSERVACIÓN DEL SERVICIO:
+
+  1. Ingresos Horas Trabajadas                                                                             $765.000 (100.0%)           Servicio operado y concluido conforme a especificaciones contractuales de
+                                                                                                                                       la Orden de Trabajo.
+  2. Ingreso por Servicio Fijo                                                                                       $0 (0.0%)
+
+  3. Ingreso por Fletes / Traslados                                                                                  $0 (0.0%)
+
+  TOTAL INGRESOS FACTURABLES:                                                                                  $765.000 (100%)
+
+  B. RESUMEN DE COSTOS OPERACIONALES (EGRESOS)
+
+  CONCEPTO                                                                              MONTO ($)                   % S/ VENTA
+
+  1. Viáticos de Alimentación                                                                 16.000                       2.1%
+  2. Peajes y TAG                                                                                 0                        0.0%
+  3. Combustibles Diesel                                                                          0                        0.0%
+  4. Pensiones y Alojamiento                                                                      0                        0.0%
+  5. Movilización y Traslados                                                                     0                        0.0%
+  6. Personal Externo y Riggers                                                                   0                        0.0%
+  7. Feriados y Domingos                                                                          0                        0.0%
+  8. Subcontratación Flete Externo                                                                0                        0.0%
+  9. Gastos Extraordinarios                                                                       0                        0.0%
+  10. Costo Valor Hora Operador                                                               45.000                       5.9%
+
+  TOTAL COSTOS OPERACIONALES:                                                             $61.000                          8.0%
+
+
+   RESULTADO DEL SERVICIO
+   Margen Operacional Neto
+                                                                                                                    $704.000
+                                                                                                                  Margen: 92%
+
+
+5. SELLOS OFICIALES DE FIRMA ELECTRÓNICA SIMPLE (FES) Y TRAZABILIDAD
+
+ 1. ELABORACIÓN ⏳ PENDIENTE                                              2. VERIFICACIÓN (ADMINISTRADOR) ⏳ PENDIENTE                                     3. APROBACIÓN (CONTABILIDAD) ⏳ PENDIENTE
+
+
+                              Operaciones                                                              Administración                                                                Contabilidad
+                    (Pendiente de elaboración / firma)                                           (Pendiente de verificación)                                                  (Pendiente de aprobación)
+
+
+
+
+LUIS OMAR GHISELLINI JARA ARRENDAMIENTO DE MAQUINARIAS Y VEHICULOS MOTORIZADOS EN GENERAL E.I.R.L. • Sistema Integral de Operaciones & CRM Verificable en: https://servidor.leanglobal.cl/lg-gsp-dev/validador-doc

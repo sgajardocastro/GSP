@@ -1,0 +1,58 @@
+ARRIENDO DE GRÚAS SAN PABLO SPA                                                                                                                                                        REPORT DIARIO DIGITAL
+GRÚAS SAN                                       RUT: 76.209.534-3 • Panamericana Norte #1020, Temuco
+                                                                                                                                                                                                                     FOLIO: REP-GSP-2611-91201-D1
+PABLO                                           Servicios de Izaje Industrial, Grúas Telescópicas & Transportes Especiales
+                                                Fono: +56 9 8414 1422 • contacto@arriendosanpablo.cl • www.arriendosanpablo.cl                                                                                                                 Fecha Emisión: 25/11/2026
+
+
+1. ANTECEDENTES DE LA ORDEN DE TRABAJO & FAENA
+
+ORDEN DE TRABAJO (OT):                                GSP-2611-91201                                                                   FECHA DE OPERACIÓN:                                   25/11/2026 (Día Correlativo 1)
+
+CLIENTE MANDANTE:                                     FORESTAL MININCO S.A.                                                            RUT CLIENTE:                                          91440000-7
+
+                                                      [QA-REQ1203 - ESCENARIO 1] ARRIENDO GRUA 50
+OBRA / FAENA:                                                                                                                          UBICACIÓN / DIRECCIÓN:                                Parque Industrial Temuco S/N
+                                                      TON MULTI-OPERADOR & EDP/ITS
+
+
+2. RECURSOS OPERACIONALES & FLOTA ASIGNADA
+
+GRÚA MÓVIL / PATENTE:                                 CCCB.38-1 (LTM-1055)                                                             OPERADOR RESPONSABLE:                                 HARDY CARES
+
+RIGGER / ASISTENTE:                                   DIEGO OPAZO                                                                      PISO MÍNIMO CONTRACTUAL:                              9.0 hrs base (según OT formal)
+
+
+3. LIQUIDACIÓN DE JORNADA Y TIEMPOS DE SERVICIO
+
+         HORARIO INICIO FAENA                                   HORARIO TÉRMINO FAENA                                     COLACIÓN                          PISO MÍNIMO OT                          TOTAL FACTURABLE                              SOBRETIEMPO
+
+                                                                                                                            1.0 hrs                              9.0 hrs                                   9.0 hrs                                   0.0 hrs
+                    08:00                                                    18:00
+                                                                                                                       1.0 hrs colación                       Base pactada                            Para Estado Pago                            Excedente base
+
+
+4. DETALLE DE MANIOBRAS DE IZAJE & OBSERVACIONES
+
+Maniobras Realizadas en Faena:
+Maniobra de izaje industrial LTM-1055 (Escenario 1 QA-REQ1203)
+
+
+RECEPCIÓN CONFORME MANDANTE FAENA TERRENO                                                                                                 CERTIFICACIÓN DIGITAL ANALISTA PMO CONTROL GESTIÓN
+
+                        CONTINGENCIA TERRENO — SIN FIRMA PRESENCIAL MANDANTE                                                                                                     FIRMA ELECTRÓNICA SIMPLE (FES)
+                                         Motivo: Caso testigo QA                                                                                                                           REP-GSP-2611-91201-D1
+                                                                                                                                                                                       Sello FES: FES-REP-249-MX0WH2IM
+                                                                                                                                                                         Validado con Clave Secreta PIN y Trazabilidad Criptográfica SHA-256
+
+
+
+Nombre: Supervisor Mandante QA                                                                                                            Analista: Sergio Gajardo
+RUT: 91440000-7 • Cargo: ITO Obra                                                                                                         RUT: 9161957-1 • Área: Control Operacional GSP
+    GPS: Capturado y sellado en faena                                                                                                     Fecha/Hora Validación: 28-11-2026 18:06
+Sello Digital: Touchscreen Faena • 25/11/2026                                                                                             Certificado conforme a Ley N° 19.799 sobre Documentos Electrónicos
+
+
+
+                                                     Este documento es una copia oficial generada y archivada en el Dossier Operacional del Proyecto GSP-2611-91201 en la plataforma LeanGlobal / Grúas San Pablo S.A.
+                                                                                   Verificación de validez y descarga oficial en: https://servidor.leanglobal.cl/lg-gsp-dev/validador-doc

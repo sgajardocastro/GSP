@@ -26,6 +26,7 @@ router.post('/compilar-pdf', itsController.compilarPdfHtml);
 // 3. Previsualizar / Descargar PDF oficial de ITS
 router.get('/preview-pdf/:id_proyecto', itsController.getPreviewPdf);
 router.get('/proyecto/:id_proyecto/pdf', itsController.getPreviewPdf);
+router.get('/:id_proyecto/pdf', itsController.getPreviewPdf);
 router.get('/pdf/:id_proyecto', itsController.getPreviewPdf);
 
 // 4. Obtener estado del flujo de aprobación FES y catálogo de rechazos
