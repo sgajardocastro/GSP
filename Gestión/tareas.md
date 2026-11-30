@@ -1515,6 +1515,13 @@ Actualmente la visita a terreno se puede crear desde el comercial. Esto no es co
   - [x] **4. Saneamiento SQL en DEV (`sch_leangsp`) y Diagnóstico Clasificado en PROD (`sch_leangsp_prod`):** Saneadas 20 OTs en `sch_leangsp` con respaldos preventivos (`_bkp_req1206_*`) y traza forense en `ejecucion_v1.saneamiento_req1206`; levantado inventario de solo lectura sobre 26 OTs y 22 EDPs en `sch_leangsp_prod` en `QA/REQ-1206_Gobernanza_Cierre_Operativo_Explicito_DEV/AUDITORIA_SQL_CERO_PARCHES_DEV_PROD.md`.
   - [x] **5. Certificación QA E2E en DEV (`qa_business_specialist`):** 100% PASA sobre 4 casos testigo vivos en `sch_leangsp` (`OT 160` retorno auxiliar, `OT 161` fecha vencida + ITS preliminares, `OT 162` EDP mensual `EDP-162-01` `FACTURADO_CONFORME` `$1.820.700` con cuadratura UI=API=BD=PDF + impacto RRHH permaneciendo en `Estado 5`, `OT 163` bloqueo `409` + cierre + reapertura + cierre definitivo en `Estado 6`) y 5 capturas reales Chromium en `QA/REQ-1206_Gobernanza_Cierre_Operativo_Explicito_DEV/INFORME_CERTIFICACION_QA_REQ1206_DEV.md`.
   - [ ] **6. Aprobación y Pase a Producción (`PROD`).**
+* [x] **157. `[REQ-1207]` *(Desglose Contable Dual de Pensiones y Alojamiento en ITS y PDF Oficial: Costo Propio GSP vs. Gasto Reembolsable Mandante / Passthrough — `INV-PEN-01..05`)* [SPEC-046 §11 / Backend & Web v2.0.11 / DEV - 30-Nov-2026]:**
+  - [x] **1. Especificación Maestra Canónica (`SPEC-046 §11`):** Invariantes `INV-PEN-01..05`, pureza del costo propio GSP para protección del margen operacional de grúas, soporte de compras `MONTO_DIRECTO` y orden de compra `OC-994` (Caso Inarco OT 35 `GSP-2611-00006`).
+  - [x] **2. Auditoría SQL Cero Parches en DEV (`sch_leangsp`):** Verificación empírica de 3 ITS históricos sin distorsiones y validación de condiciones comerciales mandante en OT 35.
+  - [x] **3. Backend Controlador y Generador PDF (`itsController.js` e `itsPdfService.js`):** Implementado `calcularDesgloseFilaPension`, hidratación dual en `getITS`, recálculo puro GSP en `guardarITS`, prohibición de supresión de pensiones mandante en PDF, columnas duales `Costo GSP` y `Mandante ($)`, `<tfoot>` con sumatoria por columna y desglose subordinado en Resumen Financiero B con líneas de conciliación passthrough.
+  - [x] **4. Frontend Interfaz Web (`ModalITS.vue`):** Desglose triple en cabecera Sección 3, pie de tabla `<tfoot>` totalizador, advertencia informativa de gastos reembolsables, cuadratura reactiva en Resumen B y paridad 1:1.
+  - [x] **5. Build y Despliegue en DEV (`lg-gsp-dev` / PM2 ID 10).**
+  - [x] **6. Certificación QA E2E Independiente con Caso Testigo Inarco OT 35 (`TC-01..04`).**
 
 
 

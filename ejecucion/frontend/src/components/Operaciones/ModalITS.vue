@@ -927,7 +927,15 @@
           <div class="bg-slate-950/70 border border-white/10 rounded-lg p-3">
             <div class="flex items-center justify-between mb-2.5">
               <span class="text-xs font-mono font-bold text-slate-300 uppercase">
-                {{ getTabActualLabel() }} — Subtotal: <strong class="text-rose-400 font-mono">{{ formatMoneda(getSubtotalCategoria(tabCostoActiva)) }}</strong>
+                <template v-if="tabCostoActiva === 'pensiones'">
+                  PENSIONES — 
+                  <span class="text-amber-300">Costo GSP: {{ formatMoneda(subtotalPensionesGsp) }}</span> · 
+                  <span class="text-emerald-400">Reembolsable Mandante{{ ocsPensionesResumen ? ` (${ocsPensionesResumen})` : '' }}: {{ formatMoneda(subtotalPensionesMandante) }}</span> · 
+                  <span class="text-white">Total Egresos Terreno: {{ formatMoneda(subtotalPensionesEgresoTotal) }}</span>
+                </template>
+                <template v-else>
+                  {{ getTabActualLabel() }} — Subtotal: <strong class="text-rose-400 font-mono">{{ formatMoneda(getSubtotalCategoria(tabCostoActiva)) }}</strong>
+                </template>
               </span>
               <div class="flex items-center gap-2">
                 <!-- Toggle Declarar Sin Costo -->
@@ -1204,6 +1212,24 @@
                       <td colspan="11" class="p-4 text-center text-slate-500 font-sans">Sin gastos de pensión registrados.</td>
                     </tr>
                   </tbody>
+                  <tfoot v-if="costos.pensiones.length > 0" class="border-t-2 border-white/20 bg-slate-900/90 font-mono text-[11px] font-bold">
+                    <tr>
+                      <td colspan="3" class="p-2 text-right text-slate-300 uppercase">Totales Pensión:</td>
+                      <td class="p-2 text-right text-slate-300">{{ formatMoneda(totalesColumnasPensiones.desayuno) }}</td>
+                      <td class="p-2 text-right text-slate-300">{{ formatMoneda(totalesColumnasPensiones.almuerzo) }}</td>
+                      <td class="p-2 text-right text-slate-300">{{ formatMoneda(totalesColumnasPensiones.cena) }}</td>
+                      <td class="p-2 text-right text-slate-300">{{ formatMoneda(totalesColumnasPensiones.alojamiento) }}</td>
+                      <td class="p-2 text-right text-slate-300">{{ formatMoneda(totalesColumnasPensiones.traslado) }}</td>
+                      <td class="p-2 text-right text-amber-300 font-black">{{ formatMoneda(totalesColumnasPensiones.gsp) }}</td>
+                      <td class="p-2 text-right text-emerald-400 font-black">{{ formatMoneda(totalesColumnasPensiones.cliente) }}</td>
+                      <td class="p-2 text-center text-slate-500">—</td>
+                    </tr>
+                    <tr v-if="subtotalPensionesMandante > 0" class="bg-emerald-950/40 text-emerald-300 text-[10px]">
+                      <td colspan="11" class="p-1.5 px-3">
+                        💡 Hay <strong>{{ formatMoneda(subtotalPensionesMandante) }}</strong> en gastos de pensión a cargo del Mandante{{ ocsPensionesResumen ? ` (respaldados por ${ocsPensionesResumen})` : '' }}: son gastos reembolsables que se auditan en terreno pero <strong>no reducen la Utilidad Bruta ni el Margen de GSP</strong>.
+                      </td>
+                    </tr>
+                  </tfoot>
                 </table>
               </div>
 
@@ -1648,8 +1674,12 @@
                     <span>{{ formatMoneda(getSubtotalCategoria('peajes')) }} ({{ getPctSobreVenta(getSubtotalCategoria('peajes')) }}%)</span>
                   </div>
                   <div class="flex justify-between py-0.5">
-                    <span class="text-slate-300">4. Pensiones y Alojamiento:</span>
-                    <span>{{ formatMoneda(getSubtotalCategoria('pensiones')) }} ({{ getPctSobreVenta(getSubtotalCategoria('pensiones')) }}%)</span>
+                    <span class="text-slate-300">4. Pensiones y Alojamiento (Cargo GSP):</span>
+                    <span :class="subtotalPensionesGsp > 0 ? 'text-slate-200' : 'text-slate-500'">{{ formatMoneda(subtotalPensionesGsp) }} ({{ getPctSobreVenta(subtotalPensionesGsp) }}%)</span>
+                  </div>
+                  <div v-if="subtotalPensionesMandante > 0" class="flex justify-between py-0.5 text-[11px] text-emerald-400 pl-3 bg-emerald-950/20 rounded">
+                    <span>↳ Pensiones Reembolsables Mandante{{ ocsPensionesResumen ? ` (${ocsPensionesResumen})` : '' }}:</span>
+                    <span class="font-bold">{{ formatMoneda(subtotalPensionesMandante) }} (Reembolsable)</span>
                   </div>
                   <div class="flex justify-between py-0.5">
                     <span class="text-slate-300">5. Movilización Personal:</span>
@@ -1674,6 +1704,16 @@
                   <div class="border-t border-white/10 pt-1.5 flex justify-between font-bold text-amber-300 text-sm">
                     <span>TOTAL COSTOS OPERACIONALES:</span>
                     <span>{{ formatMoneda(its.total_costos_operacionales) }} ({{ porcentajeCostosSobreVenta.toFixed(1) }}%)</span>
+                  </div>
+                  <div v-if="subtotalPensionesMandante > 0" class="border-t border-dashed border-emerald-500/30 pt-1.5 mt-1 space-y-0.5 text-[11px] font-mono">
+                    <div class="flex justify-between text-emerald-400">
+                      <span>GASTOS REEMBOLSABLES MANDANTE:</span>
+                      <span class="font-bold">{{ formatMoneda(subtotalPensionesMandante) }}</span>
+                    </div>
+                    <div class="flex justify-between text-slate-300">
+                      <span>TOTAL EGRESOS DESEMBOLSADOS TERRENO:</span>
+                      <span class="font-bold text-white">{{ formatMoneda(its.total_costos_operacionales + subtotalPensionesMandante) }}</span>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -3721,7 +3761,10 @@ const eliminarItemCosto = (cat, idx) => {
   }
 };
 
-const esGsp = (key) => (crmPensiones.value[`${key}_costeado`] || '').toUpperCase() === 'SAN_PABLO';
+const esCargoMandantePension = (key) => {
+  const val = String(crmPensiones.value?.[`${key}_costeado`] || '').trim().toUpperCase();
+  return val === 'CLIENTE' || val === 'MANDANTE';
+};
 
 const recalcularPension = (it) => {
   const des = parseFloat(it.monto_desayuno) || 0;
@@ -3729,23 +3772,68 @@ const recalcularPension = (it) => {
   const cen = parseFloat(it.monto_cena) || 0;
   const alj = parseFloat(it.monto_alojamiento) || 0;
   const tra = parseFloat(it.monto_traslado) || 0;
+  const sumItems = des + alm + cen + alj + tra;
 
   let totalGsp = 0;
   let totalCli = 0;
 
-  if (esGsp('desayuno')) totalGsp += des; else totalCli += des;
-  if (esGsp('almuerzo')) totalGsp += alm; else totalCli += alm;
-  if (esGsp('cena')) totalGsp += cen; else totalCli += cen;
-  if (esGsp('alojamiento')) totalGsp += alj; else totalCli += alj;
-  if (esGsp('traslado')) totalGsp += tra; else totalCli += tra;
+  if (sumItems > 0) {
+    if (esCargoMandantePension('desayuno')) totalCli += des; else totalGsp += des;
+    if (esCargoMandantePension('almuerzo')) totalCli += alm; else totalGsp += alm;
+    if (esCargoMandantePension('cena')) totalCli += cen; else totalGsp += cen;
+    if (esCargoMandantePension('alojamiento')) totalCli += alj; else totalGsp += alj;
+    if (esCargoMandantePension('traslado')) totalCli += tra; else totalGsp += tra;
+  } else {
+    // Soporte para MONTO_DIRECTO o comprobantes de pensión consolidados (INV-PEN-02)
+    const mDirecto = parseFloat(it.monto_total || it.monto || it.precio_unitario || 0);
+    const keys = ['desayuno', 'almuerzo', 'cena', 'alojamiento', 'traslado'];
+    const costeadas = keys.map(k => String(crmPensiones.value?.[`${k}_costeado`] || '').trim().toUpperCase()).filter(Boolean);
+    const todasMandante = costeadas.length > 0 && costeadas.every(c => c === 'CLIENTE' || c === 'MANDANTE');
+    if (todasMandante) {
+      totalCli = mDirecto;
+    } else {
+      totalGsp = mDirecto;
+    }
+  }
 
   it.monto_total_gsp = totalGsp;
   it.monto_total_cliente = totalCli;
-  // Solo suma a los costos de GSP si fue pactado como SAN_PABLO
+  it.monto_egreso_terreno = totalGsp + totalCli;
+  // INV-PEN-01: Pureza del costo propio GSP para protección de utilidad y margen
   it.monto_total = totalGsp;
 
   recalcularTotales();
 };
+
+const subtotalPensionesGsp = computed(() => {
+  return (costos.value.pensiones || []).reduce((acc, it) => acc + (parseFloat(it.monto_total_gsp !== undefined ? it.monto_total_gsp : it.monto_total) || 0), 0);
+});
+
+const subtotalPensionesMandante = computed(() => {
+  return (costos.value.pensiones || []).reduce((acc, it) => acc + (parseFloat(it.monto_total_cliente) || 0), 0);
+});
+
+const subtotalPensionesEgresoTotal = computed(() => {
+  return subtotalPensionesGsp.value + subtotalPensionesMandante.value;
+});
+
+const ocsPensionesResumen = computed(() => {
+  return Array.from(new Set((costos.value.pensiones || []).map(it => (it.numero_oc || '').trim()).filter(Boolean))).join(', ');
+});
+
+const totalesColumnasPensiones = computed(() => {
+  const list = costos.value.pensiones || [];
+  return {
+    desayuno: list.reduce((a, it) => a + (parseFloat(it.monto_desayuno) || 0), 0),
+    almuerzo: list.reduce((a, it) => a + (parseFloat(it.monto_almuerzo) || 0), 0),
+    cena: list.reduce((a, it) => a + (parseFloat(it.monto_cena) || 0), 0),
+    alojamiento: list.reduce((a, it) => a + (parseFloat(it.monto_alojamiento) || 0), 0),
+    traslado: list.reduce((a, it) => a + (parseFloat(it.monto_traslado) || 0), 0),
+    gsp: subtotalPensionesGsp.value,
+    cliente: subtotalPensionesMandante.value,
+    egreso: subtotalPensionesEgresoTotal.value
+  };
+});
 
 const resolverTarifaOperadorCliente = (tipo_equipo, capacidad_ton) => {
   const tipoNorm = (tipo_equipo || '')

@@ -2,6 +2,28 @@
 
 Este archivo contiene el historial detallado de versiones y mejoras liberadas en los ambientes del Ecosistema GSP (Web, PWA y Backend).
 
+## [Ecosistema GSP v2.0.11 (Portal Web & Backend)] - Desglose Contable Dual de Pensiones y Alojamiento en ITS y PDF Oficial: Costo Propio GSP vs. Gasto Reembolsable Mandante / Passthrough
+- **Ambiente:** `dev` (Certificación E2E Pre-Producción)
+- **Fecha de Despliegue:** 2026-11-30
+- **Ruta de Despliegue:** `/var/www/html/lg-gsp-dev`, `/home/nodeadmin/proyectos/lean-services-gsp` (PM2 ID 10) y esquema PostgreSQL `sch_leangsp`
+- **Requerimientos Asociados:** `REQ-1207` (`SPEC-046` §11 `INV-PEN-01..05`)
+- **Especificación Técnica:**
+  - **[Pureza del Costo Propio GSP y Protección del Margen Operacional (`INV-PEN-01`, `itsController.js`)]**:
+    - `tits_costo_operacional.monto_total` almacena exclusivamente el Costo Propio Neto asumido por GSP (`monto_total_gsp`).
+    - Recálculo determinista en `tits_informe_termino.total_costos_operacionales`, `utilidad_bruta` y `margen_porcentaje` reflejando la rentabilidad pura de la grúa, sin castigos artificiales por gastos reembolsables mandante.
+  - **[Clasificación Determinista y Soporte `MONTO_DIRECTO` (`INV-PEN-02`, `itsController.js`, `ModalITS.vue`)]**:
+    - Helper `calcularDesgloseFilaPension(row, crmPensiones)` que clasifica cada sub-concepto según `crm_pensiones`.
+    - Soporte completo para registros consolidados de compras / órdenes de compra (`MONTO_DIRECTO`, ej. `OC-994` de Inarco en OT 35).
+    - Invariante de cuadratura: $\text{monto\_egreso\_terreno} = \text{monto\_total\_gsp} + \text{monto\_total\_cliente}$.
+  - **[Prohibición de Supresión y Paridad en PDF Oficial (`INV-PEN-03` & `INV-PEN-04`, `itsPdfService.js`)]**:
+    - Fila visible y computable en PDF si `_pen.egreso > 0`.
+    - Bloque de Pensiones enriquecido con columnas duales `Costo GSP ($)` y `Mandante ($)`, etiquetas contextuales `(GSP)` / `(Mandante)`, y `<tfoot>` con sumatoria por columnas.
+    - Cuadro B (Resumen de Costos Operacionales) presenta `4. Pensiones y Alojamiento (Cargo GSP)`, sub-fila subordinada `↳ Pensiones a Reembolsar Mandante (OC)` y líneas de conciliación `GASTOS REEMBOLSABLES MANDANTE` y `TOTAL EGRESOS DESEMBOLSADOS TERRENO`.
+  - **[Consola Web Reactiva (`ModalITS.vue`)]**:
+    - Cabecera Sección 3 con desglose triple en vivo: `Costo GSP: $X` · `Reembolsable Mandante (OC): $Y` · `Total Egresos Terreno: $Z`.
+    - Tabla dinámica con pie `<tfoot>` totalizador y mensaje explicativo esmeralda.
+    - Cuadro de P&L B con conciliación passthrough sin distorsión de utilidad ni margen.
+
 ## [Ecosistema GSP v2.0.10 (Portal Web & Backend)] - Gobernanza de Cierre Operativo Explícito y Desacoplamiento Administrativo (OT / EDP / ITS / RRHH)
 - **Ambiente:** `dev` *(En ejecución / Especificaciones SSOT actualizadas, pendiente compilación, saneamiento SQL y certificación QA E2E en DEV)*
 - **Fecha de Despliegue:** 2026-11-30 *(En preparación)*

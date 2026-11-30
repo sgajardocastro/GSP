@@ -133,6 +133,7 @@ function buildItsHtml(data) {
 
   const cliente = proyecto?.cliente_nombre || 'CLIENTE MANDANTE';
   const rut = proyecto?.cliente_rut || '—';
+  const crmPensiones = data.crm_pensiones || jfProy?.crm_v1?.pensiones || jfProy?.crm_v1?.snapshot_comercial?.pensiones || {};
   const empresa = proyecto?.empresa_razon_social || proyecto?.empresa_nombre_fantasia || proyecto?.empresa_facturacion || 'ARRIENDO DE GRÚAS SAN PABLO SPA';
   const empresaNombreFantasia = proyecto?.empresa_nombre_fantasia || 'SAN PABLO';
   const vendedor = (
@@ -586,9 +587,46 @@ function buildItsHtml(data) {
 
   const filterCostRows = (arr) => (arr || []).filter(r => getRowAmount(r) > 0);
 
+  // Cálculo de desglose contable dual para pensiones (REQ-1207 / INV-PEN-01..05)
+  const calcularPensionRowPdf = (r) => {
+    const esMandante = (tipo) => ['CLIENTE', 'MANDANTE'].includes(String(crmPensiones?.[`${tipo}_costeado`] || '').trim().toUpperCase());
+    const des = Number(r.monto_desayuno ?? r.desayuno ?? 0);
+    const alm = Number(r.monto_almuerzo ?? r.almuerzo ?? 0);
+    const cen = Number(r.monto_cena ?? r.cena ?? 0);
+    const alo = Number(r.monto_alojamiento ?? r.alojamiento ?? 0);
+    const tra = Number(r.monto_traslado ?? r.traslado ?? 0);
+    const sumItems = des + alm + cen + alo + tra;
+
+    let gsp = 0;
+    let mandante = 0;
+
+    if (sumItems > 0) {
+      if (esMandante('desayuno')) mandante += des; else gsp += des;
+      if (esMandante('almuerzo')) mandante += alm; else gsp += alm;
+      if (esMandante('cena')) mandante += cen; else gsp += cen;
+      if (esMandante('alojamiento')) mandante += alo; else gsp += alo;
+      if (esMandante('traslado')) mandante += tra; else gsp += tra;
+    } else {
+      const mTot = Number(r.monto_total ?? r.monto ?? r.precio_unitario ?? 0);
+      const keys = ['desayuno', 'almuerzo', 'cena', 'alojamiento', 'traslado'];
+      const costeadas = keys.map(k => String(crmPensiones?.[`${k}_costeado`] || '').trim().toUpperCase()).filter(Boolean);
+      const todasMandante = costeadas.length > 0 && costeadas.every(c => c === 'CLIENTE' || c === 'MANDANTE');
+      if (todasMandante) {
+        mandante = mTot;
+      } else {
+        gsp = mTot;
+      }
+    }
+    const egreso = gsp + mandante;
+    return { gsp, mandante, egreso, des, alm, cen, alo, tra };
+  };
+
   const alimRows = filterCostRows(costos?.alimentacion);
   const peajesRows = filterCostRows(costos?.peajes);
-  const pensionRows = filterCostRows(costos?.pensiones);
+  // INV-PEN-03: En pensiones no se filtra por getRowAmount > 0 sino por _pen.egreso > 0
+  const pensionRows = (costos?.pensiones || [])
+    .map(r => ({ ...r, _pen: calcularPensionRowPdf(r) }))
+    .filter(r => r._pen.egreso > 0);
   const movilRows = filterCostRows(costos?.movilizacion);
   const pextRows = filterCostRows(costos?.personal_externo);
   const feriadoRows = filterCostRows(costos?.feriados);
@@ -601,7 +639,14 @@ function buildItsHtml(data) {
 
   const totAlim = sumMonto(alimRows) || totViaticosMonto;
   const totPeajes = sumMonto(peajesRows);
-  const totPension = sumMonto(pensionRows);
+  // INV-PEN-01 & INV-PEN-04: totPensionGsp entra al balance P&L GSP; totPensionMandante es passthrough reembolsable
+  const totPensionGsp = pensionRows.reduce((acc, r) => acc + r._pen.gsp, 0);
+  const totPensionMandante = pensionRows.reduce((acc, r) => acc + r._pen.mandante, 0);
+  const totPensionEgresoTerreno = totPensionGsp + totPensionMandante;
+  const totPension = totPensionGsp;
+  const ocsPensionesArray = Array.from(new Set(pensionRows.map(r => (r.numero_oc || r.numero_comprobante || '').trim()).filter(Boolean)));
+  const ocPensionTexto = ocsPensionesArray.length > 0 ? ocsPensionesArray.join(', ') : (costos?.pensiones_oc || costos?.pension_oc || '');
+
   const totMovil = sumMonto(movilRows);
   const totPext = sumMonto(pextRows);
   const totFeriados = sumMonto(feriadoRows);
@@ -677,31 +722,44 @@ function buildItsHtml(data) {
   }
 
   if (pensionRows.length > 0) {
+    const esMandanteLabel = (tipo) => ['CLIENTE', 'MANDANTE'].includes(String(crmPensiones?.[`${tipo}_costeado`] || '').trim().toUpperCase()) ? '(Mandante)' : '(GSP)';
+    const esMandanteColor = (tipo) => ['CLIENTE', 'MANDANTE'].includes(String(crmPensiones?.[`${tipo}_costeado`] || '').trim().toUpperCase()) ? '#047857' : '#1e3a8a';
+
+    const sumDes = pensionRows.reduce((a, r) => a + r._pen.des, 0);
+    const sumAlm = pensionRows.reduce((a, r) => a + r._pen.alm, 0);
+    const sumCen = pensionRows.reduce((a, r) => a + r._pen.cen, 0);
+    const sumAlo = pensionRows.reduce((a, r) => a + r._pen.alo, 0);
+    const sumTra = pensionRows.reduce((a, r) => a + r._pen.tra, 0);
+
     const pensionHeaderHtml = `
       <thead>
-        <tr style="background-color: #f8fafc; font-weight: 800; border-bottom: 1px solid #e2e8f0; font-size: 8px;">
-          <th style="padding: 3px 4px; text-align: center; width: 10%; border-right: 1px solid #e2e8f0;">Fecha</th>
-          <th style="padding: 3px 4px; text-align: left; width: 22%; border-right: 1px solid #e2e8f0;">Personal</th>
+        <tr style="background-color: #f8fafc; font-weight: 800; border-bottom: 1px solid #cbd5e1; font-size: 7.5px; text-transform: uppercase;">
+          <th style="padding: 3px 4px; text-align: center; width: 8%; border-right: 1px solid #e2e8f0;">Fecha</th>
+          <th style="padding: 3px 4px; text-align: left; width: 17%; border-right: 1px solid #e2e8f0;">Personal</th>
           <th style="padding: 3px 4px; text-align: center; width: 8%; border-right: 1px solid #e2e8f0;">N° OC</th>
-          <th style="padding: 3px 4px; text-align: right; width: 10%; border-right: 1px solid #e2e8f0;">Desayuno</th>
-          <th style="padding: 3px 4px; text-align: right; width: 10%; border-right: 1px solid #e2e8f0;">Almuerzo</th>
-          <th style="padding: 3px 4px; text-align: right; width: 10%; border-right: 1px solid #e2e8f0;">Cena</th>
-          <th style="padding: 3px 4px; text-align: right; width: 10%; border-right: 1px solid #e2e8f0;">Alojamiento</th>
-          <th style="padding: 3px 4px; text-align: right; width: 8%; border-right: 1px solid #e2e8f0;">Traslado</th>
-          <th style="padding: 3px 4px; text-align: right; width: 12%;">Total ($)</th>
+          <th style="padding: 3px 4px; text-align: right; width: 9%; border-right: 1px solid #e2e8f0;">
+            Desayuno<br><span style="font-size: 6.5px; font-weight: 700; color: ${esMandanteColor('desayuno')};">${esMandanteLabel('desayuno')}</span>
+          </th>
+          <th style="padding: 3px 4px; text-align: right; width: 9%; border-right: 1px solid #e2e8f0;">
+            Almuerzo<br><span style="font-size: 6.5px; font-weight: 700; color: ${esMandanteColor('almuerzo')};">${esMandanteLabel('almuerzo')}</span>
+          </th>
+          <th style="padding: 3px 4px; text-align: right; width: 9%; border-right: 1px solid #e2e8f0;">
+            Cena<br><span style="font-size: 6.5px; font-weight: 700; color: ${esMandanteColor('cena')};">${esMandanteLabel('cena')}</span>
+          </th>
+          <th style="padding: 3px 4px; text-align: right; width: 9%; border-right: 1px solid #e2e8f0;">
+            Alojamiento<br><span style="font-size: 6.5px; font-weight: 700; color: ${esMandanteColor('alojamiento')};">${esMandanteLabel('alojamiento')}</span>
+          </th>
+          <th style="padding: 3px 4px; text-align: right; width: 8%; border-right: 1px solid #e2e8f0;">
+            Traslado<br><span style="font-size: 6.5px; font-weight: 700; color: ${esMandanteColor('traslado')};">${esMandanteLabel('traslado')}</span>
+          </th>
+          <th style="padding: 3px 4px; text-align: right; width: 11%; border-right: 1px solid #e2e8f0; color: #1e3a8a;">Costo GSP ($)</th>
+          <th style="padding: 3px 4px; text-align: right; width: 12%; color: #047857;">Mandante ($)</th>
         </tr>
       </thead>
     `;
 
     const pensionBodyHtml = pensionRows.map(r => {
-      const des = Number(r.monto_desayuno ?? r.desayuno ?? 0);
-      const alm = Number(r.monto_almuerzo ?? r.almuerzo ?? 0);
-      const cen = Number(r.monto_cena ?? r.cena ?? 0);
-      const alo = Number(r.monto_alojamiento ?? r.alojamiento ?? 0);
-      const tra = Number(r.monto_traslado ?? r.traslado ?? 0);
-      const sumItems = des + alm + cen + alo + tra;
-      const totRow = getRowAmount(r) || sumItems;
-      const ocStr = r.numero_oc || r.numero_comprobante || '—';
+      const ocStr = r.numero_oc || r.numero_comprobante || (ocPensionTexto || '—');
       const perStr = r.nombre_personal || r.personal || 'Personal Faena';
 
       return `
@@ -709,30 +767,56 @@ function buildItsHtml(data) {
           <td style="padding: 2.5px 4px; text-align: center; border-right: 1px solid #e2e8f0;">${formatDateCL(r.fecha)}</td>
           <td style="padding: 2.5px 4px; font-weight: bold; border-right: 1px solid #e2e8f0;">${perStr}</td>
           <td style="padding: 2.5px 4px; text-align: center; font-family: monospace; border-right: 1px solid #e2e8f0;">${ocStr}</td>
-          <td style="padding: 2.5px 4px; text-align: right; border-right: 1px solid #e2e8f0;">$${formatCLP(des)}</td>
-          <td style="padding: 2.5px 4px; text-align: right; border-right: 1px solid #e2e8f0;">$${formatCLP(alm)}</td>
-          <td style="padding: 2.5px 4px; text-align: right; border-right: 1px solid #e2e8f0;">$${formatCLP(cen)}</td>
-          <td style="padding: 2.5px 4px; text-align: right; border-right: 1px solid #e2e8f0;">$${formatCLP(alo)}</td>
-          <td style="padding: 2.5px 4px; text-align: right; border-right: 1px solid #e2e8f0;">$${formatCLP(tra)}</td>
-          <td style="padding: 2.5px 4px; text-align: right; font-weight: 800;">$${formatCLP(totRow)}</td>
+          <td style="padding: 2.5px 4px; text-align: right; border-right: 1px solid #e2e8f0;">$${formatCLP(r._pen.des)}</td>
+          <td style="padding: 2.5px 4px; text-align: right; border-right: 1px solid #e2e8f0;">$${formatCLP(r._pen.alm)}</td>
+          <td style="padding: 2.5px 4px; text-align: right; border-right: 1px solid #e2e8f0;">$${formatCLP(r._pen.cen)}</td>
+          <td style="padding: 2.5px 4px; text-align: right; border-right: 1px solid #e2e8f0;">$${formatCLP(r._pen.alo)}</td>
+          <td style="padding: 2.5px 4px; text-align: right; border-right: 1px solid #e2e8f0;">$${formatCLP(r._pen.tra)}</td>
+          <td style="padding: 2.5px 4px; text-align: right; font-weight: 800; border-right: 1px solid #e2e8f0; color: #1e3a8a;">$${formatCLP(r._pen.gsp)}</td>
+          <td style="padding: 2.5px 4px; text-align: right; font-weight: 800; color: #047857;">$${formatCLP(r._pen.mandante)}</td>
         </tr>
       `;
     }).join('');
+
+    const pensionFooterHtml = `
+      <tfoot>
+        <tr style="background-color: #f1f5f9; font-weight: 800; border-top: 1.5px solid #cbd5e1; font-size: 8px;">
+          <td colspan="3" style="padding: 3px 4px; text-align: right; border-right: 1px solid #e2e8f0; text-transform: uppercase;">Totales Pensión:</td>
+          <td style="padding: 3px 4px; text-align: right; border-right: 1px solid #e2e8f0;">$${formatCLP(sumDes)}</td>
+          <td style="padding: 3px 4px; text-align: right; border-right: 1px solid #e2e8f0;">$${formatCLP(sumAlm)}</td>
+          <td style="padding: 3px 4px; text-align: right; border-right: 1px solid #e2e8f0;">$${formatCLP(sumCen)}</td>
+          <td style="padding: 3px 4px; text-align: right; border-right: 1px solid #e2e8f0;">$${formatCLP(sumAlo)}</td>
+          <td style="padding: 3px 4px; text-align: right; border-right: 1px solid #e2e8f0;">$${formatCLP(sumTra)}</td>
+          <td style="padding: 3px 4px; text-align: right; font-weight: 900; color: #1e3a8a; border-right: 1px solid #e2e8f0;">$${formatCLP(totPensionGsp)}</td>
+          <td style="padding: 3px 4px; text-align: right; font-weight: 900; color: #047857;">$${formatCLP(totPensionMandante)}</td>
+        </tr>
+        ${totPensionMandante > 0 ? `
+        <tr style="background-color: #ecfdf5; font-size: 7.5px; color: #065f46;">
+          <td colspan="10" style="padding: 2.5px 6px;">
+            ℹ️ <strong>Gastos Reembolsables Mandante:</strong> $${formatCLP(totPensionMandante)}${ocPensionTexto ? ` (respaldados en ${ocPensionTexto})` : ''} pagados por GSP bajo mandato de compra, a reembolsar por el cliente. No merman la Utilidad Bruta de la grúa.
+          </td>
+        </tr>
+        ` : ''}
+      </tfoot>
+    `;
 
     bloquesCostosHtml += `
       <div style="border: 1px solid #cbd5e1; margin-bottom: 5px; page-break-inside: avoid; break-inside: avoid;">
         <div style="background-color: #f1f5f9; padding: 4px 8px; font-size: 9.5px; font-weight: 800; color: #0f172a; border-bottom: 1px solid #cbd5e1; display: flex; justify-content: space-between; align-items: center;">
           <span>⬢ PENSIONES Y ALOJAMIENTO FAENA</span>
-          <div style="display: flex; gap: 8px; align-items: center;">
-            ${(costos?.pensiones_oc || costos?.pension_oc) ? `<span style="font-weight: 800; color: #0f172a; background-color: #e2e8f0; padding: 1px 5px; border-radius: 2px; font-size: 8.5px;">N° OC: ${costos.pensiones_oc || costos.pension_oc}</span>` : ''}
-            <span style="font-weight: 800; font-size: 9.5px; color: #0f172a;">Total: $${formatCLP(totPension)}</span>
+          <div style="display: flex; gap: 6px; align-items: center; font-size: 8.5px;">
+            ${ocPensionTexto ? `<span style="font-weight: 800; color: #0f172a; background-color: #e2e8f0; padding: 1px 5px; border-radius: 2px;">N° OC: ${ocPensionTexto}</span>` : ''}
+            <span style="font-weight: 800; color: #1e3a8a; background-color: #dbeafe; padding: 1px 5px; border-radius: 2px;">Costo GSP: $${formatCLP(totPensionGsp)}</span>
+            ${totPensionMandante > 0 ? `<span style="font-weight: 800; color: #065f46; background-color: #d1fae5; padding: 1px 5px; border-radius: 2px;">Reembolsable Mandante: $${formatCLP(totPensionMandante)}</span>` : ''}
+            <span style="font-weight: 800; font-size: 9px; color: #0f172a;">Total Egresos Terreno: $${formatCLP(totPensionEgresoTerreno)}</span>
           </div>
         </div>
-        <table style="width: 100%; border-collapse: collapse; font-size: 9px;">
+        <table style="width: 100%; border-collapse: collapse; font-size: 8.5px;">
           ${pensionHeaderHtml}
           <tbody>
             ${pensionBodyHtml}
           </tbody>
+          ${pensionFooterHtml}
         </table>
       </div>
     `;
@@ -987,7 +1071,7 @@ function buildItsHtml(data) {
     { num: 1, label: 'Viáticos de Alimentación', monto: totAlim },
     { num: 2, label: 'Peajes y TAG', monto: totPeajes },
     { num: 3, label: 'Combustibles Diesel', monto: totComb },
-    { num: 4, label: 'Pensiones y Alojamiento', monto: totPension },
+    { num: 4, label: 'Pensiones y Alojamiento (Cargo GSP)', monto: totPensionGsp },
     { num: 5, label: 'Movilización y Traslados', monto: totMovil },
     { num: 6, label: 'Personal Externo y Riggers', monto: totPext },
     { num: 7, label: 'Feriados y Domingos', monto: totFeriados },
@@ -996,19 +1080,64 @@ function buildItsHtml(data) {
     { num: 10, label: 'Costo Valor Hora Operador', monto: totCostoOperadores }
   ];
 
-  const costosResumenHtml = costosResumenItems.map(item => `
-    <tr style="border-bottom: 1px solid #f1f5f9;">
-      <td style="padding: 2.5px 5px; color: #0f172a; font-weight: ${item.monto > 0 ? '700' : 'normal'};">
-        ${item.num}. ${item.label}
-      </td>
-      <td style="padding: 2.5px 5px; text-align: right; font-weight: 800; color: ${item.monto > 0 ? '#0f172a' : '#94a3b8'};">
-        ${formatCLP(item.monto)}
-      </td>
-      <td style="padding: 2.5px 5px; text-align: right; font-weight: 800; color: #64748b;">
-        ${getPct(item.monto)}%
-      </td>
-    </tr>
-  `).join('');
+  let costosResumenHtml = costosResumenItems.map(item => {
+    let rowHtml = `
+      <tr style="border-bottom: 1px solid #f1f5f9;">
+        <td style="padding: 2.5px 5px; color: #0f172a; font-weight: ${item.monto > 0 ? '700' : 'normal'};">
+          ${item.num}. ${item.label}
+        </td>
+        <td style="padding: 2.5px 5px; text-align: right; font-weight: 800; color: ${item.monto > 0 ? '#0f172a' : '#94a3b8'};">
+          $${formatCLP(item.monto)}
+        </td>
+        <td style="padding: 2.5px 5px; text-align: right; font-weight: 800; color: #64748b;">
+          ${getPct(item.monto)}%
+        </td>
+      </tr>
+    `;
+    if (item.num === 4 && totPensionMandante > 0) {
+      rowHtml += `
+        <tr style="border-bottom: 1px solid #f1f5f9; background-color: #f0fdf4;">
+          <td style="padding: 2px 5px 2px 14px; color: #047857; font-size: 7.5px; font-weight: 700;">
+            ↳ Pensiones a Reembolsar Mandante${ocPensionTexto ? ` (${ocPensionTexto})` : ''}:
+          </td>
+          <td style="padding: 2px 5px; text-align: right; font-weight: 800; color: #047857; font-size: 8px;">
+            $${formatCLP(totPensionMandante)}
+          </td>
+          <td style="padding: 2px 5px; text-align: right; font-weight: 700; color: #059669; font-size: 7.5px;">
+            Reembolsable
+          </td>
+        </tr>
+      `;
+    }
+    return rowHtml;
+  }).join('');
+
+  if (totPensionMandante > 0) {
+    costosResumenHtml += `
+      <tr style="border-top: 1.5px dashed #10b981; background-color: #ecfdf5;">
+        <td style="padding: 2.5px 5px; color: #065f46; font-weight: 800; font-size: 8px; text-transform: uppercase;">
+          GASTOS REEMBOLSABLES MANDANTE (PASSTHROUGH):
+        </td>
+        <td style="padding: 2.5px 5px; text-align: right; font-weight: 900; color: #065f46; font-size: 8.5px;">
+          $${formatCLP(totPensionMandante)}
+        </td>
+        <td style="padding: 2.5px 5px; text-align: right; font-weight: 800; color: #059669; font-size: 8px;">
+          Reembolso
+        </td>
+      </tr>
+      <tr style="background-color: #f8fafc; border-top: 1px solid #cbd5e1;">
+        <td style="padding: 2.5px 5px; color: #0f172a; font-weight: 800; font-size: 8px; text-transform: uppercase;">
+          TOTAL EGRESOS DESEMBOLSADOS TERRENO:
+        </td>
+        <td style="padding: 2.5px 5px; text-align: right; font-weight: 900; color: #0f172a; font-size: 8.5px;">
+          $${formatCLP(totalCostos + totPensionMandante)}
+        </td>
+        <td style="padding: 2.5px 5px; text-align: right; font-weight: 800; color: #64748b; font-size: 8px;">
+          —
+        </td>
+      </tr>
+    `;
+  }
 
   // Firmas FES (Paso 1, Paso 2, Paso 3) e Historial Trazabilidad de Rechazos
   const f1 = firmas?.paso1 || {};

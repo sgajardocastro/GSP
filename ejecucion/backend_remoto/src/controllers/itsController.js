@@ -91,6 +91,51 @@ function normalizarFolioReportCanonico({
 }
 
 /**
+ * Helper puro de cálculo de desglose contable dual de pensiones (SPEC-046 §11 / REQ-1207 / INV-PEN-01..05).
+ * Clasifica cada concepto en Costo Propio GSP o Gasto Reembolsable Mandante según crmPensiones.
+ */
+function calcularDesgloseFilaPension(row, crmPensiones) {
+  const crm = crmPensiones || {};
+  const esMandante = (tipo) => ['CLIENTE', 'MANDANTE'].includes(String(crm[`${tipo}_costeado`] || '').trim().toUpperCase());
+
+  const des = Number(row.monto_desayuno ?? row.desayuno ?? 0);
+  const alm = Number(row.monto_almuerzo ?? row.almuerzo ?? 0);
+  const cen = Number(row.monto_cena ?? row.cena ?? 0);
+  const alo = Number(row.monto_alojamiento ?? row.alojamiento ?? 0);
+  const tra = Number(row.monto_traslado ?? row.traslado ?? 0);
+  const sumItems = des + alm + cen + alo + tra;
+
+  let gsp = 0;
+  let cliente = 0;
+
+  if (sumItems > 0) {
+    if (esMandante('desayuno')) cliente += des; else gsp += des;
+    if (esMandante('almuerzo')) cliente += alm; else gsp += alm;
+    if (esMandante('cena')) cliente += cen; else gsp += cen;
+    if (esMandante('alojamiento')) cliente += alo; else gsp += alo;
+    if (esMandante('traslado')) cliente += tra; else gsp += tra;
+  } else {
+    // Caso MONTO_DIRECTO o sin desglose individual
+    const montoDirecto = Number(row.monto_total ?? row.monto ?? row.precio_unitario ?? 0);
+    const keys = ['desayuno', 'almuerzo', 'cena', 'alojamiento', 'traslado'];
+    const costeadas = keys.map(k => String(crm[`${k}_costeado`] || '').trim().toUpperCase()).filter(Boolean);
+    const todasMandante = costeadas.length > 0 && costeadas.every(c => c === 'CLIENTE' || c === 'MANDANTE');
+    if (todasMandante) {
+      cliente = montoDirecto;
+    } else {
+      gsp = montoDirecto;
+    }
+  }
+
+  const egreso = gsp + cliente;
+  return {
+    monto_total_gsp: Math.round(gsp),
+    monto_total_cliente: Math.round(cliente),
+    monto_egreso_terreno: Math.round(egreso)
+  };
+}
+
+/**
  * Sincroniza transaccionalmente los ajustes RRHH/Viáticos firmados en Report Diario hacia un ITS abierto (SPEC-046 §10.2).
  */
 async function sincronizarLiquidacionReportEnIts(dbClient, id_proyecto, reportRow, liqDia) {
@@ -280,7 +325,13 @@ async function sincronizarLiquidacionReportEnIts(dbClient, id_proyecto, reportRo
             nAlm = pv.montoViat;
             nCen = 0;
           }
-          const totPension = pv.montoViat + alj + tra;
+          const desgPen = calcularDesgloseFilaPension({
+            monto_desayuno: nDes,
+            monto_almuerzo: nAlm,
+            monto_cena: nCen,
+            monto_alojamiento: alj,
+            monto_traslado: tra
+          }, crmPensiones);
           await client.query(`
             UPDATE tits_costo_operacional
             SET monto_desayuno = $1,
@@ -288,7 +339,7 @@ async function sincronizarLiquidacionReportEnIts(dbClient, id_proyecto, reportRo
                 monto_cena = $3,
                 monto_total = $4
             WHERE id_costo_item = $5;
-          `, [nDes, nAlm, nCen, totPension, rAlim.id_costo_item]);
+          `, [nDes, nAlm, nCen, desgPen.monto_total_gsp, rAlim.id_costo_item]);
         } else {
           await client.query(`
             UPDATE tits_costo_operacional
@@ -299,6 +350,13 @@ async function sincronizarLiquidacionReportEnIts(dbClient, id_proyecto, reportRo
         }
       }
     } else if (rowsAlimOp.length === 0 && pv.montoViat > 0 && alimentacionCargoGsp) {
+      const desgPen = calcularDesgloseFilaPension({
+        monto_desayuno: 0,
+        monto_almuerzo: pv.montoViat,
+        monto_cena: 0,
+        monto_alojamiento: 0,
+        monto_traslado: 0
+      }, crmPensiones);
       await client.query(`
         INSERT INTO tits_costo_operacional (
           id_its, categoria, fecha, id_personal, nombre_personal,
@@ -308,10 +366,10 @@ async function sincronizarLiquidacionReportEnIts(dbClient, id_proyecto, reportRo
         ) VALUES (
           $1, 'PENSIONES', $2, $3, $4,
           $5, $6, $7, 'DESGLOSE_PENSION',
-          1, $8, $8,
+          1, $8, $9,
           0, $8, 0, 0, 0
         );
-      `, [its.id_its, fechaIso, pv.idPer, pv.nomPer, idEquipo, patenteEq || null, `Viático Alimentación (${pv.rol}) — Report Diario`, pv.montoViat]);
+      `, [its.id_its, fechaIso, pv.idPer, pv.nomPer, idEquipo, patenteEq || null, `Viático Alimentación (${pv.rol}) — Report Diario`, pv.montoViat, desgPen.monto_total_gsp]);
     }
   }
 
@@ -2616,6 +2674,35 @@ const itsController = {
         console.warn('[ITS] Advertencia al calcular liquidación canónica:', errLiq.message);
       }
 
+      // Hidratación dual de pensiones en tiempo de lectura (REQ-1207 / INV-PEN-01..05)
+      const crmPensionesProyecto = proyecto.json_field?.crm_v1?.pensiones || proyecto.json_field?.crm_v1?.snapshot_comercial?.pensiones || {};
+      let totPenGsp = 0;
+      let totPenMandante = 0;
+      let totPenEgreso = 0;
+      const ocsPensionesSet = new Set();
+
+      costos.pensiones = (costos.pensiones || []).map(pItem => {
+        const desg = calcularDesgloseFilaPension(pItem, crmPensionesProyecto);
+        pItem.monto_total_gsp = desg.monto_total_gsp;
+        pItem.monto_total_cliente = desg.monto_total_cliente;
+        pItem.monto_egreso_terreno = desg.monto_egreso_terreno;
+        pItem.monto_total = desg.monto_total_gsp; // INV-PEN-01: Costo puro GSP
+
+        totPenGsp += desg.monto_total_gsp;
+        totPenMandante += desg.monto_total_cliente;
+        totPenEgreso += desg.monto_egreso_terreno;
+        const ocItem = (pItem.numero_oc || '').trim();
+        if (ocItem) ocsPensionesSet.add(ocItem);
+        return pItem;
+      });
+
+      const resumenPensiones = {
+        total_gsp: totPenGsp,
+        total_mandante_reembolsable: totPenMandante,
+        total_egreso_terreno: totPenEgreso,
+        ocs: Array.from(ocsPensionesSet).join(', ')
+      };
+
       return res.status(200).json({
         success: true,
         data: {
@@ -2623,7 +2710,8 @@ const itsController = {
           its,
           jornadas,
           costos,
-          crm_pensiones: proyecto.json_field?.crm_v1?.pensiones || {},
+          crm_pensiones: crmPensionesProyecto,
+          resumen_pensiones: resumenPensiones,
           asignaciones: {
             equipos: equiposAsignados,
             personal: personalAsignado
@@ -2875,6 +2963,11 @@ const itsController = {
       // 2.3 Sincronizar Costos Operacionales en las 9 categorías oficiales
       await client.query('DELETE FROM tits_costo_operacional WHERE id_its = $1', [idIts]);
 
+      // Consultar condiciones comerciales CRM para auditoría dual de pensiones (REQ-1207 / INV-PEN-01..05)
+      const proySnapRes = await client.query('SELECT json_field FROM tpry_proyecto WHERE id_proyecto = $1', [id_proyecto]);
+      const jfProy = proySnapRes.rows[0]?.json_field || {};
+      const crmPensionesGuardar = jfProy.crm_v1?.pensiones || jfProy.crm_v1?.snapshot_comercial?.pensiones || {};
+
       if (costos && typeof costos === 'object') {
         const catMapping = [
           { key: 'alimentacion', dbCat: 'ALIMENTACION', calc: 'MONTO_DIRECTO' },
@@ -2893,11 +2986,21 @@ const itsController = {
           const items = costos[map.key] || [];
           if (Array.isArray(items)) {
             for (const item of items) {
-              const montoTot = parseFloat(item.monto_total || item.monto || item.total || 0);
+              let montoTot = parseFloat(item.monto_total || item.monto || item.total || 0);
               let conceptoFinal = item.concepto_detalle || item.detalle || item.concepto || item.glosa || item.descripcion || 'Gasto operacional';
 
-              // Para costo_hora_operador y alimentacion, persistir desglose diario y trazabilidad de auditoría
-              if (map.key === 'costo_hora_operador' || map.key === 'alimentacion') {
+              // Para pensiones, costo_hora_operador y alimentacion, persistir desglose diario y trazabilidad de auditoría
+              if (map.key === 'pensiones') {
+                const desgPen = calcularDesgloseFilaPension(item, crmPensionesGuardar);
+                montoTot = desgPen.monto_total_gsp; // INV-PEN-01: Costo imputable a GSP
+                conceptoFinal = (item.concepto_detalle || item.concepto || item.detalle || 'Gasto operacional').replace(/\s*<!--AUDIT:.*?-->/g, '').trim();
+                const auditPayloadPension = {
+                  monto_total_gsp: desgPen.monto_total_gsp,
+                  monto_total_cliente: desgPen.monto_total_cliente,
+                  monto_egreso_terreno: desgPen.monto_egreso_terreno
+                };
+                conceptoFinal += ` <!--AUDIT:${JSON.stringify(auditPayloadPension)}-->`;
+              } else if (map.key === 'costo_hora_operador' || map.key === 'alimentacion') {
                 const precio = parseFloat(item.precio_unitario || item.valor_hora || item.monto_total || item.monto || 0);
                 const sugerida = parseFloat(item.tarifa_sugerida || 0);
                 const fueModificada = item.tarifa_modificada === true || (sugerida > 0 && Math.abs(precio - sugerida) > 0.01);
@@ -2986,6 +3089,25 @@ const itsController = {
           }
         }
       }
+
+      // Recalcular y consolidar total_costos_operacionales puro GSP en tits_informe_termino (INV-PEN-01)
+      const sumCostosRes = await client.query(`
+        SELECT COALESCE(SUM(monto_total), 0) AS total_costos
+        FROM tits_costo_operacional
+        WHERE id_its = $1;
+      `, [idIts]);
+      const totCostosCalculado = Math.round(Number(sumCostosRes.rows[0]?.total_costos || 0));
+      const totIngresos = Number(cabecera.total_ingresos_facturables || 0);
+      const utBruta = totIngresos - totCostosCalculado;
+      const mgPct = totIngresos > 0 ? Number(((utBruta / totIngresos) * 100).toFixed(2)) : 0;
+
+      await client.query(`
+        UPDATE tits_informe_termino
+        SET total_costos_operacionales = $1,
+            utilidad_bruta = $2,
+            margen_porcentaje = $3
+        WHERE id_its = $4;
+      `, [totCostosCalculado, utBruta, mgPct, idIts]);
 
       await client.query('COMMIT');
 
@@ -3090,6 +3212,8 @@ const itsController = {
         proyecto,
         jornadas,
         costos,
+        crm_pensiones: itsData.data?.crm_pensiones || proyecto.json_field?.crm_v1?.pensiones || proyecto.json_field?.crm_v1?.snapshot_comercial?.pensiones || {},
+        resumen_pensiones: itsData.data?.resumen_pensiones || null,
         firmas,
         asignaciones: itsData.data?.asignaciones || {},
         validacionUrl: `${process.env.APP_BASE_URL || 'https://servidor.leanglobal.cl'}/${(process.env.APP_ENV === 'prod') ? 'lg-gsp-prod' : 'lg-gsp-dev'}/validador-doc`

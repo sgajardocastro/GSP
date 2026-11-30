@@ -6,7 +6,7 @@
 **Subpestaña Asociada:** Subpestaña 7: `7. Valorización, ITS & Facturación` (Paso 1 del Pipeline Canónico)  
 **Fase de Dominio:** Fases 5 & 6 - Cierre Técnico, Liquidación Interna de Costos y Determinación de Margen (`id_proyecto_estado = 6` exclusivamente al concluir Paso 3 FES, ref. `REQ-1206`)  
 **Estado:** `CANÓNICO VIGENTE`  
-**Última Actualización:** 30 de Noviembre de 2026 (`REQ-1206`: Gobernanza de Cierre Operativo Explícito — Estados preliminares del ITS son puramente analíticos y jamás alteran `id_proyecto_estado = 5`; exclusivamente la Firma FES Paso 3 `CONCLUIDO` constituye la Vía B de cierre operativo hacia `Estado 6`)  
+**Última Actualización:** 30 de Noviembre de 2026 (`REQ-1207`: Desglose Contable Dual de Pensiones y Alojamiento en ITS y PDF Oficial — Costo Propio GSP vs. Gasto Reembolsable Mandante `INV-PEN-01..05`; `REQ-1206`: Gobernanza de Cierre Operativo Explícito)  
 
 ---
 
@@ -594,3 +594,102 @@ Feature: Liquidación Técnico-Económica del Servicio (Informe de Término de S
    - Mientras el ITS de la OT **no** se encuentre cerrado definitivamente por Contabilidad (`estado_its NOT IN ('CONCLUIDO', 'APROBADO', 'RECIBIDO_CONTABILIDAD')`), todo ajuste de horas faena/flete de operador o viáticos de alimentación firmado con PIN FES en la Sección 3 de `ModalVisorReport.vue` propaga transaccionalmente los nuevos montos hacia el ITS activo de la OT (`tits_jornada_detalle` / `tits_costo_operacional` / recálculo de `total_costos_operacionales`, `utilidad_bruta` y `margen_porcentaje` en `tits_informe_termino`), manteniendo cuadratura inmediata para Contabilidad y RRHH.
 2. **Activación del Candado de Costos (`candado_costos_its`):**
    - Una vez que Contabilidad aprueba/cierra el Hito 3 del ITS (`estado_its IN ('CONCLUIDO', 'APROBADO', 'RECIBIDO_CONTABILIDAD')`), quedan bloqueadas tanto la edición del ITS como la edición de la Sección 3 RRHH/Viáticos de todos los Reports Diarios de esa OT (`HTTP 409 INMUTABILIDAD_COSTOS_ITS`).
+
+---
+
+## 11. 🏨 `REQ-1207` (30-Nov-2026): Desglose Contable Dual de Pensiones y Alojamiento en ITS y PDF Oficial (Costo Propio GSP vs. Gasto Reembolsable Mandante / Passthrough) — `INV-PEN-01..05`
+
+- **Caso Operacional de Origen:** `CASO-20261130-03` — OT `GSP-2611-00006` (`id_proyecto = 35`, Mandante: **CONSTRUCTORA INARCO S.A.**, Folio: `ITS-GSP-2611-00006-001 (v1)`, Orden de Compra Proveedor: `OC-994`, 40 registros diarios de pensión para `JOSE SOTO` y `ALFONSO MALDONADO`).
+- **Estado:** APROBADO PARA EJECUCIÓN EN DEV
+- **Alcance Estricto de Componentes Autorizados (Instancia Única):**
+  1. `ejecucion/backend_remoto/src/controllers/itsController.js`
+  2. `ejecucion/backend_remoto/src/services/itsPdfService.js`
+  3. `ejecucion/frontend/src/components/Operaciones/ModalITS.vue`
+  4. Gobernanza de Release & Backlog: `Gestión/tareas.md`, `RELEASE_LOG.md`, `ejecucion/frontend/package.json`, `ejecucion/backend_remoto/package.json`, `sch_leangsp.tcfg_backlog` y `sch_leangsp.tcfg_releases`.
+- **Componentes Estrictamente Excluidos (Prohibido Modificar):**
+  - `ejecucion/backend_remoto/src/controllers/estadoPagoController.js`
+  - `ejecucion/frontend/src/components/Operaciones/ModalCaratulaEDP.vue`
+  - `ejecucion/backend_remoto/src/controllers/dashboardEjecutivoController.js`
+  - Variables `.env.production` durante desarrollo en DEV.
+
+---
+
+### 11.1. Diagnóstico Forense y Causa Raíz
+
+En contratos industriales donde la cotización comercial CRM estipula que las pensiones son **`CLIENTE` ("A cargo Mandante")**, GSP gestiona operativamente el servicio emitiendo una Orden de Compra propia al hotel/proveedor (ej. `OC-994` por $2.800.000 para Inarco), pagando dicho monto como mandato de pago para su posterior recupero/reembolso ante el cliente.
+
+1. **En Frontend (`ModalITS.vue`):**
+   - `recalcularPension(it)` evaluaba `esGsp(key)` (`=== 'SAN_PABLO'`). Al detectar `'CLIENTE'`, enviaba los $70.000 a `it.monto_total_cliente` y fijaba `it.monto_total = 0`.
+   - La cabecera sumaba solo `it.monto_total`, mostrando **`PENSIONES — SUBTOTAL: $ 0`** pese a existir 40 registros en la tabla.
+   - La grilla no tenía `<tfoot>` de sumatorias por columna y el resumen financiero B mostraba `4. Pensiones y Alojamiento: $ 0 (0.0%)`.
+2. **En Backend PDF (`itsPdfService.js`):**
+   - `getRowAmount(r)` leía `r.monto_total`. Como era `0`, `filterCostRows` descartaba todas las filas (`pensionRows = []`).
+   - El bloque `⬢ PENSIONES Y ALOJAMIENTO FAENA` no se renderizaba y la línea 4 del resumen salía `$0 (0.0%)`, eliminando la trazabilidad de la `OC-994`.
+3. **En Backend Controlador (`itsController.js`):**
+   - `getITS` no hidrataba `monto_total_gsp`, `monto_total_cliente` ni `monto_egreso_terreno` en `costos.pensiones`.
+   - `obtenerPdfITS` no inyectaba explícitamente `crm_pensiones` al invocar `itsPdfService.generarPdfITS(...)`.
+
+---
+
+### 11.2. Invariantes de Dominio y Contabilidad (SSOT)
+
+- **`INV-PEN-01` (Pureza del Costo Propio GSP y Protección del Margen):** `tits_costo_operacional.monto_total` (para `PENSIONES`) almacena exclusivamente el Costo Propio Neto asumido por GSP (`monto_total_gsp`). En consecuencia, `total_costos_operacionales`, `utilidad_bruta` y `margen_porcentaje` reflejan siempre la rentabilidad operacional pura de la grúa, sin castigos artificiales por gastos reembolsables mandante.
+- **`INV-PEN-02` (Clasificación Determinista y Soporte `MONTO_DIRECTO`):** Sea `crmPensiones = proyecto.json_field?.crm_v1?.pensiones || proyecto.json_field?.crm_v1?.snapshot_comercial?.pensiones || {}`. Para cada sub-concepto $k \in \{\text{desayuno}, \text{almuerzo}, \text{cena}, \text{alojamiento}, \text{traslado}\}$, es Cargo Mandante si `UPPER(TRIM(crmPensiones[k + '_costeado'])) IN ('CLIENTE', 'MANDANTE')`; caso contrario es Cargo GSP. Si los 5 sub-campos son 0 y proviene de Compras (`tipo_calculo = 'MONTO_DIRECTO'`) con monto $> 0$, si todas las claves definidas en CRM son mandante, se clasifica en `monto_total_cliente`; caso contrario en `monto_total_gsp`. Siempre: $\text{monto\_egreso\_terreno} = \text{monto\_total\_gsp} + \text{monto\_total\_cliente}$.
+- **`INV-PEN-03` (Prohibición de Supresión en PDF Oficial):** En `itsPdfService.js`, una fila de pensión es visible y computable si y solo si `monto_egreso_terreno > 0` (`monto_total_gsp > 0` o `monto_total_cliente > 0`). Queda prohibido filtrar evaluando solo `monto_total > 0`.
+- **`INV-PEN-04` (Paridad Visual y Cuadratura Exacta 1:1):** En Web y PDF se exponen y cuadran al peso entero: 1) Pensiones Cargo GSP ($\sum \text{gsp}$), 2) Pensiones a Reembolsar Mandante ($\sum \text{cliente}$ con N° OC), 3) Total Egresos Pensión Terreno ($\sum \text{egreso}$), y 4) Total Egresos Desembolsados Terreno (Global OT).
+- **`INV-PEN-05` (Retrocompatibilidad Instantánea "Cero Parches"):** El cálculo dual opera tanto al persistir como en tiempo de lectura (`getITS` y `generarPdfITS`), garantizando que todo ITS histórico en base de datos despliegue inmediatamente los montos duales correctos sin exigir re-digitación.
+
+---
+
+### 11.3. Especificación Técnica por Componente
+
+#### 1. Backend (`itsController.js`)
+- **Helper puro `calcularDesgloseFilaPension(row, crmPensiones)`:** Calcula `monto_total_gsp`, `monto_total_cliente` y `monto_egreso_terreno` según `crmPensiones` con soporte para desglose o `MONTO_DIRECTO`.
+- **`sincronizarReportConIts`:** Aplica `calcularDesgloseFilaPension` sobre el registro diario, asignando `monto_total = desglose.monto_total_gsp`.
+- **`obtenerItsPorProyecto` (`getITS`):** Resuelve `crmPensionesProyecto`, hidrata `monto_total_gsp`, `monto_total_cliente`, `monto_egreso_terreno` y `monto_total` en cada ítem de `costos.pensiones`, calcula `resumen_pensiones` (`total_gsp`, `total_mandante_reembolsable`, `total_egreso_terreno`, `ocs`) y los incluye en el payload `data` de respuesta junto con `crm_pensiones`.
+- **`guardarITS`:** En el bucle de ítems, si `map.key === 'pensiones'`, recalcula el desglose dual, persiste `montoTot = desgPen.monto_total_gsp`, añade metadata `<!--AUDIT:{"monto_total_gsp":...,"monto_total_cliente":...,"monto_egreso_terreno":...}-->` en `concepto_detalle`, y asegura que `tits_informe_termino.total_costos_operacionales` sume exclusivamente costos propios GSP.
+- **`obtenerPdfITS`:** Inyecta explícitamente `crm_pensiones` y `resumen_pensiones` en el objeto de datos pasado a `itsPdfService.generarPdfITS(...)`.
+
+#### 2. Generador PDF (`itsPdfService.js`)
+- **Resolución Dual:** Helper `calcularPensionRowPdf(r)` y filtro `pensionRows = filter(r => r._pen.egreso > 0)`.
+- **Acumuladores:** `totPensionGsp`, `totPensionMandante`, `totPensionEgresoTerreno`, `totPension = totPensionGsp` y consolidación deduplicada de `ocPensionTexto`.
+- **Bloque `⬢ PENSIONES Y ALOJAMIENTO FAENA`:** Badge `N° OC`, indicadores superiores `Costo GSP`, badge esmeralda `Reembolsable Mandante: $X` y `Total Egresos Terreno`. Columnas duales `Costo GSP ($)` y `Mandante ($)` con sub-etiquetas `(GSP)` / `(Mandante)` en comidas/alojamiento, más `<tfoot>` con sumatoria total por columna.
+- **Cuadro Resumen B:** Ítem 4 muestra `Pensiones y Alojamiento (Cargo GSP): $totPensionGsp`. Si `totPensionMandante > 0`, concatena sub-fila `↳ Pensiones a Reembolsar Mandante (OC): $totPensionMandante (Reembolsable)` y al pie agrega filas de conciliación de desembolsos: `GASTOS REEMBOLSABLES MANDANTE` y `TOTAL EGRESOS DESEMBOLSADOS TERRENO`.
+
+#### 3. Frontend Web (`ModalITS.vue`)
+- **Hidratación y `recalcularPension`:** Fallback robusto a `crm_pensiones`, helper `esCargoMandantePension`, asignación de `monto_total_gsp`, `monto_total_cliente`, `monto_egreso_terreno` e `it.monto_total = totalGsp`.
+- **Propiedades `computed`:** `subtotalPensionesGsp`, `subtotalPensionesMandante`, `subtotalPensionesEgresoTotal`, `ocsPensionesResumen` y `totalesColumnasPensiones`.
+- **Cabecera Sección 3:** Desglose triple en pestaña activa: `Costo GSP: $X` · `Reembolsable Mandante (OC): $Y` · `Total Egresos Terreno: $Z`.
+- **Grilla de Pensiones:** `<tfoot v-if="costos.pensiones.length > 0">` totalizando las 7 columnas de montos y nota explicativa esmeralda cuando hay reembolsable.
+- **Resumen Financiero B y Revisión FES:** Desglose subordinado en ítem 4 y líneas de totalización de desembolsos de terreno tanto en el cuadro B como en la tarjeta lateral de firmas FES.
+
+---
+
+### 11.4. Mandato "Cero Parches": Auditoría SQL en Base de Datos
+
+```sql
+SELECT
+  it.id_its, it.id_proyecto, p.codi_proyecto, it.folio_its, it.estado_its,
+  COUNT(c.id_costo_item) AS filas_pension,
+  SUM(COALESCE(c.monto_desayuno, 0) + COALESCE(c.monto_almuerzo, 0) + COALESCE(c.monto_cena, 0) + COALESCE(c.monto_alojamiento, 0) + COALESCE(c.monto_traslado, 0)) AS suma_desglose,
+  SUM(COALESCE(c.monto_total, 0)) AS suma_monto_total_bd,
+  STRING_AGG(DISTINCT COALESCE(c.numero_oc, ''), ', ') AS ocs,
+  p.json_field->'crm_v1'->'pensiones' AS crm_pensiones
+FROM tits_costo_operacional c
+JOIN tits_informe_termino it ON it.id_its = c.id_its
+JOIN tpry_proyecto p ON p.id_proyecto = it.id_proyecto
+WHERE UPPER(c.categoria) = 'PENSIONES'
+GROUP BY it.id_its, it.id_proyecto, p.codi_proyecto, it.folio_its, it.estado_its, p.json_field
+ORDER BY it.id_its DESC;
+```
+Verificar que ningún registro con pensiones a cargo del mandante tenga inflado erróneamente `tits_informe_termino.total_costos_operacionales`. Si existen inconsistencias históricas, respaldar en `_bkp_req1207_pensiones` y sanear en bloque.
+
+---
+
+### 11.5. Matriz de Certificación QA E2E (`qa-business-specialist`)
+
+- **TC-01 (Pensión 100% Reembolsable Mandante — Caso Inarco OT 35 / OC-994):** Cabecera Sección 3 con desglose triple, `<tfoot>` cuadrado, Cuadro B Web/PDF con `Costo GSP: $0 (0.0%)`, sub-fila `↳ Pensiones a Reembolsar Mandante (OC-994): $2.800.000` y `TOTAL EGRESOS DESEMBOLSADOS TERRENO`. Bloque en PDF oficial completo (`pdftotext` certifica presencia de `OC-994`, `JOSE SOTO`, `ALFONSO MALDONADO`). Cero distorsión en margen de la grúa.
+- **TC-02 (Pensión 100% Costo GSP `SAN_PABLO`):** Suma directa a `total_costos_operacionales`, impacto normal en margen, PDF sin filas de reembolso.
+- **TC-03 (Condición Mixta / OC `MONTO_DIRECTO`):** Cuadratura exacta $GSP + Mandante = Egreso$ tras guardar, recargar (F5) y compilar PDF.
+- **TC-04 (Hard Gate):** `build:dev` con 0 errores, HTTP 200 en API y PDF, sincronización en `tareas.md`, `package.json`, `RELEASE_LOG.md`, `tcfg_backlog` (`REQ-1207`) y `tcfg_releases`.
+
