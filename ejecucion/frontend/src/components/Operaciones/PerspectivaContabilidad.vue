@@ -3333,6 +3333,8 @@ function exportarExcelActivo() {
       'Horas Maquina': Number(d.horas_maq_reales ?? d.horas_maq ?? 0),
       'Horas Flete': Number(d.horas_flete || 0),
       'Horas': Number(d.horas || d.horas_totales || 0),
+      'Horas Viático': d.horas_viatico_str || (d.horas_viatico !== undefined ? d.horas_viatico : ''),
+      'Valor Viático': d.valor_viatico || d.viatico_estimado_clp || 0,
       'Total Servicio': d.total_servicio,
       'Total Operador': d.total_operador,
       'Factura Nro': d.factura_nro || '',
@@ -3501,6 +3503,8 @@ function exportarPlanillaServicios() {
       'orden': v.orden,
       'fecha': v.fecha,
       'Horas reales': v.horas_reales,
+      'Horas Viático': v.horas_viatico !== undefined ? v.horas_viatico : v.horas_reales,
+      'Valor Viático': v.valor_viatico,
       'Valor': v.valor_viatico,
       'rigger': v.rigger || ''
     }));
@@ -3508,7 +3512,7 @@ function exportarPlanillaServicios() {
   const COLS_SERVICIOS_43 = [
     'fecha', 'orden', 'nombreclie', 'chofer', 'horasalida', 'kmsalida', 'horosalida', 'nivelcsali',
     'horallegad', 'kmllegad', 'horollegad', 'horatermi', 'kmtermi', 'horotermi', 'horallegap',
-    'kmllegap', 'horollegap', 'Horas reales', 'Valor', 'usuario', 'fechacrea', 'tipo', 'vehiculo',
+    'kmllegap', 'horollegap', 'Horas reales', 'Horas Viático', 'Valor Viático', 'Valor', 'usuario', 'fechacrea', 'tipo', 'vehiculo',
     'patente', 'valorhorao', 'accesorio', 'daccesorio', 'rigger', 'reports', 'inicial', 'final',
     'horas', 'valorhora', 'kminicial', 'kmfinal', 'kilometros', 'valortrasl', 'totahxv',
     'facturado', 'vxkm', 'valorhorae', 'horaextras', 'esta'
@@ -3527,7 +3531,7 @@ function exportarPlanillaServicios() {
   XLSX.utils.book_append_sheet(
     wb,
     XLSX.utils.json_to_sheet(rowsViaticos, {
-      header: ['chofer', 'nombreclie', 'orden', 'fecha', 'Horas reales', 'Valor', 'rigger']
+      header: ['chofer', 'nombreclie', 'orden', 'fecha', 'Horas reales', 'Horas Viático', 'Valor Viático', 'Valor', 'rigger']
     }),
     'Hoja1'
   );

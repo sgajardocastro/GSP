@@ -2,6 +2,22 @@
 
 Este archivo contiene el historial detallado de versiones y mejoras liberadas en los ambientes del Ecosistema GSP (Web, PWA y Backend).
 
+## [Ecosistema GSP v2.0.9 (Portal Web & Backend)] - Estandarización y Completitud Relacional de Exportaciones Contabilidad/RRHH: Inclusión de Riggers Asignados sin Reporte, Chóferes de Tracto/Cama Baja y Cálculo Canónico de Horas Viático
+- **Ambiente:** `dev` (Certificación E2E Pre-Producción) y `prod`
+- **Fecha de Despliegue:** 2026-11-30 10:35:00 (-03:00)
+- **Ruta de Despliegue:** `/var/www/html/lg-gsp-dev`, `/home/nodeadmin/proyectos/lean-services-gsp` (PM2 ID 10) y esquemas PostgreSQL `sch_leangsp` / `sch_leangsp_prod`
+- **Requerimientos Asociados:** `REQ-1205` (`SPEC-105` v2.1 §2.4, §5, §6)
+- **Especificación Técnica:**
+  - **[Inclusión Relacional Obligatoria de Riggers Asignados (`SPEC-105` §2.4, `estadoPagoController.js`)]**:
+    - Cruce estructural con `tpry_rel_persona`: todo trabajador con rol de Rigger asignado a una OT activa figura en la sábana general de servicios (`hojaServicios`), en el detalle de jornadas (`detalleJornadasPersonal`) y en la hoja de viáticos (`hojaViaticos`), erradicando la omisión por valor `NULL` en `tedp_reporte_avance.id_user_rigger` (casos testigo José Arriagada en OT 63 / Negocio 21 y OT 74 / Negocio 28).
+  - **[Incorporación de Chóferes y Flota de Transporte Tractos/Camas Bajas (`SPEC-105` §2.4, `estadoPagoController.js`)]**:
+    - Extracción de dotación de chóferes y equipos de apoyo logístico desde `tpry_rel_persona` y `tpry_rel_equipo` cruzando con `tequ_log_desplazamiento` y fechas de faena, garantizando la presencia de chóferes como Luis Mercado y tractos como `RWJL.23-K` (caso testigo Negocio 47 / OT 97) en las planillas de Contabilidad antes de cualquier discriminación de datos.
+  - **[Fórmula Canónica de Horas de Viático y Columnas de Pago (`SPEC-105` §2.4, `estadoPagoController.js`, `PerspectivaContabilidad.vue`)]**:
+    - Implementación de la fórmula acordada con Dirección de Operaciones: $\text{Horas Viático} = \text{Hora Término Faena} - \text{Hora Llegada Faena} - \text{Tiempo Colación}$.
+    - Incorporación de las columnas `Horas Viático` y `Valor Viático` en la exportación Excel (`SERVICIOS_{fecha}.xlsx` y `Horas_Operadores_{fecha}.xlsx`) sobre reportes validados PMO sin supeditar al cierre del ITS.
+  - **[Preservación Intacta de Interfaz de Usuario (`SPEC-105` §2.4, `PerspectivaContabilidad.vue`)]**:
+    - Mantenimiento estricto de los botones y vistas de `PerspectivaContabilidad.vue` según la orden explícita del usuario (exclusión de punto D).
+
 ## [Ecosistema GSP v2.0.8 (Portal Web, PWA & Backend)] - Estabilización Integral Post-Feedback Operaciones: Paridad 1:1 Personal en PDF ITS, Desglose Comercial EDP, Folio Único `REP-{OT}-D{Día}`, Doble Candado RRHH/EDP, Edición de Fechas, Rollover `12h` Nocturno y Despacho `Opt-In`
 - **Ambiente:** `dev` (Certificación E2E Pre-Producción)
 - **Fecha de Despliegue:** 2026-11-28 17:35:00 (-03:00)

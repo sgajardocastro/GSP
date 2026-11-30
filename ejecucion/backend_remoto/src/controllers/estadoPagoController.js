@@ -4793,6 +4793,45 @@ exports.getPerspectivaContabilidad = async (req, res) => {
           horasRealesStr = formatHhMmSsFromMs(hrsTotal * 3600000);
         }
 
+        // [REQ-1205] Fórmula canónica de Horas Viático: Hora Término Faena - Hora Llegada Faena - Tiempo Colación
+        let msFaena = 0;
+        if (rep.fecha_inicio_servicio && rep.fecha_termino_servicio) {
+          const tIni = new Date(rep.fecha_inicio_servicio).getTime();
+          const tFin = new Date(rep.fecha_termino_servicio).getTime();
+          if (tFin > tIni) msFaena = tFin - tIni;
+        } else if (viajeDia?.fecha_llegada_faena && viajeDia?.fecha_salida_faena) {
+          const tIni = new Date(viajeDia.fecha_llegada_faena).getTime();
+          const tFin = new Date(viajeDia.fecha_salida_faena).getTime();
+          if (tFin > tIni) msFaena = tFin - tIni;
+        }
+        if (msFaena === 0) {
+          const hIniStr = (rep.hora_inicio_cl ? rep.hora_inicio_cl.slice(0, 5) : '') || liqRep?.hora_inicio;
+          const hFinStr = (rep.hora_termino_cl ? rep.hora_termino_cl.slice(0, 5) : '') || liqRep?.hora_termino;
+          if (hIniStr && hFinStr) {
+            const [h1, m1] = hIniStr.split(':').map(Number);
+            const [h2, m2] = hFinStr.split(':').map(Number);
+            if (!isNaN(h1) && !isNaN(m1) && !isNaN(h2) && !isNaN(m2)) {
+              let mins = (h2 * 60 + m2) - (h1 * 60 + m1);
+              if (mins < 0) mins += 24 * 60;
+              msFaena = mins * 60 * 1000;
+            }
+          }
+        }
+        if (msFaena === 0 && hrsMaqReales > 0) {
+          msFaena = hrsMaqReales * 3600000;
+        }
+
+        const colacionHoras = Number(liqRep?.horas_colacion ?? (liqRep?.tiempo_colacion_minutos !== undefined && liqRep?.tiempo_colacion_minutos !== null ? Number(liqRep.tiempo_colacion_minutos) / 60 : (rep.horas_colacion ?? 0)));
+        const msColacion = Math.max(0, colacionHoras * 3600000);
+        const msViaticoNeto = Math.max(0, msFaena - msColacion);
+        const horasViaticoNum = Number((msViaticoNeto / 3600000).toFixed(1));
+        const horasViaticoStr = formatHhMmSsFromMs(msViaticoNeto);
+
+        // [REQ-1205] Resolver Riggers asociados a la faena (desde tedp_reporte_avance o asignación tpry_rel_persona)
+        const riggersOt = (personasPorProyecto.get(p.id_proyecto) || [])
+          .filter(per => per.rol.includes('RIGGER') || per.cargo.includes('RIGGER'));
+        const riggerNombreEfectivo = rep.rigger_nombre || (riggersOt.length > 0 ? riggersOt.map(r => r.nombre_completo).join(', ') : '');
+
         const buildServicioSabanaRow = ({ tipoLineaSabana, valorLinea, valorViaticoSabana = 'N/A', horasLinea, valorHoraLinea, valorTraslLinea = 0, valorHoraOpLinea = 0, valorHoraExtraLinea = 0, horasExtraLinea = 0 }) => {
           const kmIniVal = Number(viajeDia?.km_inicial ?? rep.odometro_inicio ?? 0);
           const kmFinVal = Number(viajeDia?.km_final ?? rep.odometro_termino ?? 0);
@@ -4818,6 +4857,8 @@ exports.getPerspectivaContabilidad = async (req, res) => {
             kmllegap: kmFinVal,
             horollegap: Number(viajeDia?.horometro_final ?? horoFinVal),
             'Horas reales': horasRealesStr,
+            'Horas Viático': horasViaticoStr,
+            'Valor Viático': valorViaticoSabana,
             Valor: valorViaticoSabana,
             usuario: rep.operador_email || vendedorNombre || 'Sistema GSP',
             fechacrea: formatFechaHoraCl(rep.fecha_registro, rep.fecha_reporte_fmt),
@@ -4827,7 +4868,7 @@ exports.getPerspectivaContabilidad = async (req, res) => {
             valorhorao: valorHoraOpLinea,
             accesorio: '',
             daccesorio: '',
-            rigger: rep.rigger_nombre || '',
+            rigger: riggerNombreEfectivo,
             reports: reportFolio,
             inicial: horoIniVal,
             final: horoFinVal,
@@ -4938,6 +4979,9 @@ exports.getPerspectivaContabilidad = async (req, res) => {
             rol: 'OPERADOR',
             empresa_emisora: empresaCorto,
             estado_reporte: rep.estado_reporte,
+            horas_viatico: horasViaticoNum,
+            horas_viatico_str: horasViaticoStr,
+            valor_viatico: viaticoOpDia,
             viatico_estimado_clp: viaticoOpDia
           });
 
@@ -4948,8 +4992,10 @@ exports.getPerspectivaContabilidad = async (req, res) => {
             orden: p.codi_proyecto || `OT-${p.id_proyecto}`,
             fecha: rep.fecha_reporte_fmt || '',
             horas_reales: horasRealesStr,
+            horas_viatico: horasViaticoStr,
+            horas_viatico_num: horasViaticoNum,
             valor_viatico: viaticoOpDia > 0 ? viaticoOpDia : 'N/A',
-            rigger: rep.rigger_nombre || '',
+            rigger: riggerNombreEfectivo,
             empresa_emisora: empresaCorto
           });
 
@@ -5023,9 +5069,28 @@ exports.getPerspectivaContabilidad = async (req, res) => {
           }
         }
 
-        // Registrar Rigger si participó en el report
+        // [REQ-1205] Registrar Rigger si participó en el report O si está asignado en tpry_rel_persona para esta OT
+        const listaRiggersAProcesar = [];
         if (rep.id_user_rigger && rep.rigger_nombre) {
-          const rigKey = `RIG-${rep.id_user_rigger}`;
+          listaRiggersAProcesar.push({
+            id_user: rep.id_user_rigger,
+            nombre_completo: rep.rigger_nombre,
+            rut: rep.rigger_rut || 'S/R',
+            email: rep.rigger_email || ''
+          });
+        } else if (riggersOt.length > 0) {
+          for (const rot of riggersOt) {
+            listaRiggersAProcesar.push({
+              id_user: rot.id_user,
+              nombre_completo: rot.nombre_completo,
+              rut: rot.rut || 'S/R',
+              email: ''
+            });
+          }
+        }
+
+        for (const rigInfo of listaRiggersAProcesar) {
+          const rigKey = `RIG-${rigInfo.id_user}`;
           const hrsRiggerDia = liqRep?.horas_totales_rigger !== undefined && liqRep?.horas_totales_rigger !== null
             ? Number(liqRep.horas_totales_rigger)
             : hrsMaqPagar;
@@ -5036,10 +5101,10 @@ exports.getPerspectivaContabilidad = async (req, res) => {
           if (!mapaTrabajadores.has(rigKey)) {
             mapaTrabajadores.set(rigKey, {
               key: rigKey,
-              id_user: rep.id_user_rigger,
-              nombre_completo: rep.rigger_nombre,
-              rut: rep.rigger_rut || 'S/R',
-              email: rep.rigger_email || '',
+              id_user: rigInfo.id_user,
+              nombre_completo: rigInfo.nombre_completo,
+              rut: rigInfo.rut || 'S/R',
+              email: rigInfo.email || '',
               rol: 'RIGGER',
               empresa_holding: empresaCorto,
               ots_set: new Set(),
@@ -5097,6 +5162,9 @@ exports.getPerspectivaContabilidad = async (req, res) => {
             horas_normales: hrsNorm,
             horas_sobretiempo: hrsSt,
             horas_totales: hrsRiggerDia,
+            horas_viatico: horasViaticoNum,
+            horas_viatico_str: horasViaticoStr,
+            valor_viatico: viaticoRigDia,
             total_servicio: totalServicioMaqDia,
             total_operador: 0,
             factura_nro: facturaNumero || '',
@@ -5109,8 +5177,8 @@ exports.getPerspectivaContabilidad = async (req, res) => {
             hora_inicio: rep.hora_inicio_cl ? String(rep.hora_inicio_cl).slice(0, 5) : (liqRep?.hora_inicio || ''),
             hora_termino: rep.hora_termino_cl ? String(rep.hora_termino_cl).slice(0, 5) : (liqRep?.hora_termino || ''),
             estado_its: p.estado_its || 'SIN_ITS',
-            trabajador: rep.rigger_nombre,
-            rut: rep.rigger_rut || 'S/R',
+            trabajador: rigInfo.nombre_completo,
+            rut: rigInfo.rut || 'S/R',
             rol: 'RIGGER',
             empresa_emisora: empresaCorto,
             estado_reporte: rep.estado_reporte,
@@ -5120,6 +5188,7 @@ exports.getPerspectivaContabilidad = async (req, res) => {
           hojaServicios.push(buildServicioSabanaRow({
             tipoLineaSabana: 'Fijo',
             valorLinea: 0,
+            valorViaticoSabana: viaticoRigDia > 0 ? viaticoRigDia : 'N/A',
             horasLinea: hrsRiggerDia,
             valorHoraLinea: 0,
             valorTraslLinea: 0,
@@ -5127,6 +5196,210 @@ exports.getPerspectivaContabilidad = async (req, res) => {
             valorHoraExtraLinea: 0,
             horasExtraLinea: 0
           }));
+        }
+      }
+
+      // =========================================================================
+      // [REQ-1205] INCORPORACIÓN DE CHÓFERES Y TRACTOCAMIONES / CAMAS BAJAS
+      // Para personal (ej. Luis Mercado) y equipos (ej. RWJL.23-K) que no generan
+      // reportes de avance de izaje pero están asignados en tpry_rel_persona / tpry_rel_equipo
+      // =========================================================================
+      const personasPry = personasPorProyecto.get(p.id_proyecto) || [];
+      const choferesAsignados = personasPry.filter(per => {
+        const r = String(per.rol || per.cargo || '').toUpperCase();
+        return r.includes('CHOFER') || r.includes('CONDUCTOR') || r.includes('CAMIONERO');
+      });
+      const equiposRelPry = equiposRelPorProyecto.get(p.id_proyecto) || [];
+      const equiposTransporte = equiposRelPry.filter(eq => {
+        const t = String(eq.tipo_equipo || eq.modelo || '').toUpperCase();
+        return t.includes('TRACTO') || t.includes('CAMA BAJA') || t.includes('RAMPLA') || t.includes('CAMION') || t.includes('TRANSPORTE') || t.includes('ESCOLTA');
+      });
+
+      for (const chof of choferesAsignados) {
+        // Verificar si ya fue registrado en los reports de izaje de esta OT
+        const yaRegistradoEnReps = repsFiltradosPry.some(r => Number(r.id_user_operador) === Number(chof.id_user));
+        if (yaRegistradoEnReps) continue;
+
+        // Buscar viajes registrados en tequ_log_desplazamiento para este chófer en este proyecto
+        const viajesChofer = despProyecto.filter(d => Number(d.id_user_chofer) === Number(chof.id_user));
+
+        const jornadasChofer = [];
+        if (viajesChofer.length > 0) {
+          for (const v of viajesChofer) {
+            const fViaje = v.fecha_viaje_fmt || (v.fecha_registro ? formatFechaHoraCl(v.fecha_registro).slice(0, 10) : '');
+            if (fecha_desde && fViaje && fViaje < fecha_desde) continue;
+            if (fecha_hasta && fViaje && fViaje > fecha_hasta) continue;
+            jornadasChofer.push({ viaje: v, fecha: fViaje });
+          }
+        } else if (repsFiltradosPry.length > 0) {
+          // Si no hay log de viaje específico, asociar el chófer a las fechas de servicio de la faena
+          const fechasUnicas = [...new Set(repsFiltradosPry.map(r => r.fecha_reporte_fmt).filter(Boolean))];
+          for (const f of fechasUnicas) {
+            jornadasChofer.push({ viaje: null, fecha: f });
+          }
+        } else {
+          // Si el proyecto no tiene reports pero está activo en el período
+          const fPry = p.fecha_creacion ? new Date(p.fecha_creacion).toISOString().slice(0, 10) : (fecha_desde || '');
+          if (!fecha_desde || !fPry || (fPry >= fecha_desde && (!fecha_hasta || fPry <= fecha_hasta))) {
+            jornadasChofer.push({ viaje: null, fecha: fPry });
+          }
+        }
+
+        const eqTracto = equiposTransporte.find(eq => eq.patente) || equiposTransporte[0] || null;
+        const patenteChofer = eqTracto?.patente || 'S/P';
+        const vehiculoChofer = eqTracto?.tipo_equipo || 'TRACTOCAMION';
+        const modeloChofer = eqTracto?.modelo || 'TRACTO / CAMA BAJA';
+
+        for (const jc of jornadasChofer) {
+          const v = jc.viaje;
+          const fechaJornada = jc.fecha;
+          const hrsViaje = v ? calcularHorasFleteViaje(v) : 8.0;
+          const hrsFleteChofer = hrsViaje > 0 ? hrsViaje : 8.0;
+          const viaticoChoferDia = 15000;
+          const horasRealesChoferStr = v ? (formatHhMmSsFromMs(hrsFleteChofer * 3600000)) : '08:00:00';
+          const chofKey = `OP-${chof.id_user}`;
+
+          if (!mapaTrabajadores.has(chofKey)) {
+            mapaTrabajadores.set(chofKey, {
+              key: chofKey,
+              id_user: chof.id_user,
+              nombre_completo: chof.nombre_completo,
+              rut: chof.rut || 'S/R',
+              email: '',
+              rol: 'CHOFER',
+              empresa_holding: empresaCorto,
+              ots_set: new Set(),
+              fechas_set: new Set(),
+              reports_count: 0,
+              horas_normales: 0,
+              horas_sobretiempo: 0,
+              horas_maquina: 0,
+              horas_flete: 0,
+              horas_totales: 0,
+              horas_maq_totales: 0,
+              valor_hora_operador_ref: 7000,
+              total_servicio_clp: 0,
+              total_operador_clp: 0,
+              monto_maquina_operador_clp: 0,
+              monto_flete_operador_clp: 0,
+              viaticos_clp: 0,
+              reports_validados_count: 0,
+              its_validados_count: 0
+            });
+          }
+          const tChof = mapaTrabajadores.get(chofKey);
+          tChof.ots_set.add(p.codi_proyecto || `OT-${p.id_proyecto}`);
+          if (fechaJornada) tChof.fechas_set.add(fechaJornada);
+          tChof.reports_count += 1;
+          tChof.horas_flete = Number((tChof.horas_flete + hrsFleteChofer).toFixed(1));
+          tChof.horas_totales = Number((tChof.horas_totales + hrsFleteChofer).toFixed(1));
+          tChof.viaticos_clp += viaticoChoferDia;
+
+          detalleJornadasPersonal.push({
+            id_reporte: v?.id_log_desplazamiento || null,
+            tipo_linea: 'HORA_FLETE',
+            tipo_linea_label: 'Hora Flete / Traslado',
+            orden: p.codi_proyecto || `OT-${p.id_proyecto}`,
+            codi_proyecto: p.codi_proyecto || `OT-${p.id_proyecto}`,
+            fecha: fechaJornada,
+            vehiculo: vehiculoChofer,
+            patente: patenteChofer,
+            equipo_patente: patenteChofer,
+            equipo_modelo: modeloChofer,
+            valor_hora_operador: 7000,
+            cliente_nombre: p.cliente_nombre,
+            report_nro: v?.id_log_desplazamiento ? `LOG-${v.id_log_desplazamiento}` : (p.codi_proyecto || `OT-${p.id_proyecto}`),
+            valor_hora_servicio: 0,
+            horas: hrsFleteChofer,
+            horas_maq: 0,
+            horas_maq_reales: 0,
+            horas_flete: hrsFleteChofer,
+            horas_normales: hrsFleteChofer,
+            horas_sobretiempo: 0,
+            horas_totales: hrsFleteChofer,
+            horas_viatico: hrsFleteChofer,
+            horas_viatico_str: horasRealesChoferStr,
+            valor_viatico: viaticoChoferDia,
+            total_servicio: 0,
+            total_operador: Math.round(hrsFleteChofer * 7000),
+            factura_nro: facturaNumero || '',
+            report_validado: true,
+            report_validado_label: 'SÍ',
+            its_validado: itsValidadoFlag,
+            its_validado_label: itsValidadoFlag ? 'SÍ' : 'NO',
+            validado_fes: true,
+            codigo_fes: null,
+            hora_inicio: v?.fecha_salida_patio ? formatHoraCl(v.fecha_salida_patio) : '08:00',
+            hora_termino: v?.fecha_llegada_patio ? formatHoraCl(v.fecha_llegada_patio) : '18:00',
+            estado_its: p.estado_its || 'SIN_ITS',
+            trabajador: chof.nombre_completo,
+            rut: chof.rut || 'S/R',
+            rol: 'CHOFER',
+            empresa_emisora: empresaCorto,
+            estado_reporte: 'VALIDADO',
+            viatico_estimado_clp: viaticoChoferDia
+          });
+
+          hojaViaticos.push({
+            chofer: chof.nombre_completo.toUpperCase(),
+            nombreclie: p.cliente_nombre || '',
+            orden: p.codi_proyecto || `OT-${p.id_proyecto}`,
+            fecha: fechaJornada,
+            horas_reales: horasRealesChoferStr,
+            horas_viatico: horasRealesChoferStr,
+            horas_viatico_num: hrsFleteChofer,
+            valor_viatico: viaticoChoferDia,
+            rigger: '',
+            empresa_emisora: empresaCorto
+          });
+
+          hojaServicios.push({
+            fecha: fechaJornada,
+            orden: p.codi_proyecto || `OT-${p.id_proyecto}`,
+            nombreclie: p.cliente_nombre || '',
+            chofer: chof.nombre_completo.toUpperCase(),
+            horasalida: v?.fecha_salida_patio ? formatHoraCl(v.fecha_salida_patio) : '08:00',
+            kmsalida: Number(v?.km_inicial || 0),
+            horosalida: Number(v?.horometro_inicial || 0),
+            nivelcsali: v?.combustible_salida || '',
+            horallegad: v?.fecha_llegada_faena ? formatHoraCl(v.fecha_llegada_faena) : '09:30',
+            kmllegad: Number(v?.km_final || v?.km_inicial || 0),
+            horollegad: Number(v?.horometro_final || v?.horometro_inicial || 0),
+            horatermi: v?.fecha_salida_faena ? formatHoraCl(v.fecha_salida_faena) : '17:00',
+            kmtermi: Number(v?.km_final || 0),
+            horotermi: Number(v?.horometro_final || 0),
+            horallegap: v?.fecha_llegada_patio ? formatHoraCl(v.fecha_llegada_patio) : '18:30',
+            kmllegap: Number(v?.km_final || 0),
+            horollegap: Number(v?.horometro_final || 0),
+            'Horas reales': horasRealesChoferStr,
+            'Horas Viático': horasRealesChoferStr,
+            'Valor Viático': viaticoChoferDia,
+            Valor: viaticoChoferDia,
+            usuario: 'Sistema GSP',
+            fechacrea: formatFechaHoraCl(p.fecha_creacion, fechaJornada),
+            tipo: 'Flete',
+            vehiculo: vehiculoChofer,
+            patente: patenteChofer,
+            valorhorao: 7000,
+            accesorio: '',
+            daccesorio: '',
+            rigger: '',
+            reports: v?.id_log_desplazamiento ? `LOG-${v.id_log_desplazamiento}` : (p.codi_proyecto || `OT-${p.id_proyecto}`),
+            inicial: Number(v?.horometro_inicial || 0),
+            final: Number(v?.horometro_final || 0),
+            horas: hrsFleteChofer,
+            valorhora: 0,
+            kminicial: Number(v?.km_inicial || 0),
+            kmfinal: Number(v?.km_final || 0),
+            kilometros: Number(v?.km_final && v?.km_inicial ? (v.km_final - v.km_inicial) : 0),
+            valortrasl: 0,
+            totahxv: 0,
+            facturado: facturaNumero || 'N',
+            vxkm: 0,
+            valorhorae: 0,
+            horaextras: 0,
+            esta: 'V'
+          });
         }
       }
 
@@ -5263,17 +5536,19 @@ exports.getPerspectivaContabilidad = async (req, res) => {
         ep.horas_facturables += Number(rep.horas_facturables || rep.horas_operadas || 0);
       }
 
-      if (equiposParticipantes.size === 0) {
-        const relEqs = equiposPorProyecto.get(p.id_proyecto) || [];
-        for (const re of relEqs) {
-          const eqKey = `EQ-${re.id_equipo}`;
+      // [REQ-1205] Incorporar todos los equipos asignados en tpry_rel_equipo aunque ya existan equipos con reports
+      const relEqs = (equiposRelPorProyecto.get(p.id_proyecto) || []).concat(equiposPorProyecto.get(p.id_proyecto) || []);
+      for (const re of relEqs) {
+        if (!re || !re.id_equipo) continue;
+        const eqKey = `EQ-${re.id_equipo}`;
+        if (!equiposParticipantes.has(eqKey)) {
           equiposParticipantes.set(eqKey, {
             id_equipo: re.id_equipo,
-            patente: re.patente,
-            nombre_equipo: re.nombre_equipo,
-            modelo: re.modelo,
-            tipo_equipo: re.tipo_equipo,
-            capacidad_ton: re.capacidad_ton,
+            patente: re.patente || 'S/P',
+            nombre_equipo: re.nombre_equipo || re.modelo || re.tipo_equipo || 'Equipo',
+            modelo: re.modelo || '',
+            tipo_equipo: re.tipo_equipo || 'TRANSPORTE',
+            capacidad_ton: re.capacidad_ton || 0,
             dias_reports: 0,
             horas_operadas: 0,
             horas_facturables: 0

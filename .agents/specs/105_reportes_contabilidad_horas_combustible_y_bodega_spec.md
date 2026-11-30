@@ -1,10 +1,10 @@
-# 📑 ESPECIFICACIÓN TÉCNICA Y FUNCIONAL CANÓNICA: REPORTES OPERATIVO-CONTABLES EN PERSPECTIVA CONTABILIDAD (HORAS OPERADORES CON REPORT VALIDADO FES, ANEXOS RH LG-STORAGE, COMBUSTIBLE Y BODEGA)
+# 📑 ESPECIFICACIÓN TÉCNICA Y FUNCIONAL CANÓNICA: REPORTES OPERATIVO-CONTABLES EN PERSPECTIVA CONTABILIDAD (HORAS OPERADORES CON REPORT VALIDADO FES, ANEXOS RH LG-STORAGE, COMBUSTIBLE, BODEGA Y SÁBANA GENERAL COMPLETA)
 
 - **ID Especificación:** `SPEC-105`
-- **Requerimientos Backlog:** `REQ-1080`, `REQ-1081`, `REQ-1094`, `REQ-1193`, `REQ-1194`
-- **Versión:** `v2.0`
+- **Requerimientos Backlog:** `REQ-1080`, `REQ-1081`, `REQ-1094`, `REQ-1193`, `REQ-1194`, `REQ-1205`
+- **Versión:** `v2.1`
 - **Ambientes de Despliegue:** `DEV` (`sch_leangsp`) y `PROD` (`sch_leangsp_prod`)
-- **Fecha:** 2026-11-24
+- **Fecha:** 2026-11-30
 - **Estado:** APROBADO E IMPLEMENTACIÓN EN CURSO (DEV)
 
 ---
@@ -16,6 +16,7 @@ Integrar y robustecer en el módulo **`Perspectiva Contabilidad`** (`Perspectiva
 2. Implementación de **cierre mensual de remuneraciones y horas de personal (`REQ-1081`, `REQ-1194`)** gobernado por las horas reales de trabajo visadas por Control de Gestión con firma FES (PIN de Yiara Mendoza), desacoplado del estado del ITS y blindado contra pisos comerciales no auditados (`horas_facturables`).
 3. Formato canónico de exportación de **`Horas Operadores.xlsx` para la revisión en papel de don Omar Ghiselini**, estructurado en hojas individuales por operador, columnas canónicas de auditoría, fórmulas interactivas de recálculo manual y bloque resumen consolidado por equipo.
 4. Solución estructural de fondo para el **Generador de Anexos de Contrato de Trabajo por Cambio de Obra (`REQ-1094`, `REQ-1193`)**, adaptado 100% al estándar transversal `leanglobal_file_storage_standard` (`LG-Storage`), con auto-recuperación ante desalineación de secuencias (`23505`), sanitización de tipos de datos (`VARCHAR(10)`), anti-bloqueo de ventanas emergentes (popups) y autocompletado inteligente de tripulación por OT.
+5. **Estandarización y completitud relacional de exportaciones para Contabilidad y RRHH (`REQ-1205`):** Inclusión exhaustiva de la dotación completa de personal (operadores, riggers y chóferes) y flota (grúas y tractocamiones) desde `tpry_rel_persona` y `tpry_rel_equipo`, erradicando la omisión de riggers sin selección de parte diario (`id_user_rigger = NULL`) o de chóferes de logística sin partes de izaje, e integrando la fórmula de viáticos acordada con Operaciones.
 
 ---
 
@@ -52,6 +53,30 @@ Integrar y robustecer en el módulo **`Perspectiva Contabilidad`** (`Perspectiva
 ### 2.3. Reporte 3 (Submenú 5): Salidas de Bodega y Centros de Costo (`Salidas bodega.xlsx`)
 - **Fuente Primaria:** Kardex WMS (`tinv_movimiento`) e imputaciones a órdenes de taller (`tmnt_ot_repuesto`).
 - **Estructura:** Matriz de costos por Cuenta Contable provisional y patente/OT.
+
+### 2.4. Sábana General de Servicios y Recursos Operativos Completos (`REQ-1205`)
+- **Fuentes Primarias Relacionales:**
+  1. `tpry_rel_persona` (Dotación de personal asignada a la OT: Operadores, Riggers, Chóferes Cama Baja/Tracto, Mecánicos).
+  2. `tpry_rel_equipo` (Flota de equipos asignada a la OT: Grúas móviles, Camiones pluma, Tractocamiones, Camas bajas, Escoltas).
+  3. `tedp_reporte_avance` (Partes diarios de izaje de grúa y horas validadas en PMO).
+  4. `tequ_log_desplazamiento` (Bitácora de traslados y viajes de tractocamiones y logística).
+- **Regla de Inclusión de Riggers Asignados:**
+  - Todo trabajador con rol `Rigger` asignado en `tpry_rel_persona` a una OT con actividad en el rango consultado **DEBE figurar** en la sábana general de servicios y en el detalle de jornadas.
+  - Si el operador cerró el parte diario (`tedp_reporte_avance`) sin asociar al rigger (`id_user_rigger IS NULL`), el sistema **NO lo excluye**: extrae la asignación desde `tpry_rel_persona`, vinculándolo al servicio de la máquina principal de la OT en dicha fecha con su rol y tarifa correspondiente.
+- **Regla de Inclusión de Chóferes y Equipos de Transporte:**
+  - Los chóferes asignados a tractocamiones y transporte de contrapesos (`CHOFER`, `CHOFER CAMA BAJA`, etc.) en `tpry_rel_persona` no llenan reportes diarios de izaje de grúa.
+  - El sistema extrae su asignación desde `tpry_rel_persona` y `tpry_rel_equipo`, cruzando con los viajes registrados en `tequ_log_desplazamiento` de la patente asignada.
+  - Esto garantiza que tanto la patente del tracto/cama baja como el chófer figuren en la sábana para que Contabilidad y RRHH dispongan de la totalidad de vehículos, patentes y personal antes de cualquier discriminación o filtro.
+- **Fórmula Canónica de Horas de Viático (Acuerdo Dirección de Operaciones / Jorge Ponce):**
+  $$\text{Horas Viático} = \text{Hora Término Faena} - \text{Hora Llegada a Faena} - \text{Tiempo Colación}$$
+  - Se calcula a partir de `hora_termino_servicio` (o `hora_termino_faena`), `hora_llegada_faena` (o `hora_inicio_servicio`) y el tiempo real de colación en horas (`tiempo_colacion_minutos / 60`).
+  - Si el reporte validado tiene `tiempo_colacion = 0`, se respeta el `0` (prohibido fallbacks artificiales de 60 min).
+  - La exportación incluye dos columnas dedicadas:
+    - `Horas Viático`: Cantidad de horas calculadas según la fórmula anterior.
+    - `Valor Viático`: Monto monetario resultante del viático validado o tarifa correspondiente.
+  - Este cálculo opera sobre reportes validados en PMO, sin supeditarse al cierre del ITS.
+- **Gobernanza de Interfaz de Usuario (Exclusión Punto D):**
+  - La interfaz de usuario `PerspectivaContabilidad.vue` mantiene sus botones actuales (`Excel Revisión Omar / RRHH`, `Exportar Excel`, `Planilla SERVICIOS`) sin alteraciones.
 
 ---
 
@@ -187,7 +212,7 @@ Al solicitar la eliminación de un anexo de contrato:
 
 | Método | Endpoint | Descripción | Requerimiento |
 |---|---|---|---|
-| `GET` | `/api/operaciones/edp/perspectiva-contabilidad` | Retorna los 5 submenús contables con filtrado `desde-hasta`, soporte de horas reales visadas con firma FES, y exclusión de anulados | `REQ-1080`, `REQ-1081`, `REQ-1194` |
+| `GET` | `/api/operaciones/edp/perspectiva-contabilidad` | Retorna los 5 submenús contables con filtrado `desde-hasta`, soporte de horas reales visadas con firma FES, completitud relacional de dotación (riggers y chóferes desde `tpry_rel_persona`), fórmula de horas viático y exclusión de anulados | `REQ-1080`, `REQ-1081`, `REQ-1194`, `REQ-1205` |
 | `GET` | `/api/operaciones/edp/anexos-contrato` | Lista los anexos de contrato por cambio de obra emitidos, cruzando metadatos y Biblioteca de Personas | `REQ-1094`, `REQ-1193` |
 | `POST` | `/api/operaciones/edp/anexos-contrato` | Genera y compila el PDF de anexo bajo `LG-Storage`, con auto-recuperación de secuencias `23505` y sanitización de RUT | `REQ-1094`, `REQ-1193` |
 | `DELETE` | `/api/operaciones/edp/anexos-contrato/:id_cert` | Elimina el certificado, archivo en `tfmg_file` y archivos físicos en disco | `REQ-1094`, `REQ-1193` |
@@ -208,5 +233,10 @@ Al solicitar la eliminación de un anexo de contrato:
    - Verificación de fórmulas `=I{row}*E{row}` en la columna `Total Operador`.
    - Verificación del bloque `RESUMEN` inferior con totales coincidentes.
    - Verificación de que horas de jornadas no validadas reflejan `horas_operadas` y nunca `horas_facturables`.
-4. **Cero Impacto en Archivos Ajenos:**
+4. **Comprobación de Sábana Completa de Recursos Operativos (`REQ-1205`):**
+   - **Caso Testigo 1 (OT 63 / Negocio 21):** José Arriagada (Rigger) debe figurar en la sábana descargada con su rol y OT asociada, aun con `id_user_rigger = NULL` en el parte diario.
+   - **Caso Testigo 2 (OT 74 / Negocio 28):** José Arriagada (Rigger) debe figurar en la sábana descargada.
+   - **Caso Testigo 3 (OT 97 / Negocio 47):** Luis Mercado (Chófer Cama Baja) y tracto `RWJL.23-K` deben figurar en la sábana descargada.
+   - **Caso Testigo 4 (Cuadratura de Viáticos):** Las columnas `Horas Viático` y `Valor Viático` deben coincidir exactamente con $(\text{Término} - \text{Llegada}) - \text{Colación}$ sobre reportes validados.
+5. **Cero Impacto en Archivos Ajenos:**
    - Verificación de aislamiento estricto de git diff en el repositorio.

@@ -1,0 +1,169 @@
+{
+  "timestamp": "2026-11-30T13:46:53.338Z",
+  "testigo_1_ot63_arriagada": {
+    "aprobado": true,
+    "jornadas": [
+      {
+        "fecha": "2026-11-17",
+        "trabajador": "JOSE ARRIAGADA SALAMANCA",
+        "rol": "RIGGER",
+        "tipo_linea": "FIJO_RIGGER"
+      },
+      {
+        "fecha": "2026-11-16",
+        "trabajador": "JOSE ARRIAGADA SALAMANCA",
+        "rol": "RIGGER",
+        "tipo_linea": "FIJO_RIGGER"
+      }
+    ],
+    "servicios": [
+      {
+        "fecha": "2026-11-17",
+        "orden": "GSP-2611-00021",
+        "chofer": "CLAUDIO GALLARDO",
+        "rigger": "JOSE ARRIAGADA SALAMANCA",
+        "tipo": "Hora"
+      },
+      {
+        "fecha": "2026-11-17",
+        "orden": "GSP-2611-00021",
+        "chofer": "CLAUDIO GALLARDO",
+        "rigger": "JOSE ARRIAGADA SALAMANCA",
+        "tipo": "Flete"
+      },
+      {
+        "fecha": "2026-11-17",
+        "orden": "GSP-2611-00021",
+        "chofer": "CLAUDIO GALLARDO",
+        "rigger": "JOSE ARRIAGADA SALAMANCA",
+        "tipo": "Fijo"
+      },
+      {
+        "fecha": "2026-11-16",
+        "orden": "GSP-2611-00021",
+        "chofer": "CLAUDIO GALLARDO",
+        "rigger": "JOSE ARRIAGADA SALAMANCA",
+        "tipo": "Hora"
+      },
+      {
+        "fecha": "2026-11-16",
+        "orden": "GSP-2611-00021",
+        "chofer": "CLAUDIO GALLARDO",
+        "rigger": "JOSE ARRIAGADA SALAMANCA",
+        "tipo": "Fijo"
+      }
+    ]
+  },
+  "testigo_2_ot74_arriagada": {
+    "aprobado": true,
+    "jornadas": [
+      {
+        "fecha": "2026-11-12",
+        "trabajador": "JOSE ARRIAGADA SALAMANCA",
+        "rol": "RIGGER",
+        "tipo_linea": "FIJO_RIGGER"
+      }
+    ],
+    "servicios": [
+      {
+        "fecha": "2026-11-12",
+        "orden": "GSP-2611-00028",
+        "chofer": "HECTOR BELTRAN",
+        "rigger": "JOSE ARRIAGADA SALAMANCA",
+        "tipo": "Hora"
+      },
+      {
+        "fecha": "2026-11-12",
+        "orden": "GSP-2611-00028",
+        "chofer": "HECTOR BELTRAN",
+        "rigger": "JOSE ARRIAGADA SALAMANCA",
+        "tipo": "Fijo"
+      }
+    ]
+  },
+  "testigo_3_ot97_mercado": {
+    "aprobado": true,
+    "jornadas": [
+      {
+        "fecha": "2026-11-18",
+        "trabajador": "LUIS MERCADO",
+        "rol": "CHOFER",
+        "patente": "RWJL.23-K",
+        "tipo_linea": "HORA_FLETE"
+      },
+      {
+        "fecha": "2026-11-17",
+        "trabajador": "LUIS MERCADO",
+        "rol": "CHOFER",
+        "patente": "RWJL.23-K",
+        "tipo_linea": "HORA_FLETE"
+      }
+    ],
+    "servicios": [
+      {
+        "fecha": "2026-11-18",
+        "orden": "GSP-2611-00047",
+        "chofer": "LUIS MERCADO",
+        "patente": "RWJL.23-K",
+        "tipo": "Flete"
+      },
+      {
+        "fecha": "2026-11-17",
+        "orden": "GSP-2611-00047",
+        "chofer": "LUIS MERCADO",
+        "patente": "RWJL.23-K",
+        "tipo": "Flete"
+      }
+    ]
+  },
+  "testigo_4_cuadratura_viaticos": {
+    "aprobado": true,
+    "muestra": [
+      {
+        "orden": "GSP-2611-91204",
+        "chofer": "HARDY CARES",
+        "horallegad": "08:00",
+        "horatermi": "17:00",
+        "Horas reales": "09:00:00",
+        "Horas Viático": "09:00:00",
+        "Valor Viático": 8000
+      },
+      {
+        "orden": "GSP-2611-91204",
+        "chofer": "HARDY CARES",
+        "horallegad": "05:07",
+        "horatermi": "14:07",
+        "Horas reales": "09:00:00",
+        "Horas Viático": "09:00:00",
+        "Valor Viático": 8000
+      },
+      {
+        "orden": "GSP-2611-91203",
+        "chofer": "HARDY CARES",
+        "horallegad": "21:00",
+        "horatermi": "08:00",
+        "Horas reales": "11:00:00",
+        "Horas Viático": "10:00:00",
+        "Valor Viático": 9000
+      },
+      {
+        "orden": "GSP-2611-91202",
+        "chofer": "HARDY CARES",
+        "horallegad": "08:00",
+        "horatermi": "18:00",
+        "Horas reales": "10:00:00",
+        "Horas Viático": "09:00:00",
+        "Valor Viático": 8000
+      },
+      {
+        "orden": "GSP-2611-91202",
+        "chofer": "HARDY CARES",
+        "horallegad": "08:00",
+        "horatermi": "18:00",
+        "Horas reales": "10:00:00",
+        "Horas Viático": "09:00:00",
+        "Valor Viático": 8000
+      }
+    ]
+  }
+}
