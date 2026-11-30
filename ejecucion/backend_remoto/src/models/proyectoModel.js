@@ -27,21 +27,8 @@ class ProyectoModel {
         p.*,
         CASE
           WHEN p.id_proyecto_estado = 5 AND (
-            UPPER(COALESCE(its.estado_its, '')) IN ('CONCLUIDO', 'APROBADO')
-            OR COALESCE(v_ret.tiene_retorno, false)
-            OR (
-              COALESCE(rep.reports_cerrados, 0) >= GREATEST(
-                COALESCE(p.duracion_plan, 0),
-                COALESCE(cupo.duracion_plan, 0),
-                COALESCE(NULLIF(regexp_replace(COALESCE(p.json_field->>'duracion_estimada', ''), '[^0-9]', '', 'g'), '')::int, 1)
-              )
-              AND COALESCE(rep.reports_abiertos, 0) = 0
-              AND COALESCE(rep.reports_cerrados, 0) > 0
-              AND (
-                COALESCE(p.fecha_plan_fin, (p.json_field->'crm_v1'->>'fecha_plan_fin')::timestamptz, (p.json_field->'ejecucion_v1'->>'fecha_fin_plan')::timestamptz) IS NULL
-                OR COALESCE(p.fecha_plan_fin, (p.json_field->'crm_v1'->>'fecha_plan_fin')::timestamptz, (p.json_field->'ejecucion_v1'->>'fecha_fin_plan')::timestamptz) <= CURRENT_TIMESTAMP
-              )
-            )
+            UPPER(COALESCE(its.estado_its, '')) = 'CONCLUIDO'
+            OR COALESCE((p.json_field->'ejecucion_v1'->'cierre_operativo'->>'cerrado')::boolean, false) = true
           ) THEN 6
           ELSE p.id_proyecto_estado
         END AS id_proyecto_estado,
@@ -64,65 +51,6 @@ class ProyectoModel {
         ORDER BY i.id_its DESC
         LIMIT 1
       ) its ON true
-      LEFT JOIN LATERAL (
-        SELECT
-          COUNT(*) FILTER (
-            WHERE r.estado_reporte != 'JORNADA_EN_CURSO'
-              AND COALESCE(r.estado_jornada, '') != 'JORNADA_EN_CURSO'
-              AND r.fecha_termino_servicio IS NOT NULL
-          )::int AS reports_cerrados,
-          COUNT(*) FILTER (
-            WHERE r.estado_reporte = 'JORNADA_EN_CURSO'
-               OR COALESCE(r.estado_jornada, '') = 'JORNADA_EN_CURSO'
-               OR r.fecha_termino_servicio IS NULL
-          )::int AS reports_abiertos
-        FROM tedp_reporte_avance r
-        WHERE r.id_proyecto = p.id_proyecto
-          AND COALESCE(r.estado_reporte, '') != 'ANULADO'
-          AND (r.token_report IS NULL OR r.token_report NOT LIKE 'FLT-%')
-      ) rep ON true
-      LEFT JOIN LATERAL (
-        SELECT EXISTS (
-          SELECT 1
-          FROM tequ_log_desplazamiento ld
-          WHERE ld.id_proyecto = p.id_proyecto
-            AND ld.tipo_trayecto = 'RETORNO'
-            AND (
-              ld.fecha_llegada_patio IS NOT NULL
-              OR UPPER(COALESCE(ld.estado_trayecto, '')) IN ('ARRIBADO', 'CONCLUIDO', 'FINALIZADO', 'LLEGADO_PATIO')
-            )
-        ) AS tiene_retorno
-      ) v_ret ON true
-      LEFT JOIN LATERAL (
-        SELECT GREATEST(
-          COALESCE(MAX(GREATEST(
-            COALESCE(NULLIF(regexp_replace(COALESCE(elem->>'duracion_dias', ''), '[^0-9]', '', 'g'), '')::int, 0),
-            COALESCE(NULLIF(regexp_replace(COALESCE(elem->>'cantidad_dias', ''), '[^0-9]', '', 'g'), '')::int, 0),
-            COALESCE(NULLIF(regexp_replace(COALESCE(elem->>'cantidad_meses', ''), '[^0-9]', '', 'g'), '')::int, 0) * 30,
-            CASE
-              WHEN (elem->>'fecha_plan_ini') ~ '^\\d{4}-\\d{2}-\\d{2}' AND (elem->>'fecha_plan_fin') ~ '^\\d{4}-\\d{2}-\\d{2}'
-              THEN GREATEST(1, (LEFT(elem->>'fecha_plan_fin', 10)::date - LEFT(elem->>'fecha_plan_ini', 10)::date) + 1)
-              ELSE 0
-            END,
-            COALESCE(NULLIF(regexp_replace(COALESCE(elem->>'cantidad', ''), '[^0-9]', '', 'g'), '')::int, 0)
-          )), 0),
-          CASE
-            WHEN (p.json_field->'crm_v1'->>'fecha_hora_inicio') ~ '^\\d{4}-\\d{2}-\\d{2}'
-             AND (p.json_field->'crm_v1'->>'fecha_hora_termino') ~ '^\\d{4}-\\d{2}-\\d{2}'
-            THEN GREATEST(1, (LEFT(p.json_field->'crm_v1'->>'fecha_hora_termino', 10)::date - LEFT(p.json_field->'crm_v1'->>'fecha_hora_inicio', 10)::date) + 1)
-            ELSE 0
-          END
-        ) AS duracion_plan
-        FROM jsonb_array_elements(
-          CASE
-            WHEN jsonb_typeof(p.json_field->'crm_v1'->'lineas_servicio') = 'array'
-            THEN p.json_field->'crm_v1'->'lineas_servicio'
-            WHEN jsonb_typeof(p.json_field->'planificacion_operativa'->'cupos') = 'array'
-            THEN p.json_field->'planificacion_operativa'->'cupos'
-            ELSE '[]'::jsonb
-          END
-        ) elem
-      ) cupo ON true
       LEFT JOIN LATERAL (
         SELECT COALESCE(jsonb_agg(
           jsonb_build_object(
@@ -3581,6 +3509,203 @@ ProyectoModel.prototype.solicitarVbGerencia = async function(id_proyecto, data =
       url_ot: tokenCreated.url_ot,
       url_ot_completa: tokenCreated.url_ot_completa
     };
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+};
+
+// REQ-1206: Cierre Operativo Explícito de OT (Estado 5 -> Estado 6) con liberación de flota y cierre de viajes pendientes
+ProyectoModel.prototype.cerrarOperacionProyecto = async function(id_proyecto, { id_user = null, nombre_usuario = null, observacion = null, fecha_desmovilizacion = null } = {}) {
+  const viajeModel = require('./viajeModel');
+  const client = await this.pool.connect();
+
+  try {
+    await client.query('BEGIN');
+
+    const proyRes = await client.query(
+      'SELECT id_proyecto, codi_proyecto, id_proyecto_estado, json_field FROM tpry_proyecto WHERE id_proyecto = $1 FOR UPDATE',
+      [id_proyecto]
+    );
+    if (proyRes.rows.length === 0) {
+      const err = new Error('Proyecto / OT no encontrado');
+      err.statusCode = 404;
+      throw err;
+    }
+    const proy = proyRes.rows[0];
+
+    const openRes = await client.query(`
+      SELECT id_reporte_avance, fecha_reporte, estado_reporte, estado_jornada, id_user_operador
+      FROM tedp_reporte_avance
+      WHERE id_proyecto = $1
+        AND COALESCE(estado_reporte, '') != 'ANULADO'
+        AND (
+          UPPER(COALESCE(estado_reporte, '')) = 'JORNADA_EN_CURSO'
+          OR UPPER(COALESCE(estado_jornada, '')) = 'JORNADA_EN_CURSO'
+        )
+      ORDER BY id_reporte_avance ASC
+    `, [id_proyecto]);
+
+    if (openRes.rows.length > 0) {
+      const err = new Error(`No es posible cerrar la operación: existen ${openRes.rows.length} jornada(s) en curso sin cierre.`);
+      err.statusCode = 409;
+      err.codigo = 'JORNADAS_ABIERTAS';
+      err.jornadas_abiertas = openRes.rows;
+      throw err;
+    }
+
+    let jf = proy.json_field;
+    if (typeof jf === 'string') {
+      try { jf = JSON.parse(jf); } catch (_) { jf = {}; }
+    }
+    if (!jf || typeof jf !== 'object') jf = {};
+    if (!jf.ejecucion_v1 || typeof jf.ejecucion_v1 !== 'object') jf.ejecucion_v1 = {};
+
+    const cierreOperativo = {
+      cerrado: true,
+      fecha_cierre: new Date().toISOString(),
+      fecha_desmovilizacion: fecha_desmovilizacion || new Date(Date.now() - 3 * 3600 * 1000).toISOString().slice(0, 10),
+      id_user_cierre: id_user ? Number(id_user) : null,
+      nombre_usuario: nombre_usuario || 'Operaciones GSP',
+      observacion: String(observacion || 'Equipo desmovilizado conforme').trim()
+    };
+    jf.ejecucion_v1.cierre_operativo = cierreOperativo;
+
+    const updRes = await client.query(`
+      UPDATE tpry_proyecto
+      SET id_proyecto_estado = CASE WHEN id_proyecto_estado < 6 THEN 6 ELSE id_proyecto_estado END,
+          json_field = $1::jsonb,
+          fecha_modificacion = NOW()
+      WHERE id_proyecto = $2
+      RETURNING *
+    `, [JSON.stringify(jf), id_proyecto]);
+
+    await client.query(`
+      UPDATE tpry_rel_equipo
+      SET estado_real = 'FINALIZADO'
+      WHERE id_proyecto = $1
+        AND UPPER(COALESCE(estado_real, 'PROGRAMADO')) NOT IN ('FINALIZADO', 'CANCELADO', 'REEMPLAZADO')
+    `, [id_proyecto]);
+
+    await client.query(`
+      UPDATE tequ_equipo te
+      SET estado = 'DISPONIBLE'
+      WHERE te.id_equipo IN (
+        SELECT DISTINCT re.id_equipo
+        FROM tpry_rel_equipo re
+        WHERE re.id_proyecto = $1
+          AND COALESCE(re.estado_real, 'PROGRAMADO') NOT IN ('CANCELADO', 'REEMPLAZADO')
+      )
+      AND NOT EXISTS (
+        SELECT 1
+        FROM tpry_rel_equipo re_otra
+        JOIN tpry_proyecto p_otra ON p_otra.id_proyecto = re_otra.id_proyecto
+        WHERE re_otra.id_equipo = te.id_equipo
+          AND re_otra.id_proyecto != $1
+          AND p_otra.id_proyecto_estado = 5
+          AND COALESCE(re_otra.estado_real, 'PROGRAMADO') NOT IN ('FINALIZADO', 'CANCELADO', 'REEMPLAZADO')
+      )
+    `, [id_proyecto]);
+
+    await viajeModel.cerrarViajesPendientesPorProyecto(id_proyecto, {
+      id_user_cierre: id_user ? Number(id_user) : null,
+      motivo: 'CIERRE_OPERATIVO_EXPLICITO_OT',
+      dbClient: client
+    });
+
+    await client.query('COMMIT');
+    return updRes.rows[0];
+  } catch (error) {
+    await client.query('ROLLBACK');
+    throw error;
+  } finally {
+    client.release();
+  }
+};
+
+// REQ-1206: Reapertura Excepcional de Operación OT (Estado 6 -> Estado 5)
+ProyectoModel.prototype.reabrirOperacionProyecto = async function(id_proyecto, { id_user = null, nombre_usuario = null, motivo = '' } = {}) {
+  const client = await this.pool.connect();
+
+  try {
+    await client.query('BEGIN');
+
+    const proyRes = await client.query(
+      'SELECT id_proyecto, codi_proyecto, id_proyecto_estado, json_field FROM tpry_proyecto WHERE id_proyecto = $1 FOR UPDATE',
+      [id_proyecto]
+    );
+    if (proyRes.rows.length === 0) {
+      const err = new Error('Proyecto / OT no encontrado');
+      err.statusCode = 404;
+      throw err;
+    }
+    const proy = proyRes.rows[0];
+
+    const itsRes = await client.query(
+      'SELECT id_its, estado_its FROM tits_informe_termino WHERE id_proyecto = $1 ORDER BY id_its DESC LIMIT 1',
+      [id_proyecto]
+    );
+    if (itsRes.rows.length > 0 && String(itsRes.rows[0].estado_its || '').toUpperCase() === 'CONCLUIDO') {
+      const err = new Error('No se puede reabrir una OT con ITS CONCLUIDO');
+      err.statusCode = 409;
+      err.codigo = 'ITS_CONCLUIDO';
+      throw err;
+    }
+
+    if (Number(proy.id_proyecto_estado) !== 6) {
+      const err = new Error(`No es posible reabrir la operación: la OT se encuentra en estado ${proy.id_proyecto_estado} (debe estar en estado 6).`);
+      err.statusCode = 409;
+      err.codigo = 'ESTADO_NO_REABRILE';
+      throw err;
+    }
+
+    let jf = proy.json_field;
+    if (typeof jf === 'string') {
+      try { jf = JSON.parse(jf); } catch (_) { jf = {}; }
+    }
+    if (!jf || typeof jf !== 'object') jf = {};
+    if (!jf.ejecucion_v1 || typeof jf.ejecucion_v1 !== 'object') jf.ejecucion_v1 = {};
+
+    const ahoraIso = new Date().toISOString();
+    const motivoLimpio = String(motivo || '').trim();
+
+    jf.ejecucion_v1.cierre_operativo = {
+      ...(jf.ejecucion_v1.cierre_operativo && typeof jf.ejecucion_v1.cierre_operativo === 'object' ? jf.ejecucion_v1.cierre_operativo : {}),
+      cerrado: false,
+      fecha_reapertura: ahoraIso,
+      id_user_reapertura: id_user ? Number(id_user) : null
+    };
+
+    if (!Array.isArray(jf.ejecucion_v1.historial_reaperturas)) {
+      jf.ejecucion_v1.historial_reaperturas = [];
+    }
+    jf.ejecucion_v1.historial_reaperturas.push({
+      fecha: ahoraIso,
+      id_user: id_user ? Number(id_user) : null,
+      nombre_usuario: nombre_usuario || 'Jefatura Operaciones',
+      motivo: motivoLimpio
+    });
+
+    const updRes = await client.query(`
+      UPDATE tpry_proyecto
+      SET id_proyecto_estado = 5,
+          json_field = $1::jsonb,
+          fecha_modificacion = NOW()
+      WHERE id_proyecto = $2
+      RETURNING *
+    `, [JSON.stringify(jf), id_proyecto]);
+
+    await client.query(`
+      UPDATE tpry_rel_equipo
+      SET estado_real = 'PROGRAMADO'
+      WHERE id_proyecto = $1
+        AND estado_real = 'FINALIZADO'
+    `, [id_proyecto]);
+
+    await client.query('COMMIT');
+    return updRes.rows[0];
   } catch (error) {
     await client.query('ROLLBACK');
     throw error;

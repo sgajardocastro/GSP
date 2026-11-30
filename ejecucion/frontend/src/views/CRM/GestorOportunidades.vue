@@ -152,6 +152,24 @@
           <button @click="abrirModalExtenderServicio" type="button" class="px-3.5 py-2.5 bg-indigo-600 hover:bg-indigo-500 text-white font-bold rounded-lg text-xs uppercase tracking-wider transition-all shadow-md flex items-center gap-1.5 cursor-pointer" title="Extender duración del servicio en días adicionales para reportes en terreno">
             ➕ Extender Servicio
           </button>
+          <button
+            v-if="Number(estadoDbActual) === 5 && estadoItsProyecto !== 'CONCLUIDO' && puedeCerrarOperacion"
+            @click="abrirModalCerrarOperacion"
+            type="button"
+            class="px-3.5 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-lg text-xs uppercase tracking-wider transition-all shadow-md flex items-center gap-1.5 cursor-pointer"
+            title="Declarar cierre operativo explícito y desmovilización de la OT"
+          >
+            <span>🏁 Finalizar Servicio / Desmovilizar</span>
+          </button>
+          <button
+            v-if="Number(estadoDbActual) === 6 && !opportunity?.motivo_desestimacion && estadoItsProyecto !== 'CONCLUIDO' && puedeReabrirOperacion"
+            @click="abrirModalReabrirOperacion"
+            type="button"
+            class="px-3.5 py-2.5 bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/40 font-bold rounded-lg text-xs uppercase tracking-wider transition-all shadow-sm flex items-center gap-1.5 cursor-pointer"
+            title="Excepción Jefatura/Admin: Reabrir operación cerrada y retornar a Faena"
+          >
+            <span>↩️ Reabrir Operación (Volver a Faena)</span>
+          </button>
           <button @click="guardarCambiosAsignacion" type="button" class="px-4 py-2.5 bg-amber-500 hover:bg-amber-400 text-slate-950 font-black rounded-lg text-sm uppercase tracking-wider transition-all shadow-md flex items-center gap-1.5 cursor-pointer">
             💾 Guardar Cambios
           </button>
@@ -7720,6 +7738,20 @@
           </p>
         </div>
 
+        <!-- REQ-1206: Switch explícito de Cierre Operativo al Facturar -->
+        <div class="p-3 bg-[#050810] border border-cyan-500/25 rounded-xl space-y-1.5 animate-fadeIn">
+          <label class="flex items-start gap-2.5 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              v-model="formEmitirCorte.cerrar_ot_al_facturar"
+              class="mt-0.5 rounded accent-cyan-500 w-4 h-4 cursor-pointer shrink-0"
+            />
+            <span class="text-xs font-mono font-bold text-cyan-300 leading-snug">
+              Cerrar operativamente la OT al facturar este Estado de Pago (marcar solo si el equipo ya se retiró definitivamente de la obra)
+            </span>
+          </label>
+        </div>
+
         <!-- Observaciones opcionales -->
         <div class="space-y-1">
           <label class="block text-[11px] font-mono text-slate-400 uppercase tracking-wider">
@@ -7964,6 +7996,166 @@
       </div>
     </div>
   </div>
+
+  <!-- MODAL: CIERRE OPERATIVO EXPLÍCITO / DESMOVILIZACIÓN (REQ-1206) -->
+  <div v-if="mostrarModalCerrarOperacion" class="fixed inset-0 z-[125] bg-black/85 backdrop-blur-sm flex items-center justify-center p-4 animate-fadeIn">
+    <div class="bg-[#0b1021] border border-emerald-500/40 rounded-2xl w-full max-w-lg shadow-2xl overflow-hidden flex flex-col">
+      <div class="bg-[#050810] border-b border-white/10 px-6 py-4 flex items-center justify-between">
+        <div class="flex items-center gap-2.5">
+          <span class="text-xl">🏁</span>
+          <div>
+            <h3 class="text-base font-black text-white uppercase tracking-wider font-mono">
+              Finalizar Servicio / Desmovilizar
+            </h3>
+            <p class="text-xs text-slate-400">
+              Cierre operativo explícito de la OT en terreno (Etapa 5 ➔ Etapa 6)
+            </p>
+          </div>
+        </div>
+        <button @click="mostrarModalCerrarOperacion = false" class="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-white/10 text-lg cursor-pointer">
+          ✕
+        </button>
+      </div>
+
+      <div class="p-6 space-y-4 text-xs text-slate-200">
+        <!-- Alerta de bloqueante si existen jornadas abiertas en curso en PWA -->
+        <div v-if="jornadasAbiertasEnCurso.length > 0" class="bg-rose-950/50 border border-rose-500/60 rounded-xl p-3.5 space-y-2">
+          <div class="flex items-center gap-2 text-rose-300 font-black uppercase tracking-wider">
+            <span>⛔</span>
+            <span>No se puede finalizar: {{ jornadasAbiertasEnCurso.length }} jornada(s) en curso en PWA</span>
+          </div>
+          <p class="text-rose-200/90 leading-relaxed">
+            Existen reportes diarios con estado <strong>JORNADA_EN_CURSO</strong> activos en terreno. El operador debe cerrar las jornadas en la PWA antes de declarar la desmovilización definitiva:
+          </p>
+          <ul class="space-y-1 max-h-28 overflow-y-auto bg-black/30 rounded-lg p-2 border border-rose-500/25 font-mono text-[11px]">
+            <li v-for="j in jornadasAbiertasEnCurso" :key="j.id_reporte_avance" class="text-rose-200 flex items-center justify-between gap-2">
+              <span>• Día #{{ j.dia_correlativo || '?' }} ({{ j.fecha_reporte_fmt || j.fecha_reporte || 'Sin fecha' }})</span>
+              <span class="text-rose-300 truncate max-w-[180px]">{{ j.equipo_patente || 'Equipo' }} · {{ j.operador_nombre || 'Operador' }}</span>
+            </li>
+          </ul>
+        </div>
+
+        <div v-if="errorCierreOperativo" class="bg-rose-950/60 border border-rose-500/70 rounded-xl p-3 text-rose-200 font-semibold">
+          ⚠️ {{ errorCierreOperativo }}
+        </div>
+
+        <div>
+          <label class="block text-xs font-mono font-bold text-slate-300 uppercase mb-1">
+            Fecha de Desmovilización / Término Efectivo <span class="text-red-400">*</span>
+          </label>
+          <input
+            v-model="formCerrarOperacion.fecha_desmovilizacion"
+            type="date"
+            required
+            class="w-full bg-[#050810] border border-white/20 rounded-lg px-3 py-2 text-sm text-white font-mono font-bold focus:border-emerald-400 outline-none [color-scheme:dark]"
+          />
+        </div>
+
+        <div>
+          <label class="block text-xs font-mono font-bold text-slate-300 uppercase mb-1">
+            Observación de Cierre Operativo
+          </label>
+          <textarea
+            v-model="formCerrarOperacion.observacion"
+            rows="3"
+            placeholder="Equipo desmovilizado y retirado de obra conforme"
+            class="w-full bg-[#050810] border border-white/20 rounded-lg px-3 py-2 text-xs text-white placeholder:text-slate-600 focus:border-emerald-400 outline-none resize-none"
+          ></textarea>
+        </div>
+      </div>
+
+      <div class="bg-[#050810] border-t border-white/10 px-6 py-3 flex justify-end gap-3">
+        <button
+          type="button"
+          @click="mostrarModalCerrarOperacion = false"
+          class="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-xs font-bold uppercase cursor-pointer"
+        >
+          Cancelar
+        </button>
+        <button
+          type="button"
+          @click="confirmarCerrarOperacion"
+          :disabled="cerrandoOperacion || jornadasAbiertasEnCurso.length > 0 || !formCerrarOperacion.fecha_desmovilizacion"
+          class="px-5 py-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed text-white rounded-lg text-xs font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer shadow-lg shadow-emerald-600/30"
+        >
+          <span v-if="cerrandoOperacion" class="animate-spin">⏳</span>
+          <span v-else>🏁</span>
+          <span>{{ cerrandoOperacion ? 'Cerrando Operación...' : 'Confirmar Desmovilización' }}</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: REAPERTURA DE OPERACIÓN POR EXCEPCIÓN (REQ-1206) -->
+  <div v-if="mostrarModalReabrirOperacion" class="fixed inset-0 z-[125] bg-black/85 backdrop-blur-sm flex items-center justify-center p-4 animate-fadeIn">
+    <div class="bg-[#0b1021] border border-amber-500/40 rounded-2xl w-full max-w-lg shadow-2xl overflow-hidden flex flex-col">
+      <div class="bg-[#050810] border-b border-white/10 px-6 py-4 flex items-center justify-between">
+        <div class="flex items-center gap-2.5">
+          <span class="text-xl">↩️</span>
+          <div>
+            <h3 class="text-base font-black text-white uppercase tracking-wider font-mono">
+              Reabrir Operación (Volver a Faena)
+            </h3>
+            <p class="text-xs text-slate-400">
+              Excepción Jefatura Operaciones / Admin (Etapa 6 ➔ Etapa 5)
+            </p>
+          </div>
+        </div>
+        <button @click="mostrarModalReabrirOperacion = false" class="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-white/10 text-lg cursor-pointer">
+          ✕
+        </button>
+      </div>
+
+      <div class="p-6 space-y-4 text-xs text-slate-200">
+        <div class="bg-amber-950/30 border border-amber-500/35 rounded-xl p-3 text-amber-200 leading-relaxed">
+          Esta acción reabrirá operativamente la Orden de Trabajo hacia <strong>En Ejecución / Faena (Estado 5)</strong> para permitir nuevos reportes diarios o continuidad en obra.
+        </div>
+
+        <div v-if="errorReabrirOperacion" class="bg-rose-950/60 border border-rose-500/70 rounded-xl p-3 text-rose-200 font-semibold">
+          ⚠️ {{ errorReabrirOperacion }}
+        </div>
+
+        <div>
+          <label class="block text-xs font-mono font-bold text-slate-300 uppercase mb-1">
+            Motivo de Reapertura <span class="text-red-400">*</span> (mín. 10 caracteres)
+          </label>
+          <textarea
+            v-model="formReabrirOperacion.motivo"
+            rows="3"
+            placeholder="Indique el motivo operacional por el cual la OT debe retornar a faena activa..."
+            class="w-full bg-[#050810] border border-white/20 rounded-lg px-3 py-2 text-xs text-white placeholder:text-slate-600 focus:border-amber-400 outline-none resize-none"
+          ></textarea>
+          <div class="flex justify-between items-center mt-1 text-[11px]">
+            <span v-if="formReabrirOperacion.motivo.trim().length > 0 && formReabrirOperacion.motivo.trim().length < 10" class="text-amber-400">
+              Debe ingresar al menos 10 caracteres.
+            </span>
+            <span v-else class="text-slate-500">Quedará registrado en la bitácora de auditoría de la OT.</span>
+            <span class="font-mono text-slate-400">{{ formReabrirOperacion.motivo.trim().length }} / 10+</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="bg-[#050810] border-t border-white/10 px-6 py-3 flex justify-end gap-3">
+        <button
+          type="button"
+          @click="mostrarModalReabrirOperacion = false"
+          class="px-4 py-2 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg text-xs font-bold uppercase cursor-pointer"
+        >
+          Cancelar
+        </button>
+        <button
+          type="button"
+          @click="confirmarReabrirOperacion"
+          :disabled="reabriendoOperacion || formReabrirOperacion.motivo.trim().length < 10"
+          class="px-5 py-2 bg-amber-500 hover:bg-amber-400 disabled:opacity-40 disabled:cursor-not-allowed text-slate-950 rounded-lg text-xs font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer shadow-lg shadow-amber-500/25"
+        >
+          <span v-if="reabriendoOperacion" class="animate-spin">⏳</span>
+          <span v-else>↩️</span>
+          <span>{{ reabriendoOperacion ? 'Reabriendo...' : 'Confirmar Reapertura' }}</span>
+        </button>
+      </div>
+    </div>
+  </div>
   </div>
 </template>
 
@@ -8029,8 +8221,187 @@ const formEmitirCorte = reactive({
   motivo_excepcion: '',
   observaciones: '',
   incluir_traslado: true,
-  excluir_anexos_dossier: true
+  excluir_anexos_dossier: true,
+  cerrar_ot_al_facturar: false
 })
+
+watch(() => formEmitirCorte.tipo_emision, (nuevoTipo) => {
+  formEmitirCorte.cerrar_ot_al_facturar = nuevoTipo === 'TERMINO_ANTICIPADO'
+})
+
+// REQ-1206: Gobernanza de Cierre Operativo Explícito y Reapertura por Excepción
+const mostrarModalCerrarOperacion = ref(false)
+const cerrandoOperacion = ref(false)
+const errorCierreOperativo = ref('')
+const formCerrarOperacion = reactive({
+  fecha_desmovilizacion: new Date().toLocaleDateString('en-CA', { timeZone: 'America/Santiago' }),
+  observacion: ''
+})
+
+const mostrarModalReabrirOperacion = ref(false)
+const reabriendoOperacion = ref(false)
+const errorReabrirOperacion = ref('')
+const formReabrirOperacion = reactive({
+  motivo: ''
+})
+
+const estadoItsProyecto = computed(() => {
+  return String(
+    itsEstadoActual.value ||
+    opportunity.value?.estado_its ||
+    opportunity.value?.json_field?.its_v1?.estado_its ||
+    edpData.value?.its?.estado_its ||
+    ''
+  ).toUpperCase()
+})
+
+const extraerIdsYTokensRol = () => {
+  let u = {}
+  try {
+    u = JSON.parse(localStorage.getItem('user') || '{}')
+  } catch (_) {
+    u = {}
+  }
+  const idsRol = new Set()
+  if (u.id_rol) idsRol.add(Number(u.id_rol))
+  if (Array.isArray(u.roles_ids)) u.roles_ids.forEach(id => idsRol.add(Number(id)))
+  if (Array.isArray(u.roles)) {
+    u.roles.forEach(r => {
+      if (typeof r === 'number' || /^\d+$/.test(String(r))) idsRol.add(Number(r))
+      else if (r && typeof r === 'object' && r.id_rol) idsRol.add(Number(r.id_rol))
+    })
+  }
+  if (Array.isArray(rolesUsuarioActual.value)) {
+    rolesUsuarioActual.value.forEach(r => {
+      if (typeof r === 'number' || /^\d+$/.test(String(r))) idsRol.add(Number(r))
+      else if (r && typeof r === 'object' && r.id_rol) idsRol.add(Number(r.id_rol))
+    })
+  }
+  const textosRol = [
+    u.rol,
+    u.role,
+    u.name_rol,
+    u.cargo,
+    u.perfil,
+    u.json_data?.cargo,
+    u.json_data?.rol,
+    ...(Array.isArray(u.roles) ? u.roles.map(r => (typeof r === 'string' ? r : `${r?.codi_rol || ''} ${r?.nombre_rol || ''}`)) : []),
+    ...(Array.isArray(rolesUsuarioActual.value) ? rolesUsuarioActual.value.map(r => (typeof r === 'string' ? r : `${r?.codi_rol || ''} ${r?.nombre_rol || ''}`)) : [])
+  ]
+    .filter(Boolean)
+    .join(' ')
+    .toUpperCase()
+
+  return { u, idsRol, textosRol }
+}
+
+const puedeCerrarOperacion = computed(() => {
+  const { u, idsRol, textosRol } = extraerIdsYTokensRol()
+  if (Boolean(u.is_admin || u.es_admin || u.isAdmin)) return true
+  if ([1, 6, 31, 32, 35].some(rid => idsRol.has(rid))) return true
+  return ['ADMIN', 'OPERAC', 'PMO', 'COORD', 'GSP_PROG', 'GSP_APROB', 'CONTROL', 'GESTION', 'JEFE', 'GEREN', 'LOGIST']
+    .some(t => textosRol.includes(t))
+})
+
+const puedeReabrirOperacion = computed(() => {
+  const { u, idsRol, textosRol } = extraerIdsYTokensRol()
+  if (Boolean(u.is_admin || u.es_admin || u.isAdmin)) return true
+  if ([1, 32].some(rid => idsRol.has(rid))) return true
+  return ['ADMIN', 'JEFE OPERAC', 'JEFATURA OPERAC', 'GSP_APROB', 'GEREN', 'DIRECTOR', 'SISTEMA']
+    .some(t => textosRol.includes(t))
+})
+
+const jornadasAbiertasEnCurso = computed(() => {
+  return (reportsProyecto.value || []).filter(r => {
+    if (!r || r.anulado === true || String(r.estado_reporte || '').toUpperCase() === 'ANULADO') return false
+    const estRep = String(r.estado_reporte || '').toUpperCase()
+    const estJor = String(r.estado_jornada || '').toUpperCase()
+    return estRep === 'JORNADA_EN_CURSO' || estJor === 'JORNADA_EN_CURSO'
+  })
+})
+
+const abrirModalCerrarOperacion = async () => {
+  errorCierreOperativo.value = ''
+  formCerrarOperacion.fecha_desmovilizacion = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Santiago' })
+  formCerrarOperacion.observacion = ''
+  mostrarModalCerrarOperacion.value = true
+  const pId = activeProjectId.value || props.proyectoId || currentProyectoId.value
+  if (pId) {
+    await cargarReportsProyecto(pId)
+  }
+}
+
+const confirmarCerrarOperacion = async () => {
+  const pId = activeProjectId.value || props.proyectoId || currentProyectoId.value
+  if (!pId) return
+  if (jornadasAbiertasEnCurso.value.length > 0) {
+    errorCierreOperativo.value = `Existen ${jornadasAbiertasEnCurso.value.length} jornada(s) en curso en PWA.`
+    return
+  }
+  if (!formCerrarOperacion.fecha_desmovilizacion) {
+    errorCierreOperativo.value = 'Debe indicar la Fecha de Desmovilización / Término Efectivo.'
+    return
+  }
+  cerrandoOperacion.value = true
+  errorCierreOperativo.value = ''
+  try {
+    let u = {}
+    try { u = JSON.parse(localStorage.getItem('user') || '{}') } catch (_) { u = {} }
+    const id_user = u.id_user || u.id || null
+    const { data } = await apiAxios.post(`/proyectos/${pId}/cerrar-operacion`, {
+      id_user,
+      fecha_desmovilizacion: formCerrarOperacion.fecha_desmovilizacion,
+      observacion: formCerrarOperacion.observacion.trim()
+    })
+    mostrarModalCerrarOperacion.value = false
+    alert(data?.message || 'Cierre operativo y desmovilización registrados exitosamente.')
+    await cargarDatosCotizacion()
+    await cargarReportsProyecto(pId)
+    emit('creada', { id: pId })
+  } catch (err) {
+    console.error('Error al cerrar operación:', err)
+    errorCierreOperativo.value = err.response?.data?.message || err.response?.data?.error || err.message || 'Error al cerrar operación.'
+  } finally {
+    cerrandoOperacion.value = false
+  }
+}
+
+const abrirModalReabrirOperacion = () => {
+  errorReabrirOperacion.value = ''
+  formReabrirOperacion.motivo = ''
+  mostrarModalReabrirOperacion.value = true
+}
+
+const confirmarReabrirOperacion = async () => {
+  const pId = activeProjectId.value || props.proyectoId || currentProyectoId.value
+  if (!pId) return
+  const motivoTrim = formReabrirOperacion.motivo.trim()
+  if (motivoTrim.length < 10) {
+    errorReabrirOperacion.value = 'El Motivo de Reapertura es obligatorio y debe tener al menos 10 caracteres.'
+    return
+  }
+  reabriendoOperacion.value = true
+  errorReabrirOperacion.value = ''
+  try {
+    let u = {}
+    try { u = JSON.parse(localStorage.getItem('user') || '{}') } catch (_) { u = {} }
+    const id_user = u.id_user || u.id || null
+    const { data } = await apiAxios.post(`/proyectos/${pId}/reabrir-operacion`, {
+      id_user,
+      motivo: motivoTrim
+    })
+    mostrarModalReabrirOperacion.value = false
+    alert(data?.message || 'Operación reabierta exitosamente. La OT retornó a Faena.')
+    await cargarDatosCotizacion()
+    await cargarReportsProyecto(pId)
+    emit('creada', { id: pId })
+  } catch (err) {
+    console.error('Error al reabrir operación:', err)
+    errorReabrirOperacion.value = err.response?.data?.message || err.response?.data?.error || err.message || 'Error al reabrir operación.'
+  } finally {
+    reabriendoOperacion.value = false
+  }
+}
 
 // REQ-1200: Candado RBAC Pre-Hito 1 FES para Perfil Comercial en Borradores EDP
 const esUsuarioAutorizadoBorradorEdp = computed(() => {
@@ -13939,6 +14310,8 @@ const cargarDatosCotizacion = async () => {
           try { jsonField = JSON.parse(jsonField) } catch(e) { jsonField = {} }
         }
         opportunity.value.json_field = jsonField || {}
+        opportunity.value.estado_its = p.estado_its || jsonField?.its_v1?.estado_its || ''
+        opportunity.value.motivo_desestimacion = p.motivo_desestimacion || null
         opportunity.value.es_interno = Boolean(p.es_interno || jsonField?.crm_v1?.es_requerimiento_interno)
         opportunity.value.estado_vb_gerencia = p.estado_vb_gerencia || jsonField?.crm_v1?.aprobacion_gerencia?.estado || 'NO_REQUERIDO'
         opportunity.value.observacion_vb_gerencia = p.observacion_vb_gerencia || jsonField?.crm_v1?.aprobacion_gerencia?.observacion || ''
@@ -14602,7 +14975,18 @@ const cargarDatosCotizacion = async () => {
                     equipo_asignado_id: idEq,
                     operador_asignado_id: eqRel.operador_asignado_id || '',
                     rigger_asignado_id: eqRel.rigger_asignado_id || '',
-                    turnos_operadores: Array.isArray(eqRel.turnos_operadores) ? eqRel.turnos_operadores : [],
+                    turnos_operadores: (() => {
+                      const rawT = Array.isArray(eqRel.turnos_operadores) ? eqRel.turnos_operadores : []
+                      const seen = new Set()
+                      return rawT.filter(t => {
+                        const uid = t?.operador_id || t?.id_user
+                        if (!uid) return false
+                        const k = `${uid}_${t.orden_turno || 1}`
+                        if (seen.has(k)) return false
+                        seen.add(k)
+                        return true
+                      })
+                    })(),
                     fecha_plan_ini: eqRel.fecha_plan_ini || '',
                     fecha_plan_fin: eqRel.fecha_plan_fin || '',
                     is_linea_base: false
@@ -14613,7 +14997,17 @@ const cargarDatosCotizacion = async () => {
                   if (idEq) targetLine.equipo_asignado_id = idEq
                   if (eqRel.operador_asignado_id) targetLine.operador_asignado_id = eqRel.operador_asignado_id
                   if (eqRel.rigger_asignado_id) targetLine.rigger_asignado_id = eqRel.rigger_asignado_id
-                  if (Array.isArray(eqRel.turnos_operadores)) targetLine.turnos_operadores = eqRel.turnos_operadores
+                  if (Array.isArray(eqRel.turnos_operadores)) {
+                    const seen = new Set()
+                    targetLine.turnos_operadores = eqRel.turnos_operadores.filter(t => {
+                      const uid = t?.operador_id || t?.id_user
+                      if (!uid) return false
+                      const k = `${uid}_${t.orden_turno || 1}`
+                      if (seen.has(k)) return false
+                      seen.add(k)
+                      return true
+                    })
+                  }
                   if (eqRel.fecha_plan_ini) targetLine.fecha_plan_ini = eqRel.fecha_plan_ini
                   if (eqRel.fecha_plan_fin) targetLine.fecha_plan_fin = eqRel.fecha_plan_fin
                 }
@@ -16538,6 +16932,7 @@ const abrirModalEmitirCorte = async () => {
   })
   formEmitirCorte.incluir_traslado = hayReporteCamionTraslado
   formEmitirCorte.excluir_anexos_dossier = true
+  formEmitirCorte.cerrar_ot_al_facturar = false
 
   mostrarModalEmitirCorte.value = true
   simulacionesCorte.value = null
@@ -16591,7 +16986,8 @@ const confirmarEmitirCorteEDP = async () => {
       observaciones: formEmitirCorte.observaciones.trim() || undefined,
       incluir_traslado: Boolean(formEmitirCorte.incluir_traslado),
       incluir_anexos_dossier: !Boolean(formEmitirCorte.excluir_anexos_dossier),
-      excluir_anexos: Boolean(formEmitirCorte.excluir_anexos_dossier)
+      excluir_anexos: Boolean(formEmitirCorte.excluir_anexos_dossier),
+      cerrar_ot_al_facturar: Boolean(formEmitirCorte.cerrar_ot_al_facturar)
     }
 
     const { data } = await apiAxios.post('/operaciones/edp/emitir-corte', payload)

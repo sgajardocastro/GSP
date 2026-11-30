@@ -2,6 +2,24 @@
 
 Este archivo contiene el historial detallado de versiones y mejoras liberadas en los ambientes del Ecosistema GSP (Web, PWA y Backend).
 
+## [Ecosistema GSP v2.0.10 (Portal Web & Backend)] - Gobernanza de Cierre Operativo Explícito y Desacoplamiento Administrativo (OT / EDP / ITS / RRHH)
+- **Ambiente:** `dev` *(En ejecución / Especificaciones SSOT actualizadas, pendiente compilación, saneamiento SQL y certificación QA E2E en DEV)*
+- **Fecha de Despliegue:** 2026-11-30 *(En preparación)*
+- **Ruta de Despliegue:** `/var/www/html/lg-gsp-dev`, `/home/nodeadmin/proyectos/lean-services-gsp` (PM2 ID 10) y esquema PostgreSQL `sch_leangsp`
+- **Requerimientos Asociados:** `REQ-1206` (`SPEC-020` §7 `INV-CIERRE-01..04`, `SPEC-035`, `SPEC-038` v3.3.0 `INV-EDP-04` & `INV-EDP-16`, `SPEC-046` §2.1 & §6.3, `SPEC-142`)
+- **Especificación Técnica:**
+  - **[Permanencia Determinista en Ejecución y Prohibición de Heurísticas (`SPEC-020` `INV-CIERRE-01` & `INV-CIERRE-02`, `Torre.vue`)]**:
+    - Toda OT en `id_proyecto_estado = 5` permanece en la Columna de Ejecución / Faena durante toda la vigencia física del servicio, prohibiéndose transicionar o proyectar `Estado 5 -> 6/7` por expiración de `fecha_plan_fin`, cuota `duracion_plan`, retorno de equipo en `tequ_log_desplazamiento`, borradores de ITS o facturación DTE parcial/mensual.
+    - Regla determinista `esFinalizadoOperacional(p)` y píldora discreta de EDPs emitidos/facturados en la Columna de Ejecución mientras la OT sigue activa.
+  - **[Únicas Dos Vías Válidas de Cierre Operativo (`SPEC-020` `INV-CIERRE-03`, `SPEC-046`, `SPEC-142`)]**:
+    - **Vía A (Acción Operativa Explícita):** `POST /api/proyectos/:id/cerrar-operacion` (Operaciones/PMO/Admin) validando 0 jornadas `JORNADA_EN_CURSO` (`409 Conflict`), persistiendo `json_field.ejecucion_v1.cierre_operativo`, finalizando asignaciones en `tpry_rel_equipo`, liberando equipos sin otra OT activa en `Estado 5` y cerrando viajes pendientes; más `POST /api/proyectos/:id/reabrir-operacion` por excepción (Admin / Jefatura Operaciones, motivo $\ge 10$ caracteres, bloqueado si ITS `CONCLUIDO`).
+    - **Vía B (ITS Definitivo):** Exclusivamente la firma electrónica FES del Paso 3 (`estado_its = 'CONCLUIDO'`) eleva la OT a `Estado 6`; estados preliminares del ITS (`BORRADOR`, `EN_CORRECCION`, `EN_REVISION_OPERACIONES`, `EN_REVISION_CONTABILIDAD`) son puramente analíticos.
+  - **[Desacoplamiento de Retorno Individual por Equipo (`SPEC-035`, `viajeModel.registrarLlegada`)]**:
+    - El arribo `RETORNO` libera únicamente al equipo individual (`DISPONIBLE` en `tequ_equipo`) y registra `ejecucion_v1.ultimo_retorno_equipo`, sin mutar jamás `tpry_proyecto.id_proyecto_estado = 6`.
+  - **[Desacoplamiento Administrativo EDP y Facturación DTE (`SPEC-038` v3.3.0 `INV-EDP-04` & `INV-EDP-16`, `estadoPagoController.js`, `GestorOportunidades.vue`, `ModalCaratulaEDP.vue`)]**:
+    - `CIERRE_MENSUAL` y `PARCIAL_AVANCE` establecen `cerrar_ot_al_facturar = false` por defecto (`TERMINO_ANTICIPADO` mantiene `true`). Al facturar conforme (`FACTURADO_CONFORME`), si la OT sigue en `Estado 5` y `!cerrar_ot_al_facturar`, permanece en `Estado 5` aunque existan `0` reports libres.
+    - Guardas en `emitirCorteEdp`, `firmarPasoEdp` y `guardarSoporteDocumentalEDP`, switch desmarcado por defecto en `GestorOportunidades.vue` y badge `OT Activa en Faena (Este EDP no cierra la operación)` en `ModalCaratulaEDP.vue`.
+
 ## [Ecosistema GSP v2.0.9 (Portal Web & Backend)] - Estandarización y Completitud Relacional de Exportaciones Contabilidad/RRHH: Inclusión de Riggers Asignados sin Reporte, Chóferes de Tracto/Cama Baja y Cálculo Canónico de Horas Viático
 - **Ambiente:** `dev` (Certificación E2E Pre-Producción) y `prod`
 - **Fecha de Despliegue:** 2026-11-30 10:35:00 (-03:00)

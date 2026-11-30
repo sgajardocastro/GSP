@@ -359,8 +359,8 @@
               ]"
             >
               <!-- Línea 1: Folio + Indicador Acreditación Compacto + Badge Solo Rigger / Prioridad -->
-              <div class="flex items-center justify-between gap-1">
-                <div class="flex items-center gap-1.5 min-w-0">
+              <div class="flex items-center justify-between gap-1 flex-wrap">
+                <div class="flex items-center gap-1.5 min-w-0 flex-wrap">
                   <span class="text-[10px] font-mono font-black tracking-tight" :class="col.codeTextClass">
                     {{ p.codi_proyecto || '—' }}
                   </span>
@@ -369,6 +369,14 @@
                     class="text-[8px] font-black uppercase px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-400/40"
                   >
                     🦺 SOLO RIGGER
+                  </span>
+                  <span
+                    v-if="col.id === 'ejecucion' && getBadgeEdpEnEjecucion(p)"
+                    class="text-[8.5px] font-mono font-bold uppercase px-1.5 py-0.5 rounded border"
+                    :class="getBadgeEdpEnEjecucion(p).classes"
+                    :title="getBadgeEdpEnEjecucion(p).tooltip"
+                  >
+                    {{ getBadgeEdpEnEjecucion(p).label }}
                   </span>
                 </div>
                 <div class="flex items-center gap-1 shrink-0">
@@ -2368,19 +2376,14 @@ const desplazamiento = ref([])
 const maniobra       = ref([])
 const completados    = ref([])
 
-// Helper unificado para determinar si un proyecto está operacionalmente finalizado o en contabilidad
+// Helper unificado para determinar si un proyecto está operacionalmente finalizado o en contabilidad (REQ-1206)
 const esFinalizadoOperacional = (p) => {
   if (!p) return false
   const st = Number(p.id_proyecto_estado)
-  // Desestimado o cancelado no califica como completado
   if (st >= 99 || (st === 6 && p.motivo_desestimacion)) return false
-
-  if (st === 7 || st === 8) return true
-  if (st === 6 && !p.motivo_desestimacion) return true
-  if (['CONCLUIDO', 'APROBADO'].includes(String(p.estado_its || '').toUpperCase())) return true
-  if (['FACTURADO_CONFORME', 'DEVENGADO_PENDIENTE_FACTURA'].includes(p.estado_financiero)) return true
-  const itsConcluido = String(p.estado_its || p.json_field?.estado_its || '').toUpperCase() === 'CONCLUIDO'
-  if ((p.json_field?.its_v1?.concluido && itsConcluido) || p.json_field?.ejecucion_v1?.preparacion_salida?.ejecucion_finalizada) return true
+  if (st === 6 || st === 7 || st === 8) return true
+  if (String(p.estado_its || '').toUpperCase() === 'CONCLUIDO') return true
+  if (p.json_field?.ejecucion_v1?.cierre_operativo?.cerrado === true) return true
   return false
 }
 
@@ -2414,6 +2417,9 @@ const cargarProyectos = async () => {
     const estaEnFaena = (p) => {
       const ej = p.json_field?.ejecucion_v1 || {}
       if (ej.preparacion_salida?.preparacion_finalizada || ej.viaje_iniciado || ej.subtab_activa === 'reports' || ej.subtab_activa === 'despacho' || ej.subtab_actual_view === 'reports') {
+        return true
+      }
+      if (Number(p.cantidad_edps) > 0 || p.tiene_edp || Number(p.reports_count || 0) > 0) {
         return true
       }
       const insPatio = ej.preparacion_salida?.inspecciones_patio || {}
@@ -3168,6 +3174,43 @@ const getHitoSalidaPatio = (p) => {
 const getLiquidacionProyecto = (idProyecto) => {
   if (!idProyecto || !datosAnalistaPMO.value?.ots_liquidacion) return null
   return datosAnalistaPMO.value.ots_liquidacion.find(o => Number(o.id_proyecto) === Number(idProyecto))
+}
+
+const getBadgeEdpEnEjecucion = (p) => {
+  if (!p) return null
+  const liq = getLiquidacionProyecto(p.id_proyecto)
+  const cantEdps = Number(p.cantidad_edps || p.edps_count || liq?.cantidad_edps || 0)
+  const estFin = String(p.estado_financiero || liq?.estado_financiero || '').toUpperCase()
+  const edpEst = String(p.edp_estado || p.estado_edp || liq?.estado_edp || '').toUpperCase()
+  const tipoEmision = String(p.edp_tipo_emision || liq?.tipo_emision || '').toUpperCase()
+  const tieneEdp = Boolean(
+    p.tiene_edp ||
+    cantEdps > 0 ||
+    edpEst ||
+    liq?.id_edp ||
+    ['FACTURADO_CONFORME', 'DEVENGADO_PENDIENTE_FACTURA', 'FACTURACION_PARCIAL', 'PARCIAL'].includes(estFin)
+  )
+  if (!tieneEdp) return null
+
+  if (estFin === 'FACTURADO_CONFORME' || edpEst === 'FACTURADO_CONFORME') {
+    return {
+      label: cantEdps > 1 ? `EDP Facturado (${cantEdps})` : 'En Facturación Mensual',
+      classes: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30',
+      tooltip: 'OT activa en faena con Estado de Pago emitido/facturado parcialmente'
+    }
+  }
+  if (tipoEmision === 'CIERRE_MENSUAL') {
+    return {
+      label: 'En Facturación Mensual',
+      classes: 'bg-teal-500/15 text-teal-300 border-teal-500/30',
+      tooltip: 'OT activa en faena con corte de facturación mensual en curso'
+    }
+  }
+  return {
+    label: cantEdps > 1 ? `EDP Parcial (${cantEdps})` : 'EDP Parcial',
+    classes: 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30',
+    tooltip: 'OT activa en faena con Estado de Pago parcial emitido'
+  }
 }
 
 const getReportsProyecto = (idProyecto) => {

@@ -37,8 +37,8 @@ En un modelo donde el estado del servicio es único y monolítico a nivel de pro
 │                                                                            ▼                     │
 │                                                 [ 5: En Operación / Ejecución ]                  │
 │                                                                            │                     │
-│                                            (Todos los equipos liberados)   │                     │
-│                                                                            ▼                     │
+│                                            (Vía A: Cierre Operativo Explícito │
+│                                             o Vía B: ITS CONCLUIDO - REQ-1206) ▼
 │                                                 [ 6: Liquidación & Cierre EDP ]                  │
 └──────────────────────────────────────────────────────────────────────────────────────────────────┘
                                              │
@@ -93,11 +93,19 @@ Cada equipo asignado a una OT posee un registro de desplazamiento activo con las
    // 2. El equipo queda inmediatamente habilitado en la PWA para emitir Report Diario.
    ```
 
-3. **Trigger de Cierre de Servicio (Macro $\rightarrow$ 6):**
+3. **Trigger de Cierre de Servicio (Macro $\rightarrow$ 6 — `REQ-1206` / `INV-CIERRE-02` & `INV-CIERRE-03`):**
    ```javascript
-   // Solo cuando TODOS los equipos asignados a la OT tienen estado_trayecto = 'FINALIZADO'
-   // y todos los reports diarios están validados por el Analista:
-   // El Analista puede mover la OT a Estado 6 (Liquidación & EDP).
+   // REGLA ESTRICTA (INV-CIERRE-02 / REQ-1206):
+   // Al ejecutar viajeModel.registrarLlegada con tipo 'RETORNO' a patio central:
+   //   1. Libera ÚNICAMENTE a ese equipo individual (tequ_log_desplazamiento = 'FINALIZADO',
+   //      tequ_equipo = 'DISPONIBLE' si no posee otra OT activa en Estado 5).
+   //   2. Registra trazabilidad en tpry_proyecto.json_field.ejecucion_v1.ultimo_retorno_equipo.
+   //   3. JAMÁS muta tpry_proyecto.id_proyecto_estado = 6 ni cierra automáticamente la OT,
+   //      incluso si fue el único o el último equipo en retornar.
+   //
+   // El tránsito Macro 5 -> 6 ocurre EXCLUSIVAMENTE por las Dos Vías Válidas (INV-CIERRE-03):
+   //   - Vía A: Acción operativa explícita POST /api/proyectos/:id/cerrar-operacion (0 jornadas EN_CURSO).
+   //   - Vía B: Firma electrónica FES del Paso 3 (estado_its = 'CONCLUIDO') del ITS definitivo.
    ```
 
 ---
@@ -206,4 +214,4 @@ En la tabla de asignación de equipos, cada fila incorpora un indicador visual d
 
 1. **Invariante de Horómetros:** Los horómetros de un equipo jamás pueden cruzarse o heredarse entre máquinas distintas. Cada horómetro pertenece estrictamente a su `id_equipo`.
 2. **Invariante de Fechas de Salida:** Un equipo no puede registrar horas de faena antes de su respectiva fecha y hora de salida de patio (`tequ_log_desplazamiento.t_device_salida`).
-3. **Invariante de Cierre de OT:** Ninguna OT puede cerrarse (`id_proyecto_estado = 6 / 7`) si existe algún equipo con estado `EN_RUTA` o `EN_FAENA` sin retornar formalmente a patio.
+3. **Invariante de Cierre de OT (`INV-CIERRE-02` / `INV-CIERRE-03`):** El retorno a patio (`RETORNO`) en `viajeModel.registrarLlegada` jamás cierra la OT (`id_proyecto_estado = 6`); solo libera al equipo individual (`DISPONIBLE`) y deja constancia en `ejecucion_v1.ultimo_retorno_equipo`. Además, ninguna OT puede cerrarse (`id_proyecto_estado = 6 / 7`) si existen jornadas `JORNADA_EN_CURSO`, ejecutándose el cierre operativo exclusivamente por Vía A (`POST /api/proyectos/:id/cerrar-operacion`) o Vía B (Firma FES Paso 3 `CONCLUIDO` del ITS).

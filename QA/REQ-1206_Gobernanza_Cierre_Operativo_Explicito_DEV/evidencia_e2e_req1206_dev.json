@@ -1,0 +1,335 @@
+{
+  "requerimiento": "REQ-1206",
+  "version": "v2.0.10",
+  "ambiente": "DEV (sch_leangsp / http://127.0.0.1:3006 / https://servidor.leanglobal.cl/lg-gsp-dev/)",
+  "fecha_ejecucion": "2026-11-30T14:58:08.440Z",
+  "politica_datos": "CERO_TEARDOWN (casos testigo vivos en DEV)",
+  "casos": {
+    "caso1": {
+      "id_proyecto": 160,
+      "codi_proyecto": "GSP-2611-92139",
+      "token_viaje_retorno": "vj-qa1206-c1-ret-1796050690039",
+      "http_llegada_status": 200,
+      "api_proyectos_estado": 5,
+      "bd_caja_blanca": {
+        "id_proyecto": 160,
+        "codi_proyecto": "GSP-2611-92139",
+        "id_proyecto_estado": 5,
+        "ultimo_retorno_equipo": {
+          "fecha": "2026-11-30T14:58:09.539Z",
+          "id_equipo": 80
+        },
+        "estado_auxiliar": "DISPONIBLE",
+        "estado_grua_principal": "OPERATIVO",
+        "estado_viaje": "CONCLUIDO"
+      },
+      "veredicto": "PASA"
+    },
+    "caso2": {
+      "id_proyecto": 161,
+      "codi_proyecto": "GSP-2611-92239",
+      "verificacion_estados_its": [
+        {
+          "estado_its": "BORRADOR",
+          "api_proyectos_estado": 5,
+          "presente_en_ots_liquidacion": true,
+          "estado_its_en_ots_liquidacion": "BORRADOR"
+        },
+        {
+          "estado_its": "EN_REVISION_OPERACIONES",
+          "api_proyectos_estado": 5,
+          "presente_en_ots_liquidacion": true,
+          "estado_its_en_ots_liquidacion": "EN_REVISION_OPERACIONES"
+        },
+        {
+          "estado_its": "EN_REVISION_CONTABILIDAD",
+          "api_proyectos_estado": 5,
+          "presente_en_ots_liquidacion": true,
+          "estado_its_en_ots_liquidacion": "EN_REVISION_CONTABILIDAD"
+        }
+      ],
+      "bd_caja_blanca": {
+        "id_proyecto": 161,
+        "codi_proyecto": "GSP-2611-92239",
+        "id_proyecto_estado": 5,
+        "fecha_plan_fin": "2026-11-15",
+        "duracion_plan": 2,
+        "reports_cerrados": 2,
+        "estado_its": "BORRADOR"
+      },
+      "veredicto": "PASA"
+    },
+    "caso3": {
+      "id_proyecto": 162,
+      "codi_proyecto": "GSP-2611-92339",
+      "id_edp": 40,
+      "numero_edp": "EDP-162-01",
+      "folio_dte": "99120639",
+      "monto_neto_edp": 1530000,
+      "monto_iva_edp": 290700,
+      "monto_total_edp": 1820700,
+      "emitir_corte_cerrar_ot_default": false,
+      "paso1_status": 200,
+      "soporte_dte_status": 200,
+      "paso2_status": 200,
+      "bd_caja_blanca": {
+        "id_proyecto": 162,
+        "codi_proyecto": "GSP-2611-92339",
+        "id_proyecto_estado": 5,
+        "id_edp": 40,
+        "numero_edp": "EDP-162-01",
+        "tipo_emision": "CIERRE_MENSUAL",
+        "estado_edp": "FACTURADO_CONFORME",
+        "cerrar_ot_al_facturar": false,
+        "monto_neto": 1530000,
+        "folio_factura_erp": "99120639",
+        "reports_libres": 0,
+        "dtes_count": 1
+      },
+      "contabilidad_proceso": {
+        "facturado": true,
+        "edp_estado": "FACTURADO_CONFORME",
+        "monto_facturado_neto": 1530000,
+        "factura_numero": "99120639"
+      },
+      "rrhh_horas_personal_count": 4,
+      "rrhh_horas_personal_sample": {
+        "id_reporte": "292",
+        "tipo_linea": "HORA_MAQUINA",
+        "tipo_linea_label": "Hora Máquina",
+        "orden": "GSP-2611-92339",
+        "codi_proyecto": "GSP-2611-92339",
+        "fecha": "2026-11-27",
+        "vehiculo": "GRUAS TELESCOPICAS",
+        "patente": "TLPK.54-6",
+        "equipo_patente": "TLPK.54-6",
+        "equipo_modelo": "LTM-1050",
+        "valor_hora_operador": 5000,
+        "cliente_nombre": "FORESTAL MININCO S.A.",
+        "report_nro": "2",
+        "valor_hora_servicio": 85000,
+        "horas": 9,
+        "horas_maq": 9,
+        "horas_maq_reales": 9,
+        "horas_flete": 0,
+        "horas_normales": 9,
+        "horas_sobretiempo": 0,
+        "horas_totales": 9,
+        "total_servicio": 765000,
+        "total_operador": 45000,
+        "factura_nro": "99120639",
+        "report_validado": true,
+        "report_validado_label": "SÍ",
+        "its_validado": true,
+        "its_validado_label": "SÍ",
+        "validado_fes": true,
+        "codigo_fes": "FES-QA1206-C3D2",
+        "hora_inicio": "08:00",
+        "hora_termino": "18:00",
+        "estado_its": "SIN_ITS",
+        "trabajador": "DANIEL SEPULVEDA",
+        "rut": "10636071-5",
+        "rol": "OPERADOR",
+        "empresa_emisora": "Grúas San Pablo",
+        "estado_reporte": "VALIDADO_ANALISTA",
+        "horas_viatico": 9,
+        "horas_viatico_str": "09:00:00",
+        "valor_viatico": 8000,
+        "viatico_estimado_clp": 8000
+      },
+      "rrhh_hoja_servicios_count": 4,
+      "rrhh_hoja_servicios_sample": {
+        "fecha": "2026-11-27",
+        "orden": "GSP-2611-92339",
+        "nombreclie": "FORESTAL MININCO S.A.",
+        "chofer": "DANIEL SEPULVEDA",
+        "horasalida": "",
+        "kmsalida": 0,
+        "horosalida": 0,
+        "nivelcsali": "",
+        "horallegad": "08:00",
+        "kmllegad": 0,
+        "horollegad": 0,
+        "horatermi": "18:00",
+        "kmtermi": 0,
+        "horotermi": 0,
+        "horallegap": "",
+        "kmllegap": 0,
+        "horollegap": 0,
+        "Horas reales": "10:00:00",
+        "Horas Viático": "09:00:00",
+        "Valor Viático": 8000,
+        "Valor": 8000,
+        "usuario": "danieldalexkoque@gmail.com",
+        "fechacrea": "2026-11-30 11:58:25",
+        "tipo": "Hora",
+        "vehiculo": "GRUAS TELESCOPICAS",
+        "patente": "TLPK.54-6",
+        "valorhorao": 5000,
+        "accesorio": "",
+        "daccesorio": "",
+        "rigger": "JOSE ESPINOZA",
+        "reports": "2",
+        "inicial": 0,
+        "final": 0,
+        "horas": 9,
+        "valorhora": 85000,
+        "kminicial": 0,
+        "kmfinal": 0,
+        "kilometros": 25,
+        "valortrasl": 0,
+        "totahxv": 765000,
+        "facturado": "99120639",
+        "vxkm": 0,
+        "valorhorae": 85000,
+        "horaextras": 0,
+        "esta": "F"
+      },
+      "pwa_pendientes_habilitada": true,
+      "pdf_extract_sample": "LUIS OMAR GHISELLINI JARA ARRENDAMIENTO DE MAQUINARIAS Y VEHICULOS\n                                                                                                                                            MOTORIZADOS EN GENERAL E.I.R.L.\n                                                                                                                                                                                     RUT: 52004162-1\n                                                                                                                                                                     Giro: ARRIENDO DE MAQUINARIAS\n                                                                                                                                                       BOTROLHUE KM 9.5 HIJUELA 24 CAMINO LABRANZA\n\nDOCUMENTO DE COBRO CONTRACTUAL Y CONCILIACIÓN\n                                                                                                                                                                                        OT: GSP-2611-92339\nESTADO DE PAGO N° 1 — CIERRE MENSUAL\n                                                                                       ",
+      "veredicto": "PASA"
+    },
+    "caso4": {
+      "id_proyecto": 163,
+      "codi_proyecto": "GSP-2611-92439",
+      "id_reporte_jornada_test": 311,
+      "token_viaje_pendiente": "vj-qa1206-c4-ret-1796050724067",
+      "paso_4_1_bloqueo_409": {
+        "status": 409,
+        "codigo": "JORNADAS_ABIERTAS",
+        "jornadas_abiertas": 1
+      },
+      "paso_4_2_primer_cierre_200": {
+        "status": 200,
+        "bd": {
+          "id_proyecto_estado": 6,
+          "cierre_operativo": {
+            "cerrado": true,
+            "observacion": "Desmovilización conforme Caso Testigo 4 (Primer Cierre)",
+            "fecha_cierre": "2026-11-30T14:58:44.666Z",
+            "id_user_cierre": 3,
+            "nombre_usuario": "Jorge Ponce",
+            "fecha_desmovilizacion": "2026-11-30"
+          },
+          "rel_eq_estado": "FINALIZADO",
+          "eq_estado": "DISPONIBLE",
+          "viaje_estado": "FINALIZADO"
+        }
+      },
+      "paso_4_3_reapertura_403_operador": {
+        "status": 403
+      },
+      "paso_4_3_reapertura_400_motivo_corto": {
+        "status": 400
+      },
+      "paso_4_3_reapertura_200_admin": {
+        "status": 200,
+        "bd": {
+          "id_proyecto_estado": 5,
+          "cierre_operativo": {
+            "cerrado": false,
+            "observacion": "Desmovilización conforme Caso Testigo 4 (Primer Cierre)",
+            "fecha_cierre": "2026-11-30T14:58:44.666Z",
+            "id_user_cierre": 3,
+            "nombre_usuario": "Jorge Ponce",
+            "fecha_reapertura": "2026-11-30T14:58:46.439Z",
+            "id_user_reapertura": 3,
+            "fecha_desmovilizacion": "2026-11-30"
+          },
+          "historial_reaperturas": [
+            {
+              "fecha": "2026-11-30T14:58:46.439Z",
+              "motivo": "Reapertura excepcional por extensión de faena solicitada por mandante QA-REQ1206",
+              "id_user": 3,
+              "nombre_usuario": "Jorge Ponce"
+            }
+          ],
+          "rel_eq_estado": "PROGRAMADO"
+        }
+      },
+      "paso_4_4_cierre_final_200": {
+        "status": 200,
+        "bd_final": {
+          "id_proyecto": 163,
+          "codi_proyecto": "GSP-2611-92439",
+          "id_proyecto_estado": 6,
+          "cierre_operativo": {
+            "cerrado": true,
+            "observacion": "Cierre operativo definitivo post-reapertura QA-REQ1206",
+            "fecha_cierre": "2026-11-30T14:58:47.106Z",
+            "id_user_cierre": 3,
+            "nombre_usuario": "Jorge Ponce",
+            "fecha_desmovilizacion": "2026-11-30"
+          },
+          "historial_reaperturas": [
+            {
+              "fecha": "2026-11-30T14:58:46.439Z",
+              "motivo": "Reapertura excepcional por extensión de faena solicitada por mandante QA-REQ1206",
+              "id_user": 3,
+              "nombre_usuario": "Jorge Ponce"
+            }
+          ],
+          "rel_eq_estado": "FINALIZADO",
+          "eq_estado": "DISPONIBLE"
+        }
+      },
+      "veredicto": "PASA"
+    }
+  },
+  "ui_puppeteer": {
+    "url_base": "https://servidor.leanglobal.cl/lg-gsp-dev",
+    "fecha_capturas": "2026-11-30T15:04:48.205Z",
+    "console_errors": [
+      "Failed to load resource: the server responded with a status of 404 ()"
+    ],
+    "page_errors": [],
+    "http_5xx": [],
+    "capturas": [
+      {
+        "archivo": "01_torre_columna5_ot_activa_con_edp_facturado.png",
+        "checks": {
+          "encontroCaso3": true,
+          "tieneBadgeFacturacion": true,
+          "tieneColEjecucion": true
+        }
+      },
+      {
+        "archivo": "02_gestor_ot_estado5_boton_y_modal_cerrar_operacion.png",
+        "checks": {
+          "clickedCierre": {
+            "found": true,
+            "label": "🏁 FINALIZAR SERVICIO / DESMOVILIZAR"
+          },
+          "modalCierreInfo": {
+            "modalAbierto": true,
+            "tieneFechaDesmov": true
+          }
+        }
+      },
+      {
+        "archivo": "03_modal_emitir_corte_switch_desmarcado_default.png",
+        "checks": {
+          "radioMensualEncontrado": true,
+          "checkboxCerrarEncontrado": true,
+          "checkboxCerrarMarcado": false
+        }
+      },
+      {
+        "archivo": "04_modal_caratula_edp_badge_ot_activa.png",
+        "checks": {
+          "tieneBadgeOtActiva": true,
+          "tieneCierreMensual": true,
+          "tieneFacturadoConforme": true
+        }
+      },
+      {
+        "archivo": "05_gestor_ot_estado6_cerrada_boton_reabrir.png",
+        "checks": {
+          "tieneBotonReabrir": true,
+          "ocultaBotonFinalizar": true,
+          "tieneCodigoProyecto": true
+        }
+      }
+    ]
+  }
+}

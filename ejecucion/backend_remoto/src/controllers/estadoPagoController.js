@@ -466,12 +466,12 @@ exports.emitirCorteEdp = async (req, res) => {
       numeroEdp = `EDP-${String(idProy).padStart(3, '0')}-${String(nextCorr).padStart(2, '0')}`;
     }
 
-    // 3. Determinar regla cerrar_ot_al_facturar (siempre false para INFORMATIVO)
+    // 3. Determinar regla cerrar_ot_al_facturar (REQ-1206: desacoplado por defecto; solo true si es TERMINO_ANTICIPADO o explícito)
     const autoCerrarOt = esInformativo
       ? false
-      : (cerrar_ot_al_facturar !== undefined
-          ? Boolean(cerrar_ot_al_facturar)
-          : (tipo_emision !== 'PARCIAL_AVANCE'));
+      : (cerrar_ot_al_facturar !== undefined && cerrar_ot_al_facturar !== null
+          ? parseBoolStrict(cerrar_ot_al_facturar, false)
+          : (tipo_emision === 'TERMINO_ANTICIPADO'));
 
     // 4. Obtener EDPs de cobro anteriores para calcular saldos acumulados (solo aplica a CIERRE_MENSUAL)
     let edpsAnteriores = [];
@@ -2473,7 +2473,7 @@ exports.firmarPasoEdp = async (req, res) => {
               dias_liquidados, estado_edp, paso_actual,
               edps_anteriores_json, snapshot_conciliacion_json, flujo_fes_json, incluir_anexos_dossier
             ) VALUES (
-              $1, $2, $3, 'CIERRE_MENSUAL', 'DE_COBRO', true,
+              $1, $2, $3, 'CIERRE_MENSUAL', 'DE_COBRO', false,
               CURRENT_DATE, $4, $5,
               $6, $7, $8, $9,
               $10, 'BORRADOR', 1,
@@ -2490,7 +2490,7 @@ exports.firmarPasoEdp = async (req, res) => {
                 dias_liquidados, estado_edp, paso_actual,
                 edps_anteriores_json, snapshot_conciliacion_json, flujo_fes_json
               ) VALUES (
-                $1, $2, $3, 'CIERRE_MENSUAL', 'DE_COBRO', true,
+                $1, $2, $3, 'CIERRE_MENSUAL', 'DE_COBRO', false,
                 CURRENT_DATE, $4, $5,
                 $6, $7, $8, $9,
                 $10, 'BORRADOR', 1,
@@ -2847,18 +2847,41 @@ exports.firmarPasoEdp = async (req, res) => {
         ]
       );
 
-      // Transicionar tpry_proyecto.id_proyecto_estado = 7 SOLO si FACTURADO_CONFORME, cerrar_ot_al_facturar !== false y 0 reportes libres
-      if (nuevoEstadoEdp === 'FACTURADO_CONFORME' && targetEdp.cerrar_ot_al_facturar !== false) {
-        const libRes = await db.query(
-          `SELECT COUNT(*)::int AS libres
-           FROM tedp_reporte_avance
-           WHERE id_proyecto = $1
-             AND id_edp IS NULL
-             AND COALESCE(estado_reporte, '') != 'ANULADO'`,
+      // REQ-1206: Transicionar tpry_proyecto.id_proyecto_estado = 7 SOLO si FACTURADO_CONFORME,
+      // la OT ya cerró operativamente (>= 6) o es cierre explícito/término anticipado, 0 reportes libres y 0 otros EDPs pendientes
+      if (nuevoEstadoEdp === 'FACTURADO_CONFORME') {
+        const prjEstRes = await db.query(
+          'SELECT id_proyecto_estado FROM tpry_proyecto WHERE id_proyecto = $1',
           [id_proyecto]
         );
-        if (Number(libRes.rows[0]?.libres || 0) === 0) {
-          await db.query('UPDATE tpry_proyecto SET id_proyecto_estado = 7 WHERE id_proyecto = $1', [id_proyecto]);
+        const proyectoActual = prjEstRes.rows[0] || {};
+        const habilitadoCerrarOt =
+          Number(proyectoActual.id_proyecto_estado || 0) >= 6 ||
+          (Boolean(targetEdp.cerrar_ot_al_facturar) === true &&
+            (targetEdp.tipo_emision === 'TERMINO_ANTICIPADO' || parseBoolStrict(req.body?.cerrar_ot_explicito, false)));
+
+        if (habilitadoCerrarOt) {
+          const [libRes, pendEdpRes] = await Promise.all([
+            db.query(
+              `SELECT COUNT(*)::int AS libres
+               FROM tedp_reporte_avance
+               WHERE id_proyecto = $1
+                 AND id_edp IS NULL
+                 AND COALESCE(estado_reporte, '') != 'ANULADO'`,
+              [id_proyecto]
+            ),
+            db.query(
+              `SELECT COUNT(*)::int AS pendientes
+               FROM tedp_estado_pago
+               WHERE id_proyecto = $1
+                 AND id_edp != $2
+                 AND COALESCE(estado_edp, '') IN ('BORRADOR', 'EN_CONTABILIDAD', 'FACTURACION_PARCIAL', 'OBSERVADO_CONTABILIDAD')`,
+              [id_proyecto, targetEdp.id_edp]
+            )
+          ]);
+          if (Number(libRes.rows[0]?.libres || 0) === 0 && Number(pendEdpRes.rows[0]?.pendientes || 0) === 0) {
+            await db.query('UPDATE tpry_proyecto SET id_proyecto_estado = 7 WHERE id_proyecto = $1', [id_proyecto]);
+          }
         }
       }
 
@@ -3391,7 +3414,6 @@ exports.guardarSoporteDocumentalEDP = async (req, res) => {
       const ultDteRow = facturasEdpRel[facturasEdpRel.length - 1] || null;
 
       const montoNetoEdp = Math.round(Number(targetEdp.monto_neto || 0));
-      const cerrarOtEdp = targetEdp.cerrar_ot_al_facturar !== false;
       const esCierreTotal = Boolean(declarar_facturado || modalidad === 'CIERRE_TOTAL');
       const nuevoEstadoEdp = ((montoNetoEdp > 0 && sumaNetoEdp >= montoNetoEdp) || esCierreTotal)
         ? 'FACTURADO_CONFORME'
@@ -3418,16 +3440,39 @@ exports.guardarSoporteDocumentalEDP = async (req, res) => {
       ]);
       targetEdpFinal = updEdpRes.rows[0] || targetEdp;
 
-      // Cerrar OT (estado 7) SOLO si el EDP quedó FACTURADO_CONFORME, cerrar_ot_al_facturar !== false y no quedan reportes libres
-      if (nuevoEstadoEdp === 'FACTURADO_CONFORME' && cerrarOtEdp) {
-        const libRes = await db.query(
-          `SELECT COUNT(*)::int AS libres
-           FROM tedp_reporte_avance
-           WHERE id_proyecto = $1 AND id_edp IS NULL AND COALESCE(estado_reporte, '') != 'ANULADO'`,
+      // REQ-1206: Cerrar OT (estado 7) SOLO si FACTURADO_CONFORME, la OT ya cerró operativamente (>= 6)
+      // o es cierre explícito/término anticipado, 0 reportes libres y 0 otros EDPs pendientes
+      if (nuevoEstadoEdp === 'FACTURADO_CONFORME') {
+        const prjEstRes = await db.query(
+          'SELECT id_proyecto_estado FROM tpry_proyecto WHERE id_proyecto = $1',
           [id_proyecto]
         );
-        if (Number(libRes.rows[0]?.libres || 0) === 0) {
-          nuevoEstado = 7;
+        const proyectoActual = prjEstRes.rows[0] || {};
+        const habilitadoCerrarOt =
+          Number(proyectoActual.id_proyecto_estado || 0) >= 6 ||
+          (Boolean(targetEdp.cerrar_ot_al_facturar) === true &&
+            (targetEdp.tipo_emision === 'TERMINO_ANTICIPADO' || parseBoolStrict(req.body?.cerrar_ot_explicito, false)));
+
+        if (habilitadoCerrarOt) {
+          const [libRes, pendEdpRes] = await Promise.all([
+            db.query(
+              `SELECT COUNT(*)::int AS libres
+               FROM tedp_reporte_avance
+               WHERE id_proyecto = $1 AND id_edp IS NULL AND COALESCE(estado_reporte, '') != 'ANULADO'`,
+              [id_proyecto]
+            ),
+            db.query(
+              `SELECT COUNT(*)::int AS pendientes
+               FROM tedp_estado_pago
+               WHERE id_proyecto = $1
+                 AND id_edp != $2
+                 AND COALESCE(estado_edp, '') IN ('BORRADOR', 'EN_CONTABILIDAD', 'FACTURACION_PARCIAL', 'OBSERVADO_CONTABILIDAD')`,
+              [id_proyecto, targetEdp.id_edp]
+            )
+          ]);
+          if (Number(libRes.rows[0]?.libres || 0) === 0 && Number(pendEdpRes.rows[0]?.pendientes || 0) === 0) {
+            nuevoEstado = 7;
+          }
         }
       }
 

@@ -4,9 +4,9 @@
 **Ecosistema:** Grúas San Pablo (GSP) / LeanGlobal Platform  
 **Módulo:** Torre de Control CRM / Liquidación de Operaciones (`GestorOportunidades.vue` & `ModalITS.vue`)  
 **Subpestaña Asociada:** Subpestaña 7: `7. Valorización, ITS & Facturación` (Paso 1 del Pipeline Canónico)  
-**Fase de Dominio:** Fases 5 & 6 - Cierre Técnico, Liquidación Interna de Costos y Determinación de Margen (`id_proyecto_estado = 6`)  
+**Fase de Dominio:** Fases 5 & 6 - Cierre Técnico, Liquidación Interna de Costos y Determinación de Margen (`id_proyecto_estado = 6` exclusivamente al concluir Paso 3 FES, ref. `REQ-1206`)  
 **Estado:** `CANÓNICO VIGENTE`  
-**Última Actualización:** 28 de Noviembre de 2026 (`REQ-1203`: Paridad 1:1 de Personal Multi-Operador en PDF ITS y Sincronización Transaccional desde Doble Candado RRHH del Report Diario)  
+**Última Actualización:** 30 de Noviembre de 2026 (`REQ-1206`: Gobernanza de Cierre Operativo Explícito — Estados preliminares del ITS son puramente analíticos y jamás alteran `id_proyecto_estado = 5`; exclusivamente la Firma FES Paso 3 `CONCLUIDO` constituye la Vía B de cierre operativo hacia `Estado 6`)  
 
 ---
 
@@ -62,6 +62,10 @@ El ITS corresponde al **Paso 1** de la Subpestaña 7 (`GestorOportunidades.vue`)
                                              ▼
   PASO ②: EDP MANDANTE (SPEC 38) ──► PASO ③: RESPALDO OC ──► PASO ④: FACTURACIÓN DTE
 ```
+
+### 2.1. Gobernanza de Estados Preliminares ITS vs. Cierre Operativo de OT (`REQ-1206` / `INV-CIERRE-02` & `INV-CIERRE-03`)
+- **Naturaleza Puramente Analítica de los Estados Preliminares:** Los estados preliminares del ITS (`BORRADOR`, `BORRADOR_INCREMENTAL`, `EN_CORRECCION`, `EN_REVISION_OPERACIONES` y `EN_REVISION_CONTABILIDAD`) cumplen una función estrictamente analítica de auditoría interna de costos, jornadas y márgenes operacionales (`P&L`), y **jamás** alteran ni promueven `tpry_proyecto.id_proyecto_estado = 5` (`SPEC-020` `INV-CIERRE-02`).
+- **Exclusividad de la Firma FES Paso 3 (`CONCLUIDO`) como Vía B de Cierre Operativo:** En el circuito de firmas FES (`POST /api/operaciones/its/firmar-paso` / `firmarFesITS`), ni el guardado de borradores, ni la firma del Paso 1, ni la firma del Paso 2 (`EN_REVISION_CONTABILIDAD`) cierran la OT. **Exclusivamente** la firma electrónica FES del **Paso 3 (`orden === 3`, `estado_its = 'CONCLUIDO'`)** constituye la **Vía B de Cierre Operativo** (`SPEC-020` `INV-CIERRE-03`), promoviendo la OT a `id_proyecto_estado = 6`, cerrando viajes pendientes en `tequ_log_desplazamiento` y activando `candado_costos_its` (`SPEC-046` §10.2). Si una OT debe cerrarse operativamente antes de concluir el ITS, debe ejecutarse la **Vía A** (`POST /api/proyectos/:id/cerrar-operacion`).
 
 ---
 
@@ -411,7 +415,10 @@ CREATE INDEX IF NOT EXISTS idx_tits_costo_pat ON sch_leangsp.tits_costo_operacio
 - **Respuesta:** `{ success: true, message: 'ITS guardado exitosamente en base de datos relacional', folio_its }`.
 
 ### 6.3. `POST /api/operaciones/its/firmar-paso`
-- **Propósito:** Registra relacionalmente el paso de firma (`ELABORADO`, `APROBADO_OPERACIONES`, `RECIBIDO_CONTABILIDAD`) actualizando `estado_its`, el `id_user_*` correspondiente y su timestamp.
+- **Propósito:** Registra relacionalmente el paso de firma electrónica FES en el flujo de 3 pasos (`BORRADOR` / `EN_CORRECCION` $\to$ Paso 1 `EN_REVISION_OPERACIONES` $\to$ Paso 2 `EN_REVISION_CONTABILIDAD` $\to$ Paso 3 `CONCLUIDO`, o devolución a `EN_CORRECCION`).
+- **Regla de Impacto sobre la OT (`REQ-1206` / `INV-CIERRE-02` & `INV-CIERRE-03`):**
+  - Los estados preliminares (`BORRADOR`, `EN_CORRECCION`, `EN_REVISION_OPERACIONES`, `EN_REVISION_CONTABILIDAD`) son puramente analíticos de costos y márgenes; **jamás** modifican `tpry_proyecto.id_proyecto_estado = 5`.
+  - **Exclusivamente** al completarse la firma FES del **Paso 3 (`orden === 3`, `estado_its = 'CONCLUIDO'`)**, se ejecuta la **Vía B de Cierre Operativo**, promoviendo `tpry_proyecto.id_proyecto_estado = 6` (si seguía en `5`), cerrando viajes pendientes (`FINALIZADO`) y sellando `candado_costos_its`.
 
 ### 6.4. `GET /api/operaciones/its/:id_proyecto/pdf`
 - **Propósito:** Genera y transmite el PDF oficial del ITS utilizando Puppeteer con el layout institucional de Grúas San Pablo, consultando directamente las tablas relacionales.

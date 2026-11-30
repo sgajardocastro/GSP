@@ -62,6 +62,16 @@
                 <span>📅</span>
                 <span>CIERRE MENSUAL CONTRACTUAL</span>
               </span>
+
+              <!-- Badge OT Activa en Faena (REQ-1206) -->
+              <span
+                v-if="otActivaEnFaena"
+                class="text-xs font-mono font-bold uppercase px-2.5 py-0.5 rounded-md border bg-cyan-500/20 text-cyan-300 border-cyan-500/40 flex items-center gap-1 shadow-sm"
+                title="La Orden de Trabajo sigue operando en terreno. La emisión o facturación de este EDP no finaliza la operación."
+              >
+                <span>🔄</span>
+                <span>OT Activa en Faena (Este EDP no cierra la operación)</span>
+              </span>
             </div>
             <p class="text-xs text-slate-400 mt-0.5">
               {{ esInformativo
@@ -1882,6 +1892,10 @@ const idEdpActivo = computed(() => props.edpData?.id_edp || props.edpData?.edp_a
 
 const idProyectoEdp = computed(() => {
   return props.edpData?.proyecto?.id_proyecto || props.edpData?.id_proyecto || null
+})
+
+const otActivaEnFaena = computed(() => {
+  return Number(props.edpData?.proyecto?.id_proyecto_estado ?? props.edpData?.id_proyecto_estado) === 5
 })
 
 // Previsualización de PDF en Grande (Paridad con ITS)

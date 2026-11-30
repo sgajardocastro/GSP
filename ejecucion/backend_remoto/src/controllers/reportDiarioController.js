@@ -1471,13 +1471,17 @@ const reportDiarioController = {
       // SPEC-136: Erradicación total de fallbacks a json_field (crm_v1 / ejecucion_v1).
       // La flota operativa se rige única y exclusivamente por tpry_rel_equipo relacional.
 
-      // 1.3 Consultar personal / tripulación asignada (DEDUPLICADA por id_user, preservando orden de asignación)
+      // 1.3 Consultar personal / tripulación asignada (DEDUPLICADA por id_user y equipo, proyectando fechas de turno)
       const perSql = `
         SELECT * FROM (
-          SELECT DISTINCT ON (rp.id_user)
+          SELECT DISTINCT ON (rp.id_user, COALESCE(rp.id_equipo, 0))
             rp.id_rel_persona,
             rp.id_user,
+            rp.id_equipo,
             rp.rol_asignado,
+            rp.orden_turno,
+            to_char(rp.fecha_plan_ini AT TIME ZONE 'America/Santiago', 'YYYY-MM-DD') AS fecha_plan_ini,
+            to_char(rp.fecha_plan_fin AT TIME ZONE 'America/Santiago', 'YYYY-MM-DD') AS fecha_plan_fin,
             u.name_frst,
             u.apellido_pat,
             u.apellido_mat,
@@ -1487,12 +1491,42 @@ const reportDiarioController = {
           JOIN tsec_users u ON rp.id_user = u.id_user
           WHERE rp.id_proyecto = $1
             AND COALESCE(rp.estado_real, 'PROGRAMADO') NOT IN ('CANCELADO', 'REEMPLAZADO')
-          ORDER BY rp.id_user, rp.id_rel_persona DESC
+          ORDER BY rp.id_user, COALESCE(rp.id_equipo, 0), rp.id_rel_persona DESC
         ) sub
         ORDER BY sub.id_rel_persona ASC;
       `;
       const perRes = await db.query(perSql, [id_proyecto]);
       let personas = perRes.rows;
+
+      // SPEC-144 INV-REP-RELEVO-01 & INV-REP-RELEVO-02:
+      // Priorizar en el orden de personas al operador conectado en sesión (id_user) o al que tenga turno vigente según fecha_reporte
+      const idUserReq = req.query.id_user ? parseInt(req.query.id_user, 10) : (req.user?.id_user || null);
+      const fechaReporteRef = (req.query.fecha_reporte || req.query.fecha || '').trim() || new Date(Date.now() - 3 * 3600 * 1000).toISOString().slice(0, 10);
+      if (personas.length > 1) {
+        personas.sort((a, b) => {
+          const aEsOp = String(a.rol_asignado || '').toUpperCase().includes('OPERADOR') || String(a.rol_asignado || '').toUpperCase().includes('CHOFER');
+          const bEsOp = String(b.rol_asignado || '').toUpperCase().includes('OPERADOR') || String(b.rol_asignado || '').toUpperCase().includes('CHOFER');
+          
+          // 1. Prioridad 1: Coincidencia con usuario logueado en la PWA si es operador
+          const aEsUser = idUserReq && Number(a.id_user) === idUserReq && aEsOp;
+          const bEsUser = idUserReq && Number(b.id_user) === idUserReq && bEsOp;
+          if (aEsUser && !bEsUser) return -1;
+          if (!aEsUser && bEsUser) return 1;
+
+          // 2. Prioridad 2: Vigencia de turno para la fecha del report
+          const aEnFecha = aEsOp && (!a.fecha_plan_ini || fechaReporteRef >= a.fecha_plan_ini) && (!a.fecha_plan_fin || fechaReporteRef <= a.fecha_plan_fin);
+          const bEnFecha = bEsOp && (!b.fecha_plan_ini || fechaReporteRef >= b.fecha_plan_ini) && (!b.fecha_plan_fin || fechaReporteRef <= b.fecha_plan_fin);
+          if (aEnFecha && !bEnFecha) return -1;
+          if (!aEnFecha && bEnFecha) return 1;
+
+          // 3. Prioridad 3: Menor orden de turno (titular 1 primero)
+          const ordA = Number(a.orden_turno || 1);
+          const ordB = Number(b.orden_turno || 1);
+          if (ordA !== ordB) return ordA - ordB;
+
+          return a.id_rel_persona - b.id_rel_persona;
+        });
+      }
 
       // Fallback 1: Si no hay personas asignadas en tpry_rel_persona, buscar en tequ_log_desplazamiento
       if (personas.length === 0) {
@@ -2353,6 +2387,16 @@ const reportDiarioController = {
               COALESCE(p.fecha_plan_fin, (p.json_field->'crm_v1'->>'fecha_plan_fin')::timestamptz, (p.json_field->'ejecucion_v1'->>'fecha_fin_plan')::timestamptz) IS NOT NULL
               AND COALESCE(p.fecha_plan_fin, (p.json_field->'crm_v1'->>'fecha_plan_fin')::timestamptz, (p.json_field->'ejecucion_v1'->>'fecha_fin_plan')::timestamptz) <= CURRENT_TIMESTAMP
             )
+            OR (p.id_proyecto_estado >= 5 AND EXISTS (
+              SELECT 1 FROM tedp_reporte_avance ra_chk
+              WHERE ra_chk.id_proyecto = p.id_proyecto
+                AND COALESCE(ra_chk.estado_reporte, '') != 'ANULADO'
+            ))
+            OR (p.id_proyecto_estado >= 5 AND EXISTS (
+              SELECT 1 FROM tedp_estado_pago edp_chk
+              WHERE edp_chk.id_proyecto = p.id_proyecto
+                AND COALESCE(edp_chk.estado_edp, '') != 'ANULADO'
+            ))
           )
         GROUP BY p.id_proyecto, p.codi_proyecto, p.nombre_proyecto, p.id_proyecto_estado, clt.razon_social, clt.name_empresa, p.json_field, its.id_its, its.folio_its, its.estado_its, its.total_ingresos_facturables, its.total_costos_operacionales, its.utilidad_bruta, its.margen_porcentaje
         ORDER BY p.id_proyecto DESC
@@ -2505,7 +2549,18 @@ const reportDiarioController = {
               AND COALESCE(ra.estado_reporte, '') != 'ANULADO'
           )
         )
-        AND p.id_proyecto_estado IN (4, 5, 6)
+        AND (
+          p.id_proyecto_estado IN (4, 5)
+          OR (
+            p.id_proyecto_estado = 6
+            AND EXISTS (
+              SELECT 1 FROM tedp_reporte_avance ra_open
+              WHERE ra_open.id_proyecto = p.id_proyecto
+                AND COALESCE(ra_open.estado_reporte, '') != 'ANULADO'
+                AND (ra_open.estado_reporte = 'JORNADA_EN_CURSO' OR COALESCE(ra_open.estado_jornada, '') = 'JORNADA_EN_CURSO')
+            )
+          )
+        )
         ORDER BY p.id_proyecto DESC;
       `;
       const resProy = await db.query(sql, [id_user]);

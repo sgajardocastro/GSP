@@ -690,7 +690,7 @@ const viajeModel = {
     if (res.rows.length === 0) throw new Error('Viaje no encontrado para registrar llegada');
     const viajeTerminado = res.rows[0];
 
-    // Si es viaje de RETORNO concluido en patio, liberar equipo y cerrar operacionalmente el proyecto
+    // Si es viaje de RETORNO concluido en patio, liberar el equipo específico y registrar hito informativo sin cerrar la OT (REQ-1206)
     if (viajeTerminado.tipo_trayecto === 'RETORNO') {
       try {
         if (viajeTerminado.id_equipo) {
@@ -702,21 +702,29 @@ const viajeModel = {
           );
         }
         if (viajeTerminado.id_proyecto) {
+          const infoRetorno = JSON.stringify({
+            id_equipo: viajeTerminado.id_equipo || null,
+            fecha: new Date().toISOString()
+          });
           await db.query(
             `UPDATE tpry_proyecto 
-             SET id_proyecto_estado = 6,
-                 json_field = jsonb_set(
-                   COALESCE(json_field, '{}'::jsonb),
-                   '{ejecucion_v1,retorno_concluido}',
-                   'true'::jsonb,
-                   true
-                 )
+             SET json_field = jsonb_set(
+               jsonb_set(
+                 COALESCE(json_field, '{}'::jsonb),
+                 '{ejecucion_v1}',
+                 COALESCE(json_field->'ejecucion_v1', '{}'::jsonb),
+                 true
+               ),
+               '{ejecucion_v1,ultimo_retorno_equipo}',
+               $2::jsonb,
+               true
+             )
              WHERE id_proyecto = $1;`,
-            [viajeTerminado.id_proyecto]
+            [viajeTerminado.id_proyecto, infoRetorno]
           );
         }
       } catch (eCierre) {
-        console.warn('[Retorno] Error liberando equipo o cerrando proyecto:', eCierre.message);
+        console.warn('[Retorno] Error liberando equipo o registrando retorno:', eCierre.message);
       }
     }
 

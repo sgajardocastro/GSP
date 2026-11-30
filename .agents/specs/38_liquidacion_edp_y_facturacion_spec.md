@@ -1,7 +1,7 @@
 # 📐 ESPECIFICACIÓN MAESTRA CANÓNICA UNIFICADA (SPEC-038 v3.0): CICLO INTEGRAL DE ESTADOS DE PAGO (EDP), CONCILIACIÓN MULTI-CORTE, DOSSIER PDF Y FACTURACIÓN DTE LAUDUS
 
 - **Documento Maestro:** `38_liquidacion_edp_y_facturacion_spec.md` (`SPEC-038`)
-- **Versión:** `v3.2.0` (Restauración de Desglose Horario/Glosas Comerciales EDP, Saneamiento SQL `1.00 GL`, Doble Candado Comercial vs RRHH y Edición de Fechas `REQ-1203` — 28 de Noviembre de 2026)
+- **Versión:** `v3.3.0` (Gobernanza de Cierre Operativo Explícito y Desacoplamiento Administrativo OT / EDP / ITS / RRHH — `REQ-1206` — 30 de Noviembre de 2026)
 - **Estado:** **ÚNICA FUENTE DE VERDAD VIGENTE DEL DOMINIO EDP & FACTURACIÓN**
 - **Especificaciones Absorbidas y Depreciadas por este Documento:** `SPEC-013`, `SPEC-027` *(sección EDP)*, `SPEC-040`, `SPEC-057` *(secciones 3.5 y 3.6 EDP/Facturación)*, `SPEC-059`, `SPEC-062`, `SPEC-099` *(sección EDP)*, `SPEC-103`, `SPEC-126`, `SPEC-127`, `SPEC-139`, `SPEC-141`.
 - **Esquemas PostgreSQL:** `sch_leangsp` (`DEV`) / `sch_leangsp_prod` (`PROD`)
@@ -40,12 +40,12 @@
    - **Libertad de Jornadas:** Registra trazabilidad **únicamente** en `tedp_estado_pago_reporte`, dejando `tedp_reporte_avance.id_edp = NULL`. Permite incluir cualquier jornada (incluso ya cobrada) sin bloqueo `409`, y deja las jornadas libres para futuros EDPs `DE_COBRO`.
    - **Hito Único:** Finaliza en `EMITIDO_INFORMATIVO` al visar Control de Gestión (Paso 1), con opción de envío por correo al mandante. **Jamás** entra a la bandeja de Contabilidad, **no** admite Facturas DTE (`HTTP 400`) y **no** descuenta saldos en cortes posteriores.
 
-### `INV-EDP-04`: Modalidades de Emisión (`tipo_emision`) y Regla de Cierre de OT
-| `tipo_emision` | Regla sobre Bolsa / Piso Mensual (ej. 180 hrs) | `cerrar_ot_al_facturar` | Efecto sobre `tpry_proyecto.id_proyecto_estado` al Facturar Conforme |
+### `INV-EDP-04`: Modalidades de Emisión (`tipo_emision`) y Regla de Cierre de OT *(Actualizado por `REQ-1206`)*
+| `tipo_emision` | Regla sobre Bolsa / Piso Mensual (ej. 180 hrs) | `cerrar_ot_al_facturar` (Por defecto) | Efecto sobre `tpry_proyecto.id_proyecto_estado` al Facturar Conforme (`FACTURADO_CONFORME`) |
 | :--- | :--- | :---: | :--- |
-| `PARCIAL_AVANCE` | **Suprime piso mensual**. Cobra exactamente $\sum \text{horas facturables reales}$ de los reports del corte. | `false` | **NO cierra la OT** (permanece activa en terreno/ejecución). |
-| `CIERRE_MENSUAL` | **Aplica piso contractual mensual** ($\max(\text{bolsa}, \sum \text{horas acumuladas})$) y descuenta EDPs previos. | `true` | Pasa a `7` (`Facturado`) solo si no quedan reportes activos sin liquidar. |
-| `TERMINO_ANTICIPADO` | **Suprime piso mensual por excepción auditable** (exige `motivo_excepcion` $\ge 10$ caracteres). | `true` | Cierra definitivamente la OT en `7` (`Facturado`). |
+| `PARCIAL_AVANCE` | **Suprime piso mensual**. Cobra exactamente $\sum \text{horas facturables reales}$ de los reports del corte. | `false` | **NO cierra la OT** (`id_proyecto_estado` permanece en `5` mientras continúe activa en terreno/ejecución). |
+| `CIERRE_MENSUAL` | **Aplica piso contractual mensual** ($\max(\text{bolsa}, \sum \text{horas acumuladas})$) y descuenta EDPs previos. | `false` | **Permanece en `5` si la OT sigue operativamente activa**, incluso si en ese instante existen `0` reports libres. Solo pasa a `7` (`Facturado`) si la OT ya estaba cerrada operativamente (`>= 6`) o si el corte marcó cierre explícito por retiro definitivo (`cerrar_ot_al_facturar = true`) y no quedan reports libres ni otros EDPs pendientes. |
+| `TERMINO_ANTICIPADO` | **Suprime piso mensual por excepción auditable** (exige `motivo_excepcion` $\ge 10$ caracteres). | `true` | Cierra definitivamente la OT en `7` (`Facturado`) al facturar conforme (si no quedan otros EDPs pendientes). |
 
 ### `INV-EDP-05`: Exclusión Estricta de Líneas Auxiliares Operativas No Comerciales y Consolidación de Relevo
 1. En `motorValorizacionService.js` (`conciliarEdpProyectoCanonica`), antes de clasificar equipos o líneas comerciales (`lineasFiltradas`), **se deben excluir obligatoriamente**:
@@ -222,6 +222,23 @@
      - Actualiza en `tedp_estado_pago`: `fecha_emision`, `fecha_corte_inicio`, `fecha_corte_fin` y `updated_at = NOW()` sin Zona Horaria desplazada (`DATE` / `YYYY-MM-DD`).
 3. **Eslabón 4 y 5 — Visualización en Consola Web y PDF Oficial (`edpPdfService.js`):**
    - Refresca instantáneamente el iframe de previsualización y los encabezados de `ModalCaratulaEDP.vue`, imprimiendo las fechas actualizadas en el Banner (`Fecha Emisión: DD/MM/YYYY`) y en la Caja 2 (`Período Cobro: DD/MM/YYYY al DD/MM/YYYY`) del PDF Oficial.
+
+### `INV-EDP-16`: Desacoplamiento Administrativo y Continuidad Operativa en Estado 5 — `INV-CIERRE-04` *(Ref. `REQ-1206` — 30-Nov-2026)*
+1. **Principio Rector (Continuidad de Faena en `Estado 5`):**
+   - En servicios prolongados o con cortes mensuales/parciales, la emisión y facturación DTE de uno o más EDPs es un evento **administrativo-contable**, completamente desacoplado del estado físico de la operación en terreno (`SPEC-020` `INV-CIERRE-01..04`).
+   - El hecho de haber facturado todos los reports generados hasta la fecha de corte (`0` reports libres en ese instante) **NO** implica término de servicio ni habilita cerrar la OT desde Contabilidad cuando la operación continúa abierta en `id_proyecto_estado = 5`.
+2. **Guardas Obligatorias en Backend (`estadoPagoController.js`):**
+   - **`emitirCorteEdp` (`POST /api/operaciones/edp/emitir-corte`):**
+     - Inicializa `cerrar_ot_al_facturar` según `INV-EDP-04`: `false` por defecto para `PARCIAL_AVANCE` y `CIERRE_MENSUAL` (salvo envío explícito `cerrar_ot_al_facturar: true` por retiro definitivo en campo); `true` por defecto para `TERMINO_ANTICIPADO`.
+   - **`firmarPasoEdp` (`POST /api/operaciones/edp/firmar-paso`) y `guardarSoporteDocumentalEDP` (`POST /api/operaciones/edp/soporte-documental`):**
+     - Al alcanzar `FACTURADO_CONFORME`, **prohibido** promover `tpry_proyecto.id_proyecto_estado` desde `5` a `7` (o `6`) cuando `cerrar_ot_al_facturar === false`.
+     - La transición a `id_proyecto_estado = 7` (`Facturado`) se ejecuta únicamente si:
+       1. No existen reports activos libres sin EDP ni otros EDPs activos pendientes de facturación, **Y**
+       2. Se cumple al menos una condición operativa habilitante: la OT ya se encontraba cerrada operativamente (`tpry_proyecto.id_proyecto_estado >= 6` por Vía A o Vía B de `SPEC-020 INV-CIERRE-03`) **o** el EDP posee `cerrar_ot_al_facturar === true` explícito.
+     - En cualquier otro caso, si la OT está en `id_proyecto_estado = 5`, permanece estrictamente en **`5` (En Ejecución / Faena)** habilitada para continuar recibiendo Reports Diarios PWA y futuros cortes de EDP.
+3. **Controles de Interfaz Web (`GestorOportunidades.vue` & `ModalCaratulaEDP.vue`):**
+   - **`GestorOportunidades.vue` (`ModalEmitirCorte`):** El switch/checkbox `[ ] Cerrar OT al facturar este EDP (Solo retiro definitivo de obra)` se inicializa **desmarcado (`false`) por defecto** tanto en `PARCIAL_AVANCE` como en `CIERRE_MENSUAL`, marcándose automáticamente en `true` únicamente en `TERMINO_ANTICIPADO`.
+   - **`ModalCaratulaEDP.vue`:** Cuando la OT asociada permanece operativamente activa (`id_proyecto_estado === 5` o `!edp.cerrar_ot_al_facturar`), despliega en cabecera un badge informativo explícito: **`OT Activa en Faena (Este EDP no cierra la operación)`**.
 
 ---
 

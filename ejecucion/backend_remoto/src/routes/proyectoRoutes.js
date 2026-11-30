@@ -45,6 +45,8 @@ router.post('/:id/generar-ot', proyectoController.generarOT);
 router.post('/:id/ot', proyectoController.generarOT);
 router.post('/:id/enviar-ot', proyectoController.enviarOT);
 router.post('/:id/reversar-a-cotizacion', proyectoController.reversarACotizacion);
+router.post('/:id/cerrar-operacion', proyectoController.cerrarOperacionProyecto);
+router.post('/:id/reabrir-operacion', proyectoController.reabrirOperacionProyecto);
 router.get('/:id_proyecto/its', itsController.getITS);
 
 // Spec 87: Solicitar V°B° Móvil de Gerencia (Omar - Web Token 1 Solo Uso)

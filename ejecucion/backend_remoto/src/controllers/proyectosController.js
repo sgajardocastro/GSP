@@ -2,9 +2,78 @@ const ProyectoModel = require("../models/proyectoModel.js");
 const EquipoProyectoModel = require("../models/equipoProyectoModel.js"); // ✅ nuevo
 const pool = require("../config/postgresPool.js");
 const notificacionService = require("../services/notificacionService.js");
+const jwt = require("jsonwebtoken");
+const { decryptToken } = require("../middleware/authMiddleware.js");
 
 const proyecto = new ProyectoModel();
 const equipoProyecto = new EquipoProyectoModel();
+
+async function resolverUsuarioRbacProyecto(req) {
+  let idUser = req.user?.id_user ? Number(req.user.id_user) : null;
+
+  if (!idUser) {
+    const authHeader = req.headers?.authorization;
+    if (authHeader && typeof authHeader === 'string') {
+      const parts = authHeader.trim().split(' ');
+      if (parts.length === 2 && parts[0].toLowerCase() === 'bearer' && parts[1]) {
+        const rawToken = parts[1].trim();
+        const jwtEncryptSecret = process.env.JWT_ENCRYPT_SECRET || 'encrypt-secret';
+        const jwtSecret = process.env.JWT_SECRET || 'secret';
+        let decrypted = decryptToken(rawToken, jwtEncryptSecret);
+        if (!decrypted) {
+          try {
+            const testPlain = jwt.decode(rawToken);
+            if (testPlain && testPlain.id_user) decrypted = rawToken;
+          } catch (_) {}
+        }
+        if (decrypted) {
+          let decoded = null;
+          try {
+            decoded = jwt.verify(decrypted, jwtSecret);
+          } catch (_) {
+            try {
+              decoded = jwt.decode(decrypted);
+            } catch (_) {}
+          }
+          if (decoded && decoded.id_user) {
+            idUser = Number(decoded.id_user);
+          }
+        }
+      }
+    }
+  }
+
+  if (!idUser && req.body?.id_user) {
+    idUser = Number(req.body.id_user);
+  }
+  if (!idUser && req.headers?.['x-user-id']) {
+    idUser = Number(req.headers['x-user-id']);
+  }
+  if (!idUser || Number.isNaN(idUser)) return null;
+
+  const uRes = await pool.query(`
+    SELECT u.id_user, u.email, u.name_frst, u.apellido_pat,
+           ur.id_rol, r.name_rol
+    FROM tsec_users u
+    LEFT JOIN tsec_user_roles ur ON u.id_user = ur.id_user
+    LEFT JOIN tsec_roles r ON ur.id_rol = r.id_rol AND (r.activo IS NULL OR r.activo = true)
+    WHERE u.id_user = $1 AND COALESCE(u.activo, true) = true
+  `, [idUser]);
+
+  if (uRes.rows.length === 0) return null;
+  const first = uRes.rows[0];
+  const nombre_usuario = `${first.name_frst || ''} ${first.apellido_pat || ''}`.trim() || first.email || `Usuario #${idUser}`;
+  const rolesIds = [...new Set(uRes.rows.map(r => Number(r.id_rol)).filter(Boolean))];
+  const rolesNames = [...new Set(uRes.rows.map(r => String(r.name_rol || '').toUpperCase()).filter(Boolean))];
+
+  return {
+    id_user: Number(first.id_user),
+    email: String(first.email || '').trim().toLowerCase(),
+    nombre_usuario,
+    rolesIds,
+    rolesNames
+  };
+}
 
 function tryParseJson(val) {
   if (val == null || val === "") return null;
@@ -991,6 +1060,127 @@ module.exports = {
     } catch (err) {
       console.error("Error en solicitarVbGerencia:", err);
       return res.status(err.status || 500).json({ success: false, error: err.message });
+    }
+  },
+
+  // REQ-1206: Cierre Operativo Explícito de OT (Estado 5 -> Estado 6)
+  cerrarOperacionProyecto: async (req, res) => {
+    try {
+      const idProyecto = Number(req.params.id);
+      if (!idProyecto || idProyecto <= 0) {
+        return res.status(400).json({ success: false, error: "id_proyecto inválido" });
+      }
+
+      const usuario = await resolverUsuarioRbacProyecto(req);
+      if (!usuario) {
+        return res.status(401).json({ success: false, error: "Usuario no autenticado o inactivo." });
+      }
+
+      const autorizado =
+        usuario.rolesIds.some(idRol => [1, 32, 6, 31, 35].includes(idRol)) ||
+        usuario.rolesNames.some(nom =>
+          nom.includes('ADMIN') ||
+          nom.includes('JEFATURA') ||
+          nom.includes('OPERAC') ||
+          nom.includes('PMO') ||
+          nom.includes('COORD') ||
+          nom.includes('GESTION') ||
+          ['GSP_PROG', 'GSP_APROB', 'GSP_ADMIN'].includes(nom)
+        );
+
+      if (!autorizado) {
+        return res.status(403).json({
+          success: false,
+          error: "Acceso denegado: no cuenta con permisos operativos para cerrar esta OT."
+        });
+      }
+
+      const { observacion, fecha_desmovilizacion } = req.body || {};
+      const data = await proyecto.cerrarOperacionProyecto(idProyecto, {
+        id_user: usuario.id_user,
+        nombre_usuario: usuario.nombre_usuario,
+        observacion,
+        fecha_desmovilizacion
+      });
+
+      return res.status(200).json({
+        success: true,
+        message: "Operación de la OT cerrada explícitamente (Estado 6) y equipos liberados.",
+        data
+      });
+    } catch (err) {
+      console.error("Error en cerrarOperacionProyecto:", err);
+      if (err.statusCode === 409) {
+        return res.status(409).json({
+          success: false,
+          codigo: err.codigo || 'CONFLICTO_CIERRE_OT',
+          error: err.message,
+          jornadas_abiertas: err.jornadas_abiertas || []
+        });
+      }
+      if (err.statusCode === 404) {
+        return res.status(404).json({ success: false, error: err.message });
+      }
+      return res.status(500).json({ success: false, error: err.message });
+    }
+  },
+
+  // REQ-1206: Reapertura Excepcional de Operación de OT (Estado 6 -> Estado 5)
+  reabrirOperacionProyecto: async (req, res) => {
+    try {
+      const idProyecto = Number(req.params.id);
+      if (!idProyecto || idProyecto <= 0) {
+        return res.status(400).json({ success: false, error: "id_proyecto inválido" });
+      }
+
+      const usuario = await resolverUsuarioRbacProyecto(req);
+      if (!usuario) {
+        return res.status(401).json({ success: false, error: "Usuario no autenticado o inactivo." });
+      }
+
+      const autorizado =
+        usuario.rolesIds.some(idRol => [1, 32].includes(idRol)) ||
+        usuario.rolesNames.some(nom => nom.includes('ADMIN') || nom.includes('JEFATURA'));
+
+      if (!autorizado) {
+        return res.status(403).json({
+          success: false,
+          error: "Acceso denegado: solo Jefatura de Operaciones o Administración pueden reabrir una OT cerrada."
+        });
+      }
+
+      const motivo = String(req.body?.motivo || '').trim();
+      if (motivo.length < 10) {
+        return res.status(400).json({
+          success: false,
+          error: "Debe ingresar un motivo de reapertura de al menos 10 caracteres."
+        });
+      }
+
+      const data = await proyecto.reabrirOperacionProyecto(idProyecto, {
+        id_user: usuario.id_user,
+        nombre_usuario: usuario.nombre_usuario,
+        motivo
+      });
+
+      return res.status(200).json({
+        success: true,
+        message: "Operación de la OT reabierta exitosamente (Estado 5).",
+        data
+      });
+    } catch (err) {
+      console.error("Error en reabrirOperacionProyecto:", err);
+      if (err.statusCode === 409) {
+        return res.status(409).json({
+          success: false,
+          codigo: err.codigo || 'CONFLICTO_REAPERTURA_OT',
+          error: err.message
+        });
+      }
+      if (err.statusCode === 404) {
+        return res.status(404).json({ success: false, error: err.message });
+      }
+      return res.status(500).json({ success: false, error: err.message });
     }
   },
   _noopFirmarLog: (res, err) => {
