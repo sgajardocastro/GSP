@@ -1,12 +1,12 @@
 # 📐 ESPECIFICACIÓN MAESTRA CANÓNICA UNIFICADA (SPEC-038 v3.0): CICLO INTEGRAL DE ESTADOS DE PAGO (EDP), CONCILIACIÓN MULTI-CORTE, DOSSIER PDF Y FACTURACIÓN DTE LAUDUS
 
 - **Documento Maestro:** `38_liquidacion_edp_y_facturacion_spec.md` (`SPEC-038`)
-- **Versión:** `v3.3.0` (Gobernanza de Cierre Operativo Explícito y Desacoplamiento Administrativo OT / EDP / ITS / RRHH — `REQ-1206` — 30 de Noviembre de 2026)
+- **Versión:** `v3.6.0` (Erradicación Total de `edp_ajustes_v1` en `tpry_proyecto.json_field`, Persistencia 100% Relacional de Borradores/Jornadas/Edición Manual y Reparación Crítica de Emisión/Validación EDP — `INV-EDP-21` / `REQ-1213` — 02 de Diciembre de 2026)
 - **Estado:** **ÚNICA FUENTE DE VERDAD VIGENTE DEL DOMINIO EDP & FACTURACIÓN**
 - **Especificaciones Absorbidas y Depreciadas por este Documento:** `SPEC-013`, `SPEC-027` *(sección EDP)*, `SPEC-040`, `SPEC-057` *(secciones 3.5 y 3.6 EDP/Facturación)*, `SPEC-059`, `SPEC-062`, `SPEC-099` *(sección EDP)*, `SPEC-103`, `SPEC-126`, `SPEC-127`, `SPEC-139`, `SPEC-141`.
 - **Esquemas PostgreSQL:** `sch_leangsp` (`DEV`) / `sch_leangsp_prod` (`PROD`)
 - **Archivos Gobernados:**
-  - Backend: `ejecucion/backend_remoto/src/services/motorValorizacionService.js`, `ejecucion/backend_remoto/src/controllers/estadoPagoController.js`, `ejecucion/backend_remoto/src/services/edpPdfService.js`, `ejecucion/backend_remoto/src/models/estadoPagoModel.js`, `ejecucion/backend_remoto/src/controllers/reportDiarioController.js`.
+  - Backend: `ejecucion/backend_remoto/src/routes/estadoPagoRoutes.js`, `ejecucion/backend_remoto/src/services/motorValorizacionService.js`, `ejecucion/backend_remoto/src/controllers/estadoPagoController.js`, `ejecucion/backend_remoto/src/services/edpPdfService.js`, `ejecucion/backend_remoto/src/models/estadoPagoModel.js`, `ejecucion/backend_remoto/src/controllers/reportDiarioController.js`.
   - Frontend: `ejecucion/frontend/src/views/CRM/GestorOportunidades.vue` (Subpestaña 7, Pasos 2-4), `ejecucion/frontend/src/components/Operaciones/ModalCaratulaEDP.vue`, `ejecucion/frontend/src/views/Torre.vue`, `ejecucion/frontend/src/components/Operaciones/PerspectivaContabilidad.vue`.
 
 > **REGLA CONSTITUCIONAL DE DOMINIO ÚNICO:** Queda terminantemente prohibido crear nuevos archivos `.md` separados para cambios, parches o evoluciones de Estados de Pago (EDP), su Carátula Web, su PDF Oficial o su Facturación DTE. Toda modificación presente o futura sobre EDP debe actualizar **este único archivo (`38_liquidacion_edp_y_facturacion_spec.md`)** manteniendo trazabilidad completa E2E (`Base de Datos -> Motor -> Controlador -> UI Web -> PDF Oficial`).
@@ -26,7 +26,7 @@
    - `1 Estado de Pago` $\leftrightarrow$ `M Reportes Diarios` (`tedp_estado_pago_reporte` + `tedp_reporte_avance.id_edp`).
    - `1 Estado de Pago` $\to$ `K Líneas de Detalle` (`tedp_estado_pago_detalle`).
    - `1 Estado de Pago` $\to$ `F Facturas DTE` (`tedp_factura_dte`).
-2. Queda prohibido persistir o leer estados de flujo de EDP (`edp_flujo_v1`, `liquidacion_v1`, `liquidacion_guardada`, `facturas_dte`) dentro de `tpry_proyecto.json_field`. En `tedp_estado_pago`, las columnas JSON heredadas (`edps_anteriores_json`, `snapshot_conciliacion_json`, `flujo_fes_json`, `facturas_dte`) permanecen en `NULL` en toda nueva operación.
+2. Queda **terminantemente prohibido** persistir o leer estados de flujo, borradores o ajustes de EDP (`edp_ajustes_v1`, `edp_flujo_v1`, `liquidacion_v1`, `liquidacion_guardada`, `facturas_dte`) dentro de `tpry_proyecto.json_field`. En `tedp_estado_pago`, las columnas JSON heredadas (`edps_anteriores_json`, `snapshot_conciliacion_json`, `flujo_fes_json`, `facturas_dte`, `ajustes_tesoreria`) permanecen estrictamente en `NULL` en toda nueva operación (`INV-EDP-21`).
 3. Excepción acotada a nivel OT: Las **Órdenes de Compra (`OC / HES`)** del cliente pertenecen a la OT comercial y continúan leyéndose/registrándose en el repositorio documental del proyecto (`ordenes_compra` / `oc_v1`) con constancia automática a Contabilidad.
 
 ### `INV-EDP-03`: Bifurcación `DE_COBRO` vs. `INFORMATIVO`
@@ -177,13 +177,12 @@
      - **Persistencia Relacional cuando existe `tedp_estado_pago` activo (`targetEdp`):**
        1. En transacción `BEGIN ... COMMIT`, ejecuta `DELETE FROM tedp_estado_pago_detalle WHERE id_edp = $1` e inserta en orden (`1..K`) cada fila de `lineas_ajustadas` en `tedp_estado_pago_detalle` (`id_edp`, `orden_linea`, `concepto`, `subtitulo`, `unidad_cobro`, `cantidad`, `precio_unitario`, `monto_subtotal`).
        2. Calcula `subtotalBase = SUM(monto_subtotal)` de las líneas guardadas; si `tipo_emision === 'PARCIAL_AVANCE'`, `nuevoNeto = Math.max(0, Math.round(subtotalBase - descuentoNum))`; si es `CIERRE_MENSUAL`, descuenta `monto_descuento_edp_anteriores`; calcula `nuevoIva = Math.round(nuevoNeto * 0.19)` y `nuevoTotal = nuevoNeto + nuevoIva`.
-       3. Actualiza `tedp_estado_pago` (`monto_subtotal_base`, `descuento_tesoreria`, `motivo_descuento`, `id_user_ajuste_tesoreria`, `monto_neto`, `monto_iva`, `monto_total`, `snapshot_conciliacion_json = jsonb_build_object('edicion_manual_lineas', true, 'editado_por', nombre_ajuste, 'fecha_edicion', NOW())`, `updated_at = NOW()`).
-     - **Fallback Pre-Emisión (cuando aún no existe corte en `tedp_estado_pago`):** Guarda `edp_ajustes_v1` con `edicion_manual_lineas: true` y `lineas_ajustadas` en `tpry_proyecto.json_field`, y al ejecutar `POST /api/operaciones/edp/emitir-corte` (`emitirCorteEdp`) materializa esas líneas en `tedp_estado_pago_detalle` + `snapshot_conciliacion_json = '{"edicion_manual_lineas":true}'::jsonb`.
+       3. Actualiza `tedp_estado_pago` (`monto_subtotal_base`, `descuento_tesoreria`, `motivo_descuento`, `id_user_ajuste_tesoreria`, `monto_neto`, `monto_iva`, `monto_total`, `edicion_manual_lineas = true`, `id_doc_pdf_edp = NULL`, manteniendo `snapshot_conciliacion_json = NULL`).
+     - **Auto-Materialización Relacional cuando `id_edp` es `null` (`Derogación Total de edp_ajustes_v1` — `INV-EDP-21`):** Si la OT aún no posee un EDP activo en `tedp_estado_pago`, `guardarAjustesTesoreria` invoca `asegurarEdpBorradorRelacional` para crear el registro `BORRADOR` en `tedp_estado_pago` + `tedp_estado_pago_detalle` + `tedp_estado_pago_reporte`. **Queda terminantemente prohibido escribir o leer `edp_ajustes_v1` en `tpry_proyecto.json_field`.**
 4. **Eslabón 4 y 5 — Respeto Absoluto en Motor SSOT, Visor Web, PDF Oficial, Contabilidad y BI (`motorValorizacionService.js` & `estadoPagoController.js`):**
    - En `calcularLiquidacionProyecto` (`motorValorizacionService.js`):
-     - Incluye `e.snapshot_conciliacion_json`, `e.descuento_tesoreria`, `e.motivo_descuento`, `e.id_user_ajuste_tesoreria` y `e.monto_subtotal_base` al consultar `tedp_estado_pago`.
-     - Si `targetEdp` posee `snapshot_conciliacion_json?.edicion_manual_lineas === true` (y existen filas en `tedp_estado_pago_detalle` para `targetEdp.id_edp`), **NO sobreescribe las líneas con `crm_v1.lineas_servicio`**: construye `lineas_conciliadas`, `detalles_pdf` y `resumen_financiero` directamente desde las filas persistidas en `tedp_estado_pago_detalle` + `targetEdp.descuento_tesoreria`.
-     - Igualmente, si no hay `targetEdp` pero `ajustesTesoreria?.edicion_manual_lineas === true && Array.isArray(ajustesTesoreria.lineas_ajustadas)` tiene filas, `conciliarEdpProyectoCanonica` construye `lineas_conciliadas`, `detalles_pdf` y `resumen_financiero` desde `ajustesTesoreria.lineas_ajustadas`.
+     - Incluye `e.edicion_manual_lineas`, `e.dias_respaldados_override`, `e.descuento_tesoreria`, `e.motivo_descuento`, `e.id_user_ajuste_tesoreria` y `e.monto_subtotal_base` al consultar `tedp_estado_pago`.
+     - Si `targetEdp` posee `Boolean(targetEdp.edicion_manual_lineas) === true` (o fallback histórico de solo lectura `targetEdp?.snapshot_conciliacion_json?.edicion_manual_lineas === true`) y existen filas en `tedp_estado_pago_detalle` para `targetEdp.id_edp`, **NO sobreescribe las líneas con `crm_v1.lineas_servicio`**: construye **simultáneamente `lineas_conciliadas`, `detalles_pdf` y `resumen_financiero`** desde las filas persistidas en `tedp_estado_pago_detalle` + `targetEdp.descuento_tesoreria` (`INV-EDP-21`).
    - En `generarPdfEdp` (`estadoPagoController.js`, líneas `1152-1166`):
      - Si `edp?.snapshot_conciliacion_json?.edicion_manual_lineas === true && detallesPersistidos.length > 0`, usa **obligatoriamente `detallesPersistidos`** (incluso en estado `BORRADOR`, `EN_CONTABILIDAD` u `OBSERVADO_CONTABILIDAD`), garantizando que el PDF descargado o previsualizado muestre al centavo las mismas líneas, glosas, cantidades y totales editados por Yiara en la Carátula Web.
 
@@ -246,7 +245,7 @@
 
 ### 2.1. Tabla Maestra `tedp_estado_pago`
 Columnas canónicas activas:
-- **Identificación y Corte:** `id_edp` (PK), `id_proyecto` (FK `tpry_proyecto`), `numero_edp`, `correlativo_edp`, `naturaleza_edp` (`'DE_COBRO' | 'INFORMATIVO'`), `tipo_emision` (`'PARCIAL_AVANCE' | 'CIERRE_MENSUAL' | 'TERMINO_ANTICIPADO'`), `cerrar_ot_al_facturar`, `incluir_traslado BOOLEAN NOT NULL DEFAULT true`, `incluir_anexos_dossier BOOLEAN NOT NULL DEFAULT false`, `fecha_emision`, `fecha_corte_inicio`, `fecha_corte_fin` (`CHECK fecha_corte_fin >= fecha_corte_inicio`), `dias_liquidados`, `horas_periodo`, `horas_acumuladas_fecha`.
+- **Identificación y Corte:** `id_edp` (PK), `id_proyecto` (FK `tpry_proyecto`), `numero_edp`, `correlativo_edp`, `naturaleza_edp` (`'DE_COBRO' | 'INFORMATIVO'`), `tipo_emision` (`'PARCIAL_AVANCE' | 'CIERRE_MENSUAL' | 'TERMINO_ANTICIPADO'`), `cerrar_ot_al_facturar`, `incluir_traslado BOOLEAN NOT NULL DEFAULT true`, `incluir_anexos_dossier BOOLEAN NOT NULL DEFAULT false`, `edicion_manual_lineas BOOLEAN NOT NULL DEFAULT false`, `dias_respaldados_override INTEGER NULL`, `fecha_emision`, `fecha_corte_inicio`, `fecha_corte_fin` (`CHECK fecha_corte_fin >= fecha_corte_inicio`), `dias_liquidados`, `horas_periodo`, `horas_acumuladas_fecha`.
 - **Montos y Saldos:** `monto_subtotal_base`, `descuento_tesoreria`, `motivo_descuento`, `id_user_ajuste_tesoreria`, `monto_acumulado_obra_neto`, `monto_descuento_edp_anteriores`, `monto_neto`, `monto_iva`, `monto_total`.
 - **Observaciones y Excepciones del Documento (Visibles en Web y PDF):**
   - `observaciones TEXT` *(Observación del corte / situación operativa o comercial visible para San Pablo y el Cliente)*.
@@ -286,11 +285,14 @@ Columnas canónicas activas:
    - Incluye control opcional `[x] Enviar copia al Cliente` con input editable de correo del mandante.
    - Si es `INFORMATIVO` $\to$ queda en `EMITIDO_INFORMATIVO` (fin del circuito).
    - Si es `DE_COBRO` $\to$ pasa a `EN_CONTABILIDAD` (`paso_actual = 2`) y envía correo oficial a Contabilidad (`Maritza Seguel`), Comercial responsable (`tpry_proyecto.id_usuario_creacion`), Gerencia (`Omar Ghiselini`), Coordinación (`Jonathan Castillo`) y Operaciones (`Jorge Ponce`), con `CC` a `Yiara Mendoza`, adjuntando Deep Link directo a Contabilidad (`/torre?view=contabilidad&id_proyecto={id}&id_edp={id_edp}&accion=caratula`) y enlace al PDF.
-2. **Hito 2 — Contabilidad y Facturación (Maritza Seguel):**
-   - **Camino A (Facturar y Firmar):** Sube 1 o $N$ PDFs de Factura Laudus (`/parsear-dte-pdf` + `/soporte-documental` $\to$ `tedp_factura_dte`).
-     - Si $0 < \sum \text{Neto DTE} < \text{Neto EDP}$ $\to$ `FACTURACION_PARCIAL`.
-     - Si $\sum \text{Neto DTE} \ge \text{Neto EDP}$ (o cierre expreso con firma Paso 2) $\to$ `FACTURADO_CONFORME` (`paso_actual = 3`). Requiere al menos 1 DTE cargado (`INV-EDP-CONTA-01`). Notifica al Comercial con el PDF de la factura adjunto.
-   - **Camino B (Devolver con Observaciones):** Acción `DEVOLVER` con motivo obligatorio $\to$ estado `OBSERVADO_CONTABILIDAD`, `paso_actual = 1`, limpia firma 1 y notifica a Yiara Mendoza con Deep Link directo para corrección y re-firma, **preservando intacta** la columna `observaciones` del corte.
+2. **Hito 2 — Contabilidad y Facturación (Desacoplado en 2 Dimensiones Ortogonales — `INV-EDP-20` / `REQ-1212`):**
+   - **Dimensión A — Subida de Factura(s) DTE Laudus (`Catalina Rain` / Equipo Facturación y Contabilidad — `POST /soporte-documental`):**
+     - Sube 1 o $N$ PDFs de Factura Laudus/SII (`/parsear-dte-pdf` + `/soporte-documental` $\to$ `tedp_factura_dte` con trazabilidad de `registrado_por`).
+     - **Prohibición de Auto-Aprobación:** Subir facturas **jamás** estampa `id_user_firma_2` ni auto-aprueba el EDP en `FACTURADO_CONFORME` si aún no existe firma FES de Contabilidad (`id_user_firma_2 IS NULL`). Mientras falte dicha firma, el EDP permanece en `EN_CONTABILIDAD` (si $\sum \text{Neto DTE} \ge \text{Neto EDP}$) o `FACTURACION_PARCIAL` (si $0 < \sum \text{Neto DTE} < \text{Neto EDP}$), notificando a `Maritza Seguel` para su aprobación formal. Si el EDP **ya** contaba con `id_user_firma_2 IS NOT NULL` previo y la factura cubre el 100% del neto, pasa deterministamente a `FACTURADO_CONFORME` (`paso_actual = 3`).
+   - **Dimensión B — Aprobación Formal FES de Contabilidad (`Maritza Seguel` / Jefatura Contabilidad o Administración — `POST /firmar-paso` con `paso = 2`):**
+     - Restringida por Segregación de Funciones (`HTTP 403 SEGREGACION_FUNCIONES_CONTA` para perfiles operativos de facturación como `Catalina Rain` / `Brenda Martínez`).
+     - **Orden Libre Sin Bloqueo Cruzado:** Maritza puede aprobar con su PIN FES **antes** de que Catalina emita/suba la factura (dejando `id_user_firma_2` estampado en `EN_CONTABILIDAD` y avisando a Catalina para facturar) **o después** de que Catalina haya subido la factura (pasando a `FACTURADO_CONFORME` si el saldo DTE está cubierto, o `FACTURACION_PARCIAL` si es parcial).
+   - **Camino Alternativo (Devolver con Observaciones):** Acción `DEVOLVER` (exclusiva de Aprobador Contabilidad y bloqueada con `HTTP 409` si existen DTEs activos sin desvincular) con motivo obligatorio $\to$ estado `OBSERVADO_CONTABILIDAD`, `paso_actual = 1`, limpia firmas 1 y 2 y notifica a Yiara Mendoza con Deep Link directo, **preservando intacta** la columna `observaciones` del corte.
 
 ---
 
@@ -330,6 +332,9 @@ Motor exclusivo: `xvfb-run wkhtmltopdf` (0% Puppeteer), tamaño A4 vertical:
 | `POST` | `/api/operaciones/edp/emitir-corte` | Emite un corte `DE_COBRO` o `INFORMATIVO`, guarda `observaciones`, `incluir_traslado` e `incluir_anexos_dossier`, calcula con `calcularLiquidacionProyecto` y vincula reportes. |
 | `PUT` | `/api/operaciones/edp/:id_edp/config-dossier` | Actualiza `tedp_estado_pago.incluir_anexos_dossier` (`INV-EDP-10`) y refresca la configuración del Dossier PDF Oficial. |
 | `PUT` | `/api/operaciones/edp/:id_edp/observaciones` | Actualiza `tedp_estado_pago.observaciones` mientras el EDP no esté cerrado en `FACTURADO_CONFORME`. |
+| `PUT` | `/api/operaciones/edp/:id_edp/fechas` | Actualiza `fecha_emision`, `fecha_corte_inicio`, `fecha_corte_fin` y `dias_respaldados_override` en `tedp_estado_pago` (`INV-EDP-15` & `INV-EDP-21`). |
+| `PUT` | `/api/operaciones/edp/:id_edp/jornadas` | Actualiza relacionalmente las jornadas (`reportes_ids`) vinculadas a un EDP en `BORRADOR` u `OBSERVADO_CONTABILIDAD` (`tedp_estado_pago_reporte` + `tedp_reporte_avance.id_edp`) y recalcula si `edicion_manual_lineas = false` (`INV-EDP-21`). |
+| `DELETE` | `/api/operaciones/edp/:id_edp/edicion-manual` | Limpia `edicion_manual_lineas = false` en un EDP no facturado y regenera `tedp_estado_pago_detalle` desde la cotización vigente y los reports del corte (`INV-EDP-21`). |
 | `POST` | `/api/operaciones/edp/:id_edp/anular-borrador` | Anula un EDP sin DTEs activos y libera sus reportes (`id_edp = NULL`). |
 | `GET` | `/api/operaciones/edp/:id_edp/pdf` | Compila y entrega el PDF Oficial de un EDP específico (recalculando si sigue en `BORRADOR`). Aplica candado RBAC `HTTP 403 EDP_NO_VISADO` a perfil `COMERCIAL` si `id_user_firma_1 IS NULL` o `BORRADOR` (`INV-EDP-12`). |
 | `GET` | `/api/operaciones/edp/proyecto/:id_proyecto/pdf` | Compila el PDF del EDP activo del proyecto (acepta `?id_edp=`). Aplica el mismo candado RBAC `HTTP 403 EDP_NO_VISADO` (`INV-EDP-12`). |
@@ -338,7 +343,7 @@ Motor exclusivo: `xvfb-run wkhtmltopdf` (0% Puppeteer), tamaño A4 vertical:
 | `DELETE` | `/api/operaciones/edp/:id_edp/dte/:id_factura_dte` | Elimina una Factura DTE errónea antes del cierre FES de Contabilidad y recalcula el estado del EDP. |
 | `POST` | `/api/operaciones/edp/parsear-dte-pdf` | Extrae automáticamente folio, RUTs, fecha y montos desde el PDF de Laudus/SII. |
 | `POST` | `/api/operaciones/edp/parsear-oc-pdf` | Extrae datos de OC y alerta discrepancias de RUT frente al cliente de la OT. |
-| `POST` | `/api/operaciones/edp/ajustes-tesoreria` | Guarda tarifas editadas o descuentos globales autorizados por Tesorería / Admin. |
+| `POST` | `/api/operaciones/edp/ajustes-tesoreria` | Persiste líneas editadas, fechas, observaciones o descuentos **exclusivamente en `tedp_estado_pago` + `tedp_estado_pago_detalle`** (auto-materializando `BORRADOR` si `id_edp = null`, `0%` uso de `tpry_proyecto.json_field` — `INV-EDP-21`). |
 | `POST` | `/api/operaciones/edp/solicitar-modificacion` | Crea solicitud formal `RFC` y notifica por Email + WhatsApp con Deep Link. |
 | `POST` | `/api/operaciones/edp/resolver-solicitud-modificacion` | Marca una solicitud `RFC` como `APLICADA` o `DESCARTADA`. |
 
@@ -352,3 +357,716 @@ Motor exclusivo: `xvfb-run wkhtmltopdf` (0% Puppeteer), tamaño A4 vertical:
 4. **Dossier Ejecutivo vs Extendido y Candado Anti-Draft (`INV-EDP-10` & `INV-12`):** Con `incluir_anexos_dossier = false` (checkbox por defecto), el PDF Oficial contiene carátula + exactamente 1 plana FES por report validado (`0` páginas residuales); al activar `incluir_anexos_dossier = true` vía `PUT /config-dossier`, no concatena ningún PDF preliminar sin sello `FES-REP-` o discrepante.
 5. **Consistencia Comercial al 100% en Traslados/Fletes (`INV-EDP-11`):** Todo traslado/flete incluido (`incluir_traslado !== false`) devenga `cantidad = 1` y `100%` del valor unitario en UI, BD y PDF, sin liquidaciones `0.5` / `50%`.
 6. **Gobernanza RBAC Pre-Hito 1 FES (`INV-EDP-12`):** Perfil `COMERCIAL` recibe bloqueo visual en UI y `HTTP 403 EDP_NO_VISADO` en ambos endpoints `/pdf` mientras el EDP esté en `BORRADOR` o `id_user_firma_1 IS NULL`; al firmar Hito 1 FES, la descarga se libera deterministamente.
+
+---
+
+## 7. Cierre Administrativo por Servicio Interno / Compensación Contable (`INV-EDP-13` / `REQ-1208`)
+
+1. **Principio Fundamental (`INV-EDP-13`):**  
+   Todo servicio ejecutado en terreno con maquinaria y tripulación propia que corresponda a movimientos internos de flota (traslados entre bases, mantenciones, apoyos de patio o servicios a empresas relacionadas del holding sin emisión de DTE tributario a terceros) puede liquidarse y cerrarse contablemente mediante la modalidad **`SERVICIO_INTERNO`** sin ingresar una factura tributaria falsa ni alterar la recaudación del SII/Laudus.
+
+2. **Prohibición Absoluta de Facturas Fantasmas en Base de Datos:**  
+   Queda **TERMINANTEMENTE PROHIBIDO** insertar registros ficticios en `tedp_factura_dte` (ej. folios `0`, `INTERNO`, `COMPENSADO` o montos inventados) para intentar forzar el cierre contable de un servicio interno.
+
+3. **Mecanismo de Cierre en EDP y Persistencia Relacional:**  
+   - En el endpoint `POST /api/operaciones/edp/soporte-documental`, cuando `modalidad_facturacion === 'SERVICIO_INTERNO'`:
+     - El payload requiere obligatoriamente: `motivo_compensacion` (glosa no vacía con al menos 5 caracteres) y `declarar_facturado = true`.
+     - Se actualiza el EDP objetivo marcando: `estado_edp = 'CERRADO_INTERNO'`, `paso_actual = 3`, `folio_factura_erp = 'SERVICIO INTERNO'` y se almacena la glosa en `observacion_devolucion` con fecha y usuario responsable.
+     - **CERO inserciones en `tedp_factura_dte`**.
+   - En `getPerspectivaContabilidad()`:
+     - El EDP con `estado_edp === 'CERRADO_INTERNO'` recalcula `saldo_pendiente_facturar = 0`.
+     - Semáforo contable: `semaforoContable = 'SERVICIO_INTERNO'`, etiqueta `Servicio Interno (Compensado $0)`.
+     - Se excluye automáticamente de la cartera de cuentas por cobrar y saldo pendiente por facturar de Contabilidad.
+
+4. **Transición Controlada de la OT (Estado 7):**  
+   - Al marcarse el EDP como `CERRADO_INTERNO`, si la OT no tiene jornadas abiertas en curso (`libres = 0`) ni otros EDPs pendientes, transiciona deterministamente a **`id_proyecto_estado = 7` (Facturado / Cerrado Administrativo)**.
+
+5. **Protección Integral de RRHH y Control de Gestión:**  
+   - Las horas de trabajo, sobretiempos y viáticos devengados por los operadores, riggers y choferes en los reports de terreno se mantienen 100% íntegros y liquidables en la sábana de RRHH (`PerspectivaContabilidad.vue` y `sabana_servicios`), sin verse disminuidos ni anulados por el hecho de ser un servicio interno.
+   - En el ITS, los costos operacionales reales de maquinaria y combustible se conservan para reflejar con veracidad el costo de la flota.
+
+---
+
+## 8. Liquidación RENTAL Diario y Mensual — Cobro Corrido Multi-Corte (`INV-EDP-17` / `REQ-1209`)
+
+1. **Principio Fundamental (`INV-EDP-17`):**
+   - Las OTs de categoría `RENTAL` (`linea_servicio = 'RENTAL'`, `sin_operador = true`) se liquidan por **período calendario corrido** sin requerir reports diarios de faena.
+   - Se permite emitir Estados de Pago (`DE_COBRO` o `INFORMATIVO`) con **`reportes_ids: []`**, respaldados por el linaje probatorio **`Período Contractual Rental`**.
+
+2. **Fórmulas Deterministas y Soporte Multi-Corte Mensual:**
+   - **Base Mensual Inmutable (`1 mes = 30 días`):**
+     - Para `Valor Fijo Diario`: $\text{Monto} = \text{dias\_arriendo\_cobrados} \times \text{tarifa\_diaria}$.
+     - Para `Valor Fijo Mensual`:
+       $$\text{meses\_enteros} = \left\lfloor \frac{\text{dias\_arriendo\_cobrados}}{30} \right\rfloor, \quad \text{dias\_extras} = \text{dias\_arriendo\_cobrados} \bmod 30$$
+       $$\text{Monto} = \text{meses\_enteros} \times \text{tarifa\_mensual} + \text{round}\!\left(\frac{\text{dias\_extras}}{30} \times \text{tarifa\_mensual}\right)$$
+   - **Multi-Corte Mensual Sin Cerrar la OT (`Estado 5`):**
+     - Una OT `RENTAL` de larga duración puede emitir múltiples cortes parciales mensuales (ej. Corte 1: días 1–30, Corte 2: días 31–60) manteniendo la OT en **`id_proyecto_estado = 5` (En Ejecución)** mientras siga en arriendo.
+     - Cada nuevo corte descuenta determinísticamente los días/montos ya cobrados en cortes `DE_COBRO` previos no anulados (`estado_edp <> 'ANULADO'`).
+
+3. **Los 5 Eslabones E2E (`INV-EDP-17` — EDP RENTAL):**
+   - **Eslabón 1 — Captura en UI (`SubpestanaLiquidacion.vue` / `ModalCaratulaEDP.vue`):**
+     - Para OTs `RENTAL`, habilita la emisión directa sin seleccionar reports (`reportes_ids = []`), solicitando `fecha_corte_inicio`, `fecha_corte_fin` y `dias_arriendo_cobrados` (con pre-cálculo automático de días corridos inclusivos y deducción de cortes previos).
+     - En `PerspectivaContabilidad.vue`, exhibe el semáforo **`EN_ARRIENDO_RENTAL`** mientras la OT `RENTAL` permanezca activa en `Estado 5`.
+   - **Eslabón 2 — Contrato API (`POST /api/operaciones/edp/emitir`, `GET /api/operaciones/edp/contabilidad`):**
+     - `POST /api/operaciones/edp/emitir` acepta `reportes_ids: []` cuando la OT es `RENTAL`, recibiendo `fecha_corte_inicio`, `fecha_corte_fin` y `dias_arriendo_cobrados`, validando solapamientos y aplicando la fórmula diaria o mensual (`base 30 días + proporcional (dias_extras / 30) * tarifa_mensual`).
+     - Asigna linaje probatorio `Período Contractual Rental` y mantiene `tpry_proyecto.id_proyecto_estado = 5` en cortes parciales mientras no exista cierre de operación.
+   - **Eslabón 3 — Persistencia Relacional PostgreSQL (`tedp_estado_pago`):**
+     - Columna `tedp_estado_pago.dias_arriendo_cobrados NUMERIC(10,2)` junto a `fecha_corte_inicio`, `fecha_corte_fin` y `monto_neto` calculado.
+   - **Eslabón 4 — Visualización Interna en Consola Web:**
+     - `ModalCaratulaEDP.vue` muestra el detalle del período corrido (`fecha_corte_inicio` a `fecha_corte_fin`), `dias_arriendo_cobrados`, el linaje `Período Contractual Rental` y el historial de cortes previos descontados. Contabilidad visualiza el semáforo `EN_ARRIENDO_RENTAL`.
+   - **Eslabón 5 — Salida en Documentos Oficiales PDF / Correo (`edpPdfService.js`):**
+     - Para EDPs `RENTAL`, `edpPdfService.js` renderiza la tabla **"Detalle de Período de Arriendo Corrido"** (período, días corridos cobrados, tarifa diaria/mensual base 30 días y monto neto), **omitiendo por completo** cualquier tabla vacía de jornadas de operador y excluyendo `100%` cualquier reporte interno (`es_reporte_interno = true`).
+     - **Invariante de Banda KPI para Servicios `VALOR_FIJO` y Días Calendario Únicos (`INV-EDP-18`):**
+       1. El conteo de días respaldados en la cabecera KPI del PDF de EDP se calcula sobre **fechas calendario únicas** (`COUNT(DISTINCT fecha_reporte::date)` de `reportsComerciales`), nunca sobre el número bruto de filas cuando operan múltiples equipos en una misma fecha.
+       2. Cuando el EDP corresponde exclusivamente a conceptos de Suma Alzada / Valor Fijo / Traslados (`totalHorasFacturables === 0` y ninguna línea tiene unidad horaria), `edpPdfService.js` oculta las cajas `0.0 HRS BASE + 0.0 HRS EXTRA` y `= 0.0 HRS FACTURABLES`, mostrando `Días de Servicio en Faena`, `Modalidad Contractual: VALOR FIJO / SUMA ALZADA` y `Respaldo Operativo`.
+       3. En `asignacionRecursosController.js` y `reportDiarioController.ejecutarRolloverAutomaticoJornadas`, todo equipo con rol de transporte auxiliar (`Cama Baja`, `Tracto`, `Camioneta`, `Flete`, `Traslado`, `Escolta`) fuerza `genera_report_diario = false`, impidiendo la creación automática de reports `CERRADO_POR_DEFECTO` sobre camiones de traslado.
+
+---
+
+## 9. Gobernanza Multi-EDP y Multi-Factura DTE por Servicio Mensual / Avance en Perspectiva Contabilidad (`INV-EDP-19` / `REQ-1210` — P0-2)
+
+### 9.1. Diagnóstico Forense y Hallazgos Empíricos de Base de Datos (`sch_leangsp` — Caso Metco `OT #36` / `GSP-2611-00007` y Barrido Transversal)
+1. **Caso Testigo Real Auditado (`id_proyecto = 36` / `GSP-2611-00007` — `METTCO SPA` — `PLANTA FERRERO- FUNDO CARACAS`, referido operativamente como negocio `007 / 7007`):**
+   - Contrato mensual activo en `id_proyecto_estado = 5`: `1 × CAMION PLUMA` (`180 hrs mínimas mensuales × $58.000 = $10.440.000`) + `1 × TRASLADO IDA/VUELTA` (`$200.000`), con `22` reports activos (`14` vinculados a EDPs y `8` libres).
+   - Registra **3 EDPs `DE_COBRO` activos** simultáneos en `tedp_estado_pago`:
+     - `id_edp = 2` (`EDP-036-01`, `PARCIAL_AVANCE`, `2026-11-04..2026-11-11`, `6` reports): `monto_neto = $2.043.000`, `estado_edp = 'FACTURADO_CONFORME'`, `folio_factura_erp = '9911901'`, **pero `0` filas en `tedp_factura_dte`** (único registro legacy sin respaldo relacional en `tedp_factura_dte` detectado en todo `sch_leangsp`).
+     - `id_edp = 3` (`EDP-036-02`, `CIERRE_MENSUAL`, `2026-11-12..2026-11-17`, `5` reports): `monto_neto = $8.597.000` (`$10.640.000` base acumulada $-$ `$2.043.000` deducido de `EDP-036-01`), `estado_edp = 'BORRADOR'`, `0` DTEs.
+     - `id_edp = 5` (`EDP-036-03`, `PARCIAL_AVANCE`, `2026-11-18..2026-11-20`, `3` reports): `monto_neto = $1.606.500`, `estado_edp = 'BORRADOR'`, `0` DTEs.
+2. **Universo Transversal Multi-EDP / Multi-DTE Detectado en `sch_leangsp` (`DEV`):**
+   - `OT #27` (`GSP-2611-1830-001` — Tren Alameda): `6` EDPs `DE_COBRO` + `3` EDPs con `naturaleza_edp = 'DE_COBRO'` pero `estado_edp = 'EMITIDO_INFORMATIVO'` (`EDP-027-01`, `EDP-027-03`, `EDP-027-06`) que contaminaban la suma de EDPs cobrables + `4` DTEs.
+   - `OT #33` (`GSP-2611-00004` — `METTCO SPA`): `3` EDPs `DE_COBRO` (`EDP-033-01`, `EDP-033-02`, `EDP-033-03`).
+   - `OT #108` (`GSP-2611-00054` — Ferrocarriles): `1` EDP `DE_COBRO` con `2` Facturas DTE (`F1-QA-20`, `F2-QA-20`) + `1` EDP `INFORMATIVO`.
+   - `OT #177` (`GSP-2612-00083`) y `OT #181` (`GSP-2612-00087` — Rental Mensual): `2` EDPs `DE_COBRO` cada una (`EDP-01` `FACTURADO_CONFORME` `$1.500.000` con DTE `#9912092` + `EDP-02` `BORRADOR` `$400.000`).
+3. **Seis Brechas Estructurales a Erradicar (`INV-EDP-19`):**
+   1. **Colapso visual y de estado a un único `edpPrincipalRel`:** `getPerspectivaContabilidad` colapsaba los $N$ EDPs de una OT en un solo `edpPrincipalRel`, y `PerspectivaContabilidad.vue` mostraba un único botón sintético `EDP-{id_proyecto}` sin desglose por corte.
+   2. **Subida de DTE sin selector de EDP Destino (`id_edp`):** `PerspectivaContabilidad.vue` invocaba `POST /operaciones/edp/proyecto/:id_proyecto/soporte-documental` sin `id_edp`, dejando que el backend eligiera heurísticamente un corte.
+   3. **Pérdida de `id_edp` al abrir `ModalCaratulaEDP.vue` desde `Torre.vue` o Deep Link:** `Torre.vue` llamaba `abrirCaratulaEdpPMO(p.id_proyecto)` ignorando `id_edp` tanto en el evento `@abrir-edp` como en `onEdpActualizadoPMO` y en `route.query.id_edp`, y `ModalCaratulaEDP.vue` carecía de barra de conmutación rápida cuando `estados_pago.length > 1`.
+   4. **Contaminación de `EMITIDO_INFORMATIVO` en `edpsBdRes`:** Registros históricos con `estado_edp = 'EMITIDO_INFORMATIVO'` entraban al cálculo de `monto_edp_neto` porque solo se filtraba `naturaleza_edp != 'INFORMATIVO'`.
+   5. **Descuadre contable por folio ERP legacy sin fila en `tedp_factura_dte` (`EDP-036-01`):** Al coexistir un EDP con `folio_factura_erp` sin fila en `tedp_factura_dte` junto a nuevos EDPs con DTEs relacionales, el monto facturado de `EDP-036-01` se sobreescribía o desaparecía.
+   6. **Estampado global erróneo de `factura_nro` sobre todos los reports de la OT:** En `getPerspectivaContabilidad` (`repsRes`), no se seleccionaba `ra.id_edp` y se estampaba `facturaNumero` (todos los folios del proyecto) sobre todas las jornadas del servicio, marcando falsamente como facturados los reports de meses posteriores aún en borrador o libres.
+
+---
+
+### 9.2. Definición Exhaustiva de los 5 Eslabones E2E (`INV-EDP-19`)
+
+#### Eslabón 1 — Captura en UI (`PerspectivaContabilidad.vue` & `ModalCaratulaEDP.vue`)
+1. **Selector Obligatorio de EDP Destino en Modal de Facturas DTE (`PerspectivaContabilidad.vue`, `modalDoc.tipo === 'DTE'`):**
+   - **Perfiles Habilitados (RBAC):** `CONTABILIDAD / TESORERÍA` (`id_rol IN (6, 33)`), `ADMIN / SUPER_ADMIN` (`id_rol = 1`), `CONTROL DE GESTIÓN / PMO` (`id_rol IN (31, 32, 35)`) y `JEFATURA OPERACIONES`.
+   - **Universo de EDPs Elegibles (`edpsFacturablesModal`):** Lista de `modalDoc.proceso.estados_pago_lista` con `naturaleza_edp === 'DE_COBRO'`, `estado_edp !== 'ANULADO'`, `estado_edp !== 'EMITIDO_INFORMATIVO'` y `estado_edp !== 'CERRADO_INTERNO'`. Se priorizan visualmente los pendientes de facturar (`saldo_pendiente_edp > 0` o `estado_edp !== 'FACTURADO_CONFORME'`), permitiendo seleccionar también un EDP con `FACTURACION_PARCIAL` o adjuntar una factura complementaria.
+   - **Regla de Preselección e Interacción (`formSoporte.id_edp`):**
+     - Si `abrirModalDoc('DTE', proceso, edpObjetivo)` recibe un `edpObjetivo` explícito (clic desde la sub-fila expandida de un EDP concreto), inicializa `formSoporte.id_edp = edpObjetivo.id_edp`.
+     - Si se abre a nivel de fila OT y existe **exactamente `1` EDP pendiente de facturación** (`edpsPendientesFacturar.length === 1`), inicializa automáticamente `formSoporte.id_edp = edpsPendientesFacturar[0].id_edp`.
+     - Si existen **`2` o más EDPs pendientes de facturación** y no se indicó `edpObjetivo`, `formSoporte.id_edp` inicia en `null` (`""`), desplegando en el `<select>` el placeholder obligatorio `-- Seleccione el Estado de Pago (EDP) a facturar * --` con borde ámbar de atención.
+   - **Recálculo Reactivo al Cambiar `formSoporte.id_edp` (`onCambioEdpDestinoModal`):**
+     - Si aún no se ha parseado un PDF (`!formSoporte.reconocido_auto`), actualiza `formSoporte.monto_facturado = edpSel.saldo_pendiente_edp > 0 ? edpSel.saldo_pendiente_edp : edpSel.monto_neto`, recalcula `monto_iva` (`19%`) y `monto_total`, y ajusta la comparación de `cubreTotal` en `onSeleccionarPdfFactura` contra el **`saldo_pendiente_edp` del EDP seleccionado** (nunca contra el saldo global de toda la OT).
+   - **Validación Bloqueante en Botón Guardar:**
+     - Cuando `formSoporte.modalidad_facturacion !== 'SERVICIO_INTERNO'`, el botón `Guardar y Asociar Factura DTE` permanece **deshabilitado (`:disabled`)** si `!formSoporte.id_edp` (cuando la OT tiene EDPs emitidos) o si `!formSoporte.factura_numero`. Si la OT no posee ningún EDP `DE_COBRO` emitido, muestra aviso bloqueante indicando que Control de Gestión debe emitir primero el corte EDP.
+2. **Conmutador de Cortes EDP en Cabecera de `ModalCaratulaEDP.vue`:**
+   - Cuando `(edpData?.estados_pago || []).length > 1`, renderiza bajo la cabecera principal una barra horizontal de píldoras clicables con todos los cortes del proyecto (`EDP-036-01 · $2.043.000 · Facturado`, `EDP-036-02 · $8.597.000 · Borrador`, etc.), resaltando el `idEdpActivo` actual y emitiendo `@seleccionar-edp="edp.id_edp"` al hacer clic en otro corte.
+
+#### Eslabón 2 — Contratos API (`estadoPagoController.js` & `reportDiarioController.js`)
+1. **`GET /api/operaciones/edp/perspectiva-contabilidad` (`estadoPagoController.getPerspectivaContabilidad`):**
+   - En `repsRes` (consulta SQL `tedp_reporte_avance`, L4071), añade **`ra.id_edp`** al `SELECT`.
+   - En `edpsBdRes` (consulta SQL `tedp_estado_pago`, L4352-4353), aplica filtro estricto:
+     ```sql
+     WHERE COALESCE(e.estado_edp, '') NOT IN ('ANULADO', 'EMITIDO_INFORMATIVO')
+       AND COALESCE(e.naturaleza_edp, 'DE_COBRO') = 'DE_COBRO'
+     ```
+   - Indexa `dtesPorEdp` (`Map<Number, Array<DTE>>`) además de `dtesPorProyecto`, garantizando en cada factura `id_edp` y `numero_edp`.
+   - Para cada EDP `e` de `edpsPorProyecto.get(p.id_proyecto)` construye un objeto enriquecido canónico en `estados_pago_lista`:
+     ```json
+     {
+       "id_edp": 2,
+       "id_proyecto": 36,
+       "correlativo_edp": 1,
+       "numero_edp": "EDP-036-01",
+       "tipo_emision": "PARCIAL_AVANCE",
+       "naturaleza_edp": "DE_COBRO",
+       "estado_edp": "FACTURADO_CONFORME",
+       "paso_actual": 3,
+       "fecha_corte_inicio": "2026-11-04",
+       "fecha_corte_fin": "2026-11-11",
+       "total_reportes_agrupados": 6,
+       "monto_neto": 2043000,
+       "monto_iva": 388170,
+       "monto_total": 2431170,
+       "monto_facturado_edp": 2043000,
+       "saldo_pendiente_edp": 0,
+       "folio_factura_erp": "9911901",
+       "facturas_dte": [],
+       "facturas_count": 1,
+       "firma_1_analista": {},
+       "firma_2_contabilidad": null,
+       "observacion_devolucion": null,
+       "visado_hito_1": true,
+       "habilitado_facturar_edp": false
+     }
+     ```
+     *Regla matemática exacta por EDP:*
+     - `dtesEdp = dtesPorEdp.get(Number(e.id_edp)) || []`
+     - `sumaDtesEdp = dtesEdp.reduce((acc, f) => acc + Math.round(Number(f.monto_neto || 0)), 0)`
+     - `tieneFolioLegacySinDte = dtesEdp.length === 0 && Boolean(e.folio_factura_erp) && e.folio_factura_erp !== 'SERVICIO INTERNO' && e.estado_edp === 'FACTURADO_CONFORME'`
+     - `monto_facturado_edp = e.estado_edp === 'CERRADO_INTERNO' ? 0 : (sumaDtesEdp > 0 ? sumaDtesEdp : (tieneFolioLegacySinDte ? Math.round(Number(e.monto_neto || 0)) : 0))`
+     - `saldo_pendiente_edp = e.estado_edp === 'CERRADO_INTERNO' ? 0 : Math.max(0, Math.round(Number(e.monto_neto || 0)) - monto_facturado_edp)`
+     - `visado_hito_1 = Boolean(e.id_user_firma_1 || e.firma_1_analista || ['EN_CONTABILIDAD', 'FACTURACION_PARCIAL', 'FACTURADO_CONFORME'].includes(e.estado_edp))`
+     - `habilitado_facturar_edp = Boolean(e.estado_edp !== 'CERRADO_INTERNO' && !['OBSERVADO_CONTABILIDAD', 'DEVUELTO_CONTABILIDAD'].includes(e.estado_edp) && (e.estado_edp !== 'FACTURADO_CONFORME' || saldo_pendiente_edp > 0) && (!requiereOcHes || tieneOc))`
+   - **Totales Agregados del Proyecto con Precisión Multi-EDP:**
+     - `edps_count = edpsProyectoLista.length`
+     - `edps_facturados_count = edpsProyectoLista.filter(e => e.estado_edp === 'FACTURADO_CONFORME' || e.estado_edp === 'CERRADO_INTERNO').length`
+     - `edps_pendientes_facturar_count = edpsProyectoLista.filter(e => e.estado_edp !== 'FACTURADO_CONFORME' && e.estado_edp !== 'CERRADO_INTERNO').length`
+     - Cuando `edpsProyectoLista.length > 0`:
+       - `montoEdpEmitido = sumaEdpsNeto` ($\sum \text{e.monto\_neto}$ de todos los EDPs `DE_COBRO` activos del proyecto).
+       - `montoFacturadoNeto = edpsProyectoLista.reduce((acc, e) => acc + e.monto_facturado_edp, 0)` (garantizando que ningún EDP facturado se pierda ni pise a otro).
+       - `saldoPendienteFacturar = edpsProyectoLista.reduce((acc, e) => acc + e.saldo_pendiente_edp, 0)`.
+       - `saldo_exigible_inmediato = edpsProyectoLista.filter(e => e.habilitado_facturar_edp && e.visado_hito_1).reduce((acc, e) => acc + e.saldo_pendiente_edp, 0)`.
+     - **Semáforo Contable Multi-EDP (`semaforo_contable` / `semaforo_label`):**
+       - Si `edpsProyectoLista.length > 1`:
+         - Si `todosEdpsFacturados && Number(p.id_proyecto_estado) >= 6 && reportsLibresCount === 0` $\to$ `FACTURADO` (`100% Facturado (${edps_count} EDPs · ${facturasDteLista.length || edps_facturados_count} DTE)`).
+         - Si `todosEdpsFacturados && (Number(p.id_proyecto_estado) === 5 || reportsLibresCount > 0)` $\to$ `FACTURACION_PARCIAL` o `MENSUAL_AL_DIA_EN_FAENA` (`Cortes Emitidos Facturados (${edps_facturados_count}/${edps_count} EDPs) · Continúa en Faena`).
+         - Si `edps_facturados_count > 0 && edps_pendientes_facturar_count > 0` $\to$ `FACTURACION_PARCIAL` (`Multi-EDP: ${edps_facturados_count}/${edps_count} Facturados · Saldo EDP $${saldoPendienteFacturar.toLocaleString('es-CL')}`).
+   - **Imputación Exacta de `factura_nro` por Report (`Submenú 2` y `Planilla SERVICIOS`):**
+     - Para cada `rep` de `repsProyecto`:
+       - Si `rep.id_edp` existe en `edpsMapById`: `facturaReport = foliosDteDelEdp(rep.id_edp) || (edpRow.folio_factura_erp !== 'SERVICIO INTERNO' ? edpRow.folio_factura_erp : '') || ''`.
+       - Si `rep.id_edp IS NULL`:
+         - Si la OT tiene `edpsProyectoLista.length === 0` y `tieneFacturasEmitidas` (caso histórico sin EDP formal): usa `facturaNumero`.
+         - Si la OT opera con EDPs (`edpsProyectoLista.length > 0`): `facturaReport = ''` (en `detalleJornadasPersonal`) y `facturado = 'N'`, `esta = reportValidadoFlag ? 'V' : 'P'` (en `hojaServicios`). **Prohibido estampar facturas de meses anteriores a jornadas nuevas no liquidadas.**
+2. **`POST /api/operaciones/edp/proyecto/:id_proyecto/soporte-documental` y `POST /api/operaciones/edp/soporte-documental` (`estadoPagoController.guardarSoporteDocumentalEDP`):**
+   - Acepta `{ id_proyecto, id_edp, id_user, oc, factura, declarar_facturado, modalidad_facturacion, motivo_compensacion }`.
+   - **Validación de Integridad Relacional Cruzada (Fail-Closed):**
+     - Si viene `requestedIdEdp`: verifica `Number(targetEdp.id_proyecto) === Number(id_proyecto)`; si no coincide, rechaza con **`HTTP 400 Bad Request`**: `{ success: false, code: 'EDP_PROYECTO_MISMATCH', message: 'El Estado de Pago seleccionado no pertenece a esta Orden de Trabajo.' }`.
+     - Si **NO** viene `requestedIdEdp` al subir una `factura`: consulta cuántos EDPs `DE_COBRO` activos (`estado_edp NOT IN ('ANULADO', 'EMITIDO_INFORMATIVO', 'CERRADO_INTERNO', 'FACTURADO_CONFORME')`) existen en `id_proyecto`. Si existen **`2` o más** (o si hay $\ge 2$ EDPs `DE_COBRO` en total y ninguno predefinido), rechaza con **`HTTP 400 Bad Request`**: `{ success: false, code: 'EDP_DESTINO_REQUERIDO', message: 'Este servicio posee múltiples Estados de Pago activos. Debe seleccionar explícitamente a qué EDP se asocia la factura DTE.' }`.
+   - **Cálculo de Cierre Exclusivo del EDP Seleccionado:**
+     - `esCierreTotalEdp`: cuando `modalidad_facturacion === 'CIERRE_TOTAL'` o `declarar_facturado === true` o `sumaNetoEdp >= montoNetoEdp`, cierra en `FACTURADO_CONFORME` **únicamente `targetEdp.id_edp`**, dejando intactos los demás EDPs (`BORRADOR`, `EN_CONTABILIDAD`, `FACTURACION_PARCIAL`) del mismo servicio mensual.
+     - En `modalidad_facturacion === 'MENSUALIDAD'`: si `sumaNetoEdp >= montoNetoEdp`, ese corte mensual (`targetEdp`) queda `FACTURADO_CONFORME`, mientras la OT permanece en `id_proyecto_estado = 5` (`INV-EDP-16`) abierta para los meses siguientes.
+3. **`GET /api/operaciones/report/edp/resumen/:id_proyecto?id_edp=:id_edp` (`reportDiarioController.getResumenEDP`):**
+   - Ya soporta `?id_edp=`; `Torre.vue` propaga obligatoriamente `?id_edp=${idEdp}` cuando `idEdp` esté definido.
+
+#### Eslabón 3 — Persistencia Relacional PostgreSQL y Datafix Sistémico (`sch_leangsp` / `sch_leangsp_prod`)
+1. **Esquema Relacional (Sin DDL destructivo; 100% compatible con tablas vigentes):**
+   - `tedp_estado_pago` (`1 OT -> N EDPs`) + `tedp_factura_dte` (`1 EDP -> F Facturas DTE`, FK `id_edp` y FK `id_proyecto`) + `tedp_reporte_avance.id_edp`.
+2. **Datafix SQL Sistémico Idempotente (`Mandato Constitucional Artículo 3.3`):**
+   - Se ejecuta consulta de auditoría e inserción idempotente sobre todo registro en `tedp_estado_pago` que cumpla:
+     - `COALESCE(estado_edp, '') != 'ANULADO'`
+     - `folio_factura_erp IS NOT NULL AND TRIM(folio_factura_erp) != '' AND folio_factura_erp != 'SERVICIO INTERNO'`
+     - `NOT EXISTS (SELECT 1 FROM tedp_factura_dte d WHERE d.id_edp = e.id_edp)`
+   - En `DEV` (`sch_leangsp`), regulariza `id_edp = 2` (`EDP-036-01`, `OT #36` `GSP-2611-00007` — `METTCO SPA`), insertando en `tedp_factura_dte`:
+     - `id_edp = 2`, `id_proyecto = 36`, `folio_dte = '9911901'`, `tipo_dte = 33`,
+     - `rut_emisor = '52.004.162-1'`, `razon_social_emisor = 'Grúas San Pablo'`,
+     - `rut_receptor` y `razon_social_receptor` desde `tpar_empresas` de `OT #36` (`METTCO SPA`),
+     - `fecha_emision = COALESCE(e.fecha_facturacion_erp, e.fecha_emision, CURRENT_DATE)`,
+     - `monto_neto = 2043000`, `monto_iva = 388170`, `monto_total = 2431170`, `formato_detectado = 'REGULARIZACION_ERP'`, `observaciones = 'Backfill relacional REQ-1210 desde tedp_estado_pago.folio_factura_erp'`.
+
+#### Eslabón 4 — Visualización Interna en Consola Web (`PerspectivaContabilidad.vue`, `Torre.vue`, `ModalCaratulaEDP.vue`)
+1. **Tabla Principal de Procesos (`PerspectivaContabilidad.vue` — Opción A Aprobada: 1 Fila Maestra por OT + Chips por EDP + Sub-fila Expandible):**
+   - **Columna 3 (Respaldo Documental $\to$ Fila 2: Expedientes EDP):**
+     - **Caso `0` EDPs emitidos:** Muestra badge tenue `Sin EDP emitido` (o acceso a previsualización preliminar si existen reports validados).
+     - **Caso `1` EDP emitido (`p.estados_pago_lista.length === 1`):** Muestra el botón con el folio real `📑 {{ edp.numero_edp }} ↗` (invocando `/api/operaciones/edp/${edp.id_edp}/pdf`), acompañado de sus badges `1°Ctl` y `2°Conta` y, si tiene DTEs, chip `🧾 {{ edp.facturas_count }} DTE`.
+     - **Caso `>= 2` EDPs emitidos (`p.estados_pago_lista.length > 1`):**
+       - Renderiza chips compactos individuales por cada EDP con semáforo cromático de estado:
+         - Verde esmeralda (`FACTURADO_CONFORME`): `{{ edp.numero_edp }} ✓ #{{ edp.folio_factura_erp }}`
+         - Púrpura (`FACTURACION_PARCIAL`): `{{ edp.numero_edp }} 🟣 Parcial`
+         - Ámbar (`EN_CONTABILIDAD` / visado Hito 1): `{{ edp.numero_edp }} ⏳ Conta`
+         - Rojo (`OBSERVADO_CONTABILIDAD`): `{{ edp.numero_edp }} ↩️ Obs`
+         - Gris pizarra (`BORRADOR`): `{{ edp.numero_edp }} 📝 Borr.`
+       - Renderiza botón desplegable **`[ ▾ Desglosar {{ p.estados_pago_lista.length }} EDPs / {{ p.facturas_count }} Facturas ]`** que alterna `filasExpandidas[p.id_proyecto]`.
+   - **Sub-fila Expandible de Cuenta Corriente Multi-EDP (`<tr v-if="filasExpandidas[p.id_proyecto]">` con `colspan="5"`):**
+     - Renderiza `v-for="p in procesosFiltradosTabla"` envolviendo en `<template :key="p.id_proyecto">` la `<tr>` principal y la `<tr>` expandible condicional con una sub-tabla limpia (`bg-[#060a14] border-y border-amber-500/25`) donde **cada fila es 1 EDP real del servicio**:
+       1. **Corte / Período:** `{{ edp.numero_edp }}` + badge modalidad (`Mensual` / `Avance` / `Término`) + rango `{{ edp.fecha_corte_inicio }} al {{ edp.fecha_corte_fin }}` + `({{ edp.total_reportes_agrupados }} reports)`.
+       2. **Circuito FES:** Badges `1° Control Gestión` y `2° Contabilidad`.
+       3. **Montos del Corte:** `Neto EDP: {{ fmtCLP(edp.monto_neto) }}` | `Facturado: {{ fmtCLP(edp.monto_facturado_edp) }}` | `Saldo EDP: {{ fmtCLP(edp.saldo_pendiente_edp) }}`.
+       4. **Facturas DTE Asociadas a este EDP:** Lista de píldoras `🧾 #{{ dte.folio_dte }} ({{ fmtCLP(dte.monto_neto) }}) ↗` (clic abre el PDF de esa factura si tiene `archivo_url`, o el Modal DTE en su defecto).
+       5. **Acciones 1-Clic por EDP:**
+          - `[ 📄 PDF EDP ↗ ]` $\to$ `abrirPdfEdpIndividual(edp.id_edp)` (`/api/operaciones/edp/${edp.id_edp}/pdf`).
+          - `[ 🔏 Carátula ]` $\to$ `$emit('abrir-edp', { ...p, id_edp: edp.id_edp })` (abre `ModalCaratulaEDP` posicionado exactamente en ese `id_edp`).
+          - `[ 🧾 + Facturar EDP ]` (visible si `edp.saldo_pendiente_edp > 0` y `edp.estado_edp !== 'CERRADO_INTERNO'` y `(!p.requiere_oc_hes || p.tiene_oc)`) $\to$ `abrirModalDoc('DTE', p, edp)` (abre Modal DTE con ese `id_edp` preseleccionado y su saldo precargado).
+   - **Columna 5 (Acción Requerida a Nivel Fila OT):**
+     - Cuando `p.estados_pago_lista.length > 1`, si existen EDPs pendientes de facturar, muestra botón primario `🧾 Cargar Factura Laudus` (con indicador `{{ p.edps_pendientes_facturar_count }} EDP pend.`) y, si además ya existen facturas cargadas en cortes anteriores (`p.facturas_count > 0`), muestra acceso rápido secundario `📄 Ver {{ p.facturas_count }} DTE(s) / Desglose` para no ocultar jamás las facturas previas mientras el mes siguiente está en curso.
+   - **Modal Historial y Carga de Facturas DTE (`modalDoc.tipo === 'DTE'`):**
+     - **Bloque 2 (Historial):** Cada factura exhibe insignia **`📑 {{ dte.numero_edp || ('EDP #' + dte.id_edp) }}`**.
+     - **Bloque 3 (Carga):** Incorpora arriba el **Selector Obligatorio de EDP Destino (`formSoporte.id_edp`)** con período, neto, ya facturado y saldo pendiente de cada corte elegible, enviando `id_edp: Number(formSoporte.value.id_edp)` en el payload de `POST /operaciones/edp/proyecto/:id_proyecto/soporte-documental`.
+2. **Enrutamiento Exacto en `Torre.vue`, `ModalCaratulaEDP.vue`, `GestorOportunidades.vue` y `ControlOperativoVivo.vue`:**
+   - `Torre.vue`:
+     - `@abrir-edp="(p) => abrirCaratulaEdpPMO(p.id_proyecto, p.id_edp || p.edp_pendiente_conta?.id_edp || null)"`
+     - `abrirCaratulaEdpPMO(idProyecto, idEdp = null)` invoca `GET /operaciones/report/edp/resumen/${idProyecto}${idEdp ? '?id_edp=' + idEdp : ''}`.
+     - `onEdpActualizadoPMO` preserva `?id_edp=${edpDataPMO.value?.id_edp || ''}` al refrescar.
+     - En `<ModalCaratulaEDP>`, vincula `@seleccionar-edp="(nuevoIdEdp) => abrirCaratulaEdpPMO(edpDataPMO?.proyecto?.id_proyecto || edpDataPMO?.id_proyecto, nuevoIdEdp)"` (y análogo en `GestorOportunidades.vue` / `ControlOperativoVivo.vue` si el usuario conmuta de corte).
+     - En Deep Link (`accionParam === 'caratula' || accionParam === 'edp'`), pasa `route.query.id_edp ? Number(route.query.id_edp) : null` a `abrirCaratulaEdpPMO`.
+
+#### Eslabón 5 — Salida en Documentos Oficiales PDF, Excel y Notificaciones
+1. **PDF Oficial por Corte EDP (`GET /api/operaciones/edp/:id_edp/pdf`):**
+   - Cada EDP de un servicio mensual compila su propio expediente PDF aislado con sus jornadas, su liquidación (`PARCIAL_AVANCE` o `CIERRE_MENSUAL` con deducción de EDPs anteriores) y **exclusivamente los folios DTE asociados a ese `id_edp`**.
+2. **Exportación Excel Contable (`PerspectivaContabilidad.vue` $\to$ `exportarExcelActivo`):**
+   - En `GSP_Contabilidad_Procesos_{fecha}.xlsx`:
+     - Hoja 1 (`Avance_Procesos`): añade columnas `Cant. EDPs` y `Folios EDPs` manteniendo cuadratura exacta.
+     - Hoja 2 (`Detalle_EDPs_y_DTEs`): desglosa **1 fila por cada EDP emitido** con período, estado, firmas, monto neto EDP, monto facturado EDP, saldo pendiente EDP y folios DTE asociados.
+3. **Notificación por Correo al Ejecutivo Comercial y Deep Links:**
+   - Al cargar cada factura DTE sobre un corte (`guardarSoporteDocumentalEDP`), el correo indica explícitamente el `Estado de Pago: EDP-XXX-YY` imputado y adjunta el PDF de dicha factura; los Deep Links `?id_edp=` abren el corte exacto en consola.
+
+---
+
+### 9.3. Plan de Ejecución Modular para Agentes Livianos (Work Packages sin Colisión de Archivos)
+
+| Paquete | Rol Agente Liviano | Archivos Exclusivos Autorizados | Entregable y Verificación |
+| :--- | :--- | :--- | :--- |
+| **`WP-1`** | Backend & SQL Datafix Specialist | `ejecucion/backend_remoto/src/controllers/estadoPagoController.js` + Script SQL idempotente sobre `sch_leangsp` | 1) Datafix idempotente de `EDP-036-01` (`folio_factura_erp = '9911901'` $\to$ fila relacional en `tedp_factura_dte`).<br>2) `getPerspectivaContabilidad`: exclusión `EMITIDO_INFORMATIVO`, `dtesPorEdp`, enriquecimiento de `estados_pago_lista`, semáforo multi-EDP e imputación de `factura_nro` por `ra.id_edp`.<br>3) `guardarSoporteDocumentalEDP`: validación `EDP_PROYECTO_MISMATCH` y `EDP_DESTINO_REQUERIDO` cuando hay $\ge 2$ EDPs pendientes.<br>4) Verificación `node --check` exit `0`. |
+| **`WP-2`** | Frontend Contabilidad Specialist | `ejecucion/frontend/src/components/Operaciones/PerspectivaContabilidad.vue` | 1) Opción A en tabla: chips por EDP + botón toggle + sub-fila expandible con tabla de EDPs, DTEs por EDP y 3 acciones 1-clic (`PDF EDP`, `Carátula`, `+ Facturar EDP`).<br>2) Modal DTE: insignia `numero_edp` en historial + selector obligatorio `formSoporte.id_edp` con recálculo reactivo de `saldo_pendiente_edp` y envío de `id_edp` en payload.<br>3) Hoja `Detalle_EDPs_y_DTEs` en exportación Excel de Procesos. |
+| **`WP-3`** | Frontend Carátula & Routing Specialist | `ejecucion/frontend/src/views/Torre.vue`, `ejecucion/frontend/src/components/Operaciones/ModalCaratulaEDP.vue`, `ejecucion/frontend/src/views/CRM/GestorOportunidades.vue`, `ejecucion/frontend/src/components/Operaciones/ControlOperativoVivo.vue` | 1) `Torre.vue`: `abrirCaratulaEdpPMO(idProyecto, idEdp)` propagando `?id_edp=`, preservación en `onEdpActualizadoPMO` y lectura de `route.query.id_edp` en Deep Link.<br>2) `ModalCaratulaEDP.vue`: barra superior de píldoras para conmutar entre cortes cuando `estados_pago.length > 1` (`@seleccionar-edp`) y soporte en contenedores padre.<br>3) Build Vite `npm run build` con `exit code 0`. |
+| **`WP-4`** | QA E2E Business Specialist *(Independiente)* | `QA/REQ-1210_Multi_EDP_Facturacion_Contabilidad_DEV/` *(Pruebas reales contra DEV)* | Certificación Cero Confianza sobre **Caso Real Metco `OT #36` (`GSP-2611-00007`)**, `OT #27`, `OT #108` y `OT #181` en DEV: capturas reales Chromium de fila expandida multi-EDP, subida/asociación de factura a un EDP específico con selector, verificación Caja Blanca PostgreSQL (`tedp_estado_pago` + `tedp_factura_dte`), conmutación de cortes en `ModalCaratulaEDP` y cuadratura matemática `UI = API = BD = PDF = Excel`. |
+
+---
+
+## 10. Desacople Estructural entre Subida de Factura DTE (Facturación / Catalina) y Aprobación Formal FES de Contabilidad (Maritza Seguel) (`INV-EDP-20` / `REQ-1212` — P1-3)
+
+### 10.1. Diagnóstico Forense de Código y Base de Datos (`sch_leangsp`)
+1. **Actores Reales Identificados en `tsec_users` / `tsec_user_roles`:**
+   - **Aprobación Formal Contable (Jefatura Contabilidad — "Maricha"):** `Maritza Seguel` (`id_user = 61`, `mseguel@arriendosanpablo.cl`, rol `33:GSP_CONTA`, PIN FES activo), más supervisión financiera (`Pamela Sandoval`, `id_user = 4`) y `Administración` (`id_rol = 1`: `Sergio Gajardo` `id_user = 55`, `Omar Ghiselini` `id_user = 2`, `Jorge Ponce` `id_user = 3`, `lguser` `id_user = 1`).
+   - **Operación de Emisión y Carga de Facturas DTE ("Catalina"):** `Catalina Rain` (`id_user = 88`, `crain@arriendosanpablo.cl`, rol `33:GSP_CONTA`) y `Brenda Martínez` (`id_user = 89`, `bmartinez@arriendosanpablo.cl`, rol `33:GSP_CONTA`).
+2. **Cuatro Fallas Estructurales Detectadas que Causaban la Auto-Aprobación:**
+   - **Falla 1 (`estadoPagoController.guardarSoporteDocumentalEDP`, L3666-3672):** Al subir una factura DTE con `sumaNetoEdp >= montoNetoEdp` o `modalidad_facturacion === 'CIERRE_TOTAL'`, el controlador forzaba inmediatamente `estado_edp = 'FACTURADO_CONFORME'` y `paso_actual = 3` (e incluso cerraba la OT en `id_proyecto_estado = 7`) **con `id_user_firma_2 = NULL`**, sin que Maritza Seguel hubiese aprobado ni firmado con PIN FES. En `sch_leangsp` (`DEV`), la auditoría detectó 4 EDPs del circuito FES moderno (`id_edp IN (49, 50, 52, 53)`) en estado `FACTURADO_CONFORME` con `id_user_firma_1 = 65` pero `id_user_firma_2 = NULL`.
+   - **Falla 2 (`estadoPagoController.firmarPasoEdp`, L2907-2912 & `ModalCaratulaEDP.vue`, L3444):** El Hito 2 FES bloqueaba con `HTTP 400` a Maritza si aún no existía una factura DTE cargada (`facturasEdp.length === 0`), impidiendo el flujo donde Maritza aprueba primero el EDP para autorizar a Catalina a emitir la factura en Laudus, y carecía de validación de Segregación de Funciones (SoD) sobre `paso = 2`.
+   - **Falla 3 (`PerspectivaContabilidad.vue`, L3332-3340):** Tras guardar una factura en `guardarFacturaDte`, el frontend auto-invocaba `emit('abrir-edp', actualizado)` y pedía al operador de carga firmar con PIN FES, mezclando el rol de subida documental con el de aprobación contable.
+   - **Falla 4 (`ModalCaratulaEDP.vue`, L2228 & L310 & L2326):** `esFacturado` evaluaba únicamente `estadoEdpActual === 'FACTURADO_CONFORME'` sin verificar `firma_2_contabilidad`, exhibiendo falsamente `✓ Facturado y Firmado FES (Maritza Seguel)` cuando nadie había firmado el Hito 2.
+
+---
+
+### 10.2. Máquina de Estados Ortogonal en Contabilidad (`INV-EDP-20`)
+
+Se mantiene intacto el catálogo canónico de `tedp_estado_pago.estado_edp` (garantizando 0 regresiones en `motorValorizacionService`, `controlVivoController` y `reportDiarioController`), gobernando el paso a `'FACTURADO_CONFORME'` mediante la **conjunción estricta de las 2 dimensiones independientes**:
+
+$$\text{FACTURADO\_CONFORME} \iff \underbrace{(\text{id\_user\_firma\_2 IS NOT NULL})}_{\text{Aprobación FES Contabilidad (Maritza)}} \;\land\; \underbrace{(\text{cnt\_dte} > 0 \;\land\; (\sum \text{Neto DTE} \ge \text{Neto EDP} \lor \text{cierre\_expreso}))}_{\text{Carga Tributaria DTE Laudus (Catalina)}}$$
+
+| Escenario | `id_user_firma_2` (Maritza) | `tedp_factura_dte` (Catalina) | `estado_edp` (BD) | `paso_actual` | `subestado_contabilidad` (API) | Etiqueta Visual en Consola Web |
+| :--- | :---: | :---: | :--- | :---: | :--- | :--- |
+| **E0: Recién visado por Yiara** | `NULL` | `0` DTEs | `'EN_CONTABILIDAD'` | `2` | `'PENDIENTE_REVISION_Y_FACTURA'` | `⏳ En Contabilidad: Pend. Aprobación y Factura` |
+| **E1: Maritza aprueba primero** | **`NOT NULL`** | `0` DTEs | `'EN_CONTABILIDAD'` | `2` | `'APROBADO_CONTA_PENDIENTE_FACTURA'` | `✅ Aprobado Maritza · ⏳ Pendiente Subir Factura` |
+| **E2: Catalina sube DTE parcial** | `NULL` / `NOT NULL` | `$0 < \text{suma} < \text{neto}` | `'FACTURACION_PARCIAL'` | `2` | `firma_2 ? 'FACTURACION_PARCIAL_APROBADA' : 'FACTURACION_PARCIAL_SIN_APROBAR'` | `🟣 Fact. Parcial + (✔ Aprob. Maritza / ⏳ Falta Aprob. Maritza)` |
+| **E3: Catalina sube 100% DTE primero** | **`NULL`** | $\text{suma} \ge \text{neto}$ | **`'EN_CONTABILIDAD'`** | **`2`** | **`'FACTURA_CARGADA_PENDIENTE_APROBACION'`** | `🧾 Factura Cargada · 🔏 Pendiente Aprobación Maritza` |
+| **E4: Ambos hitos cumplidos** | **`NOT NULL`** | $\text{suma} \ge \text{neto}$ | **`'FACTURADO_CONFORME'`** | **`3`** | `'FACTURADO_Y_APROBADO_CONFORME'` | `✅ 100% Facturado y Aprobado Contabilidad (FES)` |
+
+*(Excepción de retrocompatibilidad histórica de solo lectura: EDPs migrados antes del circuito FES que posean simultáneamente `id_user_firma_1 IS NULL`, `id_user_firma_2 IS NULL` y `estado_edp = 'FACTURADO_CONFORME'`, como `EDP-036-01`, conservan su condición histórica cerrada sin exigir re-firma retroactiva).*
+
+---
+
+### 10.3. Definición Exhaustiva de los 5 Eslabones E2E (`INV-EDP-20`)
+
+#### Eslabón 1 — Captura en UI y Segregación de Funciones (`PerspectivaContabilidad.vue` & `ModalCaratulaEDP.vue`)
+1. **Helper Canónico de Segregación de Funciones en Frontend (`esAprobadorContabilidad`):**
+   - Evalúa el usuario autenticado en sesión (`localStorage.user` / `authStore`):
+     - Retorna **`true`** únicamente si:
+       - Posee rol `Admin` (`id_rol === 1` o nombre `'ADMIN'` / `'SUPER_ADMIN'`), **O**
+       - Su `id_user` es `61` (`Maritza Seguel`), `4` (`Pamela Sandoval`), `1`, `2`, `3`, `55`, **O**
+       - Su `email` (normalizado en minúsculas) comienza con `'mseguel@'`, `'psandoval@'`, `'sgajardoc@'`, `'omar.ghiselini@'`, `'jponce@'` o `'lguser@'`.
+     - Retorna **`false`** para perfiles operativos de facturación (`crain@arriendosanpablo.cl` / `id_user = 88`, `bmartinez@arriendosanpablo.cl` / `id_user = 89`) y para cualquier otro rol (`GSP_PROG`, `COMERCIAL`, `GSP_EJEC`).
+2. **Captura de Factura DTE Desacoplada (Flujo Catalina Rain):**
+   - **`PerspectivaContabilidad.vue` (`guardarFacturaDte`):**
+     - Envía `id_user: currentUserId` en el payload de `POST /operaciones/edp/proyecto/:id_proyecto/soporte-documental`.
+     - **Se elimina por completo** el bloque que auto-invocaba `emit('abrir-edp', actualizado)` al terminar de subir la factura.
+     - Tras guardar: si aún queda saldo pendiente en ese EDP (`edpActualizado.saldo_pendiente_edp > 0` y no fue cierre parcial intencional), mantiene el modal DTE actualizado; si cubrió el monto del EDP, cierra el modal DTE y muestra mensaje contextual:
+       - Si `edpActualizado.aprobado_contabilidad === false`: `"🧾 Factura DTE #${folio} cargada correctamente. Queda pendiente la Aprobación Formal FES de Contabilidad (Maritza Seguel)."`
+       - Si `edpActualizado.aprobado_contabilidad === true`: `"✅ Factura DTE #${folio} cargada. Al contar ya con Aprobación FES de Contabilidad, el EDP quedó Facturado Conforme."`
+   - **`ModalCaratulaEDP.vue` (Formulario Carga Factura y Tarjeta Hito 2):**
+     - El formulario de carga de factura se mantiene visible y habilitado mientras `!soloLectura && !esFacturado` (donde `esFacturado = estadoEdpActual === 'FACTURADO_CONFORME' && aprobadoContabilidad`).
+     - El botón `[ 🧾 Guardar y Asociar Factura DTE ]` invoca `guardarFacturaYConcluir(false)` (**sin** prompt de declarar cerrado el EDP y **sin** cerrar el EDP si falta firma de Maritza).
+     - El botón combinado `[ 🔏 Guardar Factura y Aprobar EDP (FES) ]` se renderiza **únicamente si `esAprobadorContabilidad === true`**.
+3. **Captura de Aprobación / Devolución FES Hito 2 (Flujo Maritza Seguel):**
+   - En **`ModalCaratulaEDP.vue`** (Tarjeta `Hito 2 • Contabilidad (Maritza Seguel)` y Modal Previsualización):
+     - Si `esAprobadorContabilidad === true`:
+       - El botón **`[ 🔏 Aprobar EDP Contabilidad (FES) ]`** (`abrirModalPinFes(2)`) está **habilitado desde que existe Hito 1 (`flujoEdp?.firma_1_analista`) y `!aprobadoContabilidad`**, **tenga o no facturas DTE cargadas** (se elimina en `abrirModalPinFes` el bloqueo `if (pasoTarget === 2 && !tieneFacturaSubidaModal.value) return`).
+       - Si ya tiene `aprobadoContabilidad === true` pero el EDP aún no está en `FACTURADO_CONFORME`, muestra badge `✔ Aprobado por {{ nombre_firmante }} (Pendiente Factura DTE)`.
+       - El botón **`[ ↩️ Rechazar / Devolver EDP a Yiara con Observación ]`** está habilitado para `esAprobadorContabilidad` mientras `!esFacturado && facturasEdp.length === 0` (si existen DTEs cargados y desea devolver, indica primero desvincular la factura DTE).
+     - Si `esAprobadorContabilidad === false` (ej. sesión de `Catalina Rain`):
+       - El botón de Firma FES Hito 2 y el botón de Devolución se reemplazan/deshabilitan con un indicador claro: **`🔒 Aprobación FES exclusiva de Contabilidad (Maritza Seguel)`**, dejando 100% habilitado el botón **`[ 📤 Subir PDF Factura Laudus ]`**.
+
+#### Eslabón 2 — Contratos API y Reglas de Negocio en Backend (`estadoPagoController.js` & `reportDiarioController.js`)
+1. **Helper Backend `esUsuarioAprobadorContabilidad(authUser, dbUserRow, rolesRows)` en `estadoPagoController.js`:**
+   - Resuelve el usuario autenticado mediante `resolverUsuarioSolicitantePdf(req, db)`. Si existe `authUser`, su identidad prevalece sobre `req.body.id_user` (impidiendo suplantación por payload).
+   - Autoriza `true` únicamente si `rolesIds.includes(1)` (`Admin`), o `id_user IN (1, 2, 3, 4, 55, 61)`, o `email` en `['mseguel@arriendosanpablo.cl', 'psandoval@arriendosanpablo.cl', 'sgajardoc@gmail.com', 'omar.ghiselini@arriendosanpablo.cl', 'jponce@arriendosanpablo.cl', 'lguser@arriendosanpablo.cl']`.
+   - Deniega explícitamente (`false`) a `crain@arriendosanpablo.cl` (`id_user = 88`), `bmartinez@arriendosanpablo.cl` (`id_user = 89`) y demás usuarios.
+2. **`guardarSoporteDocumentalEDP` (`POST /api/operaciones/edp/soporte-documental` y `/proyecto/:id_proyecto/soporte-documental`):**
+   - Obtiene `effectiveUserId = authUser?.id_user || (id_user ? Number(id_user) : null)` y lo persiste en `tedp_factura_dte.registrado_por`.
+   - Tras insertar/actualizar en `tedp_factura_dte`:
+     - Evalúa `tieneAprobacionConta = Boolean(targetEdp.id_user_firma_2 || targetEdp.firma_2_contabilidad)`.
+     - Evalúa `cubreMontoEdp = (montoNetoEdp > 0 && sumaNetoEdp >= montoNetoEdp) || Boolean(declarar_facturado || modalidad === 'CIERRE_TOTAL')`.
+     - **Cálculo determinista de `nuevoEstadoEdp` y `nuevoPasoEdp`:**
+       - Si `tieneAprobacionConta && cubreMontoEdp`:
+         `nuevoEstadoEdp = 'FACTURADO_CONFORME'`, `nuevoPasoEdp = 3`.
+       - Si `!cubreMontoEdp && sumaNetoEdp > 0`:
+         `nuevoEstadoEdp = 'FACTURACION_PARCIAL'`, `nuevoPasoEdp = 2`.
+       - Si `!tieneAprobacionConta && cubreMontoEdp`:
+         **`nuevoEstadoEdp = (targetEdp.id_user_firma_1 || targetEdp.firma_1_analista || targetEdp.estado_edp === 'EN_CONTABILIDAD') ? 'EN_CONTABILIDAD' : (targetEdp.estado_edp || 'EN_CONTABILIDAD')`**, **`nuevoPasoEdp = 2`**. *(Jamás `'FACTURADO_CONFORME'` ni `paso_actual = 3`, y jamás cierra `tpry_proyecto` en `7`)*.
+     - En el `UPDATE tedp_estado_pago`, agrega `id_doc_pdf_edp = NULL` para regenerar el PDF con el nuevo folio DTE, preservando intactos `id_user_firma_2`, `fecha_firma_2`, `codigo_fes_2` y `obs_firma_2`.
+     - **Notificación Interna Automática a Maritza Seguel:** Cuando `!tieneAprobacionConta` y se registra una nueva factura DTE, despacha correo SMTP no bloqueante a `mseguel@arriendosanpablo.cl` indicando que `${nombreRegistrador}` cargó la Factura DTE `#${folioLimpio}` en `${targetEdpFinal.numero_edp}` (`${proyecto.codi_proyecto}`) y que el EDP se encuentra listo para su **Aprobación Formal FES en Contabilidad** (con Deep Link directo `?view=contabilidad&id_proyecto=${id_proyecto}&id_edp=${targetEdpFinal.id_edp}&accion=caratula`).
+3. **`eliminarFacturaDteEdp` (`DELETE /api/operaciones/edp/:id_edp/dte/:id_factura_dte`):**
+   - Mantiene bloqueo `HTTP 403` únicamente cuando `edp.estado_edp === 'FACTURADO_CONFORME' && Boolean(edp.id_user_firma_2)`.
+   - Al recalcular `nuevoEstadoEdp` sobre las facturas remanentes:
+     - Si `facturasRemanentes.length === 0`: `nuevoEstadoEdp = (edp.id_user_firma_1 || edp.id_user_firma_2) ? 'EN_CONTABILIDAD' : 'BORRADOR'`, `nuevoPaso = (edp.id_user_firma_1 || edp.id_user_firma_2) ? 2 : 1`.
+     - Si `facturasRemanentes.length > 0`: `nuevoEstadoEdp = (montoNetoEdp > 0 && sumaNeto >= montoNetoEdp && Boolean(edp.id_user_firma_2)) ? 'FACTURADO_CONFORME' : 'FACTURACION_PARCIAL'`, `nuevoPaso = nuevoEstadoEdp === 'FACTURADO_CONFORME' ? 3 : 2`.
+     - Invalida `id_doc_pdf_edp = NULL`.
+4. **`firmarPasoEdp` (`POST /api/operaciones/edp/firmar-paso` cuando `paso = 2` o acción `DEVOLVER`):**
+   - **Compuerta SoD (Fail-Closed):** Si `pasoNum === 2` o `accion === 'DEVOLVER'`, verifica `esUsuarioAprobadorContabilidad`. Si es `false`, responde **`HTTP 403 Forbidden`**:
+     `{ success: false, code: 'SEGREGACION_FUNCIONES_CONTA', message: 'Segregación de Funciones: Su usuario está habilitado para la gestión de Facturas DTE, pero la Aprobación Formal FES o Devolución de Contabilidad corresponde exclusivamente a Jefatura de Contabilidad (Maritza Seguel) o Administración.' }`.
+   - **Compuerta Hito 1 Previo:** Si `!(targetEdp.id_user_firma_1 || targetEdp.firma_1_analista)`, responde **`HTTP 409 Conflict`** (`code: 'FALTA_FIRMA_HITO_1'`).
+   - **Rama `accion === 'DEVOLVER'`:**
+     - Verifica si existen facturas DTE en `tedp_factura_dte` para `targetEdp.id_edp`: si `cnt > 0`, responde **`HTTP 409 Conflict`** (`code: 'EDP_CON_FACTURAS_ACTIVAS'`, indicando desvincular primero la factura DTE antes de devolver el EDP a Control de Gestión).
+     - Limpia tanto Hito 1 como Hito 2 (`id_user_firma_2 = NULL, fecha_firma_2 = NULL, codigo_fes_2 = NULL, obs_firma_2 = NULL, id_doc_pdf_edp = NULL`) y pasa a `OBSERVADO_CONTABILIDAD` (`paso_actual = 1`).
+   - **Rama `accion === 'FIRMAR'` en `pasoNum === 2` (Sin exigir DTE previo):**
+     - Consulta `facturasEdp` en `tedp_factura_dte WHERE id_edp = $1`.
+     - Calcula `sumaNetoDte` y `montoNetoTarget = Math.round(Number(targetEdp.monto_neto || 0))`.
+     - Determina estado resultante:
+       - Si `facturasEdp.length === 0`: `nuevoEstadoEdp = 'EN_CONTABILIDAD'`, `nuevoPasoEdp = 2`.
+       - Si `facturasEdp.length > 0 && (sumaNetoDte >= montoNetoTarget || forzar_cierre_edp === true)`: `nuevoEstadoEdp = 'FACTURADO_CONFORME'`, `nuevoPasoEdp = 3`.
+       - Si `facturasEdp.length > 0 && sumaNetoDte < montoNetoTarget && !forzar_cierre_edp`: `nuevoEstadoEdp = 'FACTURACION_PARCIAL'`, `nuevoPasoEdp = 2`.
+     - Actualiza `tedp_estado_pago` grabando `id_user_firma_2`, `fecha_firma_2 = NOW()`, `codigo_fes_2`, `obs_firma_2`, `estado_edp = nuevoEstadoEdp`, `paso_actual = nuevoPasoEdp`, `id_doc_pdf_edp = NULL`.
+     - Si `facturasEdp.length === 0`, despacha correo SMTP informativo a `crain@arriendosanpablo.cl` (Catalina Rain, resuelto dinámicamente desde `tsec_users`) indicando que Contabilidad (`${nombreUsuario}`) aprobó con Firma FES el `${targetEdp.numero_edp}` y puede proceder a emitir y cargar la Factura DTE en Laudus.
+     - Si `nuevoEstadoEdp === 'FACTURADO_CONFORME'`, evalúa transición de OT a `Estado 7` conforme a `INV-EDP-16`.
+5. **Enriquecimiento de `getPerspectivaContabilidad` (`estadoPagoController.js`) y `getResumenEDP` (`reportDiarioController.js`):**
+   - En las consultas de `tedp_factura_dte`, agrega `LEFT JOIN tsec_users u_reg ON d.registrado_por = u_reg.id_user` exponiendo `registrado_por_nombre` (ej. `"CATALINA RAIN"`).
+   - En cada EDP de `estados_pago_lista` y en `reconstruirFlujoEdpRelacional`, expone:
+     - `aprobado_contabilidad`: `Boolean(e.id_user_firma_2 || firma2Rel || (!e.id_user_firma_1 && e.estado_edp === 'FACTURADO_CONFORME'))`
+     - `subestado_contabilidad`: según la tabla de `§10.2`.
+   - A nivel proyecto en `getPerspectivaContabilidad`:
+     - `todos_edps_aprobados_conta`: `edpsProyectoLista.length > 0 && edpsProyectoLista.every(e => e.aprobado_contabilidad || e.estado_edp === 'CERRADO_INTERNO')`
+     - `edps_pendientes_aprobacion_conta_count`: cantidad de EDPs activos no internos con `!e.aprobado_contabilidad && (e.visado_hito_1 || e.facturas_count > 0)`.
+     - `esCierreTotalFacturado`: exige adicionalmente `todos_edps_aprobados_conta === true`.
+     - Si todos los montos DTE están cargados (`saldoPendienteFacturar === 0` y `tieneFacturasEmitidas`) **pero `!todos_edps_aprobados_conta`**:
+       - `semaforo_contable = 'PENDIENTE_APROBACION_CONTA'`
+       - `semaforo_label = 'Factura DTE Cargada — Pendiente Aprobación FES Contabilidad (Maritza)'`.
+
+#### Eslabón 3 — Persistencia Relacional PostgreSQL y Datafix Sistémico (`sch_leangsp`)
+1. **Persistencia 100% Relacional:**
+   - Aprobación Contable en `tedp_estado_pago` (`id_user_firma_2`, `fecha_firma_2`, `codigo_fes_2`, `obs_firma_2`).
+   - Carga de Facturas en `tedp_factura_dte` (`registrado_por`, `folio_dte`, `monto_neto`, `archivo_url`, `created_at`).
+2. **Datafix SQL Sistémico Idempotente en `sch_leangsp` (`Mandato Artículo 3.3`):**
+   - Audita y regulariza en transacción todos los EDPs del circuito FES moderno que quedaron auto-cerrados sin firma de Contabilidad:
+     ```sql
+     UPDATE tedp_estado_pago
+     SET estado_edp = CASE
+           WHEN COALESCE((SELECT SUM(d.monto_neto) FROM tedp_factura_dte d WHERE d.id_edp = tedp_estado_pago.id_edp), 0) < COALESCE(monto_neto, 0)
+                AND COALESCE((SELECT COUNT(*) FROM tedp_factura_dte d WHERE d.id_edp = tedp_estado_pago.id_edp), 0) > 0
+           THEN 'FACTURACION_PARCIAL'
+           ELSE 'EN_CONTABILIDAD'
+         END,
+         paso_actual = 2,
+         id_doc_pdf_edp = NULL
+     WHERE estado_edp = 'FACTURADO_CONFORME'
+       AND id_user_firma_1 IS NOT NULL
+       AND id_user_firma_2 IS NULL
+       AND firma_2_contabilidad IS NULL;
+     ```
+   - En `DEV` (`sch_leangsp`), esto sanea de inmediato `id_edp IN (49, 50, 52, 53)` (pasándolos a `'EN_CONTABILIDAD'`, `paso_actual = 2` con su DTE cargado y pendientes de la firma FES de Maritza), mientras que `id_edp = 40` (`EDP-162-01`, firmado por `id_user_firma_2 = 61` Maritza Seguel) y `id_edp = 2` (`EDP-036-01`, histórico migrado `id_user_firma_1 IS NULL`) permanecen intactos en `'FACTURADO_CONFORME'`.
+
+#### Eslabón 4 — Visualización Interna en Consola Web (`PerspectivaContabilidad.vue` & `ModalCaratulaEDP.vue`)
+1. **Tabla Principal y Sub-fila Multi-EDP en `PerspectivaContabilidad.vue`:**
+   - **Badges Separados en Columna 3 y Sub-fila:**
+     - `2°Conta`: verde (`2°Conta ✓`) **solo** si `firma_2_contabilidad` (o `aprobado_contabilidad`) es `true`; ámbar (`2°Conta ⏳`) cuando la factura ya fue subida por Catalina pero falta la firma de Maritza; rojo (`2°Conta ↩️`) si fue observado; gris (`2°Conta ·`) si aún no entra.
+     - Chip de EDP en multi-EDP distingue visualmente:
+       - `FACTURADO_CONFORME` + `aprobado_contabilidad`: verde `EDP-XX ✓ #Folio`
+       - Con factura cargada pero `!aprobado_contabilidad`: cian/ámbar `EDP-XX 🧾 #Folio · ⏳ Falta Firma Conta`
+       - Aprobado por Maritza sin factura aún (`aprobado_contabilidad && facturas_count === 0`): esmeralda/azul `EDP-XX ✓ Aprob. Conta · Pend. DTE`.
+   - **Columna 4 (Saldo por Facturar):**
+     - Si `saldo_pendiente_facturar <= 0` y `p.facturado`, distingue:
+       - Si `p.todos_edps_aprobados_conta`: `100% Facturado` (verde esmeralda).
+       - Si `!p.todos_edps_aprobados_conta`: `Factura Cargada` (cian) + subtítulo ámbar `⏳ Pend. Aprobación Conta`.
+   - **Columna 5 (Acción Requerida Contextual por Rol):**
+     - Si `p.semaforo_contable === 'PENDIENTE_APROBACION_CONTA'` (o factura 100% cargada sin firma de Maritza):
+       - Para `esAprobadorContabilidad` (Maritza / Admin): Botón primario ámbar/esmeralda **`🔏 Aprobar EDP Contabilidad (FES)`** + botón secundario `📄 Ver Factura DTE #... ↗`.
+       - Para `!esAprobadorContabilidad` (Catalina): Badge informativo **`⏳ Pendiente Aprobación Maritza`** + botones `📄 Ver Factura DTE ↗` y `✏️ Gestionar DTE`.
+     - Si el EDP está en `EN_CONTABILIDAD` sin factura:
+       - Muestra `🧾 Cargar Factura Laudus` (habilitado para Catalina y Maritza).
+       - Y si `!p.todos_edps_aprobados_conta`: para `esAprobadorContabilidad` muestra `🔏 Aprobar / Devolver EDP (FES)`; para Catalina muestra nota sutil `Aprobación FES: Maritza Seguel`.
+   - **Modal Historial DTE (`modalDoc.tipo === 'DTE'`):**
+     - Muestra en cada factura quién la cargó (`Subida por: {{ dte.registrado_por_nombre || 'Facturación' }}`) y el estado de aprobación contable del EDP al que pertenece (`✔ Aprobado Maritza` vs `⏳ Pendiente Aprobación Maritza`).
+
+#### Eslabón 5 — Salida en Documentos Oficiales PDF (`edpPdfService.js`) y Correos
+1. **Cuadro de Firmas en Página 1 del PDF Oficial (`edpPdfService.js`, Sección 4, Columna 2):**
+   - Renderiza con fidelidad jurídica las 4 combinaciones:
+     - Con `f2Contabilidad?.codigo_fes` y con factura(s): `✓ APROBACIÓN FES Y FACTURACIÓN LAUDUS` + `${f2Contabilidad.nombre_firmante} · Fact. #${folios}` + hash `codigo_fes` + fecha.
+     - Con `f2Contabilidad?.codigo_fes` y sin factura aún: `✓ APROBADO CONTABILIDAD (FES)` + `${f2Contabilidad.nombre_firmante} · Autorizado para Facturar` + hash `codigo_fes` + fecha.
+     - Sin `f2Contabilidad?.codigo_fes` pero con factura(s) registrada(s): `🧾 Factura DTE #${folios} Registrada` + `Pendiente Firma FES Aprobación Contabilidad`.
+     - Sin firma ni factura: `Pendiente Aprobación FES y Facturación Contabilidad`.
+
+---
+
+### 10.4. Plan de Ejecución Secuencial para Agentes Livianos (`REQ-1212` — P1-3)
+
+| Paquete | Rol Agente Liviano | Archivos Exclusivos Autorizados | Entregable y Verificación |
+| :--- | :--- | :--- | :--- |
+| **`WP-1`** | Backend, PDF & SQL Datafix Specialist | `ejecucion/backend_remoto/src/controllers/estadoPagoController.js`, `ejecucion/backend_remoto/src/controllers/reportDiarioController.js`, `ejecucion/backend_remoto/src/services/edpPdfService.js` + Script SQL idempotente sobre `sch_leangsp` | 1) Helper `esUsuarioAprobadorContabilidad` con `resolverUsuarioSolicitantePdf` y bloqueo SoD `HTTP 403 SEGREGACION_FUNCIONES_CONTA` en `firmarPasoEdp(paso=2/DEVOLVER)`.<br>2) Desacople en `guardarSoporteDocumentalEDP` y `eliminarFacturaDteEdp` (prohibido pasar a `FACTURADO_CONFORME` sin `id_user_firma_2`; `registrado_por` desde token/body; notificación a Maritza).<br>3) Permitir `firmarPasoEdp(paso=2)` con `0` DTEs (`APROBADO_CONTA_PENDIENTE_FACTURA` + aviso a Catalina) y con DTEs (`FACTURADO_CONFORME`).<br>4) Exponer `aprobado_contabilidad`, `subestado_contabilidad`, `registrado_por_nombre` y `PENDIENTE_APROBACION_CONTA` en `getPerspectivaContabilidad` y `getResumenEDP`.<br>5) Actualizar `edpPdfService.js` Sección 4 Columna 2.<br>6) Ejecutar Datafix SQL idempotente en `sch_leangsp` (`id_edp IN (49,50,52,53)`) + `node --check` exit `0`. |
+| **`WP-2`** | Frontend Contabilidad & Carátula Specialist | `ejecucion/frontend/src/components/Operaciones/PerspectivaContabilidad.vue`, `ejecucion/frontend/src/components/Operaciones/ModalCaratulaEDP.vue` | 1) Helper `esAprobadorContabilidad` en ambos componentes.<br>2) `PerspectivaContabilidad.vue`: eliminar auto-apertura de firma al guardar DTE, separar visualmente `2°Conta` de `DTE`, acciones diferenciadas para Catalina vs Maritza, semáforo `PENDIENTE_APROBACION_CONTA` y `registrado_por_nombre` en historial DTE.<br>3) `ModalCaratulaEDP.vue`: `esFacturado` exigiendo `aprobadoContabilidad`, desbloqueo de `abrirModalPinFes(2)` sin factura previa para Maritza, ocultamiento de botones de aprobación FES para perfiles de solo facturación (Catalina) y separación limpia de `Guardar y Asociar Factura DTE`.<br>4) Compilación `npm run build:dev` exit `0`. |
+| **`WP-3`** | Release Governance & Deploy DEV | `ejecucion/frontend/package.json` (`v2.0.15`), `Gestión/tareas.md` (`REQ-1212`), `RELEASE_LOG.md` + Despliegue `DEV` (`deploy_web_now.js` / PM2 ID `10`) | Superación de Hard Gate determinista, sincronización de `dist_dev` y backend en `/home/nodeadmin/proyectos/lean-services-gsp` y reinicio limpio de PM2 ID `10`. |
+| **`WP-4`** | QA E2E Business Specialist *(Independiente)* | `QA/REQ-1212_Desacople_Aprobacion_Contabilidad_Factura_DEV/` | Certificación Cero Confianza probando con tokens reales de **Catalina Rain (`id_user=88`)** y **Maritza Seguel (`id_user=61`)** en DEV:<br>- **TC-01:** Catalina sube factura 100% $\to$ EDP NO pasa a `FACTURADO_CONFORME` (`EN_CONTABILIDAD`, `subestado = FACTURA_CARGADA_PENDIENTE_APROBACION`, `id_user_firma_2 = NULL`).<br>- **TC-02:** Catalina intenta firmar Paso 2 o Devolver $\to$ rechazado con **HTTP 403 `SEGREGACION_FUNCIONES_CONTA`** y bloqueado en UI.<br>- **TC-03:** Maritza aprueba con su PIN FES sobre EDP con factura de Catalina $\to$ pasa a `FACTURADO_CONFORME` con `id_user_firma_2 = 61`.<br>- **TC-04 (Orden inverso):** Maritza aprueba con PIN FES un EDP **antes** de subir factura (`0` DTEs) $\to$ queda `APROBADO_CONTA_PENDIENTE_FACTURA` (`id_user_firma_2 = 61`) $\to$ luego Catalina sube la factura 100% $\to$ pasa automáticamente a `FACTURADO_CONFORME`.<br>- Capturas reales Chromium de ambas sesiones (Catalina vs Maritza) + evidencia SQL y PDF. |
+
+
+
+---
+
+## 11. Erradicación Total de `edp_ajustes_v1` en `tpry_proyecto.json_field`, Persistencia 100% Relacional de Borradores/Jornadas/Edición Manual y Reparación Crítica de Emisión EDP (`INV-EDP-21` / `REQ-1213`)
+
+### 11.1. Diagnóstico Forense de Código, Logs de Servidor y Base de Datos (`Caso Testigo OT #118 GSP-2611-00061` + Barrido Transversal DEV/PROD)
+
+La auditoría empírica sobre el caso reportado por Control de Gestión (`OT #118` / `GSP-2611-00061` — `OLEOTOP S.A.` — `PLANTA OLEOTOP FREIRE`) y el barrido transversal en `sch_leangsp` (`DEV`) y `sch_leangsp_prod` (`PROD`) identificaron **6 fallas estructurales de raíz**:
+
+1. **Violación de `INV-EDP-02` por Persistencia y Lectura de `edp_ajustes_v1` en `tpry_proyecto.json_field`:**
+   - Cuando una OT aún no tenía fila en `tedp_estado_pago` (`id_edp === null`), `guardarAjustesTesoreria` (`estadoPagoController.js:2068-2094`) escribía `lineas_ajustadas`, `observaciones`, `fecha_emision`, `fecha_corte_inicio` y `fecha_corte_fin` dentro de `tpry_proyecto.json_field->'edp_ajustes_v1'`.
+   - A su vez, `generarPdfEdp` (`estadoPagoController.js:1270`), `getPerspectivaContabilidad` (`estadoPagoController.js:4964, 4982, 5097`), `calcularLiquidacionProyecto` (`motorValorizacionService.js:2168`) y `conciliarEdpProyectoCanonica` (`motorValorizacionService.js:1692-1744`) leían `jf.edp_ajustes_v1` y **sobrescribían por completo** las líneas comerciales vigentes de `crm_v1.lineas_servicio`.
+   - En `OT #118`, esto dejó atrapada la fila `"Servicio Valor Fijo / Suma Alzada"` (`$120.000`) impidiendo que el cambio realizado por el usuario en la cotización de origen (`TRASLADOS` / `CANASTILLO` = `$120.000`) tuviera efecto alguno.
+   - Adicionalmente, `guardarAjustesTesoreria` (`L2042-2050`) escribía metadatos JSON en `tedp_estado_pago.snapshot_conciliacion_json`, contradiciendo `INV-EDP-02` (que exige `NULL` en toda columna JSON legacy de `tedp_estado_pago`).
+2. **Bug Bloqueante en Emisión de Corte (`estadoPagoController.js:834` — `ReferenceError: idProyectoNum is not defined`):**
+   - En `emitirCorteEdp`, la variable declarada en el controlador es `idProy` (`L636`), pero en `L834` se invocó `[idProyectoNum]`.
+   - Como consecuencia, **todo intento de emitir un corte `DE_COBRO`** lanzaba `ReferenceError: idProyectoNum is not defined` justo antes del `COMMIT`, ejecutando `ROLLBACK` en PostgreSQL (`0` filas insertadas en `tedp_estado_pago` para `OT #118`), impidiendo validar/emitir el EDP y dejando la vista previa anclada a los `7` reportes totales del proyecto en lugar de las `2` jornadas seleccionadas.
+3. **Bug SQL en Configuración de Dossier (`estadoPagoController.js:1731` — columna inexistente `updated_at`):**
+   - `actualizarConfigDossierEdp` ejecutaba `SET incluir_anexos_dossier = $1, updated_at = NOW()` sobre `tedp_estado_pago`, tabla que **no posee** columna `updated_at` (`PostgreSQL Error 42703`), fallando con `HTTP 500`.
+4. **Desincronización entre `detalles_pdf` y `lineas_conciliadas` al Editar Manualmente un EDP Relacional (`motorValorizacionService.js:2248-2277`):**
+   - Cuando un EDP tenía líneas editadas manualmente en `tedp_estado_pago_detalle`, `calcularLiquidacionProyecto` reemplazaba `conciliacion.detalles_pdf = detallesManualPdf` y los totales de `resumen_financiero`, **pero dejaba intacto `conciliacion.lineas_conciliadas`** con las líneas sin editar.
+   - Como `getResumenEDP` (`reportDiarioController.js:5251`) responde `lineas_cotizadas: liquidacion.lineas_conciliadas`, al guardar un cambio manual de concepto/glosa en `ModalCaratulaEDP.vue` y refrescar el modal, la tabla editable volvía a pisarse con las glosas antiguas, haciendo parecer que la edición manual "no pescaba" y careciendo además de un botón explícito para **restaurar las líneas desde la Cotización vigente**.
+5. **Mapeo Incompleto en `sincronizarCobroDesdeIts` (`ModalCaratulaEDP.vue:2924-3000`):**
+   - Al sincronizar desde ITS, `vFijo` forzaba el fallback `'Servicio Valor Fijo / Suma Alzada'` (`unidad: 'Valor Fijo'`, `tipo: 'EQUIPO'`) cuando el ítem comercial en cotización era de tipo `TRASLADOS` (ej. traslado de canastillo por `$120.000`), y el bloque de fletes usaba `.find()` tomando únicamente la primera línea de traslado (`$500.000`) e ignorando segundas líneas de traslado en la misma cotización.
+6. **Fallo de Conteo de Días Únicos y Falta de Gestión de Jornadas en Carátula (`estadoPagoController.js:1186` & `edpPdfService.js:273-280`):**
+   - En `generarPdfEdp`, `r.fecha_reporte` se entrega desde `node-postgres` como instancia `Date` (cuyo `String(r.fecha_reporte).slice(0, 10)` es `"Mon Nov 23"`), fallando el regex `/^\d{4}-\d{2}-\d{2}$/` en `edpPdfService.js:276` y cayendo en el fallback `reportsComerciales.length` (`7 DÍAS` incluyendo reportes `CERRADO_POR_DEFECTO` en `0.00 hrs` y duplicados de fecha, en vez de los días calendario únicos reales).
+   - Además, una vez abierto el borrador en `ModalCaratulaEDP.vue`, el analista no disponía de controles directos para marcar/desmarcar qué reportes integran el corte ni de un campo relacional `dias_respaldados_override` para casos de término anticipado o regularización comercial.
+
+**Inventario Completo del Barrido SQL (`json_field ? 'edp_ajustes_v1'`):**
+- **`sch_leangsp` (`DEV`):** `1` registro afectado: `id_proyecto = 62` (`GSP-2611-00020` — `VISTA DEL CARMEN`, `0` EDPs emitidos).
+- **`sch_leangsp_prod` (`PROD`):** `3` registros afectados:
+  - `id_proyecto = 27` (`GSP-2611-1830-001`, `1` EDP activo ya emitido $\to$ basura residual en `json_field`).
+  - `id_proyecto = 35` (`GSP-2611-00006`, `1` EDP activo ya emitido $\to$ basura residual en `json_field`).
+  - `id_proyecto = 118` (`GSP-2611-00061` — `PLANTA OLEOTOP FREIRE`, `0` EDPs emitidos debido al rollback de `idProyectoNum`).
+
+---
+
+### 11.2. Definición Exhaustiva de los 5 Eslabones E2E (`INV-EDP-21` — Cero Cables Sueltos)
+
+#### Eslabón 1 — Captura en UI (`ModalCaratulaEDP.vue`)
+1. **Eliminación Absoluta de Referencias a `edp_ajustes_v1` en Frontend:**
+   - En `ModalCaratulaEDP.vue` (`L2665, L2671, L2672, L2716`), se eliminan todas las lecturas a `nuevo?.proyecto?.json_field?.edp_ajustes_v1`.
+   - `formFechasEdp` hidrata:
+     - `fecha_emision`: desde `edpObj.fecha_emision || nuevo?.fecha_emision` (con fallback a fecha actual Santiago).
+     - `fecha_corte_inicio`: desde `edpObj.fecha_corte_inicio || nuevo?.fecha_corte_inicio`.
+     - `fecha_corte_fin`: desde `edpObj.fecha_corte_fin || nuevo?.fecha_corte_fin`.
+     - `dias_respaldados_override`: desde `edpObj.dias_respaldados_override ?? nuevo?.dias_respaldados_override ?? ''` (entero opcional; vacío = cálculo automático por fechas únicas de los reportes del corte).
+   - `descuentoTesoreria`, `motivoDescuentoTesoreria` y `observacionesEdpLocal` hidratan exclusivamente desde `nuevo?.edp_activo` / `nuevo` (columnas relacionales de `tedp_estado_pago`).
+2. **Actualización Automática de `idEdpActivo` al Guardar sobre Proyecto sin EDP Previo:**
+   - Cuando `idEdpActivo` es `null` y el usuario ejecuta `guardarFechasEdp`, `guardarObservacionesEdp` o `guardarAjustesTesoreria`, el backend auto-materializa el `BORRADOR` en `tedp_estado_pago` y retorna `data.id_edp`.
+   - El frontend captura `const nuevoId = res.data?.data?.id_edp || data?.data?.id_edp`, asigna `if (props.edpData && nuevoId) props.edpData.id_edp = nuevoId` y emite `emit('edp-actualizado', { id_edp: nuevoId })` para que el contenedor recargue el resumen apuntando al nuevo `BORRADOR` relacional.
+3. **Control Relacional de Fechas y `Jornadas Respaldadas` (`formFechasEdp`):**
+   - En la barra `CONTROL DE FECHAS OFICIALES DEL EDP` (`L617-661`), junto a `Fecha de Emisión`, `Período de Cobro (Inicio)` y `Período de Cobro (Término)`, se agrega el campo numérico opcional:
+     - Label: `🔢 Jornadas Respaldadas`
+     - `<input type="number" min="0" step="1" v-model="formFechasEdp.dias_respaldados_override" placeholder="Auto (según reports)" />`
+   - Al presionar `💾 Guardar Fechas`, envía `dias_respaldados_override: formFechasEdp.value.dias_respaldados_override === '' || formFechasEdp.value.dias_respaldados_override === null ? null : Number(formFechasEdp.value.dias_respaldados_override)` a `PUT /operaciones/edp/:id_edp/fechas` (o a `POST /operaciones/edp/ajustes-tesoreria` si `idEdpActivo` era `null`).
+4. **Selector Directo de Jornadas del Corte en Borrador (`ModalCaratulaEDP.vue`):**
+   - En el bloque `✍️ Respaldos de Terreno Firmados por el Mandante` (`L1007-1040`), cuando `esHabilitadoEdicion && !edpVisadoHito1 && !esFacturado && !soloLectura` y existen reportes candidatos en `edpData?.reportes_candidatos_corte` (reportes vinculados a este borrador + reportes libres del proyecto):
+     - Cada tarjeta de reporte muestra un checkbox `<input type="checkbox" :value="rep.id_reporte_avance" v-model="reportesSeleccionadosBorrador" />` con su fecha, estado (`VALIDADO_ANALISTA` / `CERRADO_POR_DEFECTO`), patente y `horas_facturables`.
+     - En la cabecera del bloque incluye botón **`[ 💾 Actualizar Jornadas de este EDP ]`** (`guardarJornadasBorradorEdp`), que invoca `PUT /api/operaciones/edp/${idEdpActivo}/jornadas` con `{ reportes_ids: reportesSeleccionadosBorrador }` (si `idEdpActivo` es `null`, primero materializa o llama a `POST /api/operaciones/edp/emitir-corte` en `BORRADOR` con esos `reportes_ids`), refrescando instantáneamente `Jornadas Respaldadas`, horas y PDF.
+5. **Edición Manual de Líneas (`Concepto`, `Subtítulo`, `Categoría`, `Unidad`, `Cant.`, `Tarifa`) + Botón `[ 🔄 Restaurar desde Cotización ]`:**
+   - En la cabecera de `📋 Detalle de Servicios & Tarifas Conciliadas` (`L755`), cuando `esHabilitadoEdicion && !esFacturado && !soloLectura`:
+     - Si `edpData?.edp_activo?.edicion_manual_lineas === true`, muestra badge `✏️ Líneas Editadas Manualmente` y botón **`[ 🔄 Restaurar desde Cotización ]`** (`restaurarLineasDesdeCotizacion`), que invoca `DELETE /api/operaciones/edp/${idEdpActivo}/edicion-manual` y recarga las líneas frescas desde `crm_v1.lineas_servicio` + reportes del corte.
+   - En `guardarAjustesTesoreria` (`L2832`), cada fila normalizada envía explícitamente `concepto: String(l.descripcion || l.concepto || '').trim()` además de `descripcion: String(l.descripcion || l.concepto || '').trim()`, `subtitulo: String(l.subtitulo || '').trim()`, `tipo: String(l.tipo || 'EQUIPO').trim()` y `unidad: String(l.unidad || l.unidad_cobro || 'Horas').trim()`.
+   - En `sincronizarCobroDesdeIts` (`L2883-3000`):
+     - `lineasComerciales` lee siempre `props.edpData?.proyecto?.json_field?.crm_v1?.lineas_servicio` como fuente primaria de glosas comerciales (no `lineas_cotizadas`, que puede traer líneas ya transformadas).
+     - En el bloque `3. Fletes / Traslados` y `1. Valor Fijo`, cruza por monto exacto (`valorUnitario === vFijo` o `valorUnitario === vFlete`) sobre **todas** las líneas de `crm_v1.lineas_servicio` (incluyendo múltiples traslados como Grúa `$500.000` + Canastillo `$120.000`), preservando su `tipo` (`TRASLADOS`), `unidad` (`TRASLADO IDA/VUELTA`), `concepto` (`TRASLADOS — CAMIONETA` / `CANASTILLO`) y jamás inyectando `'Servicio Valor Fijo / Suma Alzada'` si la línea comercial corresponde a un traslado.
+
+#### Eslabón 2 — Contratos API y Reglas de Negocio en Backend (`estadoPagoRoutes.js`, `estadoPagoController.js`, `reportDiarioController.js`, `motorValorizacionService.js`)
+1. **Rutas Oficiales en `ejecucion/backend_remoto/src/routes/estadoPagoRoutes.js`:**
+   - Registrar:
+     ```js
+     router.put('/:id_edp/jornadas', estadoPagoController.actualizarJornadasBorradorEdp);
+     router.delete('/:id_edp/edicion-manual', estadoPagoController.restaurarLineasCotizacionEdp);
+     ```
+2. **Reparación de Bugs Críticos Bloqueantes en `estadoPagoController.js`:**
+   - **Línea `830-835` (`emitirCorteEdp`):** Eliminar el query que referenciaba la variable inexistente `idProyectoNum` (o usar `idProy` únicamente si se limpia residual, aunque `edp_ajustes_v1` queda erradicado por datafix). En concreto, reemplazar `[idProyectoNum]` por `[idProy]`.
+   - **Línea `1728-1735` (`actualizarConfigDossierEdp`):** Eliminar `, updated_at = NOW()` del `UPDATE tedp_estado_pago`, dejando `SET incluir_anexos_dossier = $1, id_doc_pdf_edp = NULL WHERE id_edp = $2`.
+   - **Prohibición de Esquemas Hardcodeados (Artículo 5):** Ninguna consulta SQL en controladores o servicios puede llevar prefijos `sch_leangsp.` ni `sch_leangsp_prod.`.
+3. **Helper Transaccional `asegurarEdpBorradorRelacional(client, idProyecto, params)` en `estadoPagoController.js`:**
+   - Busca en `tedp_estado_pago` si existe un EDP activo editable para `idProyecto`:
+     ```sql
+     SELECT * FROM tedp_estado_pago
+     WHERE id_proyecto = $1
+       AND COALESCE(naturaleza_edp, 'DE_COBRO') = 'DE_COBRO'
+       AND estado_edp IN ('BORRADOR', 'OBSERVADO_CONTABILIDAD')
+     ORDER BY correlativo_edp DESC, id_edp DESC
+     LIMIT 1
+     ```
+   - Si **no** existe:
+     1. Calcula `nextCorr = COALESCE(MAX(correlativo_edp), 0) + 1` y `numeroEdp = 'EDP-' + String(idProyecto).padStart(3, '0') + '-' + String(nextCorr).padStart(2, '0')`.
+     2. Selecciona como jornadas iniciales únicamente los reportes comerciales reales libres (**excluyendo** rollovers automáticos vacíos `CERRADO_POR_DEFECTO` con `horas_facturables <= 0`):
+        ```sql
+        SELECT id_reporte_avance, TO_CHAR(fecha_reporte, 'YYYY-MM-DD') AS fecha_iso,
+               horas_operadas, horas_facturables, horas_sobretiempo
+        FROM tedp_reporte_avance
+        WHERE id_proyecto = $1
+          AND id_edp IS NULL
+          AND COALESCE(estado_reporte, '') != 'ANULADO'
+          AND COALESCE(es_reporte_interno, false) = false
+          AND NOT (COALESCE(estado_reporte, '') = 'CERRADO_POR_DEFECTO' AND COALESCE(horas_facturables, 0) <= 0)
+        ORDER BY fecha_reporte ASC, id_reporte_avance ASC
+        ```
+     3. Calcula liquidación inicial con `calcularLiquidacionProyecto(idProyecto, db, { reportesIdsSeleccionados: repIds, modoEdp: 'CIERRE_MENSUAL', naturalezaEdp: 'DE_COBRO' })`.
+     4. Inserta en `tedp_estado_pago` con `estado_edp = 'BORRADOR'`, `paso_actual = 1`, `edicion_manual_lineas = false`, `dias_liquidados = to_jsonb(fechasUnicasCount)` (respetando el tipo `jsonb` de `dias_liquidados`), y `edps_anteriores_json = NULL, snapshot_conciliacion_json = NULL, flujo_fes_json = NULL`.
+     5. Inserta las líneas iniciales en `tedp_estado_pago_detalle` y vincula `repIds` en `tedp_estado_pago_reporte` + `tedp_reporte_avance.id_edp`.
+   - Este mismo filtro de exclusión de `CERRADO_POR_DEFECTO` con `0` horas se aplica en la auto-materialización de `firmarPasoEdp` (`L2703-2709`).
+4. **Refactorización 100% Relacional de `guardarAjustesTesoreria` (`POST /api/operaciones/edp/ajustes-tesoreria`):**
+   - **Se elimina el bloque `else` completo (`L2066-2094`) que leía y escribía `edp_ajustes_v1` en `tpry_proyecto.json_field`.**
+   - Si no llega `id_edp` (o no existe EDP activo no facturado), ejecuta transacción con `asegurarEdpBorradorRelacional` para obtener `edpRow`.
+   - Si `Array.isArray(lineas_ajustadas) && lineas_ajustadas.length > 0`:
+     - Reemplaza filas en `tedp_estado_pago_detalle` guardando `concepto`, `subtitulo`, `unidad_cobro`, `cantidad`, `precio_unitario`, `monto_subtotal`, `tipo_item`, y marca **`edicion_manual_lineas = true`** en `tedp_estado_pago` (**sin** escribir en `snapshot_conciliacion_json`, que permanece `NULL`).
+   - Si `lineas_ajustadas` NO viene en el payload (ej. llamada solo para guardar fechas u observaciones), **NO** toca `tedp_estado_pago_detalle` ni cambia `edicion_manual_lineas`.
+   - Actualiza en `tedp_estado_pago`: `observaciones` (cuando `observaciones !== undefined`), `fecha_emision`, `fecha_corte_inicio`, `fecha_corte_fin`, `dias_respaldados_override` (cuando venga definido), `descuento_tesoreria`, `motivo_descuento`, `id_user_ajuste_tesoreria`, `monto_subtotal_base`, `monto_neto`, `monto_iva`, `monto_total` e `id_doc_pdf_edp = NULL`.
+   - Retorna en `res.json({ success: true, data: { ...ajusteRegistro, id_edp: edpRow.id_edp, numero_edp: edpRow.numero_edp, edicion_manual_lineas: nuevoFlagManual } })`.
+5. **Nuevos Controladores `actualizarJornadasBorradorEdp` y `restaurarLineasCotizacionEdp` + Extensión de `actualizarFechasEdp`:**
+   - **`actualizarFechasEdp` (`PUT /api/operaciones/edp/:id_edp/fechas`):** Acepta además `dias_respaldados_override` (`null` o entero $\ge 0$), actualizando `dias_respaldados_override` e `id_doc_pdf_edp = NULL` en `tedp_estado_pago`.
+   - **`actualizarJornadasBorradorEdp` (`PUT /api/operaciones/edp/:id_edp/jornadas`):**
+     - Verifica RBAC (`validarPermisoEdicionEdp`) y que `edp.estado_edp IN ('BORRADOR', 'OBSERVADO_CONTABILIDAD')` y `edp.id_user_firma_1 IS NULL` (de lo contrario `HTTP 409`).
+     - Recibe `{ reportes_ids: number[] }`. Verifica que todos pertenezcan a `edp.id_proyecto`, no estén `ANULADO` y no estén tomados por **otro** EDP `DE_COBRO` distinto (`r.id_edp IS NULL OR r.id_edp = idEdp`).
+     - En transacción `BEGIN ... COMMIT`:
+       1. Libera reportes previos de este EDP: `UPDATE tedp_reporte_avance SET id_edp = NULL WHERE id_edp = $1` y `DELETE FROM tedp_estado_pago_reporte WHERE id_edp = $1`.
+       2. Inserta los nuevos `reportes_ids` en `tedp_estado_pago_reporte` y, si `naturaleza_edp === 'DE_COBRO'`, vincula `UPDATE tedp_reporte_avance SET id_edp = $1 WHERE id_reporte_avance = ANY($2::bigint[])`.
+       3. Si `!edp.edicion_manual_lineas`, recalcula `calcularLiquidacionProyecto` con `idEdp` y actualiza `tedp_estado_pago_detalle` y montos de `tedp_estado_pago`; si `edp.edicion_manual_lineas === true`, mantiene las líneas manuales intactas y solo actualiza `horas_periodo`, `dias_liquidados`, `fecha_corte_inicio`/`fecha_corte_fin` (si no fueron fijadas manualmente) e `id_doc_pdf_edp = NULL`.
+   - **`restaurarLineasCotizacionEdp` (`DELETE /api/operaciones/edp/:id_edp/edicion-manual`):**
+     - Verifica RBAC y que `estado_edp !== 'FACTURADO_CONFORME'`.
+     - Pone `edicion_manual_lineas = false, snapshot_conciliacion_json = NULL, id_doc_pdf_edp = NULL` en `tedp_estado_pago`.
+     - Recalcula `calcularLiquidacionProyecto(edp.id_proyecto, db, { idEdp })`, reemplaza `tedp_estado_pago_detalle` con las líneas frescas de la cotización vigente y actualiza `monto_subtotal_base`, `monto_neto`, `monto_iva`, `monto_total` en `tedp_estado_pago`.
+6. **Erradicación de `edp_ajustes_v1` y Sincronización `1:1` de `lineas_conciliadas` en `motorValorizacionService.js`, `estadoPagoController.js` y `reportDiarioController.js`:**
+   - **`motorValorizacionService.js`:**
+     - En `L2070-2090` (consulta `tedp_estado_pago`), asegurar selección de `e.edicion_manual_lineas, e.dias_respaldados_override`.
+     - En `L2168`: cambiar `const ajustesTesoreria = options.ajustesTesoreria || jf.edp_ajustes_v1 || null;` por `const ajustesTesoreria = options.ajustesTesoreria || null;` (**cero lectura de `jf.edp_ajustes_v1`**).
+     - En `L2173`: evaluar `const tieneEdicionManualTarget = Boolean(targetEdp?.edicion_manual_lineas === true || targetEdp?.snapshot_conciliacion_json?.edicion_manual_lineas === true);`.
+     - En `L2248-2277` (cuando `detallesPersistidosManuales.length > 0`): **además** de asignar `conciliacion.detalles_pdf = detallesManualPdf` y actualizar `conciliacion.resumen_financiero`, **construir y asignar obligatoriamente `conciliacion.lineas_conciliadas`**:
+       ```js
+       conciliacion.lineas_conciliadas = detallesPersistidosManuales.map((d, idx) => {
+         const unid = String(d.unidad_cobro || 'Horas').trim();
+         const cantNum = Number(parseFloat(String(d.cantidad ?? 1).replace(',', '.')) || 0);
+         const valU = Number(d.precio_unitario || 0);
+         const sub = Math.round(Number(d.monto_subtotal || 0));
+         return {
+           orden_linea: d.orden_linea || (idx + 1),
+           tipo: d.tipo_item || 'EQUIPO',
+           concepto: d.concepto || 'Servicio de Izaje',
+           descripcion: d.concepto || 'Servicio de Izaje',
+           subtitulo: d.subtitulo || '',
+           unidad: unid,
+           unidad_cobro: unid,
+           cantidad: cantNum,
+           valorUnitario: valU,
+           valor_unitario: valU,
+           valor_unitario_aplicado: valU,
+           precio_unitario: valU,
+           monto_subtotal: sub,
+           subtotal_calculado: sub,
+           _edicionManualRelacional: true
+         };
+       });
+       ```
+     - En `resumen_financiero`, si `targetEdp?.dias_respaldados_override !== null && targetEdp?.dias_respaldados_override !== undefined`, aplicar `conciliacion.resumen_financiero.dias_totales = Number(targetEdp.dias_respaldados_override)`.
+   - **`estadoPagoController.js`:**
+     - En `generarPdfEdp`:
+       - `L1186`: añadir `TO_CHAR(r.fecha_reporte, 'YYYY-MM-DD') AS fecha_reporte_iso,` en el `SELECT` de `tedp_reporte_avance`.
+       - `L1270`: cambiar `const ajustesTesoreria = jf.edp_ajustes_v1 || null;` por `const ajustesTesoreria = null;`.
+       - `L1420`: cambiar `const tieneEdicionManual = Boolean(edp?.snapshot_conciliacion_json?.edicion_manual_lineas);` por `const tieneEdicionManual = Boolean(edp?.edicion_manual_lineas === true || edp?.snapshot_conciliacion_json?.edicion_manual_lineas === true);`.
+       - `L1536-1556`: eliminar los fallbacks a `ajustesTesoreria?.fecha_*` y `ajustesTesoreria?.observaciones`, usando exclusivamente las columnas de `edp` (`tedp_estado_pago`) y pasando `dias_respaldados_override: edp?.dias_respaldados_override ?? null`.
+     - En `getPerspectivaContabilidad` (`L4964, L4982, L5097`):
+       - Eliminar toda referencia a `jf.edp_ajustes_v1` (`ajustesTesoreria: null`, `tieneOverrideTesoreria = edpsProyectoRaw.some(e => Boolean(e.edicion_manual_lineas))`, `descuentoTesoreria = Number(edpPrincipalRel?.descuento_tesoreria || 0)`).
+   - **`reportDiarioController.js` (`getResumenEDP`):**
+     - En `buildEdpsQuery` (`L4906-4925`), añadir `e.observaciones, COALESCE(e.edicion_manual_lineas, false) AS edicion_manual_lineas, e.dias_respaldados_override, TO_CHAR(e.fecha_emision, 'YYYY-MM-DD') AS fecha_emision_iso, TO_CHAR(e.fecha_corte_inicio, 'YYYY-MM-DD') AS fecha_corte_inicio_iso, TO_CHAR(e.fecha_corte_fin, 'YYYY-MM-DD') AS fecha_corte_fin_iso`.
+     - En `L5051-5057`, agregar `edp_ajustes_v1: _depEdpAjustes,` a la desestructuración de saneamiento de `jfProyRaw`.
+     - Exponer en `res.json.data`:
+       - `observaciones: edpActivo?.observaciones || null`
+       - `dias_respaldados_override: edpActivo?.dias_respaldados_override ?? null`
+       - `edicion_manual_lineas: Boolean(edpActivo?.edicion_manual_lineas)`
+       - `reportes_candidatos_corte`: arreglo de todos los reportes no anulados y no internos del proyecto con `{ id_reporte_avance, dia_correlativo, fecha_reporte: TO_CHAR(fecha_reporte,'YYYY-MM-DD'), estado_reporte, horas_facturables, id_edp, equipo_patente }` cuya propiedad `id_edp` sea `null` o igual a `edpActivo?.id_edp`, para poblar los checkboxes de selección de jornadas en `ModalCaratulaEDP.vue`.
+
+#### Eslabón 3 — Persistencia Relacional PostgreSQL (`DDL Idempotente` + `Datafix Sistémico DEV y PROD`)
+1. **Migración DDL Relacional Idempotente (ejecutar en `sch_leangsp` y, al autorizarse pase a PROD, en `sch_leangsp_prod`):**
+   ```sql
+   ALTER TABLE tedp_estado_pago
+     ADD COLUMN IF NOT EXISTS edicion_manual_lineas BOOLEAN NOT NULL DEFAULT false,
+     ADD COLUMN IF NOT EXISTS dias_respaldados_override INTEGER NULL;
+
+   -- Backfill relacional desde snapshot_conciliacion_json histórico y limpieza del JSON
+   UPDATE tedp_estado_pago
+   SET edicion_manual_lineas = true,
+       snapshot_conciliacion_json = NULL
+   WHERE COALESCE((snapshot_conciliacion_json->>'edicion_manual_lineas')::boolean, false) = true;
+   ```
+2. **Datafix SQL Sistémico de Erradicación de `edp_ajustes_v1` (`Mandato Constitucional Artículo 3.3`):**
+   - **Regla A — Proyectos que YA poseen EDP emitido en `tedp_estado_pago` (`PROD: id_proyecto IN (27, 35)`):**
+     Eliminar la llave `edp_ajustes_v1` de `tpry_proyecto.json_field`:
+     ```sql
+     UPDATE tpry_proyecto p
+     SET json_field = p.json_field - 'edp_ajustes_v1'
+     WHERE p.json_field ? 'edp_ajustes_v1'
+       AND EXISTS (
+         SELECT 1 FROM tedp_estado_pago e
+         WHERE e.id_proyecto = p.id_proyecto AND COALESCE(e.estado_edp, '') != 'ANULADO'
+       );
+     ```
+   - **Regla B — Proyectos con `edp_ajustes_v1` y `0` EDPs emitidos (`DEV: id_proyecto = 62`; `PROD: id_proyecto = 118`):**
+     En una única transacción atómica `BEGIN ... COMMIT`:
+     1. Crear el registro `BORRADOR` en `tedp_estado_pago` trasladando `fecha_emision`, `fecha_corte_inicio`, `fecha_corte_fin`, `observaciones`, `descuento_tesoreria`, `motivo_descuento`, `id_user_ajuste_tesoreria`, totales netos/IVA/bruto y `edicion_manual_lineas = true` (`snapshot_conciliacion_json = NULL`).
+     2. Insertar sus filas en `tedp_estado_pago_detalle` (en `PROD id_proyecto = 118`, corrigiendo además en el mismo acto la línea 1 de `$120.000` al concepto comercial de su cotización `TRASLADOS — CAMIONETA` / subtítulo `CANASTILLO` / unidad `TRASLADO IDA/VUELTA`, y vinculando únicamente las jornadas reales validadas `id_reporte_avance IN (162, 181)` del `23/11` y `24/11` o según confirmación operativa).
+     3. Ejecutar `UPDATE tpry_proyecto SET json_field = json_field - 'edp_ajustes_v1' WHERE json_field ? 'edp_ajustes_v1';`.
+   - **Invariante Post-Datafix Obligatorio:**
+     `SELECT COUNT(*) FROM tpry_proyecto WHERE json_field ? 'edp_ajustes_v1';` **debe retornar exactamente `0`**.
+
+#### Eslabón 4 — Visualización Interna en Consola Web (`ModalCaratulaEDP.vue`, `PerspectivaContabilidad.vue`, `Torre.vue`)
+- **En `ModalCaratulaEDP.vue`:**
+  - El KPI `Días de Arriendo` muestra `edpData?.resumen_financiero?.dias_totales` (que respeta `dias_respaldados_override` o las fechas únicas de los reportes seleccionados en el corte).
+  - La tabla `Detalle de Servicios & Tarifas Conciliadas` refleja de forma inmediata y persistente cualquier cambio de concepto, subtítulo, unidad, cantidad o tarifa guardado en `tedp_estado_pago_detalle`, o bien las líneas frescas de la cotización tras pulsar `🔄 Restaurar desde Cotización`.
+  - El botón `🔏 Validar Reports y Emitir EDP (Yiara)` firma el Hito 1 FES sobre el `id_edp` relacional sin errores `ReferenceError` ni bloqueos.
+- **En `PerspectivaContabilidad.vue`:**
+  - Todos los montos y estados leen `100%` desde `tedp_estado_pago` + `tedp_estado_pago_detalle` + `tedp_factura_dte`, con `0` lecturas a `tpry_proyecto.json_field->'edp_ajustes_v1'`.
+
+#### Eslabón 5 — Salida en Documentos Oficiales PDF (`edpPdfService.js`)
+1. **Normalización Determinista de Fechas para `diasUnicosRespaldados` (`edpPdfService.js:273-281`):**
+   - Reemplazar el bloque frágil `String(r?.fecha_reporte_iso || r?.fecha_reporte || '').slice(0, 10)` por un extractor universal compatible con `Date`, `ISO string` y `YYYY-MM-DD`:
+     ```js
+     const extraerIsoDiaReporte = (rep) => {
+       const raw = rep?.fecha_reporte_iso || rep?.fecha_reporte;
+       if (!raw) return null;
+       if (typeof raw === 'string') {
+         const m = raw.trim().match(/^(\d{4}-\d{2}-\d{2})/);
+         if (m) return m[1];
+       }
+       const d = raw instanceof Date ? raw : new Date(raw);
+       if (!isNaN(d.getTime())) {
+         if (d.getUTCHours() === 0 && d.getUTCMinutes() === 0 && d.getUTCSeconds() === 0) {
+           return d.toISOString().slice(0, 10);
+         }
+         return d.toLocaleDateString('en-CA', { timeZone: 'America/Santiago' });
+       }
+       return null;
+     };
+     const fechasUnicasReports = new Set(
+       reportsComerciales.map(extraerIsoDiaReporte).filter(Boolean)
+     );
+     const tieneOverrideDias = edp?.dias_respaldados_override !== null &&
+       edp?.dias_respaldados_override !== undefined &&
+       String(edp.dias_respaldados_override).trim() !== '' &&
+       !Number.isNaN(Number(edp.dias_respaldados_override));
+     const diasUnicosRespaldados = tieneOverrideDias
+       ? Math.max(0, Math.round(Number(edp.dias_respaldados_override)))
+       : (fechasUnicasReports.size > 0
+           ? fechasUnicasReports.size
+           : Math.max(reportsComerciales.length, Number(edp?.dias_totales || 0)));
+     ```
+2. **Paridad 1:1 en Página 1 del PDF:**
+   - `Período Cobro`: `edp.fecha_corte_inicio` al `edp.fecha_corte_fin`.
+   - `JORNADAS RESPALDADAS`: `${diasUnicosRespaldados} ${diasUnicosRespaldados === 1 ? 'DÍA' : 'DÍAS'}`.
+   - `3. LIQUIDACIÓN FINANCIERA`: filas exactas de `tedp_estado_pago_detalle` (con el concepto y unidad editados o restaurados desde cotización).
+   - `OBSERVACIONES DEL ESTADO DE PAGO`: texto íntegro de `edp.observaciones` (+ `edp.motivo_excepcion` si aplica).
+
+---
+
+### 11.3. Guía de Ejecución Paso a Paso para Agentes Livianos (`REQ-1213` — Zero Ambiguity)
+
+> **INSTRUCCIONES ESTRICTAS PARA EL AGENTE EJECUTOR (`LOW` / `FLASH`):**
+> 1. **Prohibido inventar nombres de tablas o columnas** y **prohibido escribir prefijos de esquema (`sch_leangsp.` / `sch_leangsp_prod.`)** dentro del código JS de backend (`Artículo 5`).
+> 2. **Prohibido tocar cualquier archivo fuera de la tabla de Work Packages.**
+> 3. **Prohibido usar el emoji de grúa de construcción en código, commits o reportes.**
+> 4. **Todo el desarrollo y certificación se ejecuta primero en `DEV` (`sch_leangsp` / PM2 ID `10`).** No tocar `PROD` hasta recibir autorización explícita posterior a la certificación QA.
+
+| Paquete | Rol Agente Liviano | Archivos Exclusivos Autorizados | Checklist Determinista de Tareas y Comandos de Verificación |
+| :--- | :--- | :--- | :--- |
+| **`WP-1`** | DB Migration & Backend Relacional Specialist | `ejecucion/backend_remoto/src/routes/estadoPagoRoutes.js`,<br>`ejecucion/backend_remoto/src/services/motorValorizacionService.js`,<br>`ejecucion/backend_remoto/src/controllers/estadoPagoController.js`,<br>`ejecucion/backend_remoto/src/controllers/reportDiarioController.js`,<br>`ejecucion/backend_remoto/src/services/edpPdfService.js` +<br>Script SQL idempotente sobre `sch_leangsp` (`DEV`) | **Paso 1.1 (SQL DEV `sch_leangsp`):** Ejecutar `ALTER TABLE tedp_estado_pago ADD COLUMN IF NOT EXISTS edicion_manual_lineas BOOLEAN NOT NULL DEFAULT false, ADD COLUMN IF NOT EXISTS dias_respaldados_override INTEGER NULL;`, backfill desde `snapshot_conciliacion_json`, migrar `id_proyecto = 62` de `edp_ajustes_v1` a fila `BORRADOR` en `tedp_estado_pago` + `tedp_estado_pago_detalle`, y eliminar `'edp_ajustes_v1'` de `tpry_proyecto.json_field`. Verificar `SELECT COUNT(*) FROM sch_leangsp.tpry_proyecto WHERE json_field ? 'edp_ajustes_v1'` = **`0`**.<br>**Paso 1.2 (`estadoPagoRoutes.js`):** Agregar `PUT /:id_edp/jornadas` y `DELETE /:id_edp/edicion-manual`.<br>**Paso 1.3 (`estadoPagoController.js`):** Corregir `[idProyectoNum]` $\to$ `[idProy]` en `L834`; quitar `updated_at = NOW()` en `L1731`; implementar `asegurarEdpBorradorRelacional` (excluyendo `CERRADO_POR_DEFECTO` con `0` hrs); refactorizar `guardarAjustesTesoreria` eliminando el bloque `else` de `edp_ajustes_v1` y usando `edicion_manual_lineas = true` (`snapshot_conciliacion_json = NULL`); extender `actualizarFechasEdp` con `dias_respaldados_override`; crear `actualizarJornadasBorradorEdp` y `restaurarLineasCotizacionEdp`; añadir `fecha_reporte_iso` en `generarPdfEdp` y eliminar toda referencia a `jf.edp_ajustes_v1` en `generarPdfEdp` y `getPerspectivaContabilidad`.<br>**Paso 1.4 (`motorValorizacionService.js`):** Eliminar `jf.edp_ajustes_v1` en `L2168`; leer `targetEdp.edicion_manual_lineas`; poblar `conciliacion.lineas_conciliadas` en `L2248-2277` cuando `detallesPersistidosManuales.length > 0`; aplicar `dias_respaldados_override` en `resumen_financiero.dias_totales`.<br>**Paso 1.5 (`reportDiarioController.js`):** Exponer `observaciones`, `edicion_manual_lineas`, `dias_respaldados_override` y `reportes_candidatos_corte` en `getResumenEDP`, saneando `edp_ajustes_v1` de `jfProyRaw`.<br>**Paso 1.6 (`edpPdfService.js`):** Implementar `extraerIsoDiaReporte` y `dias_respaldados_override` en `L273-281`.<br>**Verificación dura `WP-1`:**<br>- `node --check` sobre los 5 archivos JS = `exit 0`.<br>- `Select-String -Path "ejecucion\backend_remoto\src\**\*.js" -Pattern "idProyectoNum"` = `0` resultados.<br>- `Select-String -Path "ejecucion\backend_remoto\src\controllers\estadoPagoController.js" -Pattern "updated_at"` = `0` resultados. |
+| **`WP-2`** | Frontend Carátula EDP Specialist | `ejecucion/frontend/src/components/Operaciones/ModalCaratulaEDP.vue` | **Paso 2.1:** Eliminar las 4 referencias a `edp_ajustes_v1` (`L2665, L2671, L2672, L2716`).<br>**Paso 2.2:** Agregar input `dias_respaldados_override` en `formFechasEdp` (`CONTROL DE FECHAS OFICIALES DEL EDP`) y enviarlo en `guardarFechasEdp` y `guardarAjustesTesoreria`.<br>**Paso 2.3:** Capturar `id_edp` retornado al guardar fechas/observaciones/líneas cuando `idEdpActivo` era `null` y refrescar con ese `id_edp`.<br>**Paso 2.4:** Agregar botón `[ 🔄 Restaurar desde Cotización ]` (`DELETE /operaciones/edp/${idEdpActivo}/edicion-manual`) cuando `edicion_manual_lineas === true`, y corregir `sincronizarCobroDesdeIts` para cruzar todas las líneas de `crm_v1.lineas_servicio` por monto/tipo sin pisar traslados con `'Servicio Valor Fijo / Suma Alzada'`.<br>**Paso 2.5:** Agregar selección por checkboxes de `reportes_candidatos_corte` + botón `[ 💾 Actualizar Jornadas de este EDP ]` (`PUT /operaciones/edp/${idEdpActivo}/jornadas`) mientras el EDP esté en `BORRADOR` u `OBSERVADO_CONTABILIDAD` sin firma Hito 1.<br>**Verificación dura `WP-2`:**<br>- `Select-String -Path "ejecucion\frontend\src\**\*.vue" -Pattern "edp_ajustes_v1"` = `0` resultados.<br>- `npm run build:dev` en `ejecucion/frontend` = `exit 0`. |
+| **`WP-3`** | Release Governance & Deploy DEV | `Gestión/tareas.md` (`REQ-1213`),<br>`ejecucion/frontend/package.json` (`v2.0.16`),<br>`RELEASE_LOG.md` +<br>Despliegue a `DEV` (`deploy_web_now.js` + sync backend `/home/nodeadmin/proyectos/lean-services-gsp` + `pm2 restart 10`) | Cumplimiento de los 6 pasos del Artículo 7, validación del Hard Gate, subida de artefactos compilados y controladores a `DEV`, reinicio de `PM2 ID 10` (`lean-services-gsp`) y verificación de `0` errores en `/home/nodeadmin/.pm2/logs/lean-services-gsp-error.log`. |
+| **`WP-4`** | QA E2E Business Specialist *(Independiente)* | `QA/REQ-1213_Erradicacion_JSON_EDP_y_Borrador_Relacional_DEV/` | Certificación Cero Confianza en `DEV` ejecutada por subagente independiente (`qa-business-specialist`) con capturas reales Chromium, SQL Caja Blanca en `sch_leangsp` y validación de PDF:<br>- **`TC-01 (Cero JSON en BD y Código):`** `SELECT COUNT(*) FROM sch_leangsp.tpry_proyecto WHERE json_field ? 'edp_ajustes_v1'` = `0`, y guardar ajustes sobre una OT sin EDP crea fila `BORRADOR` en `tedp_estado_pago` dejando `tpry_proyecto.json_field ? 'edp_ajustes_v1' = false` y `snapshot_conciliacion_json IS NULL`.<br>- **`TC-02 (Emisión de Corte sin Rollback):`** `POST /api/operaciones/edp/emitir-corte` seleccionando 2 jornadas responde `HTTP 201` y persiste `id_edp` con exactamente esas 2 jornadas.<br>- **`TC-03 (Edición Manual de Concepto/Glosa y Persistencia 1:1):`** Cambiar una fila de `'Servicio Valor Fijo / Suma Alzada'` a `'TRASLADOS — CAMIONETA'` / `'TRASLADO DE CANASTILLO'` (`$120.000`), guardar, cerrar y reabrir `ModalCaratulaEDP.vue` $\to$ mantiene el texto editado en UI, en `tedp_estado_pago_detalle` y en el PDF oficial.<br>- **`TC-04 (Restaurar desde Cotización):`** Modificar la cotización de origen, pulsar `[ 🔄 Restaurar desde Cotización ]` $\to$ `edicion_manual_lineas = false` y las líneas reflejan la cotización actualizada.<br>- **`TC-05 ( Selección de Jornadas, Override Días Respaldados y Observaciones):`** Ajustar a 2 jornadas respaldadas + línea de término anticipado + observación multi-línea $\to$ PDF Página 1 muestra exactamente `2 DÍAS`, período editado y recuadro `OBSERVACIONES DEL ESTADO DE PAGO`.<br>- **`TC-06 (Validación FES Hito 1):`** Firmar Hito 1 con PIN FES de Yiara Mendoza (`id_user = 65`) $\to$ pasa a `EN_CONTABILIDAD` (`paso_actual = 2`) sin errores. |

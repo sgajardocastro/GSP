@@ -433,9 +433,11 @@
                 No se encontraron procesos para los filtros seleccionados.
               </td>
             </tr>
-            <tr
+            <template
               v-for="p in procesosFiltradosTabla"
               :key="p.id_proyecto"
+            >
+            <tr
               class="hover:bg-white/[0.02] transition-colors align-top"
             >
               <!-- Columna 1: Datos del Proceso + Mini-Gráfico de 5 Barras -->
@@ -544,6 +546,7 @@
                   >
                     📋 {{ p.reports_validados }}/{{ p.total_reports }} Reports ↗
                   </button>
+                  <span v-else-if="p.semaforo_contable === 'EN_ARRIENDO_RENTAL' || p.es_rental" class="text-[10px] text-violet-300 font-semibold">Arriendo Corrido (Rental)</span>
                   <span v-else class="text-[10px] text-slate-500">Sin reports</span>
                 </div>
               </td>
@@ -617,38 +620,98 @@
 
                   <!-- Fila 2: Expediente EDP y Circuito FES (Control de Gestión + Contabilidad) -->
                   <div class="flex items-center justify-center gap-1 flex-wrap text-[9px]">
-                    <button
-                      @click="abrirPdfOficialEdp(p)"
-                      class="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-amber-500/15 hover:bg-amber-500 text-amber-300 hover:text-slate-950 border border-amber-500/30 transition-colors cursor-pointer flex items-center gap-1"
-                      title="Abrir Expediente PDF Oficial de Estado de Pago con Firmas FES"
-                    >
-                      📑 EDP-{{ p.id_proyecto }} ↗
-                    </button>
-                    <span
-                      @click="abrirModalDoc('FE', p)"
-                      :class="p.firma_1_analista ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' : 'bg-slate-800 text-slate-500 border-white/5'"
-                      class="px-1.5 py-0.2 rounded border cursor-pointer"
-                      title="1° Control de Gestión (Yiara Mendoza)"
-                    >
-                      1°Ctl {{ p.firma_1_analista ? '✓' : '·' }}
-                    </span>
-                    <span
-                      @click="abrirModalDoc('FE', p)"
-                      :class="p.firma_2_contabilidad ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' : (['OBSERVADO_CONTABILIDAD', 'DEVUELTO_CONTABILIDAD'].includes(p.edp_estado) ? 'bg-red-500/20 text-red-300 border-red-500/40' : 'bg-slate-800 text-slate-500 border-white/5')"
-                      class="px-1.5 py-0.2 rounded border cursor-pointer"
-                      title="2° Contabilidad y Facturación (Maritza Seguel)"
-                    >
-                      2°Conta {{ p.firma_2_contabilidad ? '✓' : (['OBSERVADO_CONTABILIDAD', 'DEVUELTO_CONTABILIDAD'].includes(p.edp_estado) ? '↩️' : '·') }}
-                    </span>
+                    <!-- Caso 1: Exactamente 1 EDP emitido -->
+                    <template v-if="(p.estados_pago_lista || []).length === 1">
+                      <button
+                        @click="abrirPdfEdpIndividual(p.estados_pago_lista[0].id_edp)"
+                        class="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-amber-500/15 hover:bg-amber-500 text-amber-300 hover:text-slate-950 border border-amber-500/30 transition-colors cursor-pointer flex items-center gap-1"
+                        title="Abrir Expediente PDF Oficial de este Estado de Pago con Firmas FES"
+                      >
+                        📑 {{ p.estados_pago_lista[0].numero_edp }} ↗
+                      </button>
+                      <span
+                        @click="abrirModalDoc('FE', p)"
+                        :class="(p.estados_pago_lista[0].firma_1_analista || p.estados_pago_lista[0].visado_hito_1) ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' : 'bg-slate-800 text-slate-500 border-white/5'"
+                        class="px-1.5 py-0.2 rounded border cursor-pointer"
+                        title="1° Control de Gestión"
+                      >
+                        1°Ctl {{ (p.estados_pago_lista[0].firma_1_analista || p.estados_pago_lista[0].visado_hito_1) ? '✓' : '·' }}
+                      </span>
+                      <span
+                        @click="abrirModalDoc('FE', p)"
+                        :class="(p.estados_pago_lista[0].aprobado_contabilidad || p.estados_pago_lista[0].firma_2_contabilidad) ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' : (['OBSERVADO_CONTABILIDAD', 'DEVUELTO_CONTABILIDAD'].includes(p.estados_pago_lista[0].estado_edp) ? 'bg-red-500/20 text-red-300 border-red-500/40' : (p.estados_pago_lista[0].facturas_count > 0 ? 'bg-amber-500/20 text-amber-300 border-amber-500/40' : 'bg-slate-800 text-slate-500 border-white/5'))"
+                        class="px-1.5 py-0.2 rounded border cursor-pointer"
+                        :title="(p.estados_pago_lista[0].aprobado_contabilidad || p.estados_pago_lista[0].firma_2_contabilidad) ? '2° Aprobado FES Contabilidad (Maritza Seguel)' : (p.estados_pago_lista[0].facturas_count > 0 ? 'Factura cargada — Pendiente Aprobación FES Contabilidad (Maritza Seguel)' : '2° Aprobación FES Contabilidad')"
+                      >
+                        2°Conta {{ (p.estados_pago_lista[0].aprobado_contabilidad || p.estados_pago_lista[0].firma_2_contabilidad) ? '✓' : (['OBSERVADO_CONTABILIDAD', 'DEVUELTO_CONTABILIDAD'].includes(p.estados_pago_lista[0].estado_edp) ? '↩️' : (p.estados_pago_lista[0].facturas_count > 0 ? '⏳' : '·')) }}
+                      </span>
+                      <button
+                        v-if="p.estados_pago_lista[0].facturas_count > 0"
+                        @click="abrirModalDoc('DTE', p, p.estados_pago_lista[0])"
+                        class="px-1.5 py-0.2 rounded bg-emerald-500/15 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30 cursor-pointer"
+                        title="Ver Facturas DTE asociadas a este EDP"
+                      >
+                        🧾 {{ p.estados_pago_lista[0].facturas_count }} DTE
+                      </button>
+                    </template>
+
+                    <!-- Caso >= 2: Multi-EDP (Chips individuales + Botón Desglose) -->
+                    <template v-else-if="(p.estados_pago_lista || []).length > 1">
+                      <div class="flex items-center justify-center gap-1 flex-wrap">
+                        <button
+                          v-for="edp in p.estados_pago_lista"
+                          :key="edp.id_edp"
+                          @click="abrirPdfEdpIndividual(edp.id_edp)"
+                          :class="claseChipEdp(edp)"
+                          class="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold border transition-colors cursor-pointer"
+                          :title="`Abrir PDF de ${edp.numero_edp} (${edp.estado_edp})`"
+                        >
+                          {{ etiquetaChipEdp(edp) }}
+                        </button>
+                      </div>
+                      <button
+                        @click="toggleExpandirEdps(p.id_proyecto)"
+                        class="mt-1 px-2 py-0.5 rounded text-[9px] font-mono font-bold bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 transition-colors cursor-pointer"
+                        title="Expandir cuenta corriente individual por Estado de Pago y Facturas DTE"
+                      >
+                        {{ filasExpandidas[p.id_proyecto] ? '▴ Ocultar' : '▾ Desglosar' }} {{ p.estados_pago_lista.length }} EDPs / {{ p.facturas_count || 0 }} Facturas
+                      </button>
+                    </template>
+
+                    <!-- Caso 0: Sin EDP emitido -->
+                    <template v-else>
+                      <span class="px-2 py-0.5 rounded text-[9px] font-mono text-slate-500 bg-white/[0.02] border border-white/5">
+                        Sin EDP emitido
+                      </span>
+                      <button
+                        v-if="p.reports_validados > 0"
+                        @click="abrirPdfOficialEdp(p)"
+                        class="px-1.5 py-0.5 rounded text-[9px] font-mono bg-amber-500/10 hover:bg-amber-500/20 text-amber-300/80 border border-amber-500/20 transition-colors cursor-pointer"
+                        title="Previsualizar borrador de Estado de Pago"
+                      >
+                        👁️ Preview
+                      </button>
+                    </template>
                   </div>
                 </div>
               </td>
 
               <!-- Columna 4: Saldo por Facturar & Desviación -->
               <td class="py-3 px-3 text-right font-mono">
-                <div v-if="p.facturado && p.saldo_pendiente_facturar <= 0">
-                  <div class="font-bold text-emerald-400">100% Facturado</div>
-                  <div class="text-[10px] text-slate-400">{{ fmtCLP(p.monto_facturado_neto) }}</div>
+                <div v-if="p.edp_estado === 'CERRADO_INTERNO'">
+                  <div class="font-bold text-amber-400">Servicio Interno</div>
+                  <div class="text-[10px] text-slate-400">Compensado ($0)</div>
+                </div>
+                <div v-else-if="p.facturado && p.saldo_pendiente_facturar <= 0">
+                  <template v-if="p.semaforo_contable === 'PENDIENTE_APROBACION_CONTA' || p.todos_edps_aprobados_conta === false">
+                    <div class="font-bold text-cyan-300">Factura Cargada</div>
+                    <div class="text-[10px] text-amber-300 font-semibold">⏳ Pend. Aprob. Conta</div>
+                    <div class="text-[10px] text-slate-400">{{ fmtCLP(p.monto_facturado_neto) }}</div>
+                  </template>
+                  <template v-else>
+                    <div class="font-bold text-emerald-400">100% Facturado</div>
+                    <div class="text-[10px] text-slate-400">{{ fmtCLP(p.monto_facturado_neto) }}</div>
+                  </template>
                 </div>
                 <div v-else>
                   <div class="font-bold text-amber-300 text-sm">
@@ -679,19 +742,46 @@
                 >
                   <button
                     @click="abrirModalDoc('DTE', p)"
-                    class="w-full py-2 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs shadow-lg shadow-emerald-950/70 hover:scale-[1.02] active:scale-[0.98] transition-all flex items-center justify-center gap-1.5 cursor-pointer"
+                    class="w-full py-2 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs shadow-lg shadow-emerald-950/70 hover:scale-[1.02] active:scale-[0.98] transition-all flex flex-col items-center justify-center gap-0.5 cursor-pointer"
                     title="Subir y asociar Factura PDF oficial (Laudus / SII)"
                   >
-                    <span>🧾</span>
-                    <span>Cargar Factura Laudus ({{ fmtCLP(p.saldo_pendiente_facturar) }})</span>
+                    <span class="flex items-center gap-1.5">
+                      <span>🧾</span>
+                      <span>Cargar Factura Laudus ({{ fmtCLP(p.saldo_pendiente_facturar) }})</span>
+                    </span>
+                    <span
+                      v-if="(p.estados_pago_lista || []).length > 1 && p.edps_pendientes_facturar_count > 0"
+                      class="text-[9px] font-mono font-semibold text-emerald-100/90"
+                    >
+                      {{ p.edps_pendientes_facturar_count }} EDP pend. de {{ p.estados_pago_lista.length }}
+                    </span>
                   </button>
                   <button
+                    v-if="(p.estados_pago_lista || []).length > 1 && p.facturas_count > 0"
+                    @click="toggleExpandirEdps(p.id_proyecto)"
+                    class="w-full py-1 px-2.5 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 text-[10px] font-mono font-bold flex items-center justify-center gap-1 transition-colors cursor-pointer"
+                    title="Desplegar historial de EDPs y facturas DTE ya emitidas en este servicio"
+                  >
+                    <span>📄</span>
+                    <span>Ver {{ p.facturas_count }} DTE(s) / Desglose</span>
+                  </button>
+                  <button
+                    v-if="esAprobadorContabilidad"
                     @click="$emit('abrir-edp', p)"
                     class="w-full py-1 px-2.5 rounded-lg bg-blue-600/20 hover:bg-blue-600 text-blue-300 hover:text-white border border-blue-500/30 text-[10px] font-bold flex items-center justify-center gap-1 transition-colors cursor-pointer"
-                    title="Abrir Carátula EDP para subir factura, firmar Hito 2 o devolver con observaciones a Yiara"
+                    title="Abrir Carátula EDP para Aprobar con Firma FES (Maritza) o devolver con observaciones a Yiara"
                   >
                     <span>🔏</span>
-                    <span>Firmar / Devolver EDP</span>
+                    <span>{{ p.todos_edps_aprobados_conta ? 'Ver Carátula EDP (Aprobado)' : 'Aprobar / Devolver EDP (FES)' }}</span>
+                  </button>
+                  <button
+                    v-else
+                    @click="$emit('abrir-edp', p)"
+                    class="w-full py-1 px-2.5 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-slate-300 border border-white/10 text-[10px] font-mono flex items-center justify-center gap-1 transition-colors cursor-pointer"
+                    title="Abrir Carátula EDP (Aprobación FES reservada a Maritza Seguel)"
+                  >
+                    <span>📑</span>
+                    <span>Ver Carátula EDP</span>
                   </button>
                 </div>
 
@@ -705,7 +795,17 @@
                   <span>Bloqueado: Falta OC (Comercial)</span>
                 </div>
 
-                <!-- Caso 4: 100% Facturado Conforme -->
+                <!-- Caso 3.5: Servicio Interno Compensado -->
+                <div
+                  v-else-if="p.edp_estado === 'CERRADO_INTERNO'"
+                  class="w-full py-2 px-2.5 rounded-lg bg-amber-950/30 text-amber-300 border border-amber-500/30 text-[11px] font-mono font-bold flex items-center justify-center gap-1.5 text-center select-none"
+                  title="Servicio cerrado administrativamente como compensación interna (sin emisión de DTE tributario)."
+                >
+                  <span>🏢</span>
+                  <span>Servicio Interno (Compensado)</span>
+                </div>
+
+                <!-- Caso 4: Factura(s) 100% Cargadas (Diferenciado si falta o ya tiene Aprobación FES de Maritza) -->
                 <div
                   v-else-if="p.facturado && p.saldo_pendiente_facturar <= 0"
                   class="space-y-1.5"
@@ -718,18 +818,40 @@
                     <span>📄</span>
                     <span>Ver Factura DTE #{{ p.factura_numero || 'Emitido' }} ↗</span>
                   </button>
-                  <button
-                    v-if="p.firma_1_analista && !p.firma_2_contabilidad"
-                    @click="$emit('abrir-edp', p)"
-                    class="w-full py-1 px-2.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-black uppercase tracking-wider flex items-center justify-center gap-1 transition-colors cursor-pointer shadow"
-                    title="Certificar subida de factura con Firma FES de Contabilidad"
-                  >
-                    <span>🔏</span>
-                    <span>Firmar Subida Factura (FES)</span>
-                  </button>
+                  <template v-if="p.semaforo_contable === 'PENDIENTE_APROBACION_CONTA' || p.todos_edps_aprobados_conta === false">
+                    <button
+                      v-if="esAprobadorContabilidad"
+                      @click="$emit('abrir-edp', p)"
+                      class="w-full py-1.5 px-2.5 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-[10px] font-black uppercase tracking-wider flex items-center justify-center gap-1 transition-colors cursor-pointer shadow"
+                      title="Aprobar formalmente el EDP en Contabilidad con PIN FES (Maritza Seguel)"
+                    >
+                      <span>🔏</span>
+                      <span>Aprobar EDP Contabilidad (FES)</span>
+                    </button>
+                    <div
+                      v-else
+                      class="space-y-1"
+                    >
+                      <div class="w-full py-1 px-2 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30 text-[9.5px] font-mono font-bold text-center">
+                        ⏳ Pendiente Aprobación Maritza
+                      </div>
+                      <button
+                        @click="abrirModalDoc('DTE', p)"
+                        class="w-full py-1 px-2 rounded bg-white/5 hover:bg-white/10 text-slate-300 border border-white/10 text-[9.5px] font-mono cursor-pointer"
+                      >
+                        ✏️ Gestionar DTE
+                      </button>
+                    </div>
+                  </template>
                 </div>
 
-                <!-- Caso 5: En Faena / Conciliación Reports -->
+                <!-- Caso 5: En Arriendo Rental Activo o En Faena / Conciliación Reports -->
+                <div v-else-if="p.semaforo_contable === 'EN_ARRIENDO_RENTAL'" class="text-center py-1">
+                  <span class="px-2.5 py-1 rounded bg-violet-500/20 text-violet-200 text-[10px] font-mono font-bold border border-violet-500/40 inline-flex items-center gap-1.5">
+                    <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+                    <span>En Arriendo Rental Activo</span>
+                  </span>
+                </div>
                 <div v-else class="text-center py-1">
                   <span class="px-2.5 py-1 rounded bg-slate-800 text-slate-400 text-[10px] font-mono border border-white/5 inline-flex items-center gap-1">
                     <span>⏱️</span>
@@ -738,6 +860,137 @@
                 </div>
               </td>
             </tr>
+
+            <!-- Sub-fila Expandible: Cuenta Corriente Individual por EDP y DTEs Asociados -->
+            <tr v-if="filasExpandidas[p.id_proyecto] && (p.estados_pago_lista || []).length > 0">
+              <td colspan="5" class="p-0">
+                <div class="bg-[#060a14] border-y border-amber-500/25 px-5 py-3 space-y-2">
+                  <div class="flex items-center justify-between text-[10px] font-mono text-amber-300/90 uppercase tracking-wider">
+                    <span>📑 Desglose Multi-EDP · {{ p.codi_proyecto }} ({{ p.estados_pago_lista.length }} cortes emitidos)</span>
+                    <button
+                      @click="toggleExpandirEdps(p.id_proyecto)"
+                      class="text-slate-400 hover:text-white cursor-pointer"
+                    >
+                      ✕ Cerrar desglose
+                    </button>
+                  </div>
+                  <div class="overflow-x-auto rounded-lg border border-white/10">
+                    <table class="w-full text-left border-collapse text-[11px] font-mono">
+                      <thead>
+                        <tr class="bg-white/[0.03] text-[9px] uppercase text-slate-400 border-b border-white/10">
+                          <th class="py-2 px-3">Corte / Período</th>
+                          <th class="py-2 px-3 text-center">Circuito FES</th>
+                          <th class="py-2 px-3 text-right">Montos del Corte</th>
+                          <th class="py-2 px-3">Facturas DTE Asociadas</th>
+                          <th class="py-2 px-3 text-right">Acciones 1-Clic</th>
+                        </tr>
+                      </thead>
+                      <tbody class="divide-y divide-white/5">
+                        <tr
+                          v-for="edp in p.estados_pago_lista"
+                          :key="edp.id_edp"
+                          class="hover:bg-white/[0.02] transition-colors"
+                        >
+                          <!-- 1. Corte / Período -->
+                          <td class="py-2.5 px-3 align-middle">
+                            <div class="flex items-center gap-1.5 flex-wrap">
+                              <span class="font-bold text-amber-300">{{ edp.numero_edp }}</span>
+                              <span class="px-1.5 py-0.2 rounded text-[9px] bg-blue-500/15 text-blue-300 border border-blue-500/30">
+                                {{ etiquetaModalidadEdp(edp.tipo_emision) }}
+                              </span>
+                              <span :class="claseChipEdp(edp)" class="px-1.5 py-0.2 rounded text-[9px] border">
+                                {{ edp.estado_edp }}
+                              </span>
+                            </div>
+                            <div class="text-[10px] text-slate-400 mt-0.5">
+                              {{ edp.fecha_corte_inicio || '—' }} al {{ edp.fecha_corte_fin || '—' }}
+                              <span class="text-slate-500">({{ edp.total_reportes_agrupados || 0 }} reports)</span>
+                            </div>
+                          </td>
+
+                          <!-- 2. Circuito FES -->
+                          <td class="py-2.5 px-3 text-center align-middle">
+                            <div class="inline-flex items-center gap-1 text-[9px]">
+                              <span
+                                :class="(edp.firma_1_analista || edp.visado_hito_1) ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' : 'bg-slate-800 text-slate-500 border-white/5'"
+                                class="px-1.5 py-0.5 rounded border"
+                                title="1° Control de Gestión"
+                              >
+                                1° Ctl {{ (edp.firma_1_analista || edp.visado_hito_1) ? '✓' : '·' }}
+                              </span>
+                              <span
+                                :class="(edp.aprobado_contabilidad || edp.firma_2_contabilidad) ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' : (['OBSERVADO_CONTABILIDAD', 'DEVUELTO_CONTABILIDAD'].includes(edp.estado_edp) ? 'bg-red-500/20 text-red-300 border-red-500/40' : (edp.facturas_count > 0 ? 'bg-amber-500/20 text-amber-300 border-amber-500/40' : 'bg-slate-800 text-slate-500 border-white/5'))"
+                                class="px-1.5 py-0.5 rounded border"
+                                :title="(edp.aprobado_contabilidad || edp.firma_2_contabilidad) ? '2° Aprobado FES Contabilidad (Maritza)' : (edp.facturas_count > 0 ? 'Factura cargada — Pendiente Aprobación FES Contabilidad (Maritza)' : '2° Aprobación Contabilidad')"
+                              >
+                                2° Conta {{ (edp.aprobado_contabilidad || edp.firma_2_contabilidad) ? '✓' : (['OBSERVADO_CONTABILIDAD', 'DEVUELTO_CONTABILIDAD'].includes(edp.estado_edp) ? '↩️' : (edp.facturas_count > 0 ? '⏳' : '·')) }}
+                              </span>
+                            </div>
+                          </td>
+
+                          <!-- 3. Montos del Corte -->
+                          <td class="py-2.5 px-3 text-right align-middle">
+                            <div class="text-white font-bold">Neto EDP: {{ fmtCLP(edp.monto_neto) }}</div>
+                            <div class="text-[10px] text-emerald-400">Facturado: {{ fmtCLP(edp.monto_facturado_edp) }}</div>
+                            <div class="text-[10px]" :class="Number(edp.saldo_pendiente_edp || 0) > 0 ? 'text-amber-300 font-bold' : 'text-slate-500'">
+                              Saldo EDP: {{ fmtCLP(edp.saldo_pendiente_edp) }}
+                            </div>
+                          </td>
+
+                          <!-- 4. Facturas DTE de ese EDP -->
+                          <td class="py-2.5 px-3 align-middle">
+                            <div v-if="(edp.facturas_dte || []).length > 0" class="flex flex-wrap gap-1">
+                              <button
+                                v-for="dte in edp.facturas_dte"
+                                :key="dte.id_dte || dte.folio_dte"
+                                @click="dte.archivo_url ? abrirArchivoUrlNuevaPestana(dte.archivo_url) : abrirModalDoc('DTE', p, edp)"
+                                class="px-2 py-0.5 rounded bg-emerald-500/15 hover:bg-emerald-600 text-emerald-300 hover:text-white border border-emerald-500/30 text-[10px] transition-colors cursor-pointer"
+                                :title="dte.archivo_url ? `Abrir PDF Factura #${dte.folio_dte}` : `Ver detalle de Factura #${dte.folio_dte} en Modal DTE`"
+                              >
+                                🧾 #{{ dte.folio_dte }} ({{ fmtCLP(dte.monto_neto) }}) ↗
+                              </button>
+                            </div>
+                            <span v-else-if="edp.folio_factura_erp" class="px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-300 border border-emerald-500/20 text-[10px]">
+                              🧾 #{{ edp.folio_factura_erp }}
+                            </span>
+                            <span v-else class="text-[10px] text-slate-500">Sin DTE asociado</span>
+                          </td>
+
+                          <!-- 5. Acciones 1-Clic por EDP -->
+                          <td class="py-2.5 px-3 text-right align-middle">
+                            <div class="inline-flex items-center justify-end gap-1.5 flex-wrap">
+                              <button
+                                @click="abrirPdfEdpIndividual(edp.id_edp)"
+                                class="px-2 py-1 rounded bg-amber-500/15 hover:bg-amber-500 text-amber-300 hover:text-slate-950 border border-amber-500/30 text-[10px] font-bold transition-colors cursor-pointer"
+                                title="Abrir PDF Oficial de este Estado de Pago"
+                              >
+                                📄 PDF EDP ↗
+                              </button>
+                              <button
+                                @click="$emit('abrir-edp', { ...p, id_edp: edp.id_edp })"
+                                class="px-2 py-1 rounded bg-blue-600/20 hover:bg-blue-600 text-blue-300 hover:text-white border border-blue-500/30 text-[10px] font-bold transition-colors cursor-pointer"
+                                title="Abrir Carátula EDP posicionada en este corte"
+                              >
+                                🔏 Carátula
+                              </button>
+                              <button
+                                v-if="Number(edp.saldo_pendiente_edp || 0) > 0 && edp.estado_edp !== 'CERRADO_INTERNO' && (!p.requiere_oc_hes || p.tiene_oc)"
+                                @click="abrirModalDoc('DTE', p, edp)"
+                                class="px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-bold transition-colors cursor-pointer shadow"
+                                title="Cargar Factura DTE imputada directamente a este EDP"
+                              >
+                                🧾 + Facturar EDP
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </td>
+            </tr>
+            </template>
           </tbody>
         </table>
       </div>
@@ -1960,12 +2213,18 @@
                     ✔ Firmado FES
                   </span>
                   <button
-                    v-else
+                    v-else-if="idx === 0 || esAprobadorContabilidad"
                     @click="modalDoc.visible = false; $emit('abrir-edp', modalDoc.proceso)"
                     class="px-2.5 py-1 rounded bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-[10px] cursor-pointer"
                   >
                     ✍️ Ir a Firmar / Devolver en EDP
                   </button>
+                  <span
+                    v-else
+                    class="px-2 py-0.5 rounded bg-slate-800 text-amber-300 border border-amber-500/30 text-[10px] font-bold"
+                  >
+                    🔒 Exclusivo Contabilidad (Maritza Seguel)
+                  </span>
                 </div>
               </div>
             </div>
@@ -2019,6 +2278,12 @@
                   <div>
                     <div class="flex items-center gap-2 flex-wrap">
                       <span class="font-mono font-black text-emerald-400">🧾 Folio #{{ dte.folio_dte }}</span>
+                      <span
+                        v-if="dte.numero_edp || dte.id_edp"
+                        class="px-1.5 py-0.2 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30 font-mono text-[9px] font-bold"
+                      >
+                        📑 {{ dte.numero_edp || ('EDP #' + dte.id_edp) }}
+                      </span>
                       <span class="px-1.5 py-0.2 rounded bg-blue-500/15 text-blue-300 border border-blue-500/30 font-mono text-[9px]">
                         {{ dte.empresa_facturadora }} ({{ dte.rut_emisor }})
                       </span>
@@ -2034,6 +2299,7 @@
                     </div>
                     <div class="text-[10px] font-mono text-slate-400 mt-0.5">
                       Emisión: <strong class="text-slate-200">{{ dte.fecha_emision }}</strong>
+                      <span v-if="dte.registrado_por_nombre"> · Subida por: <strong class="text-cyan-300">{{ dte.registrado_por_nombre }}</strong></span>
                       <span v-if="dte.numero_oc_referenciada"> · OC Ref: <strong class="text-blue-300">{{ dte.numero_oc_referenciada }}</strong></span>
                       <span v-if="dte.reports_referenciados && dte.reports_referenciados.length"> · Reports: {{ dte.reports_referenciados.join(', ') }}</span>
                     </div>
@@ -2067,108 +2333,202 @@
               </div>
             </div>
 
-            <!-- Bloque 3: Subir Nuevo PDF Factura Laudus / SII con Reconocimiento Automático -->
+            <!-- Bloque 3: Subir Nuevo PDF Factura Laudus / SII o Cierre por Servicio Interno -->
             <div class="bg-[#070b14] border border-emerald-500/30 rounded-xl p-4 space-y-3">
               <div class="flex items-center justify-between flex-wrap gap-2">
                 <div class="font-bold text-emerald-400 uppercase text-[11px] font-mono">
-                  ➕ Subir Nueva Factura PDF (Reconocimiento Automático Laudus ERP / Portal SII)
+                  {{ formSoporte.modalidad_facturacion === 'SERVICIO_INTERNO'
+                    ? '🏢 Cierre Administrativo por Servicio Interno / Compensación Contable'
+                    : '➕ Subir Nueva Factura PDF (Reconocimiento Automático Laudus ERP / Portal SII)' }}
                 </div>
                 <span v-if="reconociendoPdf" class="text-[11px] font-mono text-amber-300 animate-pulse">
                   ⏳ Analizando estructura del PDF...
                 </span>
               </div>
 
-              <!-- Dropzone / Selector de Archivo PDF -->
-              <label class="flex flex-col items-center justify-center border-2 border-dashed border-blue-500/40 hover:border-emerald-400/60 bg-slate-900/70 rounded-xl p-3.5 cursor-pointer transition-all">
-                <div class="text-xs font-bold text-white flex items-center gap-2">
-                  <span>📤</span>
-                  <span>Haz clic aquí para seleccionar el PDF de la Factura (Laudus o SII)</span>
-                </div>
-                <div class="text-[10px] font-mono text-slate-400 mt-0.5">
-                  Detecta automáticamente Empresa Facturadora (GSP, Bestmaq, Logística del Sur, Royal Rental), Folio, Fecha, Neto, IVA, Total y OC
-                </div>
-                <input type="file" accept="application/pdf,.pdf" @change="onSeleccionarPdfFactura" class="hidden" />
-              </label>
-
-              <!-- Banner de confirmación de lectura automática -->
-              <div
-                v-if="formSoporte.reconocido_auto"
-                class="bg-emerald-950/50 border border-emerald-500/40 rounded-lg p-2.5 text-[11px] font-mono flex flex-wrap items-center justify-between gap-2"
-              >
-                <div>
-                  <span class="text-emerald-300 font-bold">✨ Reconocido desde {{ formSoporte.formato_detectado }}:</span>
-                  <span class="text-white ml-1">{{ formSoporte.empresa_facturadora }} ({{ formSoporte.rut_emisor }})</span>
-                  <span v-if="formSoporte.numero_oc_referenciada" class="text-blue-300 ml-2">· OC Ref: #{{ formSoporte.numero_oc_referenciada }}</span>
-                </div>
-                <span class="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[10px] font-bold">
-                  Folio #{{ formSoporte.factura_numero }}
-                </span>
+              <!-- Selector Principal de Modalidad de Facturación / Compensación -->
+              <div class="bg-slate-900/90 border border-white/10 rounded-xl p-3">
+                <label class="text-[10px] font-mono text-slate-400 uppercase font-bold">Modalidad de Liquidación / Facturación en este Servicio</label>
+                <select v-model="formSoporte.modalidad_facturacion" class="w-full mt-1.5 bg-slate-950 border border-white/20 rounded-lg px-3 py-2 text-white font-mono text-xs">
+                  <option value="PARCIAL_CUOTA">🌗 Cuota / Facturación Parcial (Mantener saldo abierto)</option>
+                  <option value="MENSUALIDAD">📅 Arriendo Mensual (Continúa en próximos periodos)</option>
+                  <option value="CIERRE_TOTAL">✅ Factura Final / Cierre Total (Servicio 100% Facturado)</option>
+                  <option value="SERVICIO_INTERNO">🏢 Servicio Interno / Compensación Contable (Sin Factura DTE)</option>
+                </select>
               </div>
 
-              <!-- Formulario Autocompletado (Editable en caso de ajuste manual) -->
-              <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div>
-                  <label class="text-[10px] font-mono text-slate-400 uppercase">Empresa Facturadora</label>
-                  <select v-model="formSoporte.empresa_facturadora" @change="onCambioEmpresaManual" class="w-full mt-1 bg-slate-900 border border-white/10 rounded-lg px-2.5 py-1.5 text-white font-mono text-xs">
-                    <option value="Grúas San Pablo">Grúas San Pablo (52.004.162-1)</option>
-                    <option value="Bestmaq">Bestmaq (76.209.534-3)</option>
-                    <option value="Logística del Sur">Logística del Sur (76.218.576-8)</option>
-                    <option value="Royal Rental">Royal Rental (78.254.535-3)</option>
-                  </select>
+              <!-- Rama A: SERVICIO INTERNO (Sin DTE, solo Glosa) -->
+              <div v-if="formSoporte.modalidad_facturacion === 'SERVICIO_INTERNO'" class="bg-amber-950/40 border border-amber-500/40 rounded-xl p-4 space-y-3">
+                <div class="flex items-center gap-2 text-amber-300 font-bold text-xs">
+                  <span>🏢</span>
+                  <span>Servicio Interno de Flota / Compensación Inter-Holding</span>
                 </div>
+                <p class="text-xs text-slate-300 leading-relaxed">
+                  Este servicio no emitirá Factura Electrónica DTE al cliente (movimiento interno, traslado entre bases o apoyo propio). Al confirmar, el saldo por facturar se compensará a <strong>$0</strong> y la OT se cerrará administrativamente. Las horas y viáticos de los operadores y riggers permanecerán 100% válidos en RRHH.
+                </p>
                 <div>
-                  <label class="text-[10px] font-mono text-slate-400 uppercase">N° Folio Factura DTE</label>
-                  <input v-model="formSoporte.factura_numero" type="text" placeholder="Ej: 14664" class="w-full mt-1 bg-slate-900 border border-white/10 rounded-lg px-3 py-1.5 text-white font-mono" />
+                  <label class="text-[10px] font-mono text-amber-300 uppercase font-bold">Motivo / Glosa Obligatoria de Compensación</label>
+                  <textarea
+                    v-model="formSoporte.motivo_compensacion"
+                    rows="2"
+                    placeholder="Ej: Traslado de contrapesos y apoyo interno de maniobra en Base Lampa..."
+                    class="w-full mt-1 bg-slate-900 border border-white/20 rounded-lg px-3 py-2 text-white text-xs focus:border-amber-400 focus:outline-none"
+                  ></textarea>
                 </div>
-                <div>
-                  <label class="text-[10px] font-mono text-slate-400 uppercase">Fecha de Emisión</label>
-                  <input v-model="formSoporte.fecha_facturacion" type="date" class="w-full mt-1 bg-slate-900 border border-white/10 rounded-lg px-3 py-1.5 text-white font-mono" />
+                <div class="flex justify-end pt-2">
+                  <button
+                    @click="guardarFacturaDte"
+                    :disabled="guardandoSoporte || !formSoporte.motivo_compensacion || formSoporte.motivo_compensacion.trim().length < 5"
+                    class="px-4 py-2 rounded-lg bg-amber-600 hover:bg-amber-500 disabled:opacity-50 text-white font-bold cursor-pointer shadow transition-all flex items-center gap-1.5"
+                  >
+                    <span>🏢</span>
+                    <span>{{ guardandoSoporte ? 'Procesando...' : 'Cerrar como Servicio Interno Compensado ($0 Saldo)' }}</span>
+                  </button>
                 </div>
               </div>
 
-              <div class="grid grid-cols-1 sm:grid-cols-4 gap-3">
-                <div>
-                  <label class="text-[10px] font-mono text-slate-400 uppercase">Monto Neto ($)</label>
-                  <input v-model.number="formSoporte.monto_facturado" @input="recalcularIvaYTotalForm" type="number" class="w-full mt-1 bg-slate-900 border border-white/10 rounded-lg px-3 py-1.5 text-white font-mono font-bold" />
-                </div>
-                <div>
-                  <label class="text-[10px] font-mono text-slate-400 uppercase">Exento ($)</label>
-                  <input v-model.number="formSoporte.monto_exento" @input="recalcularIvaYTotalForm" type="number" class="w-full mt-1 bg-slate-900 border border-white/10 rounded-lg px-3 py-1.5 text-slate-300 font-mono" />
-                </div>
-                <div>
-                  <label class="text-[10px] font-mono text-slate-400 uppercase">IVA 19% ($)</label>
-                  <input v-model.number="formSoporte.monto_iva" type="number" class="w-full mt-1 bg-slate-900 border border-white/10 rounded-lg px-3 py-1.5 text-amber-300 font-mono" />
-                </div>
-                <div>
-                  <label class="text-[10px] font-mono text-slate-400 uppercase">Total Bruto ($)</label>
-                  <input v-model.number="formSoporte.monto_total" type="number" class="w-full mt-1 bg-slate-900 border border-white/10 rounded-lg px-3 py-1.5 text-emerald-400 font-mono font-bold" />
-                </div>
-              </div>
-
-              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label class="text-[10px] font-mono text-slate-400 uppercase">Modalidad de Facturación en este Servicio</label>
-                  <select v-model="formSoporte.modalidad_facturacion" class="w-full mt-1 bg-slate-900 border border-white/10 rounded-lg px-2.5 py-1.5 text-white font-mono text-xs">
-                    <option value="PARCIAL_CUOTA">🌗 Cuota / Facturación Parcial (Mantener saldo abierto)</option>
-                    <option value="MENSUALIDAD">📅 Arriendo Mensual (Continúa en próximos periodos)</option>
-                    <option value="CIERRE_TOTAL">✅ Factura Final / Cierre Total (Servicio 100% Facturado)</option>
-                  </select>
-                </div>
-                <div>
-                  <label class="text-[10px] font-mono text-slate-400 uppercase">N° Orden de Compra Referenciada</label>
-                  <input v-model="formSoporte.numero_oc_referenciada" type="text" placeholder="Ej: 12990" class="w-full mt-1 bg-slate-900 border border-white/10 rounded-lg px-3 py-1.5 text-blue-300 font-mono" />
-                </div>
-              </div>
-
-              <div class="flex justify-end pt-2">
-                <button
-                  @click="guardarFacturaDte"
-                  :disabled="guardandoSoporte || !formSoporte.factura_numero"
-                  class="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold cursor-pointer shadow"
+              <!-- Rama B: FACTURACIÓN REGULAR DTE (Dropzone + Campos) -->
+              <template v-else>
+                <!-- Selector Obligatorio de Estado de Pago (EDP) Destino -->
+                <div
+                  v-if="edpsFacturablesModal.length > 0"
+                  class="bg-slate-900/90 border rounded-xl p-3 space-y-2"
+                  :class="!formSoporte.id_edp ? 'border-amber-500/60' : 'border-emerald-500/40'"
                 >
-                  {{ guardandoSoporte ? 'Guardando...' : '🧾 Guardar y Asociar Factura DTE al Servicio' }}
-                </button>
-              </div>
+                  <div class="flex items-center justify-between gap-2">
+                    <label class="text-[10px] font-mono uppercase font-bold" :class="!formSoporte.id_edp ? 'text-amber-300' : 'text-emerald-300'">
+                      📑 Estado de Pago (EDP) Destino *
+                    </label>
+                    <span v-if="!formSoporte.id_edp" class="text-[10px] font-mono text-amber-300 font-bold">
+                      Selección obligatoria ({{ edpsFacturablesModal.length }} EDPs)
+                    </span>
+                  </div>
+                  <select
+                    v-model="formSoporte.id_edp"
+                    @change="onCambioEdpDestinoModal"
+                    class="w-full bg-slate-950 border rounded-lg px-3 py-2 text-white font-mono text-xs focus:outline-none"
+                    :class="!formSoporte.id_edp ? 'border-amber-500/70' : 'border-white/20'"
+                  >
+                    <option value="">-- Seleccione el Estado de Pago (EDP) a facturar * --</option>
+                    <option
+                      v-for="edp in edpsFacturablesModal"
+                      :key="edp.id_edp"
+                      :value="edp.id_edp"
+                    >
+                      {{ edp.numero_edp }} · {{ edp.fecha_corte_inicio || '—' }} al {{ edp.fecha_corte_fin || '—' }} · Saldo: {{ fmtCLP(edp.saldo_pendiente_edp) }} ({{ edp.estado_edp }})
+                    </option>
+                  </select>
+
+                  <!-- Tarjeta resumen del EDP seleccionado -->
+                  <div
+                    v-if="edpSeleccionadoModal"
+                    class="grid grid-cols-3 gap-2 pt-1 font-mono text-[10px]"
+                  >
+                    <div class="bg-[#070b14] border border-white/10 rounded-lg px-2.5 py-1.5">
+                      <div class="text-slate-400">Neto EDP</div>
+                      <div class="font-bold text-white">{{ fmtCLP(edpSeleccionadoModal.monto_neto) }}</div>
+                    </div>
+                    <div class="bg-[#070b14] border border-emerald-500/20 rounded-lg px-2.5 py-1.5">
+                      <div class="text-emerald-400">Facturado</div>
+                      <div class="font-bold text-emerald-300">{{ fmtCLP(edpSeleccionadoModal.monto_facturado_edp) }}</div>
+                    </div>
+                    <div class="bg-[#070b14] border border-amber-500/25 rounded-lg px-2.5 py-1.5">
+                      <div class="text-amber-300">Saldo EDP</div>
+                      <div class="font-bold text-amber-300">{{ fmtCLP(edpSeleccionadoModal.saldo_pendiente_edp) }}</div>
+                    </div>
+                  </div>
+                </div>
+                <div
+                  v-else
+                  class="bg-amber-950/30 border border-amber-500/30 rounded-xl p-3 text-[11px] font-mono text-amber-200"
+                >
+                  ⚠️ Este servicio aún no tiene un Estado de Pago (EDP) emitido por Control de Gestión.
+                </div>
+
+                <!-- Dropzone / Selector de Archivo PDF -->
+                <label class="flex flex-col items-center justify-center border-2 border-dashed border-blue-500/40 hover:border-emerald-400/60 bg-slate-900/70 rounded-xl p-3.5 cursor-pointer transition-all">
+                  <div class="text-xs font-bold text-white flex items-center gap-2">
+                    <span>📤</span>
+                    <span>Haz clic aquí para seleccionar el PDF de la Factura (Laudus o SII)</span>
+                  </div>
+                  <div class="text-[10px] font-mono text-slate-400 mt-0.5">
+                    Detecta automáticamente Empresa Facturadora (GSP, Bestmaq, Logística del Sur, Royal Rental), Folio, Fecha, Neto, IVA, Total y OC
+                  </div>
+                  <input type="file" accept="application/pdf,.pdf" @change="onSeleccionarPdfFactura" class="hidden" />
+                </label>
+
+                <!-- Banner de confirmación de lectura automática -->
+                <div
+                  v-if="formSoporte.reconocido_auto"
+                  class="bg-emerald-950/50 border border-emerald-500/40 rounded-lg p-2.5 text-[11px] font-mono flex flex-wrap items-center justify-between gap-2"
+                >
+                  <div>
+                    <span class="text-emerald-300 font-bold">✨ Reconocido desde {{ formSoporte.formato_detectado }}:</span>
+                    <span class="text-white ml-1">{{ formSoporte.empresa_facturadora }} ({{ formSoporte.rut_emisor }})</span>
+                    <span v-if="formSoporte.numero_oc_referenciada" class="text-blue-300 ml-2">· OC Ref: #{{ formSoporte.numero_oc_referenciada }}</span>
+                  </div>
+                  <span class="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[10px] font-bold">
+                    Folio #{{ formSoporte.factura_numero }}
+                  </span>
+                </div>
+
+                <!-- Formulario Autocompletado (Editable en caso de ajuste manual) -->
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div>
+                    <label class="text-[10px] font-mono text-slate-400 uppercase">Empresa Facturadora</label>
+                    <select v-model="formSoporte.empresa_facturadora" @change="onCambioEmpresaManual" class="w-full mt-1 bg-slate-900 border border-white/10 rounded-lg px-2.5 py-1.5 text-white font-mono text-xs">
+                      <option value="Grúas San Pablo">Grúas San Pablo (52.004.162-1)</option>
+                      <option value="Bestmaq">Bestmaq (76.209.534-3)</option>
+                      <option value="Logística del Sur">Logística del Sur (76.218.576-8)</option>
+                      <option value="Royal Rental">Royal Rental (78.254.535-3)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label class="text-[10px] font-mono text-slate-400 uppercase">N° Folio Factura DTE</label>
+                    <input v-model="formSoporte.factura_numero" type="text" placeholder="Ej: 14664" class="w-full mt-1 bg-slate-900 border border-white/10 rounded-lg px-3 py-1.5 text-white font-mono" />
+                  </div>
+                  <div>
+                    <label class="text-[10px] font-mono text-slate-400 uppercase">Fecha de Emisión</label>
+                    <input v-model="formSoporte.fecha_facturacion" type="date" class="w-full mt-1 bg-slate-900 border border-white/10 rounded-lg px-3 py-1.5 text-white font-mono" />
+                  </div>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                  <div>
+                    <label class="text-[10px] font-mono text-slate-400 uppercase">Monto Neto ($)</label>
+                    <input v-model.number="formSoporte.monto_facturado" @input="recalcularIvaYTotalForm" type="number" class="w-full mt-1 bg-slate-900 border border-white/10 rounded-lg px-3 py-1.5 text-white font-mono font-bold" />
+                  </div>
+                  <div>
+                    <label class="text-[10px] font-mono text-slate-400 uppercase">Exento ($)</label>
+                    <input v-model.number="formSoporte.monto_exento" @input="recalcularIvaYTotalForm" type="number" class="w-full mt-1 bg-slate-900 border border-white/10 rounded-lg px-3 py-1.5 text-slate-300 font-mono" />
+                  </div>
+                  <div>
+                    <label class="text-[10px] font-mono text-slate-400 uppercase">IVA 19% ($)</label>
+                    <input v-model.number="formSoporte.monto_iva" type="number" class="w-full mt-1 bg-slate-900 border border-white/10 rounded-lg px-3 py-1.5 text-amber-300 font-mono" />
+                  </div>
+                  <div>
+                    <label class="text-[10px] font-mono text-slate-400 uppercase">Total Bruto ($)</label>
+                    <input v-model.number="formSoporte.monto_total" type="number" class="w-full mt-1 bg-slate-900 border border-white/10 rounded-lg px-3 py-1.5 text-emerald-400 font-mono font-bold" />
+                  </div>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label class="text-[10px] font-mono text-slate-400 uppercase">N° Orden de Compra Referenciada</label>
+                    <input v-model="formSoporte.numero_oc_referenciada" type="text" placeholder="Ej: 12990" class="w-full mt-1 bg-slate-900 border border-white/10 rounded-lg px-3 py-1.5 text-blue-300 font-mono" />
+                  </div>
+                </div>
+
+                <div class="flex justify-end pt-2">
+                  <button
+                    @click="guardarFacturaDte"
+                    :disabled="guardandoSoporte || (edpsFacturablesModal.length > 0 && !formSoporte.id_edp) || !formSoporte.factura_numero"
+                    class="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold cursor-pointer shadow"
+                  >
+                    {{ guardandoSoporte ? 'Guardando...' : '🧾 Guardar y Asociar Factura DTE al Servicio' }}
+                  </button>
+                </div>
+              </template>
             </div>
           </template>
         </div>
@@ -2301,6 +2661,76 @@ const formAnexoRh = ref({
   fecha_hasta: hoyIsoStr
 });
 
+const filasExpandidas = ref({});
+function toggleExpandirEdps(idProyecto) {
+  filasExpandidas.value = {
+    ...filasExpandidas.value,
+    [idProyecto]: !filasExpandidas.value[idProyecto]
+  };
+}
+
+function etiquetaModalidadEdp(tipoEmision) {
+  if (tipoEmision === 'CIERRE_MENSUAL' || tipoEmision === 'MENSUAL') return 'Mensual';
+  if (tipoEmision === 'PARCIAL_AVANCE') return 'Avance';
+  return 'Término';
+}
+
+const currentUserConta = computed(() => {
+  try {
+    return JSON.parse(localStorage.getItem('user') || '{}') || {};
+  } catch (_) {
+    return {};
+  }
+});
+
+// SPEC-038 §10 (INV-EDP-20): Segregación de Funciones entre Subida de Factura (Catalina) y Aprobación FES Contabilidad (Maritza)
+const esAprobadorContabilidad = computed(() => {
+  const u = currentUserConta.value || {};
+  const idUser = Number(u.id_user);
+  const idRol = Number(u.id_rol);
+  const email = String(u.email || '').trim().toLowerCase();
+  if ([88, 89].includes(idUser) || email.startsWith('crain@') || email.startsWith('bmartinez@')) return false;
+  if (idRol === 1 || Boolean(u.es_admin) || Boolean(u.isAdmin)) return true;
+  const rolesArr = Array.isArray(u.roles) ? u.roles : [];
+  if (rolesArr.some(r => Number(r?.id_rol ?? r) === 1 || ['ADMIN', 'SUPER_ADMIN'].includes(String(r?.name_rol ?? r).toUpperCase()))) {
+    return true;
+  }
+  if ([1, 2, 3, 4, 55, 61].includes(idUser)) return true;
+  if (['mseguel@', 'psandoval@', 'sgajardoc@', 'omar.ghiselini@', 'jponce@', 'lguser@'].some(p => email.startsWith(p))) {
+    return true;
+  }
+  return false;
+});
+
+function claseChipEdp(edp) {
+  const est = edp?.estado_edp;
+  const aprob = Boolean(edp?.aprobado_contabilidad || edp?.firma_2_contabilidad);
+  const tieneFact = Number(edp?.facturas_count || 0) > 0 || (Boolean(edp?.folio_factura_erp) && edp?.folio_factura_erp !== 'SERVICIO INTERNO');
+  if (est === 'FACTURADO_CONFORME' && aprob) return 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30 hover:bg-emerald-500/25';
+  if (tieneFact && !aprob && est !== 'FACTURACION_PARCIAL') return 'bg-cyan-500/15 text-cyan-300 border-amber-500/40 hover:bg-cyan-500/25';
+  if (est === 'FACTURACION_PARCIAL') return 'bg-purple-500/15 text-purple-300 border-purple-500/30 hover:bg-purple-500/25';
+  if (aprob && !tieneFact) return 'bg-teal-500/15 text-teal-300 border-teal-500/30 hover:bg-teal-500/25';
+  if (est === 'EN_CONTABILIDAD') return 'bg-amber-500/15 text-amber-300 border-amber-500/30 hover:bg-amber-500/25';
+  if (['OBSERVADO_CONTABILIDAD', 'DEVUELTO_CONTABILIDAD'].includes(est)) return 'bg-red-500/20 text-red-300 border-red-500/40 hover:bg-red-500/30';
+  if (est === 'CERRADO_INTERNO') return 'bg-amber-950/40 text-amber-300 border-amber-500/30 hover:bg-amber-950/60';
+  return 'bg-slate-800 text-slate-300 border-white/10 hover:bg-slate-700';
+}
+
+function etiquetaChipEdp(edp) {
+  const est = edp?.estado_edp;
+  const folio = edp?.numero_edp || `EDP-${edp?.id_edp}`;
+  const aprob = Boolean(edp?.aprobado_contabilidad || edp?.firma_2_contabilidad);
+  const tieneFact = Number(edp?.facturas_count || 0) > 0 || (Boolean(edp?.folio_factura_erp) && edp?.folio_factura_erp !== 'SERVICIO INTERNO');
+  if (est === 'FACTURADO_CONFORME' && aprob) return `${folio} ✓${edp.folio_factura_erp ? ' #' + edp.folio_factura_erp : ''}`;
+  if (tieneFact && !aprob && est !== 'FACTURACION_PARCIAL') return `${folio} 🧾${edp.folio_factura_erp ? ' #' + edp.folio_factura_erp : ''} · ⏳ Conta`;
+  if (est === 'FACTURACION_PARCIAL') return `${folio} 🟣 Parcial${aprob ? ' ✓' : ' · ⏳ Conta'}`;
+  if (aprob && !tieneFact) return `${folio} ✓ Aprob. Conta · Pend. DTE`;
+  if (est === 'EN_CONTABILIDAD') return `${folio} ⏳ Conta`;
+  if (['OBSERVADO_CONTABILIDAD', 'DEVUELTO_CONTABILIDAD'].includes(est)) return `${folio} ↩️ Obs`;
+  if (est === 'CERRADO_INTERNO') return `${folio} 🏢 Interno`;
+  return `${folio} 📝 Borr.`;
+}
+
 const modalDoc = ref({
   visible: false,
   tipo: 'OC',
@@ -2311,6 +2741,7 @@ const guardandoSoporte = ref(false);
 const reconociendoPdf = ref(false);
 const reconociendoOcPdf = ref(false);
 const formSoporte = ref({
+  id_edp: '',
   numero_oc: '',
   fecha_oc: new Date().toISOString().split('T')[0],
   monto_oc: 0,
@@ -2335,6 +2766,7 @@ const formSoporte = ref({
   reports_referenciados: [],
   ots_referenciadas: [],
   modalidad_facturacion: 'CIERRE_TOTAL',
+  motivo_compensacion: '',
   archivo_url: null,
   nombre_archivo: null
 });
@@ -2543,9 +2975,9 @@ const kpisCalculados = computed(() => {
       listosNeto += Number(p.monto_edp_referencia || 0);
       listosCount += 1;
     }
-    if (p.facturado) {
+    if (p.facturado && p.edp_estado !== 'CERRADO_INTERNO' && p.semaforo_contable !== 'SERVICIO_INTERNO') {
       factNeto += Number(p.monto_facturado_neto || 0);
-      factCount += 1;
+      factCount += (p.facturas_dte_lista?.length || 1);
     }
     if (!p.requiere_oc_hes || p.tiene_oc) conOc += 1;
     else sinOc += 1;
@@ -2910,15 +3342,54 @@ const tituloModalDoc = computed(() => {
   }[modalDoc.value.tipo] || 'Respaldo Documental';
 });
 
-function abrirModalDoc(tipo, p) {
+const edpsFacturablesModal = computed(() => {
+  const lista = modalDoc.value.proceso?.estados_pago_lista || [];
+  return lista.filter(e =>
+    (e.naturaleza_edp || 'DE_COBRO') === 'DE_COBRO' &&
+    !['ANULADO', 'EMITIDO_INFORMATIVO', 'CERRADO_INTERNO'].includes(e.estado_edp)
+  );
+});
+
+const edpSeleccionadoModal = computed(() => {
+  if (!formSoporte.value.id_edp) return null;
+  return edpsFacturablesModal.value.find(e => Number(e.id_edp) === Number(formSoporte.value.id_edp)) || null;
+});
+
+function abrirModalDoc(tipo, p, edpObjetivo = null) {
   modalDoc.value = {
     visible: true,
     tipo,
     proceso: p
   };
-  const saldoSugerido = p.saldo_pendiente_facturar > 0
-    ? p.saldo_pendiente_facturar
-    : (p.monto_edp_referencia || p.monto_devengado_reports || p.monto_comprometido || 0);
+
+  const edpsFacturables = (p.estados_pago_lista || []).filter(e =>
+    (e.naturaleza_edp || 'DE_COBRO') === 'DE_COBRO' &&
+    !['ANULADO', 'EMITIDO_INFORMATIVO', 'CERRADO_INTERNO'].includes(e.estado_edp)
+  );
+  const edpsPendientes = edpsFacturables.filter(
+    e => Number(e.saldo_pendiente_edp || 0) > 0 || e.estado_edp !== 'FACTURADO_CONFORME'
+  );
+
+  let idEdpInicial = '';
+  if (edpObjetivo && edpObjetivo.id_edp) {
+    idEdpInicial = Number(edpObjetivo.id_edp);
+  } else if (edpsPendientes.length === 1) {
+    idEdpInicial = Number(edpsPendientes[0].id_edp);
+  } else if (edpsPendientes.length >= 2) {
+    idEdpInicial = '';
+  } else if (edpsFacturables.length === 1) {
+    idEdpInicial = Number(edpsFacturables[0].id_edp);
+  }
+
+  const edpIniObj = idEdpInicial
+    ? edpsFacturables.find(e => Number(e.id_edp) === Number(idEdpInicial))
+    : null;
+
+  const saldoSugerido = edpIniObj
+    ? (Number(edpIniObj.saldo_pendiente_edp) > 0 ? Number(edpIniObj.saldo_pendiente_edp) : Number(edpIniObj.monto_neto || 0))
+    : (p.saldo_pendiente_facturar > 0
+        ? p.saldo_pendiente_facturar
+        : (p.monto_edp_referencia || p.monto_devengado_reports || p.monto_comprometido || 0));
   const ivaSugerido = Math.round(saldoSugerido * 0.19);
   const rutMap = {
     'Grúas San Pablo': '52.004.162-1',
@@ -2928,6 +3399,7 @@ function abrirModalDoc(tipo, p) {
   };
 
   formSoporte.value = {
+    id_edp: idEdpInicial,
     numero_oc: p.numero_oc || '',
     fecha_oc: new Date().toISOString().split('T')[0],
     monto_oc: p.monto_oc_neto || p.monto_comprometido || 0,
@@ -2952,6 +3424,7 @@ function abrirModalDoc(tipo, p) {
     reports_referenciados: [],
     ots_referenciadas: [],
     modalidad_facturacion: 'CIERRE_TOTAL',
+    motivo_compensacion: '',
     archivo_url: null,
     nombre_archivo: null
   };
@@ -2981,6 +3454,23 @@ function onCambioEmpresaManual() {
     formSoporte.value.rut_emisor = info.rut;
     formSoporte.value.formato_detectado = info.fmt;
   }
+}
+
+function onCambioEdpDestinoModal() {
+  if (formSoporte.value.reconocido_auto) return;
+  const edpSel = edpSeleccionadoModal.value;
+  const p = modalDoc.value.proceso;
+  const netoSugerido = edpSel
+    ? (Number(edpSel.saldo_pendiente_edp) > 0 ? Number(edpSel.saldo_pendiente_edp) : Number(edpSel.monto_neto || 0))
+    : (p
+        ? (p.saldo_pendiente_facturar > 0
+            ? p.saldo_pendiente_facturar
+            : (p.monto_edp_referencia || p.monto_devengado_reports || p.monto_comprometido || 0))
+        : 0);
+  const ivaSugerido = Math.round(netoSugerido * 0.19);
+  formSoporte.value.monto_facturado = netoSugerido;
+  formSoporte.value.monto_iva = ivaSugerido;
+  formSoporte.value.monto_total = netoSugerido + (Number(formSoporte.value.monto_exento) || 0) + ivaSugerido;
 }
 
 function recalcularIvaYTotalForm() {
@@ -3046,7 +3536,10 @@ async function onSeleccionarPdfFactura(ev) {
         return;
       }
 
-      const saldoActual = p ? (p.saldo_pendiente_facturar || p.monto_edp_referencia || p.monto_comprometido || 0) : 0;
+      const edpSel = edpSeleccionadoModal.value;
+      const saldoActual = edpSel
+        ? Number(edpSel.saldo_pendiente_edp || 0)
+        : (p ? (p.saldo_pendiente_facturar || p.monto_edp_referencia || p.monto_comprometido || 0) : 0);
       const cubreTotal = d.monto_neto > 0 && d.monto_neto >= (saldoActual * 0.95);
 
       formSoporte.value = {
@@ -3091,6 +3584,17 @@ function abrirPdfOficialEdp(p) {
   const base = (api.defaults.baseURL || '').replace(/\/api\/?$/, '');
   const id = p.id_proyecto || p.id;
   window.open(`${base}/api/operaciones/edp/proyecto/${id}/pdf`, '_blank');
+}
+
+function abrirPdfEdpIndividual(idEdp) {
+  if (!idEdp) return;
+  const base = (api.defaults.baseURL || '').replace(/\/api\/?$/, '');
+  window.open(`${base}/api/operaciones/edp/${idEdp}/pdf`, '_blank');
+}
+
+function abrirArchivoUrlNuevaPestana(url) {
+  if (!url) return;
+  window.open(resolverUrlArchivo(url), '_blank');
 }
 
 function abrirPdfOficialIts(p) {
@@ -3203,7 +3707,13 @@ async function guardarOcCliente() {
 }
 
 async function guardarFacturaDte() {
-  if (!modalDoc.value.proceso || !String(formSoporte.value.factura_numero).trim()) return;
+  if (!modalDoc.value.proceso) return;
+  const esServicioInterno = formSoporte.value.modalidad_facturacion === 'SERVICIO_INTERNO';
+  if (!esServicioInterno && !String(formSoporte.value.factura_numero).trim()) return;
+  if (esServicioInterno && (!formSoporte.value.motivo_compensacion || formSoporte.value.motivo_compensacion.trim().length < 5)) {
+    alert('Por favor ingrese el motivo de la compensación interna (mínimo 5 caracteres).');
+    return;
+  }
   guardandoSoporte.value = true;
   try {
     const p = modalDoc.value.proceso;
@@ -3211,12 +3721,20 @@ async function guardarFacturaDte() {
     const exento = Number(formSoporte.value.monto_exento) || 0;
     const iva = Number(formSoporte.value.monto_iva) || Math.round(neto * 0.19);
     const total = Number(formSoporte.value.monto_total) || (neto + exento + iva);
-    const esCierre = formSoporte.value.modalidad_facturacion === 'CIERRE_TOTAL';
+    const esCierre = formSoporte.value.modalidad_facturacion === 'CIERRE_TOTAL' || esServicioInterno;
 
+    const idEdpTarget = formSoporte.value.id_edp ? Number(formSoporte.value.id_edp) : undefined;
     const payload = {
       id_proyecto: p.id_proyecto,
+      id_edp: idEdpTarget,
+      id_user: currentUserConta.value?.id_user ? Number(currentUserConta.value.id_user) : undefined,
       declarar_facturado: esCierre,
-      factura: {
+      modalidad_facturacion: formSoporte.value.modalidad_facturacion,
+      motivo_compensacion: formSoporte.value.motivo_compensacion || null
+    };
+
+    if (!esServicioInterno) {
+      payload.factura = {
         folio_dte: String(formSoporte.value.factura_numero).trim(),
         factura_numero: String(formSoporte.value.factura_numero).trim(),
         formato_detectado: formSoporte.value.formato_detectado,
@@ -3239,32 +3757,41 @@ async function guardarFacturaDte() {
         modalidad_facturacion: formSoporte.value.modalidad_facturacion,
         archivo_url: formSoporte.value.archivo_url || null,
         nombre_archivo: formSoporte.value.nombre_archivo || null
-      }
-    };
-
-    // Si la factura trae una OC referenciada y la OT aún no tenía OC registrada, la registramos automáticamente
-    if (formSoporte.value.numero_oc_referenciada && !p.tiene_oc) {
-      payload.oc = {
-        numero_oc: String(formSoporte.value.numero_oc_referenciada).trim(),
-        fecha_emision: formSoporte.value.fecha_facturacion,
-        monto_neto: neto
       };
+
+      if (formSoporte.value.numero_oc_referenciada && !p.tiene_oc) {
+        payload.oc = {
+          numero_oc: String(formSoporte.value.numero_oc_referenciada).trim(),
+          fecha_emision: formSoporte.value.fecha_facturacion,
+          monto_neto: neto
+        };
+      }
     }
 
     await api.post(`/operaciones/edp/proyecto/${p.id_proyecto}/soporte-documental`, payload);
     await cargarDatos();
     const actualizado = procesosRaw.value.find(x => x.id_proyecto === p.id_proyecto);
-    if (actualizado && actualizado.saldo_pendiente_facturar > 0 && !esCierre) {
-      abrirModalDoc('DTE', actualizado);
+    const edpGuardado = idEdpTarget
+      ? (actualizado?.estados_pago_lista || []).find(e => Number(e.id_edp) === Number(idEdpTarget))
+      : (actualizado?.estados_pago_lista || [])[0] || null;
+    const saldoEdpRestante = edpGuardado ? Number(edpGuardado.saldo_pendiente_edp || 0) : Number(actualizado?.saldo_pendiente_facturar || 0);
+
+    if (actualizado && saldoEdpRestante > 0 && !esCierre) {
+      abrirModalDoc('DTE', actualizado, edpGuardado || null);
     } else {
       modalDoc.value.visible = false;
-      if (actualizado?.firma_1_analista && !actualizado?.firma_2_contabilidad) {
-        emit('abrir-edp', actualizado);
-      }
     }
-    emit('notificar', `Factura DTE #${payload.factura.folio_dte} (${payload.factura.empresa_facturadora}) cargada. Firma con tu PIN FES para certificar la subida.`);
+
+    if (esServicioInterno) {
+      emit('notificar', `Servicio #${p.codi_proyecto || p.id_proyecto} compensado y cerrado como Servicio Interno ($0 saldo).`);
+    } else if (edpGuardado?.aprobado_contabilidad || edpGuardado?.firma_2_contabilidad) {
+      emit('notificar', `✅ Factura DTE #${payload.factura.folio_dte} cargada. Al contar ya con Aprobación FES de Contabilidad, el EDP quedó Facturado Conforme.`);
+    } else {
+      emit('notificar', `🧾 Factura DTE #${payload.factura.folio_dte} (${payload.factura.empresa_facturadora}) cargada correctamente. Queda pendiente la Aprobación Formal FES de Contabilidad (Maritza Seguel).`);
+    }
   } catch (err) {
     console.error('[PerspectivaContabilidad] Error guardando DTE:', err);
+    alert('Error al guardar: ' + (err.response?.data?.message || err.message));
   } finally {
     guardandoSoporte.value = false;
   }
@@ -3307,6 +3834,8 @@ function exportarExcelActivo() {
       'Costos Operacionales ITS ($)': p.monto_its_costos,
       'Folio ITS': p.folio_its || '',
       '4. Emitido EDP Neto ($)': p.monto_edp_neto,
+      'Cant. EDPs': (p.estados_pago_lista || []).length,
+      'Folios EDPs': (p.estados_pago_lista || []).map(e => e.numero_edp).filter(Boolean).join(', '),
       'Firmas Electrónicas FE': `${contarFirmasEdp(p)}/2`,
       '5. Facturado DTE Neto ($)': p.monto_facturado_neto,
       'Folio DTE SII': p.factura_numero || '',
@@ -3315,6 +3844,34 @@ function exportarExcelActivo() {
     }));
     const ws = XLSX.utils.json_to_sheet(rows);
     XLSX.utils.book_append_sheet(wb, ws, 'Avance_Procesos');
+
+    const rowsEdps = [];
+    for (const p of procesosFiltradosTabla.value) {
+      for (const edp of (p.estados_pago_lista || [])) {
+        const foliosDte = (edp.facturas_dte || []).map(d => d.folio_dte).filter(Boolean).join(', ') || edp.folio_factura_erp || '';
+        rowsEdps.push({
+          'Código OT': p.codi_proyecto,
+          'Cliente': p.cliente_nombre,
+          'Folio EDP': edp.numero_edp,
+          'Modalidad': etiquetaModalidadEdp(edp.tipo_emision),
+          'Estado EDP': edp.estado_edp,
+          'Inicio Corte': edp.fecha_corte_inicio || '',
+          'Fin Corte': edp.fecha_corte_fin || '',
+          'Reports': edp.total_reportes_agrupados || 0,
+          '1° Firma Ctl': (edp.firma_1_analista || edp.visado_hito_1) ? 'SÍ' : 'NO',
+          '2° Firma Conta': edp.firma_2_contabilidad ? 'SÍ' : 'NO',
+          'Monto Neto EDP ($)': Number(edp.monto_neto || 0),
+          'Facturado EDP ($)': Number(edp.monto_facturado_edp || 0),
+          'Saldo Pendiente EDP ($)': Number(edp.saldo_pendiente_edp || 0),
+          'Folios DTE': foliosDte
+        });
+      }
+    }
+    const wsEdps = XLSX.utils.json_to_sheet(
+      rowsEdps.length > 0 ? rowsEdps : [{ 'Detalle': 'Sin EDPs emitidos para los filtros actuales' }]
+    );
+    XLSX.utils.book_append_sheet(wb, wsEdps, 'Detalle_EDPs_y_DTEs');
+
     XLSX.writeFile(wb, `GSP_Contabilidad_Procesos_${fechaStr}.xlsx`);
   } else if (submenuActivo.value === 'operadores') {
     // Hoja1: Formato exacto Horas Operadores.xlsx + Tipo Línea + Horas Máquina/Flete + Report Validado [SÍ / NO]

@@ -271,3 +271,23 @@ Cuando Operaciones o Patio decide sustituir una máquina o trabajador por averí
    - **En Viajes (`tequ_log_desplazamiento`):** Si existía un viaje de salida abierto para el equipo reemplazado que no operó físicamente en faena, se marca como `CANCELADO`. Si el viaje de retorno fue registrado erróneamente con la patente anterior, se reasigna automáticamente al nuevo equipo que efectivamente retornó a patio.
    - **En Reportes Diarios (`tedp_reporte_avance`):** Cualquier reporte en borrador o `PENDIENTE_VALIDACION` de esa fecha se actualiza atómicamente con el nuevo `id_equipo` sustituto.
 
+---
+
+## 7. Excepción de Operador Titular y Acreditación en Servicios RENTAL (`REQ-1209`)
+
+1. **Regla de Negocio (`sin_operador = true`):**
+   - En proyectos u órdenes de trabajo cuyas líneas de servicio correspondan a categoría `RENTAL` (`linea_servicio = 'RENTAL'` y/o `sin_operador = true`), el equipo principal asignado en `tpry_rel_equipo` **NO exige** la asignación de `Operador Titular` en `tpry_rel_persona` ni acreditación documental de operador para habilitar el avance operativo hacia **Ejecución (`Estado 5`)**.
+   - **Excepción de Traslado:** Únicamente cuando el proyecto contemple una línea activa de traslado/flete (ida o retorno), el sistema exige asignar el camión de transporte y su conductor acreditado para ejecutar el despacho o retiro.
+
+2. **Los 5 Eslabones E2E (`REQ-1209` — Asignación de Recursos):**
+   - **Eslabón 1 — Captura en UI (Subpestaña 2 Asignación y Subpestaña 3 Acreditaciones):**
+     - Desbloquea la confirmación de asignación y el avance a `Estado 5 (En Ejecución)` sin exigir `id_user_operador` en líneas `RENTAL` (`sin_operador = true`), manteniendo la exigencia de chofer/camión solo si existe línea de traslado.
+   - **Eslabón 2 — Contrato API (`POST /api/proyectos/:id/asignacion`, `PUT /api/proyectos/:id/estado`):**
+     - Las validaciones de transición a `Estado 5` evalúan el flag `sin_operador` / `linea_servicio === 'RENTAL'` antes de exigir operador titular en `tpry_rel_persona`.
+   - **Eslabón 3 — Persistencia Relacional PostgreSQL (`tpry_rel_equipo`, `tpry_rel_persona`):**
+     - `tpry_rel_equipo` registra el equipo principal asignado con su vigencia `[fecha_plan_ini, fecha_plan_fin]` y `id_user_operador = NULL` legítimo cuando `sin_operador = true`, sin filas huérfanas ni operadores ficticios en `tpry_rel_persona`.
+   - **Eslabón 4 — Visualización Interna en Consola Web:**
+     - En Kanban, Subpestaña 2/3 y Control en Vivo, el recurso principal `RENTAL` se muestra como `Sin Operador (Modalidad RENTAL)` sin alertas falsas de "Falta Operador" ni bloqueo de acreditación de operador.
+   - **Eslabón 5 — Salida en Documentos Oficiales PDF / Correo:**
+     - En actas de entrega/retiro y documentos operativos de OTs `RENTAL`, se lista el equipo entregado y, de corresponder, el transportista del traslado, omitiendo campos de operador cuando `sin_operador = true`.
+

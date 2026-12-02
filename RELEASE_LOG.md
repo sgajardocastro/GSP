@@ -2,10 +2,99 @@
 
 Este archivo contiene el historial detallado de versiones y mejoras liberadas en los ambientes del Ecosistema GSP (Web, PWA y Backend).
 
-## [Ecosistema GSP v2.0.11 (Portal Web & Backend)] - Desglose Contable Dual de Pensiones y Alojamiento en ITS y PDF Oficial: Costo Propio GSP vs. Gasto Reembolsable Mandante / Passthrough
-- **Ambiente:** `dev` (Certificación E2E Pre-Producción)
+## [Portal Web GSP y Backend API] - Versión 2.0.16 - Erradicación Total de `edp_ajustes_v1` en `tpry_proyecto.json_field`, Persistencia 100% Relacional de Borradores/Jornadas/Edición Manual y Reparación Crítica de Emisión EDP
+- **Ambiente:** `prod` & `dev` (Pase a Producción Oficial Certificado)
+- **Fecha de Despliegue:** 2026-12-02
+- **Ruta de Despliegue:** `/var/www/html/lg-gsp-prod` y `/var/www/html/lg-gsp-dev`, `/home/nodeadmin/proyectos/lean-services-gsp-prod` (PM2 ID 13) / `lean-services-gsp` (PM2 ID 10) y esquemas PostgreSQL `sch_leangsp_prod` / `sch_leangsp`
+- **Requerimientos Asociados:** `REQ-1213` (`SPEC-038` §11 `INV-EDP-21`)
+- **Especificación Técnica:**
+  - **[Base de Datos Relacional (`sch_leangsp.tedp_estado_pago`)]**:
+    - Incorporación de columnas `edicion_manual_lineas BOOLEAN NOT NULL DEFAULT false` y `dias_respaldados_override INTEGER NULL`, backfill de `snapshot_conciliacion_json` a columnas relacionales y migración/erradicación del 100% de `edp_ajustes_v1` en `tpry_proyecto.json_field` (`id_proyecto = 62` $\to$ `EDP-062-01` `BORRADOR`, `0` registros con `edp_ajustes_v1`).
+  - **[Backend Relacional, Motor SSOT y PDF (`estadoPagoRoutes.js`, `estadoPagoController.js`, `motorValorizacionService.js`, `reportDiarioController.js`, `edpPdfService.js`)]**:
+    - Corrección crítica `ReferenceError: idProyectoNum` $\to$ `idProy` en `emitirCorteEdp` y eliminación de columna inexistente `updated_at` en `actualizarConfigDossierEdp`.
+    - Helper transaccional `asegurarEdpBorradorRelacional` (0% JSON en `tpry_proyecto`), nuevos endpoints `PUT /:id_edp/jornadas` y `DELETE /:id_edp/edicion-manual`, soporte `dias_respaldados_override` en fechas/PDF, sincronización `1:1` de `lineas_conciliadas` con `tedp_estado_pago_detalle` y normalización `extraerIsoDiaReporte` para cálculo exacto de días únicos.
+  - **[Frontend Carátula EDP (`ModalCaratulaEDP.vue`)]**:
+    - Erradicación total de referencias a `edp_ajustes_v1`, selector por checkboxes de jornadas en borrador, control `Jornadas Respaldadas`, botón `[ 🔄 Restaurar desde Cotización ]`, actualización reactiva de `id_edp` al auto-materializar y corrección de `sincronizarCobroDesdeIts` para traslados múltiples.
+
+## [Portal Web GSP y Backend API] - Versión 2.0.15 - Desacople Estructural entre Subida de Factura DTE y Aprobación Formal FES de Contabilidad (`P1-3`)
+- **Ambiente:** `prod` & `dev` (Promocionado en código PROD con `v2.0.16`, certificado E2E en DEV)
+- **Fecha de Despliegue:** 2026-12-02
+- **Ruta de Despliegue:** `/var/www/html/lg-gsp-prod` y `/var/www/html/lg-gsp-dev`, `/home/nodeadmin/proyectos/lean-services-gsp-prod` (PM2 ID 13) / `lean-services-gsp` (PM2 ID 10) y esquemas PostgreSQL `sch_leangsp_prod` / `sch_leangsp`
+- **Requerimientos Asociados:** `REQ-1212` (P1-3 de `REQ-1210` — `SPEC-038` §10 `INV-EDP-20`)
+- **Especificación Técnica:**
+  - **[Backend & Segregación de Funciones (`estadoPagoController.js`, `reportDiarioController.js`, `edpPdfService.js`)]**:
+    - Helper `esUsuarioAprobadorContabilidad` y `calcularSubestadoContabilidadEdp` con conjunción ortogonal (`FACTURADO_CONFORME` exige `id_user_firma_2 IS NOT NULL` y cobertura DTE).
+    - `guardarSoporteDocumentalEDP`: elimina la auto-aprobación; cuando falta firma FES de Maritza Seguel mantiene `EN_CONTABILIDAD` (`paso_actual = 2`) y notifica por correo a Contabilidad.
+    - `firmarPasoEdp`: compuerta SoD fail-closed `HTTP 403 SEGREGACION_FUNCIONES_CONTA` para perfiles operativos de facturación y habilitación de firma Hito 2 tanto antes como después de subir DTEs.
+    - `edpPdfService.js`: Sección 4 Columna 2 renderiza los 4 estados independientes (Aprobado+Facturado, Aprobado sin DTE, DTE Cargado pendiente firma, Pendiente).
+    - Datafix SQL idempotente en `sch_leangsp`: regularizados `id_edp IN (49, 50, 52, 53)` a `EN_CONTABILIDAD` (`paso_actual = 2`).
+  - **[Frontend Contabilidad & Carátula (`PerspectivaContabilidad.vue`, `ModalCaratulaEDP.vue`)]**:
+    - Separación visual de `2°Conta` y carga DTE, semáforo `PENDIENTE_APROBACION_CONTA`, eliminación de auto-apertura de modal de firma al subir factura y controles contextuales por rol (`Catalina Rain` vs `Maritza Seguel`).
+
+## [Portal Web GSP y Backend API] - Versión 2.0.14 - Soporte Integral Multi-EDP y Multi-Factura DTE por Servicio Mensual en Perspectiva Contabilidad (`P0-2`)
+- **Ambiente:** `prod` & `dev` (Promocionado en código PROD con `v2.0.16`, certificado E2E en DEV)
+- **Fecha de Despliegue:** 2026-12-02
+- **Ruta de Despliegue:** `/var/www/html/lg-gsp-prod` y `/var/www/html/lg-gsp-dev`, `/home/nodeadmin/proyectos/lean-services-gsp-prod` (PM2 ID 13) / `lean-services-gsp` (PM2 ID 10) y esquemas PostgreSQL `sch_leangsp_prod` / `sch_leangsp`
+- **Requerimientos Asociados:** `REQ-1211` (P0-2 de `REQ-1210` — `SPEC-038` §9 `INV-EDP-19`, `SPEC-105` §8)
+- **Especificación Técnica:**
+  - **[Backend Contabilidad, Multi-EDP y Datafix Relacional (`estadoPagoController.js`)]**:
+    - `getPerspectivaContabilidad`: exclusión estricta de `EMITIDO_INFORMATIVO` y `ANULADO`, indexación `dtesPorEdp`, enriquecimiento por cada EDP (`monto_facturado_edp`, `saldo_pendiente_edp`, `facturas_dte`, `visado_hito_1`, `habilitado_facturar_edp`), semáforo multi-EDP e imputación exacta de `factura_nro` por `ra.id_edp` en `Horas Operadores` y `Planilla SERVICIOS`.
+    - `guardarSoporteDocumentalEDP`: validación fail-closed `EDP_PROYECTO_MISMATCH` y `EDP_DESTINO_REQUERIDO` cuando existen 2 o más EDPs `DE_COBRO` pendientes, con cierre exclusivo sobre `targetEdp.id_edp`.
+    - Datafix SQL idempotente en `sch_leangsp`: regularización en `tedp_factura_dte` de `EDP-036-01` (folio `9911901`, `OT #36` Metco).
+  - **[Frontend Perspectiva Contabilidad (`PerspectivaContabilidad.vue`)]**:
+    - Opción A en tabla principal: chips individuales por EDP y sub-fila expandible con desglose completo de cortes, DTEs por EDP y acciones 1-clic (`PDF EDP`, `Carátula`, `+ Facturar EDP`).
+    - Modal DTE con insignia `numero_edp` en historial y selector obligatorio de EDP destino (`formSoporte.id_edp`) con recálculo reactivo de saldo.
+    - Exportación Excel de Procesos enriquecida con hoja `Detalle_EDPs_y_DTEs`.
+  - **[Enrutamiento y Carátula Multi-Corte (`Torre.vue`, `ModalCaratulaEDP.vue`, `GestorOportunidades.vue`, `ControlOperativoVivo.vue`)]**:
+    - Propagación de `?id_edp=` en apertura, actualización y Deep Links, más barra conmutadora de cortes en `ModalCaratulaEDP.vue`.
+
+## [Portal Web GSP y Backend API] - Versión 2.0.13 - Categoría Rental Diario y Mensual (Sin Operador, Cobro Corrido Base 30 Días y Reportes Internos Opcionales)
+- **Ambiente:** `prod` & `dev` (Pase a Producción Oficial — Web, Backend y PWA)
+- **Fecha de Despliegue:** 2026-12-02
+- **Ruta de Despliegue:** `/var/www/html/lg-gsp-prod` / `lg-gsp-dev`, `/var/www/html/pwa-gsp-prod` / `pwa-gsp-dev`, `/home/nodeadmin/proyectos/lean-services-gsp-prod` (PM2 ID 13) / `lean-services-gsp` (PM2 ID 10) y esquemas PostgreSQL `sch_leangsp_prod` / `sch_leangsp`
+- **Requerimientos Asociados:** `REQ-1209` (`SPEC-016` §28, `SPEC-022` §7, `SPEC-038` §8 `INV-EDP-17`, `SPEC-046` §12, `SPEC-088` §6.5 `INV-17`)
+- **Especificación Técnica:**
+  - **[Motor Único de Valorización y Liquidación Corrida (`motorValorizacionService.js`)]**:
+    - Exportación de helpers canónicos `esLineaRental`, `esProyectoRental` y `calcularDiasCalendarioUtc`.
+    - Exclusión estructural de registros con `es_reporte_interno === true` en `reportsActivos` comerciales y consultas SQL.
+    - Soporte de liquidación corrida sin report diario para `Valor Fijo Diario` (`D * tarifa`) y `Valor Fijo Mensual` con regla contractual estricta `1 Mes = 30 Días` más proporcional de días extras (`(mesesComp * valUnit) + Math.round(diasExt * (valUnit / 30))`) tanto en `PARCIAL_AVANCE` como en `CIERRE_MENSUAL`.
+    - Exposición de `es_rental` y `periodo_rental` con soporte de `dias_arriendo_cobrados`, `fechaCorteInicio` y `fechaCorteFin`.
+  - **[Estados de Pago, PDF Oficial, ITS y Contabilidad (`estadoPagoController.js`, `edpPdfService.js`, `itsController.js`, `itsPdfService.js`)]**:
+    - `emitirCorteEdp` habilita `reportes_ids: []` en OTs `RENTAL` validando `fecha_corte_inicio`/`fecha_corte_fin` y persistiendo `tedp_estado_pago.dias_arriendo_cobrados`.
+    - `firmarPasoEdp`, `guardarSoporteDocumentalEDP` y `getPerspectivaContabilidad` excluyen `es_reporte_interno`, mantienen OTs en `Estado 5` durante cortes parciales/mensuales y exponen semáforo `EN_ARRIENDO_RENTAL`.
+    - `edpPdfService.js` e `itsPdfService.js` excluyen reportes internos de tablas/anexos e imprimen el bloque ejecutivo de `Resumen de Período de Arriendo Corrido (Modalidad Rental — Sin Operador)`.
+    - `itsController.js` hidrata automáticamente filas y totales de `Arriendo Corrido RENTAL` cuando existen 0 jornadas comerciales.
+  - **[Operación, Asignación sin Operador y Reportes Internos (`reportDiarioController.js`, `asignacionRecursosController.js`, `proyectoModel.js`)]**:
+    - `guardarReport` soporta `es_reporte_interno = true` cerrando en 1 paso como `REGISTRO_INTERNO` sin firma mandante.
+    - `asignacionRecursosController.js` expone `es_rental`/`sin_operador` eximiendo operador titular obligatorio.
+    - `proyectoModel.js` auto-cierra reportes internos en `cerrarOperacionProyecto` para evitar bloqueos `409 JORNADAS_ABIERTAS` y formatea régimen `RENTAL (Sin Operador)` y base 30 días en cotización/OT PDF.
+  - **[Frontend Web & PWA (`GestorOportunidades.vue`, `EstructuradorArbolServicios.vue`, `ModalCaratulaEDP.vue`, `ModalITS.vue`, `PerspectivaContabilidad.vue`, `Torre.vue`, `ControlOperativoVivo.vue`, `ReportDiarioIzaje.vue`)]**:
+    - Preventa y Estructurador con botón `+ RENTAL`, toggle `Sin Operador (Rental)` y unidades `Valor Fijo Diario`/`Valor Fijo Mensual`.
+    - Emisión de EDP Rental por período sin reports con vista previa matemática en vivo base 30 días y visualización en carátula EDP, ITS, Contabilidad, Torre Kanban y Control Operativo Vivo.
+    - PWA `ReportDiarioIzaje.vue` con switch `Registro Interno Administrativo (Sin firma cliente — Opcional)` y cierre administrativo en 1 paso.
+
+## [Portal Web GSP y Backend API] - Versión 2.0.12 - Ajustes Menores: Cierre Administrativo por Servicio Interno en Contabilidad y Bloque de Datos Bancarios en Cotización PDF
+- **Ambiente:** `prod` & `dev` (Pase a Producción Oficial Certificado)
 - **Fecha de Despliegue:** 2026-11-30
-- **Ruta de Despliegue:** `/var/www/html/lg-gsp-dev`, `/home/nodeadmin/proyectos/lean-services-gsp` (PM2 ID 10) y esquema PostgreSQL `sch_leangsp`
+- **Ruta de Despliegue:** `/var/www/html/lg-gsp-prod` y `/var/www/html/lg-gsp-dev`, `/home/nodeadmin/proyectos/lean-services-gsp-prod` (PM2 ID 13) y esquemas PostgreSQL `sch_leangsp_prod` / `sch_leangsp`
+- **Requerimientos Asociados:** `REQ-1208` (`SPEC-038` §7 `INV-EDP-13`, `SPEC-016` §27)
+- **Especificación Técnica:**
+  - **[Cierre Administrativo por Servicio Interno / Compensación Contable (`INV-EDP-13`, `estadoPagoController.js` & `PerspectivaContabilidad.vue`)]**:
+    - Prohibición estricta de insertar folios DTE ficticios o facturas fantasmas en `tedp_factura_dte`.
+    - Selector en modal DTE con 4ta opción `SERVICIO_INTERNO` que oculta el formulario tributario y solicita de forma obligatoria la glosa de compensación interna.
+    - Actualización transaccional de `tedp_estado_pago` marcando `estado_edp = 'CERRADO_INTERNO'`, `folio_factura_erp = 'SERVICIO INTERNO'`, fecha y glosa en `observacion_devolucion`.
+    - Vinculación atómica de reportes diarios huérfanos (`id_edp IS NULL -> targetEdp.id_edp`) garantizando `libres = 0` y habilitando el paso a `id_proyecto_estado = 7` (Facturado / Cerrado Administrativo).
+    - En `getPerspectivaContabilidad`, recalcula `saldo_pendiente_facturar = 0` y asigna semáforo `Servicio Interno (Compensado $0)`, excluyendo el monto de la deuda pendiente de cobranza.
+    - Preservación íntegra de las horas trabajadas y viáticos de operadores y riggers en las planillas de RRHH.
+  - **[Bloque Canónico de Datos para Transferencia Bancaria en Cotización PDF (`SPEC-016` §27, `proyectoModel.js`)]**:
+    - Recuadro formal bimodal con borde sólido insertado antes del footer confidencial en `generarCotizacionVersion`.
+    - Despliegue paralelo de cuentas corrientes: Scotiabank (`3640004917`) y Santander (`92158136`), ambas bajo razón social `ARRIENDO SAN PABLO EIRL` (RUT `52.004.162-1`).
+    - Pie de comprobante con correo del ejecutivo comercial asignado y copia obligatoria a `gerencia@arriendosanpablo.cl`.
+
+## [Ecosistema GSP v2.0.11 (Portal Web & Backend)] - Desglose Contable Dual de Pensiones y Alojamiento en ITS y PDF Oficial: Costo Propio GSP vs. Gasto Reembolsable Mandante / Passthrough
+- **Ambiente:** `prod` & `dev` (Paridad completa Local = DEV = PROD)
+- **Fecha de Despliegue:** 2026-12-02
+- **Ruta de Despliegue:** `/var/www/html/lg-gsp-prod` y `/var/www/html/lg-gsp-dev`, `/home/nodeadmin/proyectos/lean-services-gsp-prod` (PM2 ID 13) / `lean-services-gsp` (PM2 ID 10) y esquemas PostgreSQL `sch_leangsp_prod` / `sch_leangsp`
 - **Requerimientos Asociados:** `REQ-1207` (`SPEC-046` §11 `INV-PEN-01..05`)
 - **Especificación Técnica:**
   - **[Pureza del Costo Propio GSP y Protección del Margen Operacional (`INV-PEN-01`, `itsController.js`)]**:
@@ -25,9 +114,9 @@ Este archivo contiene el historial detallado de versiones y mejoras liberadas en
     - Cuadro de P&L B con conciliación passthrough sin distorsión de utilidad ni margen.
 
 ## [Ecosistema GSP v2.0.10 (Portal Web & Backend)] - Gobernanza de Cierre Operativo Explícito y Desacoplamiento Administrativo (OT / EDP / ITS / RRHH)
-- **Ambiente:** `dev` *(En ejecución / Especificaciones SSOT actualizadas, pendiente compilación, saneamiento SQL y certificación QA E2E en DEV)*
-- **Fecha de Despliegue:** 2026-11-30 *(En preparación)*
-- **Ruta de Despliegue:** `/var/www/html/lg-gsp-dev`, `/home/nodeadmin/proyectos/lean-services-gsp` (PM2 ID 10) y esquema PostgreSQL `sch_leangsp`
+- **Ambiente:** `prod` & `dev` (Código alineado en PROD con `v2.0.16`, certificado E2E en DEV)
+- **Fecha de Despliegue:** 2026-12-02
+- **Ruta de Despliegue:** `/var/www/html/lg-gsp-prod` y `/var/www/html/lg-gsp-dev`, `/home/nodeadmin/proyectos/lean-services-gsp-prod` (PM2 ID 13) / `lean-services-gsp` (PM2 ID 10) y esquemas PostgreSQL `sch_leangsp_prod` / `sch_leangsp`
 - **Requerimientos Asociados:** `REQ-1206` (`SPEC-020` §7 `INV-CIERRE-01..04`, `SPEC-035`, `SPEC-038` v3.3.0 `INV-EDP-04` & `INV-EDP-16`, `SPEC-046` §2.1 & §6.3, `SPEC-142`)
 - **Especificación Técnica:**
   - **[Permanencia Determinista en Ejecución y Prohibición de Heurísticas (`SPEC-020` `INV-CIERRE-01` & `INV-CIERRE-02`, `Torre.vue`)]**:

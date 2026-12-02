@@ -33,6 +33,8 @@ router.put('/:id_edp/observaciones', estadoPagoController.actualizarObservacione
 router.post('/:id_edp/observaciones', estadoPagoController.actualizarObservacionesEdp);
 router.put('/:id_edp/fechas', estadoPagoController.actualizarFechasEdp);
 router.post('/:id_edp/fechas', estadoPagoController.actualizarFechasEdp);
+router.put('/:id_edp/jornadas', estadoPagoController.actualizarJornadasBorradorEdp);
+router.delete('/:id_edp/edicion-manual', estadoPagoController.restaurarLineasCotizacionEdp);
 router.post('/:id/factura-erp', estadoPagoController.adjuntarFacturaErp);
 
 // 6. Imputación Costos Operacionales Reales

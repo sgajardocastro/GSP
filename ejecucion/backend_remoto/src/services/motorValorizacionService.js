@@ -297,34 +297,34 @@ function calcularSubtotalNodo(nodo = {}) {
 
   // GRUPO B: Tiempo y Período
   if (unidad === 'Horas Diarias Minimas') {
-    const dias = Math.max(1, Number(nodo.cantidad_dias !== undefined ? nodo.cantidad_dias : (nodo.cantidad || 1)) || 1);
-    const horasMinimas = Math.max(1, Number(nodo.cantidad_horas !== undefined ? nodo.cantidad_horas : (nodo.piso_minimo_horas !== undefined ? nodo.piso_minimo_horas : (nodo.pisoMinimo || 8))) || 8);
+    const dias = Math.max(1, Number((nodo.cantidad_dias !== undefined && nodo.cantidad_dias !== null) ? nodo.cantidad_dias : (nodo.cantidad || 1)) || 1);
+    const horasMinimas = Math.max(1, Number((nodo.cantidad_horas !== undefined && nodo.cantidad_horas !== null) ? nodo.cantidad_horas : ((nodo.piso_minimo_horas !== undefined && nodo.piso_minimo_horas !== null) ? nodo.piso_minimo_horas : (nodo.pisoMinimo || 8))) || 8);
     return Math.round(dias * horasMinimas * valorUnitario);
   }
 
   if (unidad === 'Horas Mes Minimas') {
-    const meses = Math.max(1, Number(nodo.cantidad_meses !== undefined ? nodo.cantidad_meses : (nodo.cantidad || 1)) || 1);
-    const bolsaHoras = Math.max(1, Number(nodo.cantidad_horas !== undefined ? nodo.cantidad_horas : (nodo.piso_minimo_horas !== undefined ? nodo.piso_minimo_horas : (nodo.pisoMinimo || 180))) || 180);
+    const meses = Math.max(1, Number((nodo.cantidad_meses !== undefined && nodo.cantidad_meses !== null) ? nodo.cantidad_meses : (nodo.cantidad || 1)) || 1);
+    const bolsaHoras = Math.max(1, Number((nodo.cantidad_horas !== undefined && nodo.cantidad_horas !== null) ? nodo.cantidad_horas : ((nodo.piso_minimo_horas !== undefined && nodo.piso_minimo_horas !== null) ? nodo.piso_minimo_horas : (nodo.pisoMinimo || 180))) || 180);
     return Math.round(meses * bolsaHoras * valorUnitario);
   }
 
   if (unidad === 'Hora Efectiva') {
-    const horas = Math.max(0, Number(nodo.cantidad_horas !== undefined ? nodo.cantidad_horas : (nodo.cantidad || 1)) || 1);
+    const horas = Math.max(0, Number((nodo.cantidad_horas !== undefined && nodo.cantidad_horas !== null) ? nodo.cantidad_horas : (nodo.cantidad || 1)) || 1);
     return Math.round(horas * valorUnitario);
   }
 
   if (unidad === 'Valor Fijo Diario') {
-    const dias = Math.max(1, Number(nodo.cantidad_dias !== undefined ? nodo.cantidad_dias : (nodo.cantidad || 1)) || 1);
+    const dias = Math.max(1, Number((nodo.cantidad_dias !== undefined && nodo.cantidad_dias !== null) ? nodo.cantidad_dias : (nodo.cantidad || 1)) || 1);
     return Math.round(dias * valorUnitario);
   }
 
   if (unidad === 'Valor Fijo Semanal') {
-    const semanas = Math.max(1, Number(nodo.cantidad_semanas !== undefined ? nodo.cantidad_semanas : (nodo.cantidad || 1)) || 1);
+    const semanas = Math.max(1, Number((nodo.cantidad_semanas !== undefined && nodo.cantidad_semanas !== null) ? nodo.cantidad_semanas : (nodo.cantidad || 1)) || 1);
     return Math.round(semanas * valorUnitario);
   }
 
   if (unidad === 'Valor Fijo Mensual') {
-    const meses = Math.max(1, Number(nodo.cantidad_meses !== undefined ? nodo.cantidad_meses : (nodo.cantidad || 1)) || 1);
+    const meses = Math.max(1, Number((nodo.cantidad_meses !== undefined && nodo.cantidad_meses !== null) ? nodo.cantidad_meses : (nodo.cantidad || 1)) || 1);
     return Math.round(meses * valorUnitario);
   }
 
@@ -886,16 +886,75 @@ function esLineaEquipoEdp(l) {
     tipo.includes('ALZAHOMBRE') ||
     tipo.includes('PLATAFORMA') ||
     tipo.includes('MAQUINARIA') ||
+    tipo.includes('RENTAL') ||
     sub.includes('GRUA') ||
     sub.includes('GRÚA') ||
     sub.includes('HORQUILLA') ||
     sub.includes('MANIPULADOR') ||
     sub.includes('CAMION') ||
-    sub.includes('PLUMA')
+    sub.includes('PLUMA') ||
+    sub.includes('TIJERA') ||
+    sub.includes('BRAZO') ||
+    desc.includes('TIJERA') ||
+    desc.includes('PLATAFORMA') ||
+    desc.includes('ALZA HOMBRE')
   ) {
     return true;
   }
   return Boolean(l.equipo_asignado_id || l.id_equipo || l.id_equipo_sugerido);
+}
+
+/**
+ * Detección canónica de línea RENTAL (sin operador).
+ * @param {object} l - Línea comercial o de servicio.
+ * @returns {boolean}
+ */
+function esLineaRental(l = {}) {
+  if (!l || typeof l !== 'object') return false;
+  const tipoCat = String(l.tipo || l.categoria || '').trim().toUpperCase();
+  const linServ = String(l.linea_servicio || l.linea_negocio || '').trim().toUpperCase();
+  const sinOp = l.sin_operador === true || String(l.sin_operador || '').toLowerCase() === 'true';
+  return (
+    tipoCat === 'RENTAL' ||
+    tipoCat === 'PLATAFORMAS' ||
+    tipoCat.includes('RENTAL') ||
+    sinOp ||
+    linServ === 'RENTAL'
+  );
+}
+
+/**
+ * Detección canónica de proyecto RENTAL (sin operador).
+ * @param {object} proyectoOrCrmV1 - Fila de proyecto (con json_field) o bloque crm_v1.
+ * @param {Array} [lineasRaw] - Líneas comerciales opcionales.
+ * @returns {boolean}
+ */
+function esProyectoRental(proyectoOrCrmV1 = {}, lineasRaw = null) {
+  const jf = proyectoOrCrmV1?.json_field || {};
+  const crmV1 = proyectoOrCrmV1?.crm_v1 || jf.crm_v1 || proyectoOrCrmV1 || {};
+  const catServ = String(crmV1.categoria_servicio || '').trim().toUpperCase();
+  const linServ = String(crmV1.linea_servicio || '').trim().toUpperCase();
+  const sinOp = crmV1.sin_operador === true || String(crmV1.sin_operador || '').toLowerCase() === 'true';
+  if (catServ === 'RENTAL' || linServ === 'RENTAL' || sinOp) {
+    return true;
+  }
+  const lineas = Array.isArray(lineasRaw)
+    ? lineasRaw
+    : (crmV1.lineas_operativas_vigentes || crmV1.lineas_servicio || jf.snapshot_comercial?.lines || jf.lines || []);
+  const lineasMaq = (Array.isArray(lineas) ? lineas : []).filter(
+    l => !esLineaRiggerFantasmaEdp(l) && !esLineaOperativaNoComercialEdp(l) && !esLineaTrasladoEdp(l) && esLineaEquipoEdp(l)
+  );
+  return lineasMaq.length > 0 && lineasMaq.every(esLineaRental);
+}
+
+function calcularDiasCalendarioUtc(fIni, fFin) {
+  if (!fIni || !fFin) return 1;
+  const m1 = String(fIni).slice(0, 10).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  const m2 = String(fFin).slice(0, 10).match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m1 || !m2) return 1;
+  const utc1 = Date.UTC(Number(m1[1]), Number(m1[2]) - 1, Number(m1[3]));
+  const utc2 = Date.UTC(Number(m2[1]), Number(m2[2]) - 1, Number(m2[3]));
+  return Math.max(1, Math.round((utc2 - utc1) / 86400000) + 1);
 }
 
 function clasificarFamiliaMaquina(texto = '') {
@@ -959,13 +1018,17 @@ function conciliarEdpProyectoCanonica({
   esCorteSegmentado = false,
   naturalezaEdp = 'DE_COBRO',
   fletesCobradosAnteriores = [],
-  incluirTraslado = true
+  incluirTraslado = true,
+  esProyectoRentalFlag = false,
+  fechaCorteInicio = null,
+  fechaCorteFin = null,
+  diasArriendoCobrados = null
 } = {}) {
   const lineasFiltradas = (Array.isArray(lineasRaw) ? lineasRaw : []).filter(
     l => !esLineaRiggerFantasmaEdp(l) && !esLineaOperativaNoComercialEdp(l)
   );
   const reportsActivos = (Array.isArray(reports) ? reports : []).filter(
-    r => String(r?.estado_reporte || '').toUpperCase() !== 'ANULADO'
+    r => String(r?.estado_reporte || '').toUpperCase() !== 'ANULADO' && r?.es_reporte_interno !== true
   );
   const jornadasItsActivas = (Array.isArray(itsJornadas) ? itsJornadas : []).filter(j => {
     if (!j || j.es_oculta === true) return false;
@@ -988,15 +1051,17 @@ function conciliarEdpProyectoCanonica({
     const u = String(l.unidad || l.unidad_cobro || '').toUpperCase();
     return u.includes('HORA') || u.includes('MINIMA');
   });
-  const tieneValorFijoEq = lineasEqList.some(l => {
-    const u = String(l.unidad || l.unidad_cobro || '').toUpperCase();
+  const esUnidadFijoPlano = (uRaw) => {
+    const u = String(uRaw || '').toUpperCase();
+    if (u.includes('DIARI') || u === 'DIA' || u === 'DÍA' || u.includes('MES') || u.includes('MENSUAL') || u.includes('SEMAN')) return false;
     return u.includes('FIJO') || u.includes('ALZADA');
-  });
+  };
+  const tieneValorFijoEq = lineasEqList.some(l => esUnidadFijoPlano(l.unidad || l.unidad_cobro));
 
   let modalidad = 'POR_HORA';
   if (lineasEqList.length === 0 && lineasTrList.length > 0) {
     modalidad = 'SOLO_TRASLADO';
-  } else if (!tienePorHora && (tieneValorFijoEq || (lineasEqList.length > 0 && lineasEqList.every(l => String(l.unidad || '').toUpperCase().includes('FIJO'))))) {
+  } else if (!tienePorHora && (tieneValorFijoEq || (lineasEqList.length > 0 && lineasEqList.every(l => esUnidadFijoPlano(l.unidad || l.unidad_cobro))))) {
     modalidad = 'VALOR_FIJO';
   }
 
@@ -1306,6 +1371,7 @@ function conciliarEdpProyectoCanonica({
 
       let sub = 0;
       let cantMostrar = cant;
+      let cantidadNumericaExplicit = null;
       let unidadMostrar = unidRaw || 'GL';
       let horasAplicadas = 0;
       let eqIdResuelto = null;
@@ -1357,7 +1423,8 @@ function conciliarEdpProyectoCanonica({
         });
       } else if (esValorFijoPlano) {
         // Regla 1: Cobro único indivisible (Valor Fijo / Personal Secundario) -> cantidad = 1, subtotal = valUnit
-        const hayEjecucion = reportsActivos.length > 0 || jornadasItsActivas.length > 0 || idaArribada || retornoConcluido;
+        const esLineaOProyRental = Boolean(esProyectoRentalFlag || esLineaRental(l));
+        const hayEjecucion = reportsActivos.length > 0 || jornadasItsActivas.length > 0 || idaArribada || retornoConcluido || (esLineaOProyRental && Boolean(fechaCorteInicio && fechaCorteFin));
         sub = hayEjecucion ? valUnit : 0;
         cantMostrar = 1;
         unidadMostrar = unidRaw || 'Valor Fijo';
@@ -1367,72 +1434,131 @@ function conciliarEdpProyectoCanonica({
           subtotalAdicionalesNeto += sub;
         }
       } else if (esMensual) {
-        const meses = Number(l.cantidad_meses || cant || 1) || 1;
-        eqIdResuelto = esLineaEq ? resolverEquipoParaLinea(l) : null;
-        const datosEq = (esLineaEq && esRelevoSecuencialUnicaLinea && datosRelevoConsolidado)
-          ? datosRelevoConsolidado
-          : (eqIdResuelto ? horasPorEquipoMap.get(eqIdResuelto) : null);
-        const datosIts = esLineaEq
-          ? ((esRelevoSecuencialUnicaLinea && datosItsRelevoConsolidado) ? datosItsRelevoConsolidado : buscarDatosItsParaEquipo(l, eqIdResuelto))
-          : null;
-        const horasEq = datosEq
-          ? datosEq.horas_fact
-          : (datosIts ? datosIts.horas_fact : (esMultiEquipo ? 0 : totalHorasFacturables));
-        
+        const esLineaOProyRental = Boolean(esProyectoRentalFlag || esLineaRental(l));
         const esBolsa = unidU.includes('HORA');
-        if (esBolsa) {
-          const bolsaMes = Math.max(1, Number(l.pisoMinimo || l.piso_minimo || l.horas_minimas || l.cantidad_horas || 180));
-          const bolsaTotal = bolsaMes * meses;
-          const sinPisoMensual = (modoEdp === 'PARCIAL_AVANCE' || modoEdp === 'TERMINO_ANTICIPADO' || Boolean(excepcionPisoMinimo));
-          if (sinPisoMensual) {
-            const horasFacturablesBolsa = horasEq;
-            cantMostrar = `${horasFacturablesBolsa.toFixed(1)} hrs`;
-            horasAplicadas = horasFacturablesBolsa;
-            sub = Math.round(horasFacturablesBolsa * valUnit);
+        if (esLineaOProyRental && !esBolsa && reportsActivos.length === 0 && jornadasItsActivas.length === 0) {
+          const diasCalRental = (fechaCorteInicio && fechaCorteFin)
+            ? calcularDiasCalendarioUtc(fechaCorteInicio, fechaCorteFin)
+            : Math.max(1, Number(l.cantidad_dias || (cant * 30) || 30));
+          const tieneDiasExplicitos = diasArriendoCobrados !== null && diasArriendoCobrados !== undefined && Number(diasArriendoCobrados) > 0;
+          const D = tieneDiasExplicitos ? Number(diasArriendoCobrados) : diasCalRental;
+          const mesesComp = Math.floor(D / 30);
+          const diasExt = Number((D - mesesComp * 30).toFixed(2));
+          if (modoEdp === 'PARCIAL_AVANCE') {
+            sub = (mesesComp * valUnit) + Math.round(diasExt * (valUnit / 30));
+            cantidadNumericaExplicit = Number((D / 30).toFixed(4));
+            if (mesesComp >= 1 && diasExt === 0) {
+              cantMostrar = `${mesesComp} mes(es) (${D}d)`;
+            } else if (mesesComp >= 1 && diasExt > 0) {
+              cantMostrar = `${mesesComp} mes (30d) + ${diasExt}d prop./30`;
+            } else {
+              cantMostrar = `${D}/30 días (Prop. Base 30d)`;
+            }
           } else {
-            const horasFacturablesBolsa = Math.max(bolsaTotal, horasEq);
-            cantMostrar = `${horasFacturablesBolsa.toFixed(1)} hrs`;
-            horasAplicadas = horasFacturablesBolsa;
-            sub = Math.round(horasFacturablesBolsa * valUnit);
+            if (D < 30 && !excepcionPisoMinimo && !tieneDiasExplicitos) {
+              sub = valUnit;
+              cantidadNumericaExplicit = 1;
+              cantMostrar = `1 mes (Piso mín. 30d / ${D}d)`;
+            } else {
+              sub = (mesesComp * valUnit) + Math.round(diasExt * (valUnit / 30));
+              cantidadNumericaExplicit = Number((D / 30).toFixed(4));
+              if (mesesComp >= 1 && diasExt === 0) {
+                cantMostrar = `${mesesComp} mes(es) (${D}d)`;
+              } else if (mesesComp >= 1 && diasExt > 0) {
+                cantMostrar = `${mesesComp} mes (30d) + ${diasExt}d prop./30`;
+              } else {
+                cantMostrar = `${D}/30 días (Prop. Base 30d)`;
+              }
+            }
           }
-        } else {
-          const bolsaMes = Number(l.pisoMinimo || l.piso_minimo || l.horas_minimas || l.cantidad_horas || 0);
-          const tarifaExtraMes = Number(l.tarifa_hora_extra || 0);
-          const extraHoras = (bolsaMes > 0 && tarifaExtraMes > 0 && horasEq > bolsaMes)
-            ? (horasEq - bolsaMes) * tarifaExtraMes
-            : 0;
-          sub = (valUnit * meses) + extraHoras;
-          cantMostrar = meses;
-        }
-        unidadMostrar = esBolsa ? 'Horas' : (unidRaw || 'Mensual');
-        horasAplicadas = esBolsa ? horasAplicadas : horasEq;
-        sumaHorasEquiposConciliadas += esBolsa ? horasAplicadas : horasEq;
-        subtotalEquiposNeto += sub;
-      } else if (esDiario) {
-        eqIdResuelto = esLineaEq ? resolverEquipoParaLinea(l) : null;
-        const datosEq = (esLineaEq && esRelevoSecuencialUnicaLinea && datosRelevoConsolidado)
-          ? datosRelevoConsolidado
-          : (eqIdResuelto ? horasPorEquipoMap.get(eqIdResuelto) : null);
-        const datosIts = esLineaEq
-          ? ((esRelevoSecuencialUnicaLinea && datosItsRelevoConsolidado) ? datosItsRelevoConsolidado : buscarDatosItsParaEquipo(l, eqIdResuelto))
-          : null;
-        let diasEquipo = 0;
-        if (datosEq && datosEq.dias > 0) {
-          diasEquipo = (esItsValidado && datosIts && datosIts.dias > datosEq.dias) ? datosIts.dias : datosEq.dias;
-        } else if (datosIts && datosIts.dias > 0) {
-          diasEquipo = datosIts.dias;
-        } else if (reportsActivos.length > 0 && !esMultiEquipo) {
-          diasEquipo = diasFaenaGlobal;
-        } else if (reportsActivos.length === 0 && jornadasItsActivas.length === 0) {
-          diasEquipo = Math.max(1, Number(l.cantidad_dias || cant || 1));
-        }
-        sub = diasEquipo * valUnit;
-        cantMostrar = `${diasEquipo} d`;
-        unidadMostrar = unidRaw || 'Diario';
-        if (esLineaEq) {
+          unidadMostrar = 'Valor Fijo Mensual';
           subtotalEquiposNeto += sub;
         } else {
-          subtotalAdicionalesNeto += sub;
+          const meses = Number(l.cantidad_meses || cant || 1) || 1;
+          eqIdResuelto = esLineaEq ? resolverEquipoParaLinea(l) : null;
+          const datosEq = (esLineaEq && esRelevoSecuencialUnicaLinea && datosRelevoConsolidado)
+            ? datosRelevoConsolidado
+            : (eqIdResuelto ? horasPorEquipoMap.get(eqIdResuelto) : null);
+          const datosIts = esLineaEq
+            ? ((esRelevoSecuencialUnicaLinea && datosItsRelevoConsolidado) ? datosItsRelevoConsolidado : buscarDatosItsParaEquipo(l, eqIdResuelto))
+            : null;
+          const horasEq = datosEq
+            ? datosEq.horas_fact
+            : (datosIts ? datosIts.horas_fact : (esMultiEquipo ? 0 : totalHorasFacturables));
+
+          if (esBolsa) {
+            const bolsaMes = Math.max(1, Number(l.pisoMinimo || l.piso_minimo || l.horas_minimas || l.cantidad_horas || 180));
+            const bolsaTotal = bolsaMes * meses;
+            const sinPisoMensual = (modoEdp === 'PARCIAL_AVANCE' || modoEdp === 'TERMINO_ANTICIPADO' || Boolean(excepcionPisoMinimo));
+            if (sinPisoMensual) {
+              const horasFacturablesBolsa = horasEq;
+              cantMostrar = `${horasFacturablesBolsa.toFixed(1)} hrs`;
+              horasAplicadas = horasFacturablesBolsa;
+              sub = Math.round(horasFacturablesBolsa * valUnit);
+            } else {
+              const horasFacturablesBolsa = Math.max(bolsaTotal, horasEq);
+              cantMostrar = `${horasFacturablesBolsa.toFixed(1)} hrs`;
+              horasAplicadas = horasFacturablesBolsa;
+              sub = Math.round(horasFacturablesBolsa * valUnit);
+            }
+          } else {
+            const bolsaMes = Number(l.pisoMinimo || l.piso_minimo || l.horas_minimas || l.cantidad_horas || 0);
+            const tarifaExtraMes = Number(l.tarifa_hora_extra || 0);
+            const extraHoras = (bolsaMes > 0 && tarifaExtraMes > 0 && horasEq > bolsaMes)
+              ? (horasEq - bolsaMes) * tarifaExtraMes
+              : 0;
+            sub = (valUnit * meses) + extraHoras;
+            cantMostrar = meses;
+          }
+          unidadMostrar = esBolsa ? 'Horas' : (unidRaw || 'Mensual');
+          horasAplicadas = esBolsa ? horasAplicadas : horasEq;
+          sumaHorasEquiposConciliadas += esBolsa ? horasAplicadas : horasEq;
+          subtotalEquiposNeto += sub;
+        }
+      } else if (esDiario) {
+        const esLineaOProyRental = Boolean(esProyectoRentalFlag || esLineaRental(l));
+        if (esLineaOProyRental && reportsActivos.length === 0 && jornadasItsActivas.length === 0) {
+          const diasCalRental = (fechaCorteInicio && fechaCorteFin)
+            ? calcularDiasCalendarioUtc(fechaCorteInicio, fechaCorteFin)
+            : Math.max(1, Number(l.cantidad_dias || cant || 1));
+          const tieneDiasExplicitos = diasArriendoCobrados !== null && diasArriendoCobrados !== undefined && Number(diasArriendoCobrados) > 0;
+          const D = tieneDiasExplicitos ? Number(diasArriendoCobrados) : diasCalRental;
+          sub = Math.round(D * valUnit);
+          cantidadNumericaExplicit = D;
+          cantMostrar = `${D} días corridos`;
+          unidadMostrar = 'Valor Fijo Diario';
+          if (esLineaEq) {
+            subtotalEquiposNeto += sub;
+          } else {
+            subtotalAdicionalesNeto += sub;
+          }
+        } else {
+          eqIdResuelto = esLineaEq ? resolverEquipoParaLinea(l) : null;
+          const datosEq = (esLineaEq && esRelevoSecuencialUnicaLinea && datosRelevoConsolidado)
+            ? datosRelevoConsolidado
+            : (eqIdResuelto ? horasPorEquipoMap.get(eqIdResuelto) : null);
+          const datosIts = esLineaEq
+            ? ((esRelevoSecuencialUnicaLinea && datosItsRelevoConsolidado) ? datosItsRelevoConsolidado : buscarDatosItsParaEquipo(l, eqIdResuelto))
+            : null;
+          let diasEquipo = 0;
+          if (datosEq && datosEq.dias > 0) {
+            diasEquipo = (esItsValidado && datosIts && datosIts.dias > datosEq.dias) ? datosIts.dias : datosEq.dias;
+          } else if (datosIts && datosIts.dias > 0) {
+            diasEquipo = datosIts.dias;
+          } else if (reportsActivos.length > 0 && !esMultiEquipo) {
+            diasEquipo = diasFaenaGlobal;
+          } else if (reportsActivos.length === 0 && jornadasItsActivas.length === 0) {
+            diasEquipo = Math.max(1, Number(l.cantidad_dias || cant || 1));
+          }
+          sub = diasEquipo * valUnit;
+          cantidadNumericaExplicit = diasEquipo;
+          cantMostrar = `${diasEquipo} d`;
+          unidadMostrar = unidRaw || 'Diario';
+          if (esLineaEq) {
+            subtotalEquiposNeto += sub;
+          } else {
+            subtotalAdicionalesNeto += sub;
+          }
         }
       } else if (esLineaEq || unidU.includes('HORA') || unidU.includes('MINIMA')) {
         eqIdResuelto = esLineaEq ? resolverEquipoParaLinea(l) : null;
@@ -1503,7 +1629,7 @@ function conciliarEdpProyectoCanonica({
         subtitulo: l.descripcion || '',
         unidad_cobro: unidadMostrar,
         cantidad: cantMostrar,
-        cantidad_numerica: horasAplicadas > 0 ? Number(horasAplicadas) : (esValorFijoPlano ? 1 : cant),
+        cantidad_numerica: cantidadNumericaExplicit !== null ? Number(cantidadNumericaExplicit) : (horasAplicadas > 0 ? Number(horasAplicadas) : (esValorFijoPlano ? 1 : cant)),
         precio_unitario: valUnit,
         monto_subtotal: subRedondeado
       });
@@ -1563,6 +1689,60 @@ function conciliarEdpProyectoCanonica({
     }
   }
 
+  // SPEC-038 INV-EDP-19: Si existen líneas ajustadas pre-emisión en edp_ajustes_v1, prevalecen como fuente única para Web y PDF
+  let horasAjustadasOverride = null;
+  if (Array.isArray(ajustesTesoreria?.lineas_ajustadas) && ajustesTesoreria.lineas_ajustadas.length > 0) {
+    lineas_conciliadas.length = 0;
+    detalles_pdf.length = 0;
+    subtotalBase = 0;
+    subtotalEquiposNeto = 0;
+    subtotalFletesNeto = 0;
+    subtotalAdicionalesNeto = 0;
+    let sumaHorasAj = 0;
+
+    for (const la of ajustesTesoreria.lineas_ajustadas) {
+      const valU = Math.round(Number(la.valorUnitario ?? la.valor_unitario ?? la.precio_unitario ?? 0) || 0);
+      const cantN = Number(la.cantidad ?? 1);
+      const subN = Math.round(Number(la.monto_subtotal ?? la.subtotal_calculado ?? (cantN * valU)) || 0);
+      const unidStr = String(la.unidad || la.unidad_cobro || 'GL').trim();
+      const unidUp = unidStr.toUpperCase();
+      const tipoUp = String(la.tipo || la.categoria || 'EQUIPO').toUpperCase();
+      const esHoraAj = unidUp.includes('HORA');
+      if (esHoraAj && cantN > 0) sumaHorasAj += cantN;
+
+      subtotalBase += subN;
+      if (tipoUp.includes('TRASLADO') || unidUp.includes('TRASLADO') || unidUp.includes('FLETE')) {
+        subtotalFletesNeto += subN;
+      } else if (tipoUp.includes('GRUA') || tipoUp.includes('GRÚA') || tipoUp.includes('EQUIPO') || tipoUp.includes('CAMION') || tipoUp.includes('PLATAFORMA')) {
+        subtotalEquiposNeto += subN;
+      } else {
+        subtotalAdicionalesNeto += subN;
+      }
+
+      lineas_conciliadas.push({
+        ...la,
+        unidad: unidStr,
+        cantidad: cantN,
+        valorUnitario: valU,
+        valor_unitario_aplicado: valU,
+        monto_subtotal: subN,
+        subtotal_calculado: subN
+      });
+      detalles_pdf.push({
+        concepto: String(la.descripcion || la.concepto || 'Servicio').trim(),
+        subtitulo: String(la.subtitulo || '').trim(),
+        unidad_cobro: unidStr,
+        cantidad: esHoraAj ? `${Number(cantN).toFixed(1).replace(/\.0$/, '')} hrs` : cantN,
+        cantidad_numerica: cantN,
+        precio_unitario: valU,
+        monto_subtotal: subN
+      });
+    }
+    if (sumaHorasAj > 0) {
+      horasAjustadasOverride = Number(sumaHorasAj.toFixed(1));
+    }
+  }
+
   // Detalle Jornadas de Izaje
   const tarifaPrincipal = lineasEqList[0] ? Number(lineasEqList[0].valor_unitario || lineasEqList[0].tarifa || lineasEqList[0].precio_unitario || 0) : 0;
   const horasMinimasPrincipal = lineasEqList[0] ? Math.max(1, Number(lineasEqList[0].piso_minimo_horas || lineasEqList[0].pisoMinimo || lineasEqList[0].horas_minimas || 8)) : 8;
@@ -1603,7 +1783,7 @@ function conciliarEdpProyectoCanonica({
     };
   });
 
-  const descuentoMonto = Math.max(0, Math.round(Number(ajustesTesoreria?.descuento_tesoreria || 0)));
+  const descuentoMonto = Math.max(0, Math.round(Number(ajustesTesoreria?.descuento_tesoreria ?? ajustesTesoreria?.descuento_global ?? 0)));
   const montoST = (ajustesTesoreria?.sobretiempo_override !== null && ajustesTesoreria?.sobretiempo_override !== undefined)
     ? Number(ajustesTesoreria.sobretiempo_override)
     : 0;
@@ -1632,7 +1812,9 @@ function conciliarEdpProyectoCanonica({
   const montoIvaLiquidado = Math.round(montoNetoLiquidado * 0.19);
   const montoTotalLiquidado = montoNetoLiquidado + montoIvaLiquidado;
 
-  const horasFactConsolidado = Math.max(totalHorasFacturables, sumaHorasEquiposConciliadas);
+  const horasFactConsolidado = horasAjustadasOverride !== null
+    ? horasAjustadasOverride
+    : Math.max(totalHorasFacturables, sumaHorasEquiposConciliadas);
 
   const cuadroAcumulativo = {
     modo_edp: modoEdp,
@@ -1647,6 +1829,12 @@ function conciliarEdpProyectoCanonica({
     iva_19: montoIvaLiquidado,
     total_bruto: montoTotalLiquidado
   };
+
+  const diasRentalTotales = (esProyectoRentalFlag && reportsActivos.length === 0)
+    ? ((diasArriendoCobrados !== null && diasArriendoCobrados !== undefined && Number(diasArriendoCobrados) > 0)
+        ? Number(diasArriendoCobrados)
+        : ((fechaCorteInicio && fechaCorteFin) ? calcularDiasCalendarioUtc(fechaCorteInicio, fechaCorteFin) : Math.max(reportsActivos.length, 1)))
+    : Math.max(reportsActivos.length, 1);
 
   const resumen_financiero = {
     total_horas_operadas: Number(totalHorasOperadas.toFixed(1)),
@@ -1672,7 +1860,7 @@ function conciliarEdpProyectoCanonica({
     monto_equipos_neto: subtotalEquiposNeto,
     monto_flete_neto: subtotalFletesNeto,
     monto_otros_neto: subtotalAdicionalesNeto,
-    dias_totales: Math.max(reportsActivos.length, 1),
+    dias_totales: diasRentalTotales,
     horas_facturables_totales: Number(horasFactConsolidado.toFixed(1)),
     horas_sobretiempo_totales: Number(totalSobretiempo.toFixed(1))
   };
@@ -1725,6 +1913,7 @@ async function calcularLiquidacionProyecto(idProyecto, dbPool, options = {}) {
   const pRes = await dbPool.query(`
     SELECT 
       p.id_proyecto, p.codi_proyecto, p.nombre_proyecto, p.id_proyecto_estado, p.id_empresa, p.json_field,
+      p.fecha_plan_ini, p.fecha_plan_fin,
       COALESCE(clt.razon_social, clt.name_empresa, p.json_field->'crm_v1'->>'cliente_nombre', 'Cliente Mandante') AS cliente_nombre,
       COALESCE(clt.rut_empresa, p.json_field->'crm_v1'->>'cliente_rut', '') AS cliente_rut,
       COALESCE(p.json_field->'crm_v1'->>'obra_nombre', p.json_field->>'obra_nombre', p.nombre_proyecto) AS obra_nombre,
@@ -1743,6 +1932,23 @@ async function calcularLiquidacionProyecto(idProyecto, dbPool, options = {}) {
 
   // PLAN DE CONTINGENCIA: Desconexión de tabla congelada tpry_linea_servicio para preservar modelo comercial vigente de PROD
   const lineasRaw = crmV1.lineas_operativas_vigentes || crmV1.lineas_servicio || jf.snapshot_comercial?.lines || jf.lines || [];
+  const esProyRental = esProyectoRental(proyecto, lineasRaw);
+
+  let actaRow = null;
+  if (esProyRental) {
+    try {
+      const actaRes = await dbPool.query(`
+        SELECT
+          to_char(fecha_entrega AT TIME ZONE 'America/Santiago', 'YYYY-MM-DD') AS fecha_entrega,
+          to_char(fecha_retiro AT TIME ZONE 'America/Santiago', 'YYYY-MM-DD') AS fecha_retiro
+        FROM tope_acta_plataforma
+        WHERE id_proyecto = $1
+        ORDER BY id_acta DESC
+        LIMIT 1;
+      `, [idProy]);
+      actaRow = actaRes.rows[0] || null;
+    } catch (_) {}
+  }
 
   let equiposRelacionales = [];
   try {
@@ -1768,12 +1974,14 @@ async function calcularLiquidacionProyecto(idProyecto, dbPool, options = {}) {
       r.cliente_nombre, r.cliente_cargo, r.estado_reporte,
       r.cliente_firma_canvas_base64, r.id_doc_firma_cliente, r.token_report, r.codigo_validacion_fes,
       r.fecha_inicio_servicio, r.fecha_termino_servicio, r.ajustes_analista,
+      COALESCE(r.es_reporte_interno, false) AS es_reporte_interno,
       COALESCE(e.patente, 'S/P') AS patente,
       COALESCE(e.modelo, 'Grúa') AS equipo_modelo,
       COALESCE(e.tipo_equipo, 'Grúa') AS tipo_equipo
     FROM tedp_reporte_avance r
     LEFT JOIN tequ_equipo e ON r.id_equipo = e.id_equipo
     WHERE r.id_proyecto = $1 AND COALESCE(r.estado_reporte, '') != 'ANULADO'
+      AND COALESCE(r.es_reporte_interno, false) = false
     ORDER BY r.fecha_reporte ASC, r.dia_correlativo ASC, r.id_reporte_avance ASC;
   `, [idProy]);
   const reports = repRes.rows || [];
@@ -1854,8 +2062,10 @@ async function calcularLiquidacionProyecto(idProyecto, dbPool, options = {}) {
         e.cerrar_ot_al_facturar, e.excepcion_piso_minimo, e.motivo_excepcion,
         e.monto_subtotal_base, e.descuento_tesoreria, e.motivo_descuento,
         e.monto_neto, e.monto_total, e.monto_acumulado_obra_neto, e.monto_descuento_edp_anteriores,
-        e.edps_anteriores_json, e.fecha_corte_inicio, e.fecha_corte_fin,
+        e.edps_anteriores_json, e.fecha_corte_inicio, e.fecha_corte_fin, e.dias_arriendo_cobrados,
         e.folio_factura_erp, e.estado_edp, e.incluir_traslado, e.snapshot_conciliacion_json,
+        COALESCE(e.edicion_manual_lineas, false) AS edicion_manual_lineas,
+        e.dias_respaldados_override,
         COALESCE(e.incluir_anexos_dossier, false) AS incluir_anexos_dossier
       FROM tedp_estado_pago e
       WHERE e.id_proyecto = $1 AND COALESCE(e.estado_edp, '') != 'ANULADO'
@@ -1870,8 +2080,10 @@ async function calcularLiquidacionProyecto(idProyecto, dbPool, options = {}) {
           e.cerrar_ot_al_facturar, e.excepcion_piso_minimo, e.motivo_excepcion,
           e.monto_subtotal_base, e.descuento_tesoreria, e.motivo_descuento,
           e.monto_neto, e.monto_total, e.monto_acumulado_obra_neto, e.monto_descuento_edp_anteriores,
-          e.edps_anteriores_json, e.fecha_corte_inicio, e.fecha_corte_fin,
+          e.edps_anteriores_json, e.fecha_corte_inicio, e.fecha_corte_fin, e.dias_arriendo_cobrados,
           e.folio_factura_erp, e.estado_edp, e.incluir_traslado, e.snapshot_conciliacion_json,
+          false AS edicion_manual_lineas,
+          NULL::integer AS dias_respaldados_override,
           false AS incluir_anexos_dossier
         FROM tedp_estado_pago e
         WHERE e.id_proyecto = $1 AND COALESCE(e.estado_edp, '') != 'ANULADO'
@@ -1957,12 +2169,15 @@ async function calcularLiquidacionProyecto(idProyecto, dbPool, options = {}) {
     reportsParaConciliar = reports.filter(r => idSet.has(Number(r.id_reporte_avance)));
   }
 
-  const ajustesTesoreria = options.ajustesTesoreria || jf.edp_ajustes_v1 || null;
+  const ajustesTesoreria = options.ajustesTesoreria || null;
 
-  // SPEC-038 INV-EDP-14: Leer líneas persistidas de tedp_estado_pago_detalle solo cuando exista edicion_manual_lineas === true;
+  // SPEC-038 INV-EDP-14 & INV-EDP-21: Leer líneas persistidas de tedp_estado_pago_detalle solo cuando exista edicion_manual_lineas === true;
   // ignorar filas sintéticas placeholder ('Servicio Operacional y Arriendo de Grúa según liquidación aprobada').
   let detallesPersistidosManuales = [];
-  const tieneEdicionManualTarget = Boolean(targetEdp?.snapshot_conciliacion_json?.edicion_manual_lineas === true);
+  const tieneEdicionManualTarget = Boolean(
+    targetEdp?.edicion_manual_lineas === true ||
+    targetEdp?.snapshot_conciliacion_json?.edicion_manual_lineas === true
+  );
   if (targetEdp?.id_edp) {
     try {
       const detPersRes = await dbPool.query(
@@ -1984,6 +2199,34 @@ async function calcularLiquidacionProyecto(idProyecto, dbPool, options = {}) {
     } catch (_) {}
   }
 
+  const toIsoDateRental = (v) => {
+    if (!v) return null;
+    if (v instanceof Date && !isNaN(v.getTime())) return v.toISOString().slice(0, 10);
+    const m = String(v).trim().match(/^(\d{4}-\d{2}-\d{2})/);
+    return m ? m[1] : null;
+  };
+  const fIniRental =
+    toIsoDateRental(options.fechaCorteInicio) ||
+    toIsoDateRental(targetEdp?.fecha_corte_inicio) ||
+    toIsoDateRental(actaRow?.fecha_entrega) ||
+    toIsoDateRental(crmV1.fecha_hora_inicio) ||
+    toIsoDateRental(proyecto.fecha_plan_ini) ||
+    new Date().toISOString().slice(0, 10);
+  const fFinRental =
+    toIsoDateRental(options.fechaCorteFin) ||
+    toIsoDateRental(targetEdp?.fecha_corte_fin) ||
+    toIsoDateRental(actaRow?.fecha_retiro) ||
+    toIsoDateRental(crmV1.fecha_hora_termino) ||
+    toIsoDateRental(proyecto.fecha_plan_fin) ||
+    fIniRental;
+  const diasCalRental = calcularDiasCalendarioUtc(fIniRental, fFinRental);
+  const diasCobradosOpt = (options.diasArriendoCobrados !== null && options.diasArriendoCobrados !== undefined && Number(options.diasArriendoCobrados) > 0)
+    ? Number(options.diasArriendoCobrados)
+    : ((targetEdp?.dias_arriendo_cobrados !== null && targetEdp?.dias_arriendo_cobrados !== undefined && Number(targetEdp.dias_arriendo_cobrados) > 0)
+        ? Number(targetEdp.dias_arriendo_cobrados)
+        : null);
+  const diasCobradosEfectivos = diasCobradosOpt !== null ? diasCobradosOpt : diasCalRental;
+
   const conciliacion = conciliarEdpProyectoCanonica({
     lineasRaw,
     reports: reportsParaConciliar,
@@ -2002,7 +2245,11 @@ async function calcularLiquidacionProyecto(idProyecto, dbPool, options = {}) {
     fletesCobradosAnteriores,
     incluirTraslado: options.incluirTraslado !== undefined
       ? Boolean(options.incluirTraslado)
-      : (targetEdp?.incluir_traslado !== undefined ? Boolean(targetEdp.incluir_traslado) : true)
+      : (targetEdp?.incluir_traslado !== undefined ? Boolean(targetEdp.incluir_traslado) : true),
+    esProyectoRentalFlag: esProyRental,
+    fechaCorteInicio: fIniRental,
+    fechaCorteFin: fFinRental,
+    diasArriendoCobrados: diasCobradosOpt
   });
 
   if (detallesPersistidosManuales.length > 0) {
@@ -2026,6 +2273,29 @@ async function calcularLiquidacionProyecto(idProyecto, dbPool, options = {}) {
     const ivaManual = Math.round(netoManual * 0.19);
     const totalManual = netoManual + ivaManual;
     conciliacion.detalles_pdf = detallesManualPdf;
+    conciliacion.lineas_conciliadas = detallesPersistidosManuales.map((d, idx) => {
+      const unid = String(d.unidad_cobro || 'Horas').trim();
+      const cantNum = Number(parseFloat(String(d.cantidad ?? 1).replace(',', '.')) || 0);
+      const valU = Number(d.precio_unitario || 0);
+      const sub = Math.round(Number(d.monto_subtotal || 0));
+      return {
+        orden_linea: d.orden_linea || (idx + 1),
+        tipo: d.tipo_item || 'EQUIPO',
+        concepto: d.concepto || 'Servicio de Izaje',
+        descripcion: d.concepto || 'Servicio de Izaje',
+        subtitulo: d.subtitulo || '',
+        unidad: unid,
+        unidad_cobro: unid,
+        cantidad: cantNum,
+        valorUnitario: valU,
+        valor_unitario: valU,
+        valor_unitario_aplicado: valU,
+        precio_unitario: valU,
+        monto_subtotal: sub,
+        subtotal_calculado: sub,
+        _edicionManualRelacional: true
+      };
+    });
     conciliacion.resumen_financiero.subtotal_base = subtotalManual;
     conciliacion.resumen_financiero.descuento_tesoreria = descManual;
     conciliacion.resumen_financiero.total_neto = netoManual;
@@ -2036,10 +2306,26 @@ async function calcularLiquidacionProyecto(idProyecto, dbPool, options = {}) {
     conciliacion.resumen_financiero.monto_total = totalManual;
   }
 
+  if (
+    targetEdp?.dias_respaldados_override !== null &&
+    targetEdp?.dias_respaldados_override !== undefined &&
+    String(targetEdp.dias_respaldados_override).trim() !== '' &&
+    !Number.isNaN(Number(targetEdp.dias_respaldados_override))
+  ) {
+    conciliacion.resumen_financiero.dias_totales = Math.max(0, Math.round(Number(targetEdp.dias_respaldados_override)));
+  }
+
   return {
     id_proyecto: idProy,
     codi_proyecto: proyecto.codi_proyecto,
     modalidad: conciliacion.modalidad,
+    es_rental: Boolean(esProyRental),
+    periodo_rental: {
+      fecha_inicio: fIniRental,
+      fecha_fin: fFinRental,
+      dias_calendario: diasCalRental,
+      dias_cobrados: diasCobradosEfectivos
+    },
     resumen_financiero: conciliacion.resumen_financiero,
     detalle_jornadas: conciliacion.detalle_jornadas,
     detalle_traslados: conciliacion.detalle_traslados,
@@ -2084,5 +2370,8 @@ module.exports = {
   conciliarEdpProyectoCanonica,
   calcularLiquidacionProyecto,
   esCompatibleFamiliaEquipo,
-  clasificarFamiliaMaquina
+  clasificarFamiliaMaquina,
+  esLineaRental,
+  esProyectoRental,
+  calcularDiasCalendarioUtc
 };

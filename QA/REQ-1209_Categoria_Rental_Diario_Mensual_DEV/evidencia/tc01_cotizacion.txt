@@ -1,0 +1,98 @@
+                                                       LUIS OMAR GHISELLINI JARA ARRENDAMIENTO                                                                 COTIZACIÓN COMERCIAL
+                                                       DE MAQUINARIAS Y VEHICULOS MOTORIZADOS EN                                                                    Número: GSP-2612-00086
+                                                                                                                                                                            Versión: 1
+                                                       GENERAL E.I.R.L.                                                                                                Fecha: 01-12-2026
+                                                       RUT: 52004162-1 | Giro: ARRIENDO DE MAQUINARIAS                                                               Ejecutivo: Jorge Ponce
+                                                       Casa Matriz: BOTROLHUE KM 9.5 HIJUELA 24 CAMINO LABRANZA                                                  Fono Ejecutivo: +56 9 7750 1322
+                                                       Contacto: +56 9 7750 1322                                                                                       Prioridad: NORMAL
+
+
+
+1. DATOS DEL CLIENTE MANDANTE
+
+ Razón Social:                              FORESTAL MININCO S.A.                                          RUT Cliente:                               91440000-7
+
+ Dirección:                                 LOS CANELOS 79, SAN PEDRO DE LA PAZ                            Giro:                                      PRODUCCION Y COM.DE
+
+ Contacto:                                  —                                                              Teléfono:                                  —
+
+ Forma de Pago:                             CRÉDITO 30 DÍAS                                                Requiere OC/HES:                           NO
+
+
+2. DATOS DE OPERACIÓN E INGENIERÍA
+
+ Nombre Obra/Proyecto:                      [QA-REQ1209 - TC01] Obra Rental Diario 7d                      Ubicación Obra:                            • Dirección: Av. Industrial 1200, Lampa
+                                                                                                                                                      • Comuna/Ciudad: LAMPA
+
+ Distancia Estimada Comercial:              22 km (Ida desde Casa Matriz)                                  Política Operacional:                      POLÍTICA URBANA (Cobro salida de base a término
+                                                                                                                                                      en obra)
+
+ Horario Inicio Servicio:                   A coordinar con Operaciones                                    Término Estimado:                          Según avance de faena
+
+ Detalle del Servicio:                      Certificación QA REQ-1209 TC-01: 7 días x $90.000 + Traslado $200.000 = $830.000 Neto
+
+ Tipo de Carga:                             —                                                              Peso de la Carga:                          —
+
+ Volumen (Dimensiones):                     —                                                              Radios / Alturas Trab:                     Radio: — | Altura: —
+
+ Condiciones Operativas:                    • Requiere Acreditación: NO   • Política Operacional: POLÍTICA URBANA (Cobro salida de base a término en obra) (22 km antecedente)                     •
+                                            Requiere Rigger: NO    • Prevencionista: NO
+                                            • Cliente pone Combustible: NO (Suministrado por San Pablo)
+
+ Visita Técnica Terreno:                    NO (Sujeto a validación operacional previa en faena)
+
+
+3. DETALLES DE SERVICIOS Y TARIFAS
+
+                                                                                                                                                                                 TARIFA
+ ITEM       DESCRIPCIÓN DEL SERVICIO                                                                 UNIDAD DE COBRO                 CANTIDAD(ES) / BASE                                    SUBTOTAL (NETO)
+                                                                                                                                                                               UNITARIO
+
+    1       RENTAL — PLATAFORMA / ALZAHOMBRE RENTAL                                                      Valor Fijo Diario               7 Días corridos                    $90.000 / día          $630.000
+            Arriendo Plataforma Articulada JLG 450AJ Sin Operador
+
+    2       TRASLADO — TRASLADO IDA/VUELTA                                                                  Valor Fijo                      1 Servicio                         $200.000            $200.000
+            Traslado Ida y Vuelta Plataforma a Faena
+
+
+
+                                                                                                                                                                          Total Neto:              $830.000
+
+                                                                                                                                                                          IVA (19%):               $157.700
+
+                                                                                                                                                                  Total General:                  $987.700
+
+
+4. CONDICIONES COMERCIALES Y ESPECIALES
+
+ Validez de Oferta:                         10 días hábiles                                                Moneda Cotizada:                           CLP
+
+ Condición de Servicio:                     PROGRAMADO — RESERVA GARANTIZADA DE EQUIPO. SE FACTURA A TODO EVENTO SEGÚN PROGRAMACIÓN.
+
+ Suministro Combustible:                    NO — Suministrado por Grúas San Pablo (Incluido en tarifa del servicio).
+
+ Traslado, Alimentación y                   • Traslado: Por Definir   • Alimentación: Por Definir     • Alojamiento: Por Definir
+ Alojamiento:
+
+Exclusiones y Condiciones Especiales:
+
+
+  • RÉGIMEN RENTAL (SIN OPERADOR): El equipo se entrega en modalidad de arriendo corrido sin operador, con liquidación según período calendario (Base Mes Comercial = 30 días).
+
+
+
+                                                                                 DATOS PARA TRANSFERENCIA BANCARIA
+
+  CUENTA CORRIENTE: 3640004917                                                                              CUENTA CORRIENTE: 92158136
+  BANCO: SCOTIABANK                                                                                         BANCO: SANTANDER
+  RUT: 52.004.162-1                                                                                         RUT: 52.004.162-1
+  NOMBRE: ARRIENDO SAN PABLO EIRL                                                                           NOMBRE: ARRIENDO SAN PABLO EIRL
+
+  ENVIAR COMPROBANTE A: jponce@arriendosanpablo.cl con copia a gerencia@arriendosanpablo.cl
+
+
+
+
+                                                             Documento de carácter confidencial emitido por el Holding de Empresas de Grúas San Pablo.
+                                            Para cualquier consulta comercial o de operaciones, contactar a Jorge Ponce (+56 9 7750 1322 / jponce@arriendosanpablo.cl).
+

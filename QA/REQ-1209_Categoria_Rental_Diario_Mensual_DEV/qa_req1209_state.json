@@ -1,0 +1,33 @@
+{
+  "fecha_ejecucion": "2026-12-01T17:07:53.410Z",
+  "ambiente": "DEV (lg-gsp-dev / sch_leangsp)",
+  "tc01": {
+    "id_proyecto": 180,
+    "codi_proyecto": "GSP-2612-00086",
+    "id_edp": 52,
+    "edp_neto": 830000,
+    "edp_iva": 157700,
+    "edp_total": 987700,
+    "dias_arriendo_cobrados": 7,
+    "its_total_ingresos": 830000,
+    "estado_final": 7
+  },
+  "tc02": {
+    "id_proyecto": 181,
+    "codi_proyecto": "GSP-2612-00087",
+    "corte1_id_edp": 53,
+    "corte1_neto": 1500000,
+    "estado_tras_corte1": 5,
+    "corte2_id_edp": 54,
+    "corte2_neto": 400000,
+    "acumulado_neto": 1900000,
+    "its_total_ingresos": 1900000
+  },
+  "tc03": {
+    "id_proyecto": 181,
+    "id_reporte_avance": 327,
+    "es_reporte_interno": true,
+    "estado_reporte": "REGISTRO_INTERNO",
+    "cierre_operacion_status": 200
+  }
+}

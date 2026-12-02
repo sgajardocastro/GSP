@@ -1,0 +1,95 @@
+                                                                                                                                                                             FOLIO N° ITS-GSP-2612-00086-001 (V1)
+                                                                                  INFORME TÉRMINO DE SERVICIO
+                                                                                                                                                                                           Cotización #GSP-2612-00086
+                                                                                                  (RÉGIMEN URBANO)
+                                                                                                                                                                                                      Fecha Emisión: 01/12/2026
+
+
+ 1. DATOS DEL SERVICIO INTEGRAL
+
+ NOMBRE CLIENTE:                                          FORESTAL MININCO S.A.                                  RUT CLIENTE:                                          91440000-7
+
+                                                          LUIS OMAR GHISELLINI JARA
+                                                          ARRENDAMIENTO DE MAQUINARIAS Y
+ EMPRESA FACTURACIÓN:                                                                                            EJECUTIVO COMERCIAL:                                  JORGE PONCE
+                                                          VEHICULOS MOTORIZADOS EN GENERAL
+                                                          E.I.R.L.
+
+ FECHAS DEL SERVICIO:                                     10/11/2026 AL 10/11/2026                               CIUDAD DE LA OBRA:                                    LAMPA
+
+ TIPO DE SERVICIO:                                        SERVICIO POR HORA / JORNADA
+
+ VALOR FIJO: $0                                                                                                  VALOR FLETE / TRASLADO: $200.000
+
+ EQUIPO Y SUBCATEGORÍA                                         HRS MÍNIMAS                                  VALOR HORA            OT(S) ASOCIADA(S)                   PERSONAL Y CARGO ASIGNADO
+
+ RENTAL
+ ARRIENDO CORRIDO RENTAL / PLATAFORMA /
+ ALZAHOMBRE RENTAL                                       MODALIDAD RENTAL DIARIO                                   $90.000        GSP-2612-00086                      PERSONAL OPERACIONAL ASIGNADO
+ ARRIENDO PLATAFORMA ARTICULADA JLG 450AJ SIN
+ OPERADOR
+
+
+
+ 2. CONTROL DE FLOTA Y PERÍODO DE ARRIENDO CORRIDO (MODALIDAD RENTAL — SIN OPERADOR)
+
+     DESDE               HASTA                EQUIPO / PATENTE        DETALLE PERÍODO                                                                 DÍAS CORRIDOS                 SUBTOTAL NETO             REFERENCIA
+
+   10/11/2026          16/11/2026                   RENTAL            Arriendo Corrido 2026-11-10 al 2026-11-16 (7 días)                                    7d                              $630.000          EDP-180-01
+
+
+ 3. PLANILLA DE COSTOS OPERACIONALES A PAGAR (PARA CONTABILIDAD)
+
+                                                                     Sin costos operacionales directos adicionales imputados a la orden ($0)
+
+
+
+ 4. RESULTADO DEL SERVICIO
+
+                                                                                                                                     OBSERVACIÓN DEL SERVICIO:
+  A. RESUMEN DE INGRESOS TOTALES (VENTA)
+
+  1. Arriendo Corrido RENTAL (7 días)                                                                      $630.000 (75.9%)           [QA-REQ1209 TC-01] ITS Rental Diario 7d sin reports
+
+  2. Ingreso por Servicio Fijo                                                                                       $0 (0.0%)
+
+  3. Ingreso por Fletes / Traslados                                                                        $200.000 (24.1%)
+
+  TOTAL INGRESOS FACTURABLES:                                                                              $830.000 (100%)
+
+  B. RESUMEN DE COSTOS OPERACIONALES (EGRESOS)
+  CONCEPTO                                                                                MONTO ($)                % S/ VENTA
+
+  1. Viáticos de Alimentación                                                              $18.000                         2.2%
+  2. Peajes y TAG                                                                                 $0                       0.0%
+  3. Combustibles Diesel                                                                          $0                       0.0%
+  4. Pensiones y Alojamiento (Cargo GSP)                                                          $0                       0.0%
+  5. Movilización y Traslados                                                                     $0                       0.0%
+  6. Personal Externo y Riggers                                                                   $0                       0.0%
+  7. Feriados y Domingos                                                                          $0                       0.0%
+  8. Subcontratación Flete Externo                                                                $0                       0.0%
+  9. Gastos Extraordinarios                                                                       $0                       0.0%
+  10. Costo Valor Hora Operador                                                                   $0                       0.0%
+
+  TOTAL COSTOS OPERACIONALES:                                                              $18.000                         2.2%
+
+
+  RESULTADO DEL SERVICIO
+  Margen Operacional Neto
+                                                                                                                  $830.000
+                                                                                                              Margen: 100%
+
+
+5. SELLOS OFICIALES DE FIRMA ELECTRÓNICA SIMPLE (FES) Y TRAZABILIDAD
+
+ 1. ELABORACIÓN ⏳ PENDIENTE                                              2. VERIFICACIÓN (ADMINISTRADOR) ⏳ PENDIENTE                                  3. APROBACIÓN (CONTABILIDAD) ⏳ PENDIENTE
+
+
+                              Operaciones                                                              Administración                                                            Contabilidad
+                    (Pendiente de elaboración / firma)                                           (Pendiente de verificación)                                              (Pendiente de aprobación)
+
+
+
+
+LUIS OMAR GHISELLINI JARA ARRENDAMIENTO DE MAQUINARIAS Y VEHICULOS MOTORIZADOS EN GENERAL E.I.R.L. • Sistema Integral de Operaciones & CRM Verificable en: https://servidor.leanglobal.cl/lg-gsp-dev/validador-doc
+

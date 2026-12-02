@@ -648,6 +648,10 @@
                             {{ cat.nombre_categoria }}
                           </option>
                         </select>
+                        <label v-if="line.tipo && line.tipo !== 'TRASLADOS' && line.tipo !== 'PERSONAL CERTIFICADO' && line.tipo !== 'OTROS'" class="mt-1 inline-flex items-center gap-1.5 text-[10px] font-mono cursor-pointer select-none" :class="line.sin_operador ? 'text-purple-300 font-bold' : 'text-slate-400 hover:text-slate-200'">
+                          <input type="checkbox" v-model="line.sin_operador" @change="onToggleSinOperador(line)" class="rounded border-purple-500/50 bg-[#0a0f1e] text-purple-500 focus:ring-0" />
+                          <span>Sin Operador (Rental)</span>
+                        </label>
                         <div v-if="hasDiff('equipo_tipo', idx)" class="text-[9px] text-red-400 font-mono mt-0.5 line-through">
                           Orig: {{ getOriginalValue('equipo_tipo', idx) || '(Vacío)' }}
                         </div>
@@ -697,6 +701,8 @@
                           <template v-else>
                             <option value="Horas Diarias Minimas" class="bg-[#0a0f1e] text-white">Horas Diarias Minimas</option>
                             <option value="Horas Mes Minimas" class="bg-[#0a0f1e] text-white">Horas Mes Minimas</option>
+                            <option value="Valor Fijo Diario" class="bg-[#0a0f1e] text-white">Valor Fijo Diario (Días Corridos)</option>
+                            <option value="Valor Fijo Mensual" class="bg-[#0a0f1e] text-white">Valor Fijo Mensual (Base 30 Días)</option>
                             <option value="Traslado" class="bg-[#0a0f1e] text-white">Traslado</option>
                             <option value="Valor Fijo" class="bg-[#0a0f1e] text-white">Valor Fijo</option>
                             <option value="Diario" class="bg-[#0a0f1e] text-white">Diario</option>
@@ -768,7 +774,38 @@
                             </div>
                           </div>
                         </template>
-                        <!-- Valor Fijo / Traslado: Cobro Único (SPEC-128: Sin Cantidad) -->
+                        <!-- Valor Fijo Diario (Días Corridos Rental) -->
+                      <template v-else-if="line.unidad === 'Valor Fijo Diario' || line.unidad === 'Diario'">
+                        <div class="flex items-center justify-center gap-1.5 bg-purple-950/30 p-1 rounded border border-purple-500/30">
+                          <span class="text-[10px] text-purple-300 font-mono">Días:</span>
+                          <input
+                            type="number"
+                            v-model.number="line.cantidad_dias"
+                            @input="line.cantidad = line.cantidad_dias"
+                            min="1"
+                            max="365"
+                            class="w-14 bg-[#0a0f1e] border rounded px-1 py-1 text-center text-xs text-white font-mono"
+                            :class="(line.cantidad_dias < 1 || line.cantidad_dias > 365) ? 'border-red-500 text-red-300' : 'border-purple-500/40'"
+                            title="Días Corridos (1-365)"
+                          />
+                        </div>
+                      </template>
+                      <!-- Valor Fijo Mensual (Base 30 Días Rental) -->
+                      <template v-else-if="line.unidad === 'Valor Fijo Mensual' || line.unidad === 'Mensual'">
+                        <div class="flex items-center justify-center gap-1.5 bg-purple-950/30 p-1 rounded border border-purple-500/30">
+                          <span class="text-[10px] text-purple-300 font-mono">Meses:</span>
+                          <input
+                            type="number"
+                            v-model.number="line.cantidad_meses"
+                            @input="line.cantidad = line.cantidad_meses"
+                            min="1"
+                            class="w-14 bg-[#0a0f1e] border rounded px-1 py-1 text-center text-xs text-white font-mono"
+                            :class="line.cantidad_meses < 1 ? 'border-red-500 text-red-300' : 'border-purple-500/40'"
+                            title="Meses de Arriendo (Base 30 días)"
+                          />
+                        </div>
+                      </template>
+                      <!-- Valor Fijo / Traslado: Cobro Único (SPEC-128: Sin Cantidad) -->
                         <template v-else-if="line.unidad === 'Valor Fijo' || line.tipo === 'TRASLADOS' || String(line.unidad || '').startsWith('TRASLADO')">
                           <div class="flex items-center justify-center gap-1 bg-slate-900/50 px-2 py-1.5 rounded border transition-colors" :class="!isOriginalLine(idx) ? 'border-red-500/50 bg-red-500/10 ring-1 ring-red-500/30' : 'border-white/5'">
                             <span class="text-[10px] text-amber-400 font-mono font-bold uppercase">Cobro Único</span>
@@ -1360,10 +1397,13 @@
                     </td>
                     <td class="py-2 px-3 font-sans min-w-0 overflow-hidden">
                       <div class="space-y-1.5 min-w-0">
-                        <!-- Fila 1: Operador (Oculto para Plataformas - Arriendo Sin Operador) -->
-                        <div v-if="esLineaPlataforma(line)" class="flex items-center gap-1.5 min-w-0 py-1.5 px-2.5 bg-slate-900/80 border border-slate-700/60 rounded text-[11px] text-slate-300 font-bold">
-                          <span class="flex-shrink-0">🏢</span>
-                          <span class="truncate">Arriendo Sin Operador (Plataforma no lleva conductor)</span>
+                        <!-- Fila 1: Operador (Oculto para Plataformas / Rental - Arriendo Sin Operador) -->
+                        <div v-if="esLineaRental(line)" class="flex items-center justify-between gap-2 min-w-0 py-1.5 px-2.5 bg-purple-950/40 border border-purple-500/40 rounded text-[11px] text-purple-200 font-bold">
+                          <div class="flex items-center gap-1.5 min-w-0">
+                            <span class="flex-shrink-0">🏢</span>
+                            <span class="truncate">Arriendo Sin Operador</span>
+                          </div>
+                          <span class="px-1.5 py-0.5 rounded bg-purple-500/25 border border-purple-400/50 text-[9px] font-mono text-purple-200 flex-shrink-0">SIN OPERADOR (RENTAL)</span>
                         </div>
                         <div v-else class="space-y-1.5 min-w-0">
                           <!-- Operador Titular / Turno 1 -->
@@ -1423,7 +1463,7 @@
                         </div>
 
                         <!-- Fila 2: Rigger Vinculado al Equipo (Disponible para toda Grúa Principal) -->
-                        <div v-if="!esLineaPlataforma(line)" class="flex items-center gap-1.5 pt-1 border-t border-white/5 min-w-0">
+                        <div v-if="!esLineaRental(line)" class="flex items-center gap-1.5 pt-1 border-t border-white/5 min-w-0">
                           <span class="text-[10px] text-cyan-400 font-bold uppercase w-12 flex-shrink-0 flex items-center gap-0.5" title="Rigger asociado al Equipo">
                             🦺 Rig:
                           </span>
@@ -3232,16 +3272,18 @@
               <button
                 type="button"
                 @click="abrirModalEmitirCorte"
-                :disabled="reportesSeleccionadosParaEdp.length === 0"
+                :disabled="reportesSeleccionadosParaEdp.length === 0 && !esProyectoRental"
                 class="px-4 py-1.5 rounded-lg text-xs font-black font-mono transition-all flex items-center gap-2 cursor-pointer shadow-lg disabled:opacity-40 disabled:cursor-not-allowed"
-                :class="reportesSeleccionadosParaEdp.length > 0 
+                :class="(reportesSeleccionadosParaEdp.length > 0 || esProyectoRental)
                   ? (modoSeleccionInformativo
                     ? 'bg-gradient-to-r from-sky-500 to-cyan-400 hover:from-sky-400 hover:to-cyan-300 text-slate-950 shadow-sky-500/20 active:scale-95'
-                    : 'bg-gradient-to-r from-amber-500 to-emerald-500 hover:from-amber-400 hover:to-emerald-400 text-slate-950 shadow-amber-500/20 active:scale-95')
+                    : (esProyectoRental && reportesSeleccionadosParaEdp.length === 0
+                      ? 'bg-gradient-to-r from-violet-500 to-indigo-500 hover:from-violet-400 hover:to-indigo-400 text-white shadow-violet-500/25 active:scale-95'
+                      : 'bg-gradient-to-r from-amber-500 to-emerald-500 hover:from-amber-400 hover:to-emerald-400 text-slate-950 shadow-amber-500/20 active:scale-95'))
                   : 'bg-slate-800 text-slate-500 border border-white/5'"
               >
-                <span>{{ modoSeleccionInformativo ? 'ℹ️' : '⚡' }}</span>
-                <span>{{ modoSeleccionInformativo ? `Emitir EDP Informativo (${reportesSeleccionadosParaEdp.length} Días)` : `Emitir Corte / Estado de Pago (${reportesSeleccionadosParaEdp.length} Días)` }}</span>
+                <span>{{ modoSeleccionInformativo ? 'ℹ️' : (esProyectoRental && reportesSeleccionadosParaEdp.length === 0 ? '📅' : '⚡') }}</span>
+                <span>{{ modoSeleccionInformativo ? `Emitir EDP Informativo (${reportesSeleccionadosParaEdp.length} Días)` : (esProyectoRental && reportesSeleccionadosParaEdp.length === 0 ? 'Emitir Estado de Pago Rental (Por Período)' : `Emitir Corte / Estado de Pago (${reportesSeleccionadosParaEdp.length} Días)`) }}</span>
               </button>
             </div>
           </div>
@@ -3549,6 +3591,23 @@
                       >
                         <span>📎</span>
                         <span>Adjuntar Doc</span>
+                      </button>
+
+                      <!-- Botón Anular Report con Firma FES (SPEC-142 / P1-4) -->
+                      <button
+                        type="button"
+                        :disabled="Boolean(rep.id_edp || rep.numero_edp || (Array.isArray(rep.edps_informativos) && rep.edps_informativos.length > 0))"
+                        @click="abrirModalAnularReportKanban(rep)"
+                        class="px-2.5 py-1.5 rounded-lg text-xs font-bold font-mono transition-all flex items-center gap-1 shadow-sm border"
+                        :class="Boolean(rep.id_edp || rep.numero_edp || (Array.isArray(rep.edps_informativos) && rep.edps_informativos.length > 0))
+                          ? 'bg-slate-800/40 border-white/10 text-slate-500 opacity-40 cursor-not-allowed'
+                          : 'bg-rose-500/15 hover:bg-rose-600/30 border-rose-500/40 text-rose-300 hover:text-rose-100 cursor-pointer'"
+                        :title="Boolean(rep.id_edp || rep.numero_edp || (Array.isArray(rep.edps_informativos) && rep.edps_informativos.length > 0))
+                          ? 'Inmutabilidad EDP: Anule primero el borrador de EDP asociado para poder anular este report'
+                          : 'Anular Report con Firma Electrónica Simple (FES) y reenumerar correlativos'"
+                      >
+                        <span>🗑️</span>
+                        <span>Anular</span>
                       </button>
                     </div>
                   </td>
@@ -5130,6 +5189,10 @@
                           {{ cat.nombre_categoria }}
                         </option>
                       </select>
+                      <label v-if="line.tipo && line.tipo !== 'TRASLADOS' && line.tipo !== 'PERSONAL CERTIFICADO' && line.tipo !== 'OTROS'" class="mt-1 inline-flex items-center gap-1.5 text-[10px] font-mono cursor-pointer select-none" :class="line.sin_operador ? 'text-purple-300 font-bold' : 'text-slate-400 hover:text-slate-200'">
+                        <input type="checkbox" v-model="line.sin_operador" @change="onToggleSinOperador(line)" class="rounded border-purple-500/50 bg-[#0a0f1e] text-purple-500 focus:ring-0" />
+                        <span>Sin Operador (Rental)</span>
+                      </label>
                     </td>
                     <td class="p-2">
                       <select 
@@ -5170,6 +5233,8 @@
                         <template v-else>
                           <option value="Horas Diarias Minimas" class="bg-[#0a0f1e] text-white">Horas Diarias Minimas</option>
                           <option value="Horas Mes Minimas" class="bg-[#0a0f1e] text-white">Horas Mes Minimas</option>
+                          <option value="Valor Fijo Diario" class="bg-[#0a0f1e] text-white">Valor Fijo Diario (Días Corridos)</option>
+                          <option value="Valor Fijo Mensual" class="bg-[#0a0f1e] text-white">Valor Fijo Mensual (Base 30 Días)</option>
                           <option value="Traslado" class="bg-[#0a0f1e] text-white">Traslado</option>
                           <option value="Valor Fijo" class="bg-[#0a0f1e] text-white">Valor Fijo</option>
                         </template>
@@ -5235,6 +5300,37 @@
                               title="Cantidad de Horas (> 1)"
                             />
                           </div>
+                        </div>
+                      </template>
+                      <!-- Valor Fijo Diario (Días Corridos Rental) -->
+                      <template v-else-if="line.unidad === 'Valor Fijo Diario' || line.unidad === 'Diario'">
+                        <div class="flex items-center justify-center gap-1.5 bg-purple-950/30 p-1 rounded border border-purple-500/30">
+                          <span class="text-[10px] text-purple-300 font-mono">Días:</span>
+                          <input
+                            type="number"
+                            v-model.number="line.cantidad_dias"
+                            @input="line.cantidad = line.cantidad_dias"
+                            min="1"
+                            max="365"
+                            class="w-14 bg-[#0a0f1e] border rounded px-1 py-1 text-center text-xs text-white font-mono"
+                            :class="(line.cantidad_dias < 1 || line.cantidad_dias > 365) ? 'border-red-500 text-red-300' : 'border-purple-500/40'"
+                            title="Días Corridos (1-365)"
+                          />
+                        </div>
+                      </template>
+                      <!-- Valor Fijo Mensual (Base 30 Días Rental) -->
+                      <template v-else-if="line.unidad === 'Valor Fijo Mensual' || line.unidad === 'Mensual'">
+                        <div class="flex items-center justify-center gap-1.5 bg-purple-950/30 p-1 rounded border border-purple-500/30">
+                          <span class="text-[10px] text-purple-300 font-mono">Meses:</span>
+                          <input
+                            type="number"
+                            v-model.number="line.cantidad_meses"
+                            @input="line.cantidad = line.cantidad_meses"
+                            min="1"
+                            class="w-14 bg-[#0a0f1e] border rounded px-1 py-1 text-center text-xs text-white font-mono"
+                            :class="line.cantidad_meses < 1 ? 'border-red-500 text-red-300' : 'border-purple-500/40'"
+                            title="Meses de Arriendo (Base 30 días)"
+                          />
                         </div>
                       </template>
                       <!-- Valor Fijo / Traslado: Cobro Único (SPEC-128: Sin Cantidad) -->
@@ -7164,7 +7260,85 @@
     :readonly="false"
     @close="modalVisorReportAbierto = false"
     @report-validado="onReportValidado"
+    @report-anulado="onReportValidado"
   />
+
+  <!-- MODAL ANULAR REPORT CON FIRMA FES (SPEC-142 / P1-4) -->
+  <div v-if="mostrarModalAnularReport" class="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4" @click.self="!anulandoReportKanban && (mostrarModalAnularReport = false)">
+    <div class="bg-[#0b1021] border border-rose-500/40 rounded-2xl w-full max-w-md overflow-hidden shadow-2xl">
+      <div class="bg-gradient-to-r from-rose-950/80 to-[#0b1021] border-b border-white/10 px-5 py-3.5 flex justify-between items-center">
+        <div class="flex items-center gap-2 text-rose-300 font-mono font-bold text-xs uppercase tracking-wider">
+          <span>🗑️</span>
+          <span>Anular Report Diario con Firma FES</span>
+        </div>
+        <button type="button" @click="!anulandoReportKanban && (mostrarModalAnularReport = false)" class="text-slate-400 hover:text-white cursor-pointer">✕</button>
+      </div>
+      <form @submit.prevent="confirmarAnulacionReportKanban" class="p-5 space-y-4">
+        <div class="bg-slate-900/80 border border-white/10 rounded-xl p-3 text-xs space-y-1 font-mono">
+          <div class="flex justify-between">
+            <span class="text-slate-400">Report ID / Día:</span>
+            <strong class="text-amber-300">#{{ reportParaAnular?.id_reporte_avance }} · Día {{ reportParaAnular?.dia_correlativo || 1 }}</strong>
+          </div>
+          <div class="flex justify-between">
+            <span class="text-slate-400">Fecha / Equipo:</span>
+            <strong class="text-white">{{ formatearFechaCorta(reportParaAnular?.fecha_reporte) }} · {{ reportParaAnular?.equipo_patente || 'Grúa' }}</strong>
+          </div>
+          <div class="flex justify-between">
+            <span class="text-slate-400">Horas Facturables:</span>
+            <strong class="text-cyan-300">{{ reportParaAnular?.horas_facturables || 0 }} hrs</strong>
+          </div>
+        </div>
+
+        <div class="space-y-1.5">
+          <label class="block text-[11px] font-mono font-bold uppercase text-slate-300">
+            Motivo de Anulación (Obligatorio)
+          </label>
+          <textarea
+            v-model="motivoAnulacionReport"
+            rows="2"
+            placeholder="Ej. Registro duplicado en faena para el mismo día"
+            class="w-full bg-[#050810] border border-white/20 rounded-xl px-3 py-2 text-xs text-white focus:border-rose-400 focus:outline-none"
+          ></textarea>
+        </div>
+
+        <div class="space-y-1.5">
+          <label class="block text-[11px] font-mono font-bold uppercase text-cyan-300">
+            PIN Firma Electrónica Simple (4 Dígitos)
+          </label>
+          <input
+            v-model="pinFesAnulacionReport"
+            type="password"
+            maxlength="4"
+            inputmode="numeric"
+            placeholder="••••"
+            class="w-full bg-[#050810] border border-white/20 rounded-xl px-3 py-2 text-center tracking-[0.8em] text-lg font-mono font-bold text-cyan-300 focus:border-cyan-400 focus:outline-none"
+          />
+        </div>
+
+        <div v-if="errorAnularReportKanban" class="text-xs text-rose-400 font-semibold bg-rose-950/40 border border-rose-500/30 rounded-lg px-3 py-2">
+          ⚠️ {{ errorAnularReportKanban }}
+        </div>
+
+        <div class="flex items-center justify-end gap-2.5 pt-1">
+          <button
+            type="button"
+            @click="mostrarModalAnularReport = false"
+            :disabled="anulandoReportKanban"
+            class="px-4 py-2 rounded-xl text-xs font-bold bg-slate-800 hover:bg-slate-700 text-slate-300 border border-white/10 cursor-pointer"
+          >
+            Cancelar
+          </button>
+          <button
+            type="submit"
+            :disabled="anulandoReportKanban"
+            class="px-4 py-2 rounded-xl text-xs font-bold font-mono bg-rose-600 hover:bg-rose-500 text-white cursor-pointer disabled:opacity-50"
+          >
+            {{ anulandoReportKanban ? '⏳ Anulando...' : '🔐 Firmar FES y Anular' }}
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
 
   <!-- MODAL NORMALIZAR / ADJUNTAR EVIDENCIA FÍSICA A REPORTE -->
   <div v-if="mostrarModalAdjuntarEvidencia" class="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
@@ -7362,6 +7536,7 @@
     :solo-lectura="false"
     @close="modalCaratulaEDPAbierto = false"
     @edp-actualizado="onEdpActualizado"
+    @seleccionar-edp="(nuevoIdEdp) => { edpItemActivoId = nuevoIdEdp; cargarResumenEDP(edpData?.proyecto?.id_proyecto || edpData?.id_proyecto || activeProjectId, nuevoIdEdp); }"
     @abrir-gestion-jornadas="irAGestionJornadas"
   />
 
@@ -7439,6 +7614,36 @@
           </div>
           <div v-if="errorRangoFechasCorte" class="text-[11px] text-rose-400 font-mono font-bold">
             ⚠️ {{ errorRangoFechasCorte }}
+          </div>
+        </div>
+
+        <!-- Liquidación Rental por Días Corridos (REQ-1209) -->
+        <div v-if="esProyectoRental && reportesSeleccionadosParaEdp.length === 0" class="bg-violet-950/35 border border-violet-500/40 rounded-xl p-4 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h4 class="text-xs font-mono font-black uppercase tracking-wider text-violet-200">
+              Liquidación Rental por Días Corridos (Base Mes = 30 Días)
+            </h4>
+            <span class="px-2 py-0.5 rounded bg-violet-500/20 border border-violet-400/40 text-violet-200 text-[10px] font-mono font-bold">
+              Sin Reportes Diarios
+            </span>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
+            <div>
+              <label class="block text-[10.5px] font-mono font-bold uppercase tracking-wider text-violet-200 mb-1">
+                Días efectivos a cobrar *
+              </label>
+              <input
+                v-model.number="formEmitirCorte.dias_arriendo_cobrados"
+                type="number"
+                step="1"
+                min="1"
+                class="w-full bg-[#080d1a] border border-violet-400/50 rounded-lg px-3 py-2 text-sm text-white font-mono font-bold outline-none focus:border-violet-300"
+              />
+            </div>
+            <div class="bg-[#080d1a] border border-violet-500/30 rounded-lg p-3">
+              <div class="text-[10px] font-mono uppercase text-slate-400">Vista Previa Matemática</div>
+              <div class="text-xs font-mono font-bold text-emerald-300 mt-1">{{ previewLiquidacionRental.texto }}</div>
+            </div>
           </div>
         </div>
 
@@ -7778,7 +7983,7 @@
         <button
           type="button"
           @click="confirmarEmitirCorteEDP"
-          :disabled="emitiendoCorteEdp || Boolean(errorRangoFechasCorte) || reportesSeleccionadosParaEdp.length === 0 || (formEmitirCorte.tipo_emision === 'TERMINO_ANTICIPADO' && !formEmitirCorte.motivo_excepcion.trim()) || (formEmitirCorte.naturaleza_edp === 'DE_COBRO' && reportesSeleccionadosYaCobrados.length > 0)"
+          :disabled="emitiendoCorteEdp || Boolean(errorRangoFechasCorte) || (reportesSeleccionadosParaEdp.length === 0 && !(esProyectoRental && Number(formEmitirCorte.dias_arriendo_cobrados) > 0)) || (formEmitirCorte.tipo_emision === 'TERMINO_ANTICIPADO' && !formEmitirCorte.motivo_excepcion.trim()) || (formEmitirCorte.naturaleza_edp === 'DE_COBRO' && reportesSeleccionadosYaCobrados.length > 0)"
           class="px-5 py-2.5 disabled:opacity-40 text-slate-950 font-black rounded-lg text-xs uppercase tracking-wider transition-all flex items-center gap-2 cursor-pointer shadow-lg"
           :class="formEmitirCorte.naturaleza_edp === 'INFORMATIVO'
             ? 'bg-gradient-to-r from-sky-400 to-cyan-400 hover:from-sky-300 hover:to-cyan-300 shadow-sky-500/20'
@@ -8218,12 +8423,31 @@ const formEmitirCorte = reactive({
   naturaleza_edp: 'DE_COBRO',
   fecha_corte_inicio: '',
   fecha_corte_fin: '',
+  dias_arriendo_cobrados: 0,
   motivo_excepcion: '',
   observaciones: '',
   incluir_traslado: true,
   excluir_anexos_dossier: true,
   cerrar_ot_al_facturar: false
 })
+
+const calcularDiasInclusivosCorte = (ini, fin) => {
+  if (!ini || !fin) return 0
+  const d1 = new Date(String(ini).slice(0, 10) + 'T00:00:00')
+  const d2 = new Date(String(fin).slice(0, 10) + 'T00:00:00')
+  if (isNaN(d1) || isNaN(d2) || d2 < d1) return 0
+  return Math.round((d2 - d1) / 86400000) + 1
+}
+
+watch(
+  () => [formEmitirCorte.fecha_corte_inicio, formEmitirCorte.fecha_corte_fin],
+  ([ini, fin]) => {
+    if (mostrarModalEmitirCorte.value && esProyectoRental.value && reportesSeleccionadosParaEdp.value.length === 0) {
+      const dias = calcularDiasInclusivosCorte(ini, fin)
+      if (dias > 0) formEmitirCorte.dias_arriendo_cobrados = dias
+    }
+  }
+)
 
 watch(() => formEmitirCorte.tipo_emision, (nuevoTipo) => {
   formEmitirCorte.cerrar_ot_al_facturar = nuevoTipo === 'TERMINO_ANTICIPADO'
@@ -11090,7 +11314,13 @@ const esLineaPlataforma = (line) => {
   return false;
 };
 
-// Helper canónico: Las ramplas, semirremolques y remolques van acoplados a un tracto camión y no llevan chofer independiente
+const esLineaRental = (line) => {
+  if (!line) return false;
+  if (line.sin_operador === true || String(line.linea_servicio || '').toUpperCase() === 'RENTAL') return true;
+  const tipoNorm = (line.tipo || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().trim();
+  if (tipoNorm === 'RENTAL' || tipoNorm.includes('RENTAL')) return true;
+  return esLineaPlataforma(line);
+};
 const esEquipoRemolqueOImplemento = (itemOrId) => {
   if (!itemOrId) return false;
   let eq = typeof itemOrId === 'object' ? itemOrId : getEquipoObj(itemOrId);
@@ -13695,9 +13925,17 @@ const infoEmisorContrato = computed(() => {
 const calcularSubtotalLinea = (line) => {
   if (!line) return 0
   const val = Number(line.valor_unitario !== undefined ? line.valor_unitario : line.valorUnitario) || 0
-  const unidad = String(line.unidad || '').toUpperCase()
-  const tipo = String(line.tipo || '').toUpperCase()
-  if (unidad.includes('FIJO') || unidad.includes('ALZADA') || tipo.includes('FIJO') || tipo === 'TRASLADOS' || unidad.startsWith('TRASLADO')) {
+  const unidad = String(line.unidad || '').toUpperCase().trim()
+  const tipo = String(line.tipo || '').toUpperCase().trim()
+  if (unidad === 'VALOR FIJO DIARIO' || unidad === 'DIARIO') {
+    const dias = Number(line.cantidad_dias !== undefined && line.cantidad_dias !== null ? line.cantidad_dias : line.cantidad) || 1
+    return dias * val
+  }
+  if (unidad === 'VALOR FIJO MENSUAL' || unidad === 'MENSUAL') {
+    const meses = Number(line.cantidad_meses !== undefined && line.cantidad_meses !== null ? line.cantidad_meses : line.cantidad) || 1
+    return meses * val
+  }
+  if (unidad === 'VALOR FIJO' || unidad.includes('ALZADA') || tipo.includes('FIJO') || tipo === 'TRASLADOS' || unidad.startsWith('TRASLADO')) {
     return val
   }
   if (line.unidad === 'Horas Diarias Minimas') {
@@ -13716,7 +13954,19 @@ const calcularSubtotalLinea = (line) => {
 
 const onUnidadChange = (line) => {
   if (!line) return
-  if (line.unidad === 'Valor Fijo' || line.tipo === 'TRASLADOS' || String(line.unidad || '').startsWith('TRASLADO')) {
+  if (line.unidad === 'Valor Fijo Diario' || line.unidad === 'Diario') {
+    if (!line.cantidad_dias || line.cantidad_dias < 1) line.cantidad_dias = Number(line.cantidad) || 1
+    line.cantidad = line.cantidad_dias
+    line.cantidad_meses = null
+    line.cantidad_horas = null
+    line.pisoMinimo = 0
+  } else if (line.unidad === 'Valor Fijo Mensual' || line.unidad === 'Mensual') {
+    if (!line.cantidad_meses || line.cantidad_meses < 1) line.cantidad_meses = Number(line.cantidad) || 1
+    line.cantidad = line.cantidad_meses
+    line.cantidad_dias = null
+    line.cantidad_horas = null
+    line.pisoMinimo = 0
+  } else if (line.unidad === 'Valor Fijo' || line.tipo === 'TRASLADOS' || String(line.unidad || '').startsWith('TRASLADO')) {
     line.cantidad = 1
     line.cantidad_dias = null
     line.cantidad_meses = null
@@ -13758,6 +14008,19 @@ const esDescripcionAutoGenerada = (desc) => {
   )
 }
 
+const onToggleSinOperador = (line) => {
+  if (!line) return
+  if (line.sin_operador) {
+    line.linea_servicio = 'RENTAL'
+    if (!line.unidad || line.unidad === 'Horas Diarias Minimas' || line.unidad === 'Horas Mes Minimas') {
+      line.unidad = 'Valor Fijo Diario'
+      onUnidadChange(line)
+    }
+  } else if (line.linea_servicio === 'RENTAL' && line.tipo !== 'RENTAL' && line.tipo !== 'PLATAFORMAS') {
+    line.linea_servicio = ''
+  }
+}
+
 const onTipoChange = (line) => {
   if (!line) return
   line.subcategoria = ''
@@ -13766,8 +14029,16 @@ const onTipoChange = (line) => {
     line.descripcion = ''
   }
   if (line.tipo === 'TRASLADOS') {
+    line.sin_operador = false
     line.unidad = 'TRASLADO IDA/VUELTA'
     onUnidadChange(line)
+  } else if (line.tipo === 'RENTAL' || line.tipo === 'PLATAFORMAS') {
+    line.sin_operador = true
+    line.linea_servicio = 'RENTAL'
+    if (!line.unidad || line.unidad === 'Horas Diarias Minimas' || line.unidad === 'TRASLADO IDA' || line.unidad === 'TRASLADO IDA/VUELTA' || line.unidad === 'Traslado') {
+      line.unidad = 'Valor Fijo Diario'
+      onUnidadChange(line)
+    }
   } else if (line.unidad === 'TRASLADO IDA' || line.unidad === 'TRASLADO IDA/VUELTA' || line.unidad === 'Traslado') {
     line.unidad = 'Horas Diarias Minimas'
     onUnidadChange(line)
@@ -15290,6 +15561,20 @@ const buildPayload = () => {
           }
           return opportunity.value.familia_servicio;
         })(),
+        categoria_servicio:    (() => {
+          const lMaq = (lines.value || []).filter(l => !isPersonalLine(l) && !isTrasladoLine(l));
+          if (lMaq.length > 0 && lMaq.every(l => l.sin_operador || String(l.tipo || '').toUpperCase() === 'RENTAL' || String(l.tipo || '').toUpperCase() === 'PLATAFORMAS' || String(l.linea_servicio || '').toUpperCase() === 'RENTAL')) {
+            return 'RENTAL';
+          }
+          return opportunity.value.json_field?.crm_v1?.categoria_servicio || null;
+        })(),
+        linea_servicio:        (() => {
+          const lMaq = (lines.value || []).filter(l => !isPersonalLine(l) && !isTrasladoLine(l));
+          if (lMaq.length > 0 && lMaq.every(l => l.sin_operador || String(l.tipo || '').toUpperCase() === 'RENTAL' || String(l.tipo || '').toUpperCase() === 'PLATAFORMAS' || String(l.linea_servicio || '').toUpperCase() === 'RENTAL')) {
+            return 'RENTAL';
+          }
+          return opportunity.value.json_field?.crm_v1?.linea_servicio || null;
+        })(),
         contacto_nombre:       siteVisit.value.contacto_terreno_nombre || siteVisit.value.contacto_visita || opportunity.value.contacto_nombre || '',
         contacto_telefono:     siteVisit.value.contacto_terreno_telefono || siteVisit.value.telefono_contacto_visita || opportunity.value.contacto_telefono || '',
         contacto_email:        siteVisit.value.contacto_terreno_email || siteVisit.value.correo_contacto_visita || opportunity.value.contacto_correo || opportunity.value.contacto_obj?.email || '',
@@ -16354,6 +16639,57 @@ const onReportValidado = (reportActualizado) => {
   cargarReportsProyecto()
 }
 
+const mostrarModalAnularReport = ref(false)
+const reportParaAnular = ref(null)
+const motivoAnulacionReport = ref('')
+const pinFesAnulacionReport = ref('')
+const anulandoReportKanban = ref(false)
+const errorAnularReportKanban = ref('')
+
+const abrirModalAnularReportKanban = (rep) => {
+  if (!rep?.id_reporte_avance) return
+  reportParaAnular.value = rep
+  motivoAnulacionReport.value = ''
+  pinFesAnulacionReport.value = ''
+  errorAnularReportKanban.value = ''
+  mostrarModalAnularReport.value = true
+}
+
+const confirmarAnulacionReportKanban = async () => {
+  if (!reportParaAnular.value?.id_reporte_avance) return
+  if (String(motivoAnulacionReport.value || '').trim().length < 5) {
+    errorAnularReportKanban.value = 'Debe indicar un motivo válido (mínimo 5 caracteres).'
+    return
+  }
+  if (!/^\d{4}$/.test(String(pinFesAnulacionReport.value || '').trim())) {
+    errorAnularReportKanban.value = 'El PIN FES debe contener exactamente 4 dígitos numéricos.'
+    return
+  }
+  try {
+    anulandoReportKanban.value = true
+    errorAnularReportKanban.value = ''
+    const currentUser = JSON.parse(localStorage.getItem('user') || '{}')
+    const idRep = reportParaAnular.value.id_reporte_avance
+    const { data } = await apiAxios.post(`/operaciones/report/${idRep}/anular`, {
+      motivo: motivoAnulacionReport.value.trim(),
+      pin: pinFesAnulacionReport.value.trim(),
+      id_user: currentUser.id_user || 10
+    })
+    if (data?.success) {
+      mostrarModalAnularReport.value = false
+      await cargarReportsProyecto()
+      window.dispatchEvent(new CustomEvent('gsp:reports-updated', { detail: { id_proyecto: opportunity.value?.id_proyecto } }))
+      alert(`✅ Report #${idRep} anulado con Firma FES.\nCódigo FES: ${data.data?.codigo_fes || 'Certificado'}`)
+    } else {
+      errorAnularReportKanban.value = data?.message || 'No se pudo anular el report.'
+    }
+  } catch (err) {
+    errorAnularReportKanban.value = err.response?.data?.message || err.response?.data?.error || err.message || 'Error anulando report.'
+  } finally {
+    anulandoReportKanban.value = false
+  }
+}
+
 const listaEquiposUnicosReports = computed(() => {
   const map = new Map()
   ;(reportsProyecto.value || []).forEach(r => {
@@ -16374,6 +16710,60 @@ const esProyectoPlataforma = computed(() => {
   const lineas = Array.isArray(crm.lineas_servicio) ? crm.lineas_servicio : []
   const tienePlat = lineas.some(l => esLineaPlataforma(l))
   return tienePlat || Number(opportunity.value?.id_empresa) === 11 || String(opportunity.value?.codi_proyecto || '').toUpperCase().startsWith('BMQ')
+})
+
+const esProyectoRental = computed(() => {
+  if (esProyectoPlataforma.value) return true
+  const crm = opportunity.value?.json_field?.crm_v1 || {}
+  if (String(crm.categoria_servicio || '').toUpperCase() === 'RENTAL') return true
+  if (String(crm.linea_servicio || '').toUpperCase() === 'RENTAL') return true
+  if (crm.sin_operador === true) return true
+  const lineas = (lines.value && lines.value.length > 0)
+    ? lines.value
+    : (Array.isArray(crm.lineas_servicio) ? crm.lineas_servicio : [])
+  const lineasMaquina = lineas.filter(l => !isPersonalLine(l) && !isTrasladoLine(l))
+  if (lineasMaquina.length > 0 && lineasMaquina.every(l => esLineaRental(l))) return true
+  return false
+})
+
+const previewLiquidacionRental = computed(() => {
+  const dias = Math.max(0, Number(formEmitirCorte.dias_arriendo_cobrados) || 0)
+  const crm = opportunity.value?.json_field?.crm_v1 || {}
+  const lineas = (lines.value && lines.value.length > 0)
+    ? lines.value
+    : (Array.isArray(crm.lineas_servicio) ? crm.lineas_servicio : [])
+  const rentalLines = lineas.filter(l => !isPersonalLine(l) && !isTrasladoLine(l) && esLineaRental(l))
+  const targetLines = rentalLines.length > 0 ? rentalLines : lineas.filter(l => !isPersonalLine(l) && !isTrasladoLine(l))
+  if (dias <= 0 || targetLines.length === 0) {
+    return { monto: 0, texto: 'Ingresa fecha de inicio, término y días a cobrar' }
+  }
+  let total = 0
+  const detalles = []
+  for (const l of targetLines) {
+    const val = Number(l.valor_unitario !== undefined ? l.valor_unitario : l.valorUnitario) || 0
+    const u = String(l.unidad || '').toUpperCase()
+    if (u === 'VALOR FIJO MENSUAL' || u === 'MENSUAL' || u === 'HORAS MES MINIMAS') {
+      const meses = Math.floor(dias / 30)
+      const extras = dias % 30
+      const montoLinea = (meses * val) + Math.round((extras / 30) * val)
+      total += montoLinea
+      if (meses > 0 && extras > 0) {
+        detalles.push(`${meses} mes (30 días) + ${extras} días proporcionales (/30)`)
+      } else if (meses > 0) {
+        detalles.push(`${meses} mes(es) (${dias} días)`)
+      } else {
+        detalles.push(`${dias}/30 días proporcionales`)
+      }
+    } else {
+      const montoLinea = dias * val
+      total += montoLinea
+      detalles.push(`${dias} días × ${formatCurrency(val)}/día`)
+    }
+  }
+  return {
+    monto: total,
+    texto: `${detalles.join(' + ')} = ${formatCurrency(total)}`
+  }
 })
 
 const conteoReportsEdp = computed(() => {
@@ -16910,7 +17300,7 @@ const quitarJornadasYaCobradasSeleccion = async () => {
 }
 
 const abrirModalEmitirCorte = async () => {
-  if (reportesSeleccionadosParaEdp.value.length === 0) {
+  if (reportesSeleccionadosParaEdp.value.length === 0 && !esProyectoRental.value) {
     alert('Debe seleccionar al menos 1 reporte diario para emitir un Estado de Pago.')
     return
   }
@@ -16918,7 +17308,31 @@ const abrirModalEmitirCorte = async () => {
   formEmitirCorte.naturaleza_edp = (modoSeleccionInformativo.value || reportesSeleccionadosYaCobrados.value.length > 0)
     ? 'INFORMATIVO'
     : 'DE_COBRO'
-  sincronizarFechasCorteDesdeSeleccion()
+  if (esProyectoRental.value && reportesSeleccionadosParaEdp.value.length === 0) {
+    const edpsCobroPrevios = (estadosPagoProyecto.value || [])
+      .filter(e => String(e.estado_edp || '').toUpperCase() !== 'ANULADO' && String(e.naturaleza_edp || 'DE_COBRO').toUpperCase() === 'DE_COBRO' && e.fecha_corte_fin)
+      .sort((a, b) => String(b.fecha_corte_fin).localeCompare(String(a.fecha_corte_fin)))
+    let iniIso = ''
+    if (edpsCobroPrevios.length > 0) {
+      const dUlt = new Date(String(edpsCobroPrevios[0].fecha_corte_fin).slice(0, 10) + 'T00:00:00')
+      if (!isNaN(dUlt)) {
+        dUlt.setDate(dUlt.getDate() + 1)
+        iniIso = dUlt.toLocaleDateString('en-CA', { timeZone: 'America/Santiago' })
+      }
+    }
+    if (!iniIso) {
+      const fBase = opportunity.value?.fecha_inicio || opportunity.value?.json_field?.crm_v1?.fecha_hora_inicio || new Date().toISOString()
+      iniIso = String(fBase).slice(0, 10)
+    }
+    const fFinBase = opportunity.value?.fecha_termino || opportunity.value?.json_field?.crm_v1?.fecha_hora_termino || new Date().toLocaleDateString('en-CA', { timeZone: 'America/Santiago' })
+    const finIso = String(fFinBase).slice(0, 10) >= iniIso ? String(fFinBase).slice(0, 10) : iniIso
+    formEmitirCorte.fecha_corte_inicio = iniIso
+    formEmitirCorte.fecha_corte_fin = finIso
+    formEmitirCorte.dias_arriendo_cobrados = calcularDiasInclusivosCorte(iniIso, finIso) || 1
+  } else {
+    sincronizarFechasCorteDesdeSeleccion()
+    formEmitirCorte.dias_arriendo_cobrados = 0
+  }
   formEmitirCorte.motivo_excepcion = ''
   formEmitirCorte.observaciones = ''
 
@@ -16952,7 +17366,7 @@ const confirmarEmitirCorteEDP = async () => {
     alert('No se pudo identificar el proyecto.')
     return
   }
-  if (reportesSeleccionadosParaEdp.value.length === 0) {
+  if (reportesSeleccionadosParaEdp.value.length === 0 && !(esProyectoRental.value && Number(formEmitirCorte.dias_arriendo_cobrados) > 0)) {
     alert('No hay reportes seleccionados.')
     return
   }
@@ -16982,6 +17396,7 @@ const confirmarEmitirCorteEDP = async () => {
       fecha_corte_inicio: formEmitirCorte.fecha_corte_inicio,
       fecha_corte_fin: formEmitirCorte.fecha_corte_fin,
       reportes_ids: reportesSeleccionadosParaEdp.value,
+      dias_arriendo_cobrados: (esProyectoRental.value && reportesSeleccionadosParaEdp.value.length === 0) ? Number(formEmitirCorte.dias_arriendo_cobrados) : undefined,
       motivo_excepcion: formEmitirCorte.tipo_emision === 'TERMINO_ANTICIPADO' ? formEmitirCorte.motivo_excepcion.trim() : null,
       observaciones: formEmitirCorte.observaciones.trim() || undefined,
       incluir_traslado: Boolean(formEmitirCorte.incluir_traslado),
@@ -17283,9 +17698,9 @@ const confirmarAsignacionOT = async () => {
   const equiposSinConductor = [];
   const lPrincipalVal = linesEquiposPrincipales.value || [];
   
-  // 1. Validar Flota Principal (Segmento 1 - Excluye Plataformas que no llevan operador)
+  // 1. Validar Flota Principal (Segmento 1 - Excluye Plataformas y Rental sin operador)
   lPrincipalVal.forEach(l => {
-    if (l && !esLineaPlataforma(l) && l.equipo_asignado_id && !l.operador_asignado_id) {
+    if (l && !esLineaRental(l) && l.equipo_asignado_id && !l.operador_asignado_id) {
       const eqObj = getEquipoObj(l.equipo_asignado_id);
       const pat = eqObj?.patente || l.equipo_asignado_id;
       const nom = eqObj?.nombre_equipo || eqObj?.modelo || l.descripcion || l.subcategoria || l.tipo || 'Equipo Principal';

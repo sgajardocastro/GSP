@@ -295,3 +295,12 @@
 - **Workflow Canónico:** Consúltese [workflows/qa_export_and_delivery.md](file:///d:/SGajardo/Google%20Drive/Antigravity/Grúas%20San%20Pablo/Propuesta%20Gestión%20Operación%20Grúas/.agents/workflows/qa_export_and_delivery.md).
 - **Destino Físico Google Drive:** `G:\Mi unidad\Gruas San Pablo - LeanGlobal\` (ID Raíz: `1yHYhyIH6_FpQGxJdFBuvI54GEoRr1c3H`).
 - **Estructura Requerida:** `Spec/` (Especificaciones canónicas), `Proyecto/` (Fuentes limpios) y `_historico/` (Backups automáticos versionados).
+
+---
+
+## 📌 ARTÍCULO 13: Memoria Liviana de Soporte en Producción (`Soporte/BITACORA_PROD.md`)
+
+1. **Lectura Obligatoria al Inicio de Todo Caso PROD:**  
+   Antes de explorar el repositorio o consultar el servidor ante un incidente de Producción, el agente DEBE leer [Soporte/BITACORA_PROD.md](file:///d:/SGajardo/Google%20Drive/Antigravity/Grúas%20San%20Pablo/Propuesta%20Gestión Operación Grúas/Soporte/BITACORA_PROD.md) para aprovechar el historial de causas raíz, IDs de entorno y soluciones ya aplicadas con mínimo consumo de tokens.
+2. **Actualización Obligatoria al Cerrar Cada Incidente:**  
+   Al concluir y verificar cualquier caso de soporte en Producción, el agente DEBE agregar una fila compacta (1 línea) en la tabla de [Soporte/BITACORA_PROD.md](file:///d:/SGajardo/Google%20Drive/Antigravity/Grúas%20San%20Pablo/Propuesta%20Gestión Operación Grúas/Soporte/BITACORA_PROD.md) con fecha, OT/ID, síntoma, causa raíz, archivo/BD intervenida y estado.

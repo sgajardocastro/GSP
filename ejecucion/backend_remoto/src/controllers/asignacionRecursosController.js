@@ -1,4 +1,5 @@
 const pool = require('../config/postgresPool');
+const { esProyectoRental } = require('../services/motorValorizacionService');
 
 function normalizarFechaPlan(val, defectoStr, horaDefecto = '08:00:00') {
     if (!val) return defectoStr;
@@ -417,7 +418,7 @@ const guardarAsignacionOperativa = async (req, res) => {
 
         // 1. Obtener asignaciones previas para respetar candado de hechos consumados
         const prevEquiposRes = await client.query(`SELECT id_rel_equipo, id_equipo, fecha_plan_ini, fecha_plan_fin FROM tpry_rel_equipo WHERE id_proyecto = $1 AND COALESCE(estado_real, 'PROGRAMADO') = 'PROGRAMADO'`, [idPry]);
-        const prevPersonasRes = await client.query(`SELECT id_rel_persona, id_user, id_equipo, fecha_plan_ini, fecha_plan_fin FROM tpry_rel_persona WHERE id_proyecto = $1 AND COALESCE(estado_real, 'PROGRAMADO') = 'PROGRAMADO'`, [idPry]);
+        const prevPersonasRes = await client.query(`SELECT id_rel_persona, id_user, id_equipo, orden_turno, fecha_plan_ini, fecha_plan_fin FROM tpry_rel_persona WHERE id_proyecto = $1 AND COALESCE(estado_real, 'PROGRAMADO') = 'PROGRAMADO'`, [idPry]);
 
         // Conjunto de IDs entrantes válidos
         const incomingEqIds = new Set([
@@ -447,7 +448,15 @@ const guardarAsignacionOperativa = async (req, res) => {
 
             // Operadores de Relevo (Orden 2+)
             if (Array.isArray(eqP.turnos_operadores)) {
-                eqP.turnos_operadores.forEach((t, idx) => {
+                // SPEC-144 INV-ASIG-02: Descartar si el array del frontend trae en posición 0 al titular
+                const relevosPuros = eqP.turnos_operadores.filter((t, idx) => {
+                    const opId = parseInt(t.operador_id || t.id_user, 10);
+                    if (!opId) return false;
+                    if (idx === 0 && (opId === op1Id || t.es_titular)) return false;
+                    return true;
+                });
+
+                relevosPuros.forEach((t, idx) => {
                     const opRelId = parseInt(t.operador_id || t.id_user, 10);
                     const ord = idx + 2;
                     if (opRelId) {
@@ -632,21 +641,25 @@ const guardarAsignacionOperativa = async (req, res) => {
                 if (match) relId = match.id_rel_equipo;
             }
 
+            const esRolTransporteAux = /(CAMA\s*BAJA|TRACTO|CAMIONETA|FLETE|TRASLADO|ESCOLTA)/i.test(String(rol || ''));
+            const seccionFinal = esRolTransporteAux ? 'TRASLADO_AUXILIAR' : 'PRINCIPAL';
+            const generaRepFinal = !esRolTransporteAux;
+
             if (relId && prevEquiposRes.rows.some(r => r.id_rel_equipo === relId)) {
                 usedRelEquipoIds.add(relId);
                 await client.query(`
                     UPDATE tpry_rel_equipo 
-                    SET rol_equipo = $1, seccion_asignacion = 'PRINCIPAL', genera_report_diario = true,
+                    SET rol_equipo = $1, seccion_asignacion = $5, genera_report_diario = $6,
                         fecha_plan_ini = $2, fecha_plan_fin = $3,
                         estado_real = 'PROGRAMADO', fecha_actualizacion = NOW()
                     WHERE id_rel_equipo = $4;
-                `, [rol, fIni, fFin, relId]);
+                `, [rol, fIni, fFin, relId, seccionFinal, generaRepFinal]);
             } else {
                 const ins = await client.query(`
                     INSERT INTO tpry_rel_equipo (id_proyecto, id_equipo, rol_equipo, seccion_asignacion, genera_report_diario, fecha_plan_ini, fecha_plan_fin, estado_real, id_user_creacion)
-                    VALUES ($1, $2, $3, 'PRINCIPAL', true, $4, $5, 'PROGRAMADO', $6)
+                    VALUES ($1, $2, $3, $7, $8, $4, $5, 'PROGRAMADO', $6)
                     RETURNING id_rel_equipo;
-                `, [idPry, eqId, rol, fIni, fFin, userId]);
+                `, [idPry, eqId, rol, fIni, fFin, userId, seccionFinal, generaRepFinal]);
                 if (ins.rows[0]) usedRelEquipoIds.add(ins.rows[0].id_rel_equipo);
             }
         }
@@ -711,6 +724,19 @@ const guardarAsignacionOperativa = async (req, res) => {
                     RETURNING id_rel_persona;
                 `, [idPry, per.id_user, per.id_equipo, per.rol_asignado, per.orden_turno, per.fecha_plan_ini, per.fecha_plan_fin, userId]);
                 if (ins.rows[0]) usedRelPersonaIds.add(ins.rows[0].id_rel_persona);
+            }
+        }
+
+        // SPEC-144 INV-ASIG-02: Purga estricta de asignaciones huérfanas / zombis en tpry_rel_persona
+        for (const pPer of prevPersonasRes.rows) {
+            if (!usedRelPersonaIds.has(pPer.id_rel_persona)) {
+                const hasTrip = await client.query(`SELECT 1 FROM tequ_log_desplazamiento WHERE id_proyecto = $1 AND id_user_chofer = $2 LIMIT 1`, [idPry, pPer.id_user]);
+                const hasRep = await client.query(`SELECT 1 FROM tedp_reporte_avance WHERE id_proyecto = $1 AND id_user_operador = $2 AND COALESCE(estado_reporte, '') != 'ANULADO' LIMIT 1`, [idPry, pPer.id_user]);
+                if (hasTrip.rows.length > 0 || hasRep.rows.length > 0) {
+                    await client.query(`UPDATE tpry_rel_persona SET estado_real = 'REEMPLAZADO', fecha_actualizacion = NOW() WHERE id_rel_persona = $1`, [pPer.id_rel_persona]);
+                } else {
+                    await client.query(`DELETE FROM tpry_rel_persona WHERE id_rel_persona = $1`, [pPer.id_rel_persona]);
+                }
             }
         }
 
@@ -850,10 +876,31 @@ async function _obtenerResumenAsignacionesInterno(idPry, dbClient) {
                 fecha_ini: formatFechaYMD(rel.fecha_plan_ini),
                 fecha_fin: formatFechaYMD(rel.fecha_plan_fin),
                 orden_turno: rel.orden_turno || 2,
+                es_titular: false,
                 tiene_viaje: tripUserSet.has(Number(rel.id_user)),
                 tiene_report: repUserSet.has(Number(rel.id_user))
             };
         });
+
+        // SPEC-144: Si existen relevos, turnos_operadores incluye en posición 0 al titular
+        // para mantener consistencia con el contrato de GestorOportunidades (Op 1 + Op 2..N)
+        let turnosList = [];
+        if (relevos.length > 0 && titular) {
+            turnosList = [
+                {
+                    id_user: titular.id_user,
+                    operador_id: titular.id_user,
+                    nombre_completo: titular.nombre_completo,
+                    fecha_ini: formatFechaYMD(titular.fecha_plan_ini || eq.fecha_plan_ini),
+                    fecha_fin: formatFechaYMD(titular.fecha_plan_fin || eq.fecha_plan_fin),
+                    orden_turno: 1,
+                    es_titular: true,
+                    tiene_viaje: tripUserSet.has(Number(titular.id_user)),
+                    tiene_report: repUserSet.has(Number(titular.id_user))
+                },
+                ...relevos
+            ];
+        }
 
         const rigger = personasDeEsteEq.find(p => String(p.rol_asignado).toUpperCase().includes('RIGGER'));
         if (rigger && rigger.id_user) {
@@ -874,7 +921,7 @@ async function _obtenerResumenAsignacionesInterno(idPry, dbClient) {
             operador_titular_nombre: (titular && titular.nombre_completo) || null,
             rigger_asignado_id: (rigger && rigger.id_user) || null,
             rigger_nombre: (rigger && rigger.nombre_completo) || null,
-            turnos_operadores: relevos,
+            turnos_operadores: turnosList,
             tiene_viaje_ejecutado: tripEqSet.has(idEqNum),
             tiene_report_ejecutado: repEqSet.has(idEqNum)
         };
@@ -927,8 +974,12 @@ async function _obtenerResumenAsignacionesInterno(idPry, dbClient) {
         fecha_plan_fin: formatFechaYMD(esp.fecha_plan_fin)
     }));
 
+    const esProyRental = esProyectoRental({ json_field: jsonField });
+
     return {
         id_proyecto: idPry,
+        es_rental: esProyRental,
+        sin_operador: esProyRental,
         equipos_principales,
         equipos_auxiliares,
         especialistas,

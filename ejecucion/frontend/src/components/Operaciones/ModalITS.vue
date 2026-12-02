@@ -634,6 +634,9 @@
                       <option value="Hora">Hora</option>
                       <option value="Mensual">Mensual</option>
                       <option value="Valor Fijo">Valor Fijo</option>
+                      <option value="Valor Fijo Diario">Valor Fijo Diario</option>
+                      <option value="Valor Fijo Mensual">Valor Fijo Mensual</option>
+                      <option value="Arriendo Rental">Arriendo Rental</option>
                       <option value="Servicio Fijo">Servicio Fijo</option>
                       <option value="Fijo">Fijo</option>
                       <option value="Camión / Apoyo">Camión / Apoyo</option>
@@ -3225,7 +3228,9 @@ const recalcularTotales = () => {
     }
 
     const esFlete = tipo && tipo.toLowerCase().includes('flete');
-    const esFilaFija = String(tipo).toUpperCase().includes('FIJO');
+    const tipoUp = String(tipo).toUpperCase();
+    const esFilaRental = tipoUp.includes('RENTAL') || tipoUp === 'VALOR FIJO DIARIO' || tipoUp === 'VALOR FIJO MENSUAL';
+    const esFilaFija = tipoUp.includes('FIJO') || esFilaRental;
 
     if (j.tarifa_hora === undefined || j.tarifa_hora === null || isNaN(j.tarifa_hora)) {
       if (esFlete) {
@@ -3247,6 +3252,10 @@ const recalcularTotales = () => {
       j.subtotal = (j.subtotal !== undefined && j.subtotal !== null && !isNaN(Number(j.subtotal)) && Number(j.subtotal) > 0)
         ? Number(j.subtotal)
         : ((Number(j.tarifa_hora) || 0) * (hrs > 0 ? hrs : 1));
+    } else if (esFilaRental) {
+      // REQ-1209: Arriendo Rental / Valor Fijo Diario / Valor Fijo Mensual no se aplasta a $0 cuando horas_report === 0
+      const subPrevio = parseFloat(j.subtotal);
+      j.subtotal = (!isNaN(subPrevio) && subPrevio > 0) ? subPrevio : (tarifa > 0 ? tarifa : 0);
     } else if (esFijo) {
       // REQ-1104: En servicio valor fijo global, el subtotal comercial es el valor fijo pactado, NO hrs * tarifa
       if (!fijoAsignado && !j.es_oculta) {
@@ -3411,7 +3420,8 @@ const calcularHorasReales = (j) => {
     }
 
     const esFijoGlobal = esServicioValorFijo.value;
-    const esFilaFija = String(j.tipo_servicio || '').toUpperCase().includes('FIJO');
+    const tipoUp = String(j.tipo_servicio || '').toUpperCase();
+    const esFilaFija = tipoUp.includes('FIJO') || tipoUp.includes('RENTAL');
     if (esFijoGlobal || esFilaFija) {
       // REQ-1104: En valor fijo, j.horas_report refleja las horas reales de terreno sin forzar piso mínimo
       j.horas_report = j.horas_reales > 0 ? j.horas_reales : (parseFloat(j.horas_report || 0) || 0);

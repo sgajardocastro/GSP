@@ -1,0 +1,61 @@
+                                                                                                 LUIS OMAR GHISELLINI JARA ARRENDAMIENTO DE MAQUINARIAS Y VEHICULOS
+                                                                                                                                      MOTORIZADOS EN GENERAL E.I.R.L.
+                                                                                                                                                                                 RUT: 52004162-1
+                                                                                                                                                                 Giro: ARRIENDO DE MAQUINARIAS
+                                                                                                                                                   BOTROLHUE KM 9.5 HIJUELA 24 CAMINO LABRANZA
+
+DOCUMENTO DE COBRO CONTRACTUAL Y CONCILIACIÓN
+                                                                                                                                                                                     OT: GSP-2612-00086
+ESTADO DE PAGO N° 1 — CIERRE MENSUAL
+                                                                                                                                                                                   Fecha Emisión: 01/12/2026
+Folio Sistema: EDP-180-01
+
+
+ 1. DATOS DEL CLIENTE MANDANTE                                                                             2. DATOS DE FAENA Y PERÍODO
+ FORESTAL MININCO S.A.                                                                                     [QA-REQ1209 - TC01] Obra Rental Diario 7d
+ RUT: 91440000-7                                                                                           Ubicación: Av. Industrial 1200, Lampa
+ Contacto: Administración de Obra                                                                          Período Cobro: 10/11/2026 al 16/11/2026
+ Condición de Pago: Crédito 30 Días                                                                        Ejecutivo Comercial: Jorge Ponce
+
+
+  RESUMEN DE PERÍODO DE ARRIENDO CORRIDO (MODALIDAD RENTAL — SIN OPERADOR)
+
+                      DESDE                                                    HASTA                           DÍAS CORRIDOS LIQUIDADOS                                       BASE DE CÁLCULO
+                  10/11/2026                                              16/11/2026                                  7 DÍAS                                           Mes Comercial = 30 días
+
+
+
+ 3. LIQUIDACIÓN FINANCIERA DEL ESTADO DE PAGO                                                                                                                    VALORES EN MONEDA NACIONAL (CLP)
+
+ CONCEPTO / SERVICIO                                                                       UNIDAD                     CANTIDAD                          TARIFA UNITARIA                   SUBTOTAL NETO
+
+ RENTAL — PLATAFORMA / ALZAHOMBRE RENTAL
+                                                                                       Valor Fijo Diario            7 días corridos                                $ 90.000                      $ 630.000
+ Arriendo Plataforma Articulada JLG 450AJ Sin Operador
+
+ TRASLADO — TRASLADO IDA/VUELTA
+                                                                                          Valor Fijo                       1                                      $ 200.000                      $ 200.000
+ Traslado Ida y Vuelta Plataforma a Faena
+
+                                                                                                                                      SUBTOTAL NETO A FACTURAR:                                  $ 830.000
+
+                                                                                                                                                               I.V.A. (19%):                     $ 157.700
+
+                                                                                                                    TOTAL GENERAL A FACTURAR (BRUTO):                                           $ 987.700
+
+
+  OBSERVACIONES DEL ESTADO DE PAGO
+  [QA-REQ1209 TC-01] Arriendo corrido 7 días sin operador + traslado
+
+
+
+ 4. CERTIFICACIÓN Y EMISIÓN DE ESTADO DE PAGO (CIRCUITO FES INTERNO)
+
+
+
+                                            V°B° Control de Gestión                                                               Pendiente Facturación y Firma Contabilidad
+
+
+                                             1. Control de Gestión                                                                        2. Contabilidad y Facturación
+                                       Conciliación de Reports y Emisión FES                                                       Emisión Factura Laudus, Carga DTE y Firma FES
+

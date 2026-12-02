@@ -301,6 +301,8 @@
                     <template v-else>
                       <option value="Horas Diarias Minimas" class="bg-[#0a0f1e] text-white">Horas Diarias Minimas</option>
                       <option value="Horas Mes Minimas" class="bg-[#0a0f1e] text-white">Horas Mes Minimas</option>
+                      <option value="Valor Fijo Diario" class="bg-[#0a0f1e] text-white">Valor Fijo Diario (Días Corridos)</option>
+                      <option value="Valor Fijo Mensual" class="bg-[#0a0f1e] text-white">Valor Fijo Mensual (Base 30 Días)</option>
                       <option value="Traslado" class="bg-[#0a0f1e] text-white">Traslado</option>
                       <option value="Valor Fijo" class="bg-[#0a0f1e] text-white">Valor Fijo</option>
                     </template>
@@ -361,6 +363,37 @@
                       class="w-14 bg-[#0a0f1e] border rounded px-1 py-0.5 text-center text-xs text-amber-300 font-mono"
                       :class="servicio.primario.cantidad_horas <= 1 ? 'border-red-500 text-red-300' : 'border-amber-500/40'"
                       title="Horas Mensuales (Piso Mínimo)"
+                    />
+                  </div>
+
+                  <!-- Valor Fijo Diario (Días Corridos Rental) -->
+                  <div v-else-if="servicio.primario.unidad === 'Valor Fijo Diario' || servicio.primario.unidad === 'Diario'" class="flex items-center justify-center gap-1 bg-purple-950/30 p-1 rounded border border-purple-500/30">
+                    <span class="text-[9px] text-purple-300 font-mono">Días:</span>
+                    <input
+                      type="number"
+                      v-model.number="servicio.primario.cantidad_dias"
+                      @input="onDiasInput(servicio.primario)"
+                      :disabled="disabled"
+                      min="1"
+                      max="365"
+                      class="w-12 bg-[#0a0f1e] border rounded px-1 py-0.5 text-center text-xs text-white font-mono"
+                      :class="(servicio.primario.cantidad_dias < 1 || servicio.primario.cantidad_dias > 365) ? 'border-red-500 text-red-300' : 'border-purple-500/40'"
+                      title="Días Corridos (1-365)"
+                    />
+                  </div>
+
+                  <!-- Valor Fijo Mensual (Base 30 Días Rental) -->
+                  <div v-else-if="servicio.primario.unidad === 'Valor Fijo Mensual' || servicio.primario.unidad === 'Mensual'" class="flex items-center justify-center gap-1 bg-purple-950/30 p-1 rounded border border-purple-500/30">
+                    <span class="text-[9px] text-purple-300 font-mono">Meses:</span>
+                    <input
+                      type="number"
+                      v-model.number="servicio.primario.cantidad_meses"
+                      @input="onMesesInput(servicio.primario)"
+                      :disabled="disabled"
+                      min="1"
+                      class="w-12 bg-[#0a0f1e] border rounded px-1 py-0.5 text-center text-xs text-white font-mono"
+                      :class="servicio.primario.cantidad_meses < 1 ? 'border-red-500 text-red-300' : 'border-purple-500/40'"
+                      title="Meses de Arriendo (Base 30 días)"
                     />
                   </div>
 
@@ -506,6 +539,8 @@
                     <template v-else>
                       <option value="Horas Diarias Minimas" class="bg-[#0a0f1e] text-white">Horas Diarias Minimas</option>
                       <option value="Horas Mes Minimas" class="bg-[#0a0f1e] text-white">Horas Mes Minimas</option>
+                      <option value="Valor Fijo Diario" class="bg-[#0a0f1e] text-white">Valor Fijo Diario (Días Corridos)</option>
+                      <option value="Valor Fijo Mensual" class="bg-[#0a0f1e] text-white">Valor Fijo Mensual (Base 30 Días)</option>
                       <option value="Traslado" class="bg-[#0a0f1e] text-white">Traslado</option>
                       <option value="Valor Fijo" class="bg-[#0a0f1e] text-white">Valor Fijo</option>
                     </template>
@@ -566,6 +601,37 @@
                       class="w-14 bg-[#0a0f1e] border rounded px-1 py-0.5 text-center text-xs text-amber-300 font-mono"
                       :class="rama.cantidad_horas <= 1 ? 'border-red-500 text-red-300' : 'border-amber-500/40'"
                       title="Horas Mensuales"
+                    />
+                  </div>
+
+                  <!-- Valor Fijo Diario (Días Corridos Rental) -->
+                  <div v-else-if="rama.unidad === 'Valor Fijo Diario' || rama.unidad === 'Diario'" class="flex items-center justify-center gap-1 bg-purple-950/30 p-1 rounded border border-purple-500/30">
+                    <span class="text-[9px] text-purple-300 font-mono">Días:</span>
+                    <input
+                      type="number"
+                      v-model.number="rama.cantidad_dias"
+                      @input="onDiasInput(rama)"
+                      :disabled="disabled"
+                      min="1"
+                      max="365"
+                      class="w-12 bg-[#0a0f1e] border rounded px-1 py-0.5 text-center text-xs text-white font-mono"
+                      :class="(rama.cantidad_dias < 1 || rama.cantidad_dias > 365) ? 'border-red-500 text-red-300' : 'border-purple-500/40'"
+                      title="Días Corridos (1-365)"
+                    />
+                  </div>
+
+                  <!-- Valor Fijo Mensual (Base 30 Días Rental) -->
+                  <div v-else-if="rama.unidad === 'Valor Fijo Mensual' || rama.unidad === 'Mensual'" class="flex items-center justify-center gap-1 bg-purple-950/30 p-1 rounded border border-purple-500/30">
+                    <span class="text-[9px] text-purple-300 font-mono">Meses:</span>
+                    <input
+                      type="number"
+                      v-model.number="rama.cantidad_meses"
+                      @input="onMesesInput(rama)"
+                      :disabled="disabled"
+                      min="1"
+                      class="w-12 bg-[#0a0f1e] border rounded px-1 py-0.5 text-center text-xs text-white font-mono"
+                      :class="rama.cantidad_meses < 1 ? 'border-red-500 text-red-300' : 'border-purple-500/40'"
+                      title="Meses de Arriendo (Base 30 días)"
                     />
                   </div>
 
@@ -847,9 +913,17 @@ const formatMiles = (val) => {
 const calcularSubtotalLinea = (line) => {
   if (!line) return 0
   const val = Number(line.valor_unitario !== undefined ? line.valor_unitario : line.valorUnitario) || 0
-  const unidad = String(line.unidad || '').toUpperCase()
-  const tipo = String(line.tipo || '').toUpperCase()
-  if (unidad.includes('FIJO') || unidad.includes('ALZADA') || tipo.includes('FIJO') || tipo === 'TRASLADOS' || unidad.startsWith('TRASLADO')) {
+  const unidad = String(line.unidad || '').toUpperCase().trim()
+  const tipo = String(line.tipo || '').toUpperCase().trim()
+  if (unidad === 'VALOR FIJO DIARIO' || unidad === 'DIARIO') {
+    const dias = Number(line.cantidad_dias !== undefined && line.cantidad_dias !== null ? line.cantidad_dias : line.cantidad) || 1
+    return dias * val
+  }
+  if (unidad === 'VALOR FIJO MENSUAL' || unidad === 'MENSUAL') {
+    const meses = Number(line.cantidad_meses !== undefined && line.cantidad_meses !== null ? line.cantidad_meses : line.cantidad) || 1
+    return meses * val
+  }
+  if (unidad === 'VALOR FIJO' || unidad.includes('ALZADA') || tipo.includes('FIJO') || tipo === 'TRASLADOS' || unidad.startsWith('TRASLADO')) {
     return val
   }
   if (line.unidad === 'Horas Diarias Minimas') {
@@ -983,7 +1057,19 @@ const onMesesInput = (item) => {
 
 const onUnidadChange = (item) => {
   if (!item) return
-  if (item.unidad === 'Valor Fijo') {
+  if (item.unidad === 'Valor Fijo Diario' || item.unidad === 'Diario') {
+    if (!item.cantidad_dias || item.cantidad_dias < 1) item.cantidad_dias = Number(item.cantidad) || 1
+    item.cantidad = item.cantidad_dias
+    item.cantidad_meses = null
+    item.cantidad_horas = null
+    item.pisoMinimo = 0
+  } else if (item.unidad === 'Valor Fijo Mensual' || item.unidad === 'Mensual') {
+    if (!item.cantidad_meses || item.cantidad_meses < 1) item.cantidad_meses = Number(item.cantidad) || 1
+    item.cantidad = item.cantidad_meses
+    item.cantidad_dias = null
+    item.cantidad_horas = null
+    item.pisoMinimo = 0
+  } else if (item.unidad === 'Valor Fijo') {
     item.cantidad = 1
     item.cantidad_dias = null
     item.cantidad_meses = null
@@ -1012,6 +1098,11 @@ const onUnidadChange = (item) => {
 
 const onTipoPrimarioChange = (servicio) => {
   const p = servicio.primario
+  const tipoUp = String(p.tipo || '').toUpperCase()
+  if (tipoUp === 'RENTAL' || tipoUp === 'PLATAFORMAS') {
+    p.sin_operador = true
+    p.linea_servicio = 'RENTAL'
+  }
   const subs = getSubcategoriesForType(p.tipo, p)
   p.subcategoria = subs[0]?.nombre_subcategoria || ''
   if (!p.descripcion || p.descripcion.trim() === '') {
@@ -1029,6 +1120,11 @@ const onSubcategoriaPrimarioChange = (servicio) => {
 }
 
 const onTipoRamaChange = (rama) => {
+  const tipoUp = String(rama.tipo || '').toUpperCase()
+  if (tipoUp === 'RENTAL' || tipoUp === 'PLATAFORMAS') {
+    rama.sin_operador = true
+    rama.linea_servicio = 'RENTAL'
+  }
   const subs = getSubcategoriesForType(rama.tipo, rama)
   rama.subcategoria = subs[0]?.nombre_subcategoria || ''
   if (!rama.descripcion || rama.descripcion.trim() === '') {
@@ -1114,18 +1210,22 @@ const agregarServicio = (linea) => {
   } else if (linea === 'RENTAL') {
     tipoOt = 'OT-RENTAL'
     nombreDefault = 'Arriendo Mensual de Equipos (Rental)'
+    const catRental = (props.dbCategories || []).find(c => String(c.nombre_categoria || '').toUpperCase() === 'RENTAL')
+    const tipoRental = catRental ? catRental.nombre_categoria : 'PLATAFORMAS'
+    const subsRental = getSubcategoriesForType(tipoRental)
     primarioDefault = {
       ...primarioDefault,
       linea_servicio: 'RENTAL',
+      sin_operador: true,
       tipo_ot: 'OT-RENTAL',
-      tipo: 'GRUA HORQUILLA',
-      subcategoria: 'GRUA HORQUILLA 3.5 TON',
-      descripcion: 'Arriendo mensual de equipo en faena',
-      unidad: 'Horas Mes Minimas',
+      tipo: tipoRental,
+      subcategoria: subsRental[0]?.nombre_subcategoria || 'EQUIPO RENTAL SIN OPERADOR',
+      descripcion: 'Arriendo continuo de equipo sin operador (Rental)',
+      unidad: 'Valor Fijo Mensual',
       cantidad_meses: 1,
-      cantidad_horas: 180,
+      cantidad_horas: null,
       cantidad: 1,
-      pisoMinimo: 180,
+      pisoMinimo: 0,
       cantidad_dias: null
     }
   } else if (linea === 'PROFESIONAL') {

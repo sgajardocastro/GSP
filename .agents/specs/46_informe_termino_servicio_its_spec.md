@@ -693,3 +693,30 @@ Verificar que ningún registro con pensiones a cargo del mandante tenga inflado 
 - **TC-03 (Condición Mixta / OC `MONTO_DIRECTO`):** Cuadratura exacta $GSP + Mandante = Egreso$ tras guardar, recargar (F5) y compilar PDF.
 - **TC-04 (Hard Gate):** `build:dev` con 0 errores, HTTP 200 en API y PDF, sincronización en `tareas.md`, `package.json`, `RELEASE_LOG.md`, `tcfg_backlog` (`REQ-1207`) y `tcfg_releases`.
 
+---
+
+## 12. Hidratación Determinista de Ingresos RENTAL Corrido Sin Reports (`REQ-1209`)
+
+1. **Principio de Hidratación sin Reports Comerciales:**
+   - Cuando una OT pertenece a categoría `RENTAL` (`linea_servicio = 'RENTAL'` / `sin_operador = true`) y posee **`0` reports comerciales** (`es_reporte_interno = false`), el motor del ITS (`itsController.js` / `itsService.js`) **no** arroja ingreso `$0` ni exige regularizar jornadas. En su lugar, hidrata determinísticamente el ingreso por arriendo corrido a partir del período `[fecha_inicio, fecha_termino]` (en días corridos inclusivos $D$):
+     - **`Valor Fijo Diario`:**
+       $$\text{Ingreso}_{\text{diario}} = D \times \text{tarifa\_diaria}$$
+       donde $D = \text{días corridos inclusivos}$.
+     - **`Valor Fijo Mensual` (regla fija inmutable `1 mes = 30 días`):**
+       $$\text{Ingreso}_{\text{mensual}} = \left\lfloor \frac{D}{30} \right\rfloor \times \text{tarifa\_mensual} + \text{round}\!\left((D \bmod 30) \times \frac{\text{tarifa\_mensual}}{30}\right)$$
+
+2. **Los 5 Eslabones E2E (`REQ-1209` — ITS RENTAL):**
+   - **Eslabón 1 — Captura en UI (`ModalITS.vue` / Subpestaña 7):**
+     - Permite generar y visualizar el borrador ITS en OTs `RENTAL` aun con `0` reports comerciales, mostrando el desglose de días corridos inclusivos $D$, tarifa diaria o mensual (base 30 días) y traslados aplicables.
+   - **Eslabón 2 — Contrato API (`GET /api/operaciones/its/:idProyecto`, `POST /api/operaciones/its/generar`):**
+     - Calcula y retorna el ingreso hidratado de arriendo corrido usando las fórmulas deterministas de `Valor Fijo Diario` y `Valor Fijo Mensual`, ignorando reportes internos (`es_reporte_interno = true`).
+   - **Eslabón 3 — Persistencia Relacional PostgreSQL (`tits_informe_termino`):**
+     - Persiste `total_ingresos` y el resumen de arriendo corrido en `tits_informe_termino` sin requerir filas falsas en `tits_jornada_detalle` ni en `tedp_reporte_avance`.
+   - **Eslabón 4 — Visualización Interna en Consola Web:**
+     - En el visor ITS (Paso 1, Paso 2 Operaciones y Paso 3 Contabilidad), el Cuadro de Ingresos exhibe la línea de `Arriendo Corrido RENTAL (D días)` con su cálculo exacto y cuadratura contra costos operacionales reales.
+   - **Eslabón 5 — Salida en Documentos Oficiales PDF / Correo (`itsPdfService.js`):**
+     - El PDF oficial del ITS imprime el bloque de ingresos `RENTAL` con el período corrido, cantidad de días $D$, tarifa unitaria y subtotal calculado, sin tablas vacías de jornadas de operador.
+     - **Invariante de Distinción Mensual por Hora vs. Mensual Suma Fija (`INV-ITS-MES-01`):** Tanto `itsController.js` como `itsPdfService.js` distinguen estrictamente:
+       1. **`Horas Mes Minimas` (Bolsa Mensual con Operador):** Imprime en `HRS MÍNIMAS` el piso mensual real (`"${hrsMes} HORAS MENSUALES"`, ej. `180 HORAS MENSUALES`) y en `VALOR HORA` la tarifa horaria (`"$58.000 / HR"`).
+       2. **`Valor Fijo Mensual` (Rental / Suma Fija Mensual sin bolsa horaria):** Imprime `"MODALIDAD MENSUAL (BASE 30D)"` y `"$X.XXX.XXX / MES"`.
+

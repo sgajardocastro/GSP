@@ -1,0 +1,100 @@
+{
+  "fecha": "2026-12-02T20:32:54.063Z",
+  "casos": {
+    "TC01": {
+      "http_status": 200,
+      "api_estado_edp": "EN_CONTABILIDAD",
+      "bd_estado_edp": "EN_CONTABILIDAD",
+      "bd_paso_actual": 2,
+      "bd_id_user_firma_2": null,
+      "bd_registrado_por": 88,
+      "semaforo_contable": "PENDIENTE_APROBACION_CONTA",
+      "subestado_edp": "FACTURA_CARGADA_PENDIENTE_APROBACION"
+    },
+    "TC02": {
+      "firmar_status": 403,
+      "firmar_code": "SEGREGACION_FUNCIONES_CONTA",
+      "devolver_status": 403,
+      "devolver_code": "SEGREGACION_FUNCIONES_CONTA"
+    },
+    "TC03": {
+      "http_status": 200,
+      "api_estado_edp": "FACTURADO_CONFORME",
+      "bd_estado_edp": "FACTURADO_CONFORME",
+      "bd_paso_actual": 3,
+      "bd_id_user_firma_2": 61,
+      "bd_codigo_fes_2": "FES-EDP-P2-48-61-MX6L2IDP",
+      "pdf_http_status": 200,
+      "pdf_bytes": 49807
+    },
+    "TC04_orden_inverso": {
+      "maritza_sin_dte_status": 200,
+      "maritza_sin_dte_estado": "EN_CONTABILIDAD",
+      "resumen_mid_subestado": "APROBADO_CONTA_PENDIENTE_FACTURA",
+      "resumen_mid_aprobado": true,
+      "catalina_luego_status": 200,
+      "catalina_luego_estado": "FACTURADO_CONFORME",
+      "bd_final_estado": "FACTURADO_CONFORME",
+      "bd_final_paso": 3,
+      "bd_final_firma2": 61
+    }
+  },
+  "datafix_bd": [
+    {
+      "id_edp": "2",
+      "numero_edp": "EDP-036-01",
+      "estado_edp": "FACTURADO_CONFORME",
+      "paso_actual": 3,
+      "id_user_firma_1": null,
+      "id_user_firma_2": null
+    },
+    {
+      "id_edp": "40",
+      "numero_edp": "EDP-162-01",
+      "estado_edp": "FACTURADO_CONFORME",
+      "paso_actual": 3,
+      "id_user_firma_1": 65,
+      "id_user_firma_2": 61
+    },
+    {
+      "id_edp": "48",
+      "numero_edp": "EDP-175-01",
+      "estado_edp": "EN_CONTABILIDAD",
+      "paso_actual": 2,
+      "id_user_firma_1": 65,
+      "id_user_firma_2": null
+    },
+    {
+      "id_edp": "49",
+      "numero_edp": "EDP-176-01",
+      "estado_edp": "EN_CONTABILIDAD",
+      "paso_actual": 2,
+      "id_user_firma_1": 65,
+      "id_user_firma_2": null
+    },
+    {
+      "id_edp": "50",
+      "numero_edp": "EDP-177-01",
+      "estado_edp": "EN_CONTABILIDAD",
+      "paso_actual": 2,
+      "id_user_firma_1": 65,
+      "id_user_firma_2": null
+    },
+    {
+      "id_edp": "52",
+      "numero_edp": "EDP-180-01",
+      "estado_edp": "EN_CONTABILIDAD",
+      "paso_actual": 2,
+      "id_user_firma_1": 65,
+      "id_user_firma_2": null
+    },
+    {
+      "id_edp": "53",
+      "numero_edp": "EDP-181-01",
+      "estado_edp": "EN_CONTABILIDAD",
+      "paso_actual": 2,
+      "id_user_firma_1": 65,
+      "id_user_firma_2": null
+    }
+  ]
+}

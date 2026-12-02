@@ -5,7 +5,7 @@ const initialCollapsed = typeof window !== 'undefined' && localStorage.getItem('
 export const navStore = reactive({
   activeTab: 'planificacion', // 'planificacion' | 'dashboard'
   isCollapsed: initialCollapsed,
-  activeEmpresa: 9, // ID Empresa por defecto (San Pablo = 9) (RF-4.1)
+  activeEmpresa: 0, // 0 = Todas las empresas por defecto
   setActiveTab(tab) {
     this.activeTab = tab
   },

@@ -1,7 +1,7 @@
 const pool = require('../config/postgresPool');
 const itsPdfService = require('../services/itsPdfService');
 const { isLineaCobroUnico, normalizarLineaCobroUnico } = require('../utils/lineaCobroUnico');
-const { esCompatibleFamiliaEquipo, calcularLiquidacionProyecto } = require('../services/motorValorizacionService');
+const { esCompatibleFamiliaEquipo, calcularLiquidacionProyecto, esProyectoRental, calcularSubtotalNodo } = require('../services/motorValorizacionService');
 const {
   resolverTarifaOperador,
   resolverTarifaTraslado,
@@ -738,21 +738,8 @@ const itsController = {
         const unid = (l.unidad || l.unidad_cobro || '').toUpperCase().trim();
         const subcat = (l.subcategoria || '').toUpperCase();
         const precio = parseFloat(l.valorUnitario || l.precio_unitario || l.valor_unitario || l.tarifa || 0);
-        const sub = parseFloat(l.subtotal || 0);
-
-        if (sub > 0) {
-          ventaNetaProyectadaComercial += sub;
-        } else if (unid.includes('MES')) {
-          const meses = parseFloat(l.cantidad_meses || l.cantidad || 1) || 1;
-          const hrsMes = parseFloat(l.cantidad_horas || l.pisoMinimo || l.piso_minimo || l.horas_minimas || 180) || 180;
-          ventaNetaProyectadaComercial += Math.round(meses * hrsMes * precio);
-        } else if (unid.includes('DIA') || unid.includes('JORNADA')) {
-          const dias = parseFloat(l.cantidad_dias || l.cantidad || 1) || 1;
-          const hrsDia = parseFloat(l.cantidad_horas || l.pisoMinimo || l.piso_minimo || l.horas_minimas || 8) || 8;
-          ventaNetaProyectadaComercial += Math.round(dias * hrsDia * precio);
-        } else {
-          ventaNetaProyectadaComercial += Math.round((parseFloat(l.cantidad || 1) || 1) * precio);
-        }
+        const sub = calcularSubtotalNodo(l);
+        ventaNetaProyectadaComercial += sub;
 
         const esLineaTraslado = tipo === 'TRASLADOS' || tipo.includes('TRASLADO') || tipo.includes('FLETE') || unid.includes('FLETE') || unid.includes('TRASLADO') || (tipo === '' && (desc.includes('FLETE') || desc.includes('TRASLADO') || subcat.includes('FLETE') || subcat.includes('CAMA BAJA')));
 
@@ -762,7 +749,8 @@ const itsController = {
           valorFletePactado += (sub > 0 ? sub : precio);
           if (!unidadFletePactado && unid) unidadFletePactado = unid;
         } else {
-          const esFijo = unid.includes('FIJO') || unid.includes('SUMA ALZADA') || tipo.includes('FIJO') || desc.includes('VALOR FIJO');
+          const esPeriodico = unid.includes('DIARI') || unid === 'DIA' || unid === 'DÍA' || unid.includes('MES') || unid.includes('MENSUAL') || unid.includes('SEMAN');
+          const esFijo = !esPeriodico && (unid.includes('FIJO') || unid.includes('SUMA ALZADA') || tipo.includes('FIJO') || desc.includes('VALOR FIJO'));
           if (esFijo) {
             const rolUpper = String(l.rol_nodo || '').toUpperCase();
             const esSecundaria = Boolean(
@@ -899,6 +887,7 @@ const itsController = {
         LEFT JOIN tsec_users urig ON ra.id_user_rigger = urig.id_user
         WHERE ra.id_proyecto = $1
           AND COALESCE(ra.estado_reporte, '') != 'ANULADO'
+          AND COALESCE(ra.es_reporte_interno, false) = false
         ORDER BY ra.fecha_reporte ASC, ra.id_reporte_avance ASC;
       `, [id_proyecto]);
 
@@ -2542,18 +2531,27 @@ const itsController = {
           String(eq.tipo_equipo || '').toUpperCase().includes('PLUMA')
         );
         const unidEqUpper = String(lineaComercialEq?.unidad || lineaComercialEq?.unidad_cobro || '').toUpperCase();
-        const esMensualEq = unidEqUpper.includes('MES') || tipoContexto === 'MENSUAL';
-        const esFijoEq = Boolean(its?.es_valor_fijo) || (!esMensualEq && unidEqUpper.includes('FIJO'));
+        const esHorasMesEq = unidEqUpper.includes('MES') && (unidEqUpper.includes('HORA') || unidEqUpper.includes('MINIMA') || unidEqUpper.includes('MÍNIMA') || unidEqUpper.includes('BOLSA'));
+        const esValorFijoMensualEq = !esHorasMesEq && (unidEqUpper.includes('MES') || (tipoContexto === 'MENSUAL' && !lineaComercialEq));
+        const esMensualEq = esHorasMesEq || esValorFijoMensualEq || tipoContexto === 'MENSUAL';
+        const esDiarioEq = !esMensualEq && !unidEqUpper.includes('HORA') && !unidEqUpper.includes('MINIMA') && (unidEqUpper.includes('DIARI') || unidEqUpper === 'DIA' || unidEqUpper === 'DÍA');
+        const esFijoEq = Boolean(its?.es_valor_fijo) || (!esMensualEq && !esDiarioEq && unidEqUpper.includes('FIJO'));
         const hrsMinEq = Number(
           lineaComercialEq?.pisoMinimo ??
           lineaComercialEq?.piso_minimo ??
           lineaComercialEq?.horas_minimas ??
           lineaComercialEq?.cantidad_horas ??
           (its?.horas_minimas_pactadas > 0 ? its.horas_minimas_pactadas : horasMinimas) ??
-          8
+          (esHorasMesEq ? 180 : 8)
         );
         const horasMinimasStr = esOperativoReal
-          ? (esFijoEq ? 'NO APLICA (VALOR FIJO)' : (esMensualEq ? 'MODALIDAD MENSUAL' : `${hrsMinEq} HORAS DIARIAS`))
+          ? (esFijoEq
+              ? 'NO APLICA (VALOR FIJO)'
+              : (esHorasMesEq
+                  ? `${hrsMinEq || 180} HORAS MENSUALES`
+                  : (esValorFijoMensualEq
+                      ? 'MODALIDAD MENSUAL (BASE 30D)'
+                      : (esDiarioEq ? 'MODALIDAD RENTAL DIARIO' : `${hrsMinEq} HORAS DIARIAS`))))
           : 'NO APLICA';
         const valorHoraEq = esOperativoReal
           ? Number(lineaComercialEq?.valorUnitario || lineaComercialEq?.precio_unitario || lineaComercialEq?.valor_unitario || jorEqMatch?.tarifa_hora || its?.valor_hora_pactado || valorHoraPactado || 0)
@@ -2658,8 +2656,150 @@ const itsController = {
         liquidacion = await calcularLiquidacionProyecto(id_proyecto, pool);
         if (liquidacion && liquidacion.resumen_financiero) {
           its.modalidad = liquidacion.modalidad;
+          its.es_rental = Boolean(liquidacion.es_rental);
+          its.periodo_rental = liquidacion.periodo_rental || null;
+          const jornadasComercialesExistentes = (jornadas || []).filter(
+            j => !j.es_oculta && !esJornadaTraslado(j) && j.tipo_servicio !== 'Registro de Viaje'
+          );
           const esItsGuardadoEnBD = Boolean(its.fecha_actualizacion || (Array.isArray(jornadas) && jornadas.length > 0));
-          if (!esItsGuardadoEnBD) {
+          if (its.es_rental && jornadasComercialesExistentes.length === 0) {
+            const edpsComerciales = (liquidacion.edps_existentes || []).filter(
+              e => String(e.naturaleza_edp || 'DE_COBRO').toUpperCase() !== 'INFORMATIVO' && String(e.estado_edp || '').toUpperCase() !== 'ANULADO'
+            );
+            const eqPrincipal = (Array.isArray(equiposAsignados) ? equiposAsignados : [])[0] || null;
+            const patRental = eqPrincipal?.patente || 'RENTAL';
+            const idEqRental = eqPrincipal?.id_equipo || null;
+            const modRental = eqPrincipal?.modelo || eqPrincipal?.tipo_equipo || 'Plataforma / Equipo Rental';
+            const fIniPer = liquidacion.periodo_rental?.fecha_inicio || new Date().toISOString().slice(0, 10);
+            const fFinPer = liquidacion.periodo_rental?.fecha_fin || fIniPer;
+            const diasPer = Number(liquidacion.periodo_rental?.dias_cobrados || 1);
+            const sumFleteExistenteJornadas = (jornadas || [])
+              .filter(j => !j.es_oculta && esJornadaTraslado(j))
+              .reduce((acc, j) => acc + Math.round(Number(j.subtotal || 0)), 0);
+
+            if (edpsComerciales.length > 0) {
+              const idsEdpsCom = edpsComerciales.map(e => Number(e.id_edp)).filter(Boolean);
+              const fletesPorEdpMap = new Map();
+              if (idsEdpsCom.length > 0) {
+                const detEdpRes = await pool.query(
+                  `SELECT id_edp, concepto, unidad_cobro, monto_subtotal FROM tedp_estado_pago_detalle WHERE id_edp = ANY($1::bigint[])`,
+                  [idsEdpsCom]
+                );
+                for (const dRow of detEdpRes.rows) {
+                  const cUp = String(dRow.concepto || '').toUpperCase();
+                  const uUp = String(dRow.unidad_cobro || '').toUpperCase();
+                  if (cUp.includes('TRASLADO') || cUp.includes('FLETE') || uUp.includes('TRASLADO') || uUp.includes('FLETE')) {
+                    const prev = fletesPorEdpMap.get(Number(dRow.id_edp)) || 0;
+                    fletesPorEdpMap.set(Number(dRow.id_edp), prev + Math.round(Number(dRow.monto_subtotal || 0)));
+                  }
+                }
+              }
+
+              let sumEqRental = 0;
+              let totalFleteEdps = 0;
+              edpsComerciales.forEach((edpItem, idxEdp) => {
+                const diasEdp = Number(edpItem.dias_arriendo_cobrados || edpItem.dias_liquidados || diasPer || 1);
+                const fleteEnEsteEdp = fletesPorEdpMap.get(Number(edpItem.id_edp)) || 0;
+                totalFleteEdps += fleteEnEsteEdp;
+                const montoEdp = Math.max(0, Math.round(Number(edpItem.monto_neto || 0)) - fleteEnEsteEdp);
+                sumEqRental += montoEdp;
+                const fIniEdpStr = edpItem.fecha_corte_inicio
+                  ? (typeof edpItem.fecha_corte_inicio === 'string' ? edpItem.fecha_corte_inicio.slice(0, 10) : new Date(edpItem.fecha_corte_inicio).toISOString().slice(0, 10))
+                  : fIniPer;
+                const fFinEdpStr = edpItem.fecha_corte_fin
+                  ? (typeof edpItem.fecha_corte_fin === 'string' ? edpItem.fecha_corte_fin.slice(0, 10) : new Date(edpItem.fecha_corte_fin).toISOString().slice(0, 10))
+                  : fFinPer;
+                jornadas.push({
+                  id_jornada: null,
+                  id_reporte_avance: null,
+                  fecha: fIniEdpStr,
+                  fecha_inicio: fIniEdpStr,
+                  fecha_fin: fFinEdpStr,
+                  numero_ot: proyecto.codi_proyecto || `OT-${id_proyecto}`,
+                  id_equipo: idEqRental,
+                  patente: patRental,
+                  equipo_modelo: modRental,
+                  tipo_servicio: 'Arriendo Corrido RENTAL',
+                  hora_salida: '00:00',
+                  hora_llegada: '00:00',
+                  hora_termino: '23:59',
+                  hora_retorno: '23:59',
+                  colacion_minutos: 0,
+                  horas_reales: diasEdp,
+                  horas_report: diasEdp,
+                  tarifa_hora: diasEdp > 0 ? Math.round(montoEdp / diasEdp) : montoEdp,
+                  subtotal: montoEdp,
+                  numero_report: edpItem.numero_edp || `CORTE-${idxEdp + 1}`,
+                  glosa_fila: `Arriendo Corrido ${fIniEdpStr} al ${fFinEdpStr} (${diasEdp} días)`,
+                  es_arriendo_rental: true,
+                  es_oculta: false,
+                  vb_conciliado: true,
+                  orden: jornadas.length + 1
+                });
+              });
+              const sumFleteRental = sumFleteExistenteJornadas > 0 ? sumFleteExistenteJornadas : totalFleteEdps;
+              const edicionLibreRental = its?.categorias_sin_costo?._edicion_libre_meta || null;
+              if (!edicionLibreRental || edicionLibreRental.total_ingresos_facturables === undefined) {
+                its.total_horas_report = edpsComerciales.reduce((a, e) => a + Number(e.dias_arriendo_cobrados || e.dias_liquidados || 0), 0);
+                its.total_ingresos_horas = sumEqRental;
+                its.total_ingresos_fletes = sumFleteRental;
+                its.total_ingresos_facturables = sumEqRental + sumFleteRental;
+                its.utilidad_bruta = its.total_ingresos_facturables - (its.total_costos_operacionales || 0);
+                its.margen_porcentaje = its.total_ingresos_facturables > 0
+                  ? Number(((its.utilidad_bruta / its.total_ingresos_facturables) * 100).toFixed(1))
+                  : 0;
+              }
+            } else {
+              const lineasConc = Array.isArray(liquidacion.lineas_conciliadas) ? liquidacion.lineas_conciliadas : [];
+              lineasConc.forEach((lc, idxLc) => {
+                const subLc = Math.round(Number(lc.subtotal_calculado || 0));
+                if (subLc <= 0) return;
+                const esTrasl = String(lc.unidad_mostrar || lc.unidad || '').toUpperCase().includes('TRASLADO') ||
+                  String(lc.tipo || lc.categoria || '').toUpperCase().includes('TRASLADO');
+                if (esTrasl && sumFleteExistenteJornadas > 0) return;
+                jornadas.push({
+                  id_jornada: null,
+                  id_reporte_avance: null,
+                  fecha: fIniPer,
+                  fecha_inicio: fIniPer,
+                  fecha_fin: fFinPer,
+                  numero_ot: proyecto.codi_proyecto || `OT-${id_proyecto}`,
+                  id_equipo: lc.equipo_asignado_id || idEqRental,
+                  patente: esTrasl ? 'TRASLADO' : patRental,
+                  equipo_modelo: lc.descripcion || lc.subcategoria || modRental,
+                  tipo_servicio: esTrasl ? 'Traslado' : 'Arriendo Corrido RENTAL',
+                  hora_salida: '00:00',
+                  hora_llegada: '00:00',
+                  hora_termino: '23:59',
+                  hora_retorno: '23:59',
+                  colacion_minutos: 0,
+                  horas_reales: esTrasl ? 1 : diasPer,
+                  horas_report: esTrasl ? 1 : diasPer,
+                  tarifa_hora: Number(lc.valor_unitario_aplicado || subLc),
+                  subtotal: subLc,
+                  numero_report: esTrasl ? `TRASLADO-${idxLc + 1}` : `RENTAL-${diasPer}D`,
+                  glosa_fila: esTrasl
+                    ? (lc.descripcion || 'Traslado / Flete RENTAL')
+                    : `Arriendo Corrido ${fIniPer} al ${fFinPer} (${lc.cantidad_mostrar || `${diasPer} días`})`,
+                  es_arriendo_rental: !esTrasl,
+                  es_oculta: false,
+                  vb_conciliado: true,
+                  orden: jornadas.length + 1
+                });
+              });
+              const edicionLibreRental = its?.categorias_sin_costo?._edicion_libre_meta || null;
+              if (!edicionLibreRental || edicionLibreRental.total_ingresos_facturables === undefined) {
+                its.total_horas_report = diasPer;
+                its.total_ingresos_horas = liquidacion.resumen_financiero.subtotal_equipos_neto;
+                its.total_ingresos_fletes = liquidacion.resumen_financiero.subtotal_fletes_neto;
+                its.total_ingresos_facturables = liquidacion.resumen_financiero.total_neto;
+                its.utilidad_bruta = its.total_ingresos_facturables - (its.total_costos_operacionales || 0);
+                its.margen_porcentaje = its.total_ingresos_facturables > 0
+                  ? Number(((its.utilidad_bruta / its.total_ingresos_facturables) * 100).toFixed(1))
+                  : 0;
+              }
+            }
+          } else if (!esItsGuardadoEnBD) {
             its.total_horas_report = liquidacion.resumen_financiero.total_horas_facturables;
             its.total_ingresos_horas = liquidacion.resumen_financiero.subtotal_equipos_neto;
             its.total_ingresos_fletes = liquidacion.resumen_financiero.subtotal_fletes_neto;
@@ -2889,8 +3029,10 @@ const itsController = {
           const subtotal = parseFloat(j.subtotal !== undefined && j.subtotal !== null ? j.subtotal : ((j.horas_report || 0) * tarifa));
           let tipoServicioFila = String(j.tipo_servicio || 'Hora').trim();
           const tsUpper = tipoServicioFila.toUpperCase();
-          if (tsUpper.includes('FIJO') && !tsUpper.includes('FLETE')) {
-            tipoServicioFila = 'Valor Fijo';
+          if (tsUpper.includes('RENTAL') || tsUpper.includes('ARRIENDO CORRIDO')) {
+            tipoServicioFila = 'Arriendo Corrido RENTAL';
+          } else if (tsUpper.includes('FIJO') && !tsUpper.includes('FLETE')) {
+            tipoServicioFila = tsUpper.includes('DIARIO') ? 'Valor Fijo Diario' : (tsUpper.includes('MENSUAL') ? 'Valor Fijo Mensual' : 'Valor Fijo');
           } else if (tsUpper.includes('VIAJE') || tsUpper.includes('PING')) {
             tipoServicioFila = 'Registro de Viaje';
           } else if (tsUpper.includes('VISITA')) {
@@ -2909,7 +3051,7 @@ const itsController = {
             } else {
               tipoServicioFila = 'Traslado';
             }
-          } else if (!['Hora', 'Mensual', 'Fijo', 'Valor Fijo', 'Valor Fijo / Jornada', 'Registro de Viaje', 'Traslado', 'Flete Ida y Retorno', 'Flete Solo Ida', 'Flete Solo Retorno', 'Visita Terreno', 'Interno'].includes(tipoServicioFila)) {
+          } else if (!['Hora', 'Mensual', 'Fijo', 'Valor Fijo', 'Valor Fijo Diario', 'Valor Fijo Mensual', 'Valor Fijo / Jornada', 'Arriendo Corrido RENTAL', 'Registro de Viaje', 'Traslado', 'Flete Ida y Retorno', 'Flete Solo Ida', 'Flete Solo Retorno', 'Visita Terreno', 'Interno'].includes(tipoServicioFila)) {
             tipoServicioFila = 'Hora';
           }
           const diaCorrGuardar = j.dia_correlativo || (j.id_reporte_avance ? repDiaMap.get(Number(j.id_reporte_avance)) : null);

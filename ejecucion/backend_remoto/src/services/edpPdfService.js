@@ -130,12 +130,16 @@ function formatearCondicionPagoCrm(crmV1 = {}, jf = {}) {
 }
 
 function buildEdpHtml(data) {
-  const { edp, proyecto, cliente, reports, detalles_adicionales, descuento_tesoreria, firma_comercial, edp_flujo_v1, ordenes_compra, oc_mandante, factura_dte, omitirAnexoResumenHtml = false } = data;
+  const { edp, proyecto, cliente, reports, detalles_adicionales, descuento_tesoreria, firma_comercial, edp_flujo_v1, ordenes_compra, oc_mandante, factura_dte, liquidacion_guardada, omitirAnexoResumenHtml = false } = data;
   const f1Analista = edp_flujo_v1?.firma_1_analista || null;
   const f2Contabilidad = edp_flujo_v1?.firma_2_contabilidad || null;
   const f3Comercial = edp_flujo_v1?.firma_3_comercial || firma_comercial || null;
+  const rawFoliosConta = f2Contabilidad?.factura_numero || edp?.folio_factura_erp || factura_dte?.factura_numero || liquidacion_guardada?.factura_numero || '';
+  const foliosContaLimpio = String(rawFoliosConta || '').trim();
+  const tieneFacturaConta = Boolean(foliosContaLimpio && foliosContaLimpio.toUpperCase() !== 'SERVICIO INTERNO');
 
-  const sortedReports = [...(reports || [])].sort((a, b) => new Date(a.fecha_reporte || 0) - new Date(b.fecha_reporte || 0));
+  const reportsComerciales = (Array.isArray(reports) ? reports : []).filter(r => r?.es_reporte_interno !== true);
+  const sortedReports = [...reportsComerciales].sort((a, b) => new Date(a.fecha_reporte || 0) - new Date(b.fecha_reporte || 0));
   const primerFecha = sortedReports[0]?.fecha_reporte;
   const ultimaFecha = sortedReports[sortedReports.length - 1]?.fecha_reporte;
 
@@ -214,7 +218,7 @@ function buildEdpHtml(data) {
   let totalHorasFacturables = 0;
   let totalSobretiempo = 0;
 
-  const rowsJornadasHtml = (reports || []).map((rep, idx) => {
+  const rowsJornadasHtml = reportsComerciales.map((rep, idx) => {
     const efectivas = Number(rep.horas_operadas || 0);
     const facturables = Number(rep.horas_facturables || 0);
     const st = Number(rep.horas_sobretiempo || 0);
@@ -250,7 +254,50 @@ function buildEdpHtml(data) {
   if (totalHorasFacturables === 0 && Number(edp?.horas_facturables_totales) > 0) {
     totalHorasFacturables = Number(edp.horas_facturables_totales);
   }
-  const totalHorasBase = Math.max(0, Number((totalHorasFacturables - totalSobretiempo).toFixed(1)));
+  const lineasCrm = Array.isArray(proyecto?.json_field?.crm_v1?.lineas_servicio) ? proyecto.json_field.crm_v1.lineas_servicio : [];
+  const lineaMensualCrm = lineasCrm.find(l => String(l?.unidad || l?.unidad_cobro || l?.unidad_medida || '').toLowerCase().includes('mes'));
+  const horasMesMinimas = Number(
+    proyecto?.horas_mes_minimas ||
+    proyecto?.json_field?.crm_v1?.horas_mes_minimas ||
+    edp?.horas_mes_minimas ||
+    lineaMensualCrm?.pisoMinimo ||
+    lineaMensualCrm?.cantidad_horas ||
+    0
+  );
+  let totalHorasBase = Math.max(0, Number((totalHorasFacturables - totalSobretiempo).toFixed(1)));
+  if (horasMesMinimas > 0 && totalHorasFacturables > 0) {
+    totalHorasBase = Number(Math.min(totalHorasFacturables, horasMesMinimas).toFixed(1));
+    totalSobretiempo = Math.max(0, Number((totalHorasFacturables - totalHorasBase).toFixed(1)));
+  }
+
+  const extraerIsoDiaReporte = (rep) => {
+    const raw = rep?.fecha_reporte_iso || rep?.fecha_reporte;
+    if (!raw) return null;
+    if (typeof raw === 'string') {
+      const m = raw.trim().match(/^(\d{4}-\d{2}-\d{2})/);
+      if (m) return m[1];
+    }
+    const d = raw instanceof Date ? raw : new Date(raw);
+    if (!isNaN(d.getTime())) {
+      if (d.getUTCHours() === 0 && d.getUTCMinutes() === 0 && d.getUTCSeconds() === 0) {
+        return d.toISOString().slice(0, 10);
+      }
+      return d.toLocaleDateString('en-CA', { timeZone: 'America/Santiago' });
+    }
+    return null;
+  };
+  const fechasUnicasReports = new Set(
+    reportsComerciales.map(extraerIsoDiaReporte).filter(Boolean)
+  );
+  const tieneOverrideDias = edp?.dias_respaldados_override !== null &&
+    edp?.dias_respaldados_override !== undefined &&
+    String(edp.dias_respaldados_override).trim() !== '' &&
+    !Number.isNaN(Number(edp.dias_respaldados_override));
+  const diasUnicosRespaldados = tieneOverrideDias
+    ? Math.max(0, Math.round(Number(edp.dias_respaldados_override)))
+    : (fechasUnicasReports.size > 0
+        ? fechasUnicasReports.size
+        : Math.max(reportsComerciales.length, Number(edp?.dias_totales || 0)));
 
   // Líneas de cobro en la tabla financiera
   const detallesLista = Array.isArray(detalles_adicionales) && detalles_adicionales.length > 0
@@ -312,7 +359,7 @@ function buildEdpHtml(data) {
   ` : '';
 
   // Generar fichas de anexos con firmas manuscritas o glosa de contingencia
-  const anexosReportsHtml = (reports || []).map((rep, idx) => {
+  const anexosReportsHtml = reportsComerciales.map((rep, idx) => {
     const firmaCanvas = rep.cliente_firma_canvas_base64;
     const tieneFirma = firmaCanvas && (firmaCanvas.startsWith('data:image') || firmaCanvas.startsWith('http'));
     const ajFull = typeof rep.ajustes_analista === 'string'
@@ -646,12 +693,59 @@ function buildEdpHtml(data) {
     </tr>
   </table>
 
-  <!-- Resumen Operativo de Jornadas -->
+  <!-- Resumen Operativo de Jornadas / Período Rental -->
+  ${((Boolean(data?.es_rental) || Number(edp?.dias_arriendo_cobrados || 0) > 0) && reportsComerciales.length === 0) ? `
+  <div class="info-box" style="margin-bottom: 10px; border-left: 4px solid #0284c7; background: #f0f9ff;">
+    <span class="section-tag" style="color: #0369a1;">RESUMEN DE PERÍODO DE ARRIENDO CORRIDO (MODALIDAD RENTAL — SIN OPERADOR)</span>
+    <table class="w-full" style="margin-top: 6px;">
+      <tr>
+        <td class="kpi-card" style="width: 22%; background: #ffffff;">
+          <div class="lbl-mini">Desde</div>
+          <div class="font-black font-mono text-dark" style="font-size: 12px;">${periodoInicio}</div>
+        </td>
+        <td style="width: 2%;"></td>
+        <td class="kpi-card" style="width: 22%; background: #ffffff;">
+          <div class="lbl-mini">Hasta</div>
+          <div class="font-black font-mono text-dark" style="font-size: 12px;">${periodoFin}</div>
+        </td>
+        <td style="width: 2%;"></td>
+        <td class="kpi-card-amber" style="width: 26%;">
+          <div class="lbl-mini" style="color: #b45309;">Días Corridos Liquidados</div>
+          <div class="font-black font-mono text-amber" style="font-size: 13.5px;">${Number(edp?.dias_arriendo_cobrados || data?.periodo_rental?.dias_cobrados || edp?.dias_liquidados || edp?.dias_totales || 1)} DÍAS</div>
+        </td>
+        <td style="width: 2%;"></td>
+        <td class="kpi-card" style="width: 24%; background: #ffffff;">
+          <div class="lbl-mini">Base de Cálculo</div>
+          <div class="font-bold text-dark" style="font-size: 11px;">Mes Comercial = 30 días</div>
+        </td>
+      </tr>
+    </table>
+  </div>
+  ` : ((totalHorasFacturables === 0 && !detallesLista.some(it => String(it.unidad_cobro || it.unidad || '').toUpperCase().includes('HORA'))) ? `
+  <table class="w-full" style="margin-bottom: 10px;">
+    <tr>
+      <td class="kpi-card" style="width: 28%;">
+        <div class="lbl-mini">Días de Servicio en Faena</div>
+        <div class="font-black font-mono text-dark" style="font-size: 14px;">${diasUnicosRespaldados || 1} ${(diasUnicosRespaldados || 1) === 1 ? 'DÍA' : 'DÍAS'}</div>
+      </td>
+      <td style="width: 2%;"></td>
+      <td class="kpi-card" style="width: 38%;">
+        <div class="lbl-mini">Modalidad Contractual</div>
+        <div class="font-black font-mono text-dark" style="font-size: 13px;">VALOR FIJO / SUMA ALZADA</div>
+      </td>
+      <td style="width: 2%;"></td>
+      <td class="kpi-card-amber" style="width: 30%;">
+        <div class="lbl-mini" style="color: #b45309;">Respaldo Operativo</div>
+        <div class="font-black font-mono text-amber" style="font-size: 12.5px;">${reportsComerciales.length > 0 ? `${reportsComerciales.length} ${reportsComerciales.length === 1 ? 'REGISTRO VALIDADO' : 'REGISTROS VALIDADOS'}` : 'SEGÚN COTIZACIÓN'}</div>
+      </td>
+    </tr>
+  </table>
+  ` : `
   <table class="w-full" style="margin-bottom: 10px;">
     <tr>
       <td class="kpi-card" style="width: 24%;">
         <div class="lbl-mini">Jornadas Respaldadas</div>
-        <div class="font-black font-mono text-dark" style="font-size: 14px;">${Math.max((reports || []).length, Number(edp?.dias_totales || 0))} DÍAS</div>
+        <div class="font-black font-mono text-dark" style="font-size: 14px;">${diasUnicosRespaldados} ${diasUnicosRespaldados === 1 ? 'DÍA' : 'DÍAS'}</div>
       </td>
       <td style="width: 2%;"></td>
       <td class="kpi-card" style="width: 40%;">
@@ -665,6 +759,7 @@ function buildEdpHtml(data) {
       </td>
     </tr>
   </table>
+  `)}
 
   <!-- Cuadro Resumen Financiero -->
   <div style="background: #1e293b; color: #ffffff; padding: 6px 10px; border-radius: 6px 6px 0 0; font-size: 9.5px; font-weight: 800; text-transform: uppercase;">
@@ -743,14 +838,22 @@ function buildEdpHtml(data) {
         </td>
         <td style="width: 50%; text-align: center; vertical-align: bottom; padding: 6px 12px;">
           <div style="min-height: 44px; border-bottom: 1px solid #94a3b8; padding-bottom: 3px; margin-bottom: 3px;">
-            ${f2Contabilidad?.codigo_fes ? `
-              <div class="font-mono font-bold text-emerald" style="font-size: 8.5px;">✓ FACTURACIÓN LAUDUS Y FIRMA FES</div>
-              <div style="font-size: 8.5px; color: #0f172a;"><strong>${f2Contabilidad.nombre_firmante}</strong>${f2Contabilidad.factura_numero ? ` · Fact. #${f2Contabilidad.factura_numero}` : ''}</div>
-              <div class="font-mono text-muted" style="font-size: 7.5px;">${f2Contabilidad.codigo_fes}</div>
+            ${(f2Contabilidad?.codigo_fes && tieneFacturaConta) ? `
+              <div class="font-mono font-bold text-emerald" style="font-size: 8.5px;">✓ APROBACIÓN FES Y FACTURACIÓN LAUDUS</div>
+              <div style="font-size: 8.5px; color: #0f172a;"><strong>${sanitizeHtml(f2Contabilidad.nombre_firmante)}</strong> · Fact. #${sanitizeHtml(foliosContaLimpio)}</div>
+              <div class="font-mono text-muted" style="font-size: 7.5px;">${sanitizeHtml(f2Contabilidad.codigo_fes)}</div>
               <div class="font-mono text-muted" style="font-size: 7.5px;">${formatDateCL(f2Contabilidad.fecha_firma)}</div>
+            ` : (f2Contabilidad?.codigo_fes ? `
+              <div class="font-mono font-bold text-emerald" style="font-size: 8.5px;">✓ APROBADO CONTABILIDAD (FES)</div>
+              <div style="font-size: 8.5px; color: #0f172a;"><strong>${sanitizeHtml(f2Contabilidad.nombre_firmante)}</strong> · Autorizado para Facturar</div>
+              <div class="font-mono text-muted" style="font-size: 7.5px;">${sanitizeHtml(f2Contabilidad.codigo_fes)}</div>
+              <div class="font-mono text-muted" style="font-size: 7.5px;">${formatDateCL(f2Contabilidad.fecha_firma)}</div>
+            ` : (tieneFacturaConta ? `
+              <div class="font-mono font-bold text-amber" style="font-size: 8.5px; padding-top: 8px;">Factura DTE #${sanitizeHtml(foliosContaLimpio)} Registrada</div>
+              <div class="font-mono text-muted" style="font-size: 7.5px;">Pendiente Firma FES Aprobación Contabilidad</div>
             ` : `
-              <div class="font-mono text-muted" style="line-height: 38px; font-size: 8.5px;">Pendiente Facturación y Firma Contabilidad</div>
-            `}
+              <div class="font-mono text-muted" style="line-height: 38px; font-size: 8.5px;">Pendiente Aprobación FES y Facturación Contabilidad</div>
+            `))}
           </div>
           <div class="font-bold text-dark" style="font-size: 9px;">2. Contabilidad y Facturación</div>
           <div class="text-muted" style="font-size: 7.5px;">Emisión Factura Laudus, Carga DTE y Firma FES</div>
@@ -760,7 +863,7 @@ function buildEdpHtml(data) {
   </div>
 
   <!-- ==================== ANEXO: RESPALDOS FIRMADOS ==================== -->
-  ${(!omitirAnexoResumenHtml && reports && reports.length > 0) ? `
+  ${(!omitirAnexoResumenHtml && reportsComerciales.length > 0) ? `
   <div class="page-break" style="padding-top: 4px;">
     <table class="w-full" style="border-bottom: 2px solid #cbd5e1; padding-bottom: 6px; margin-bottom: 10px;">
       <tr>
@@ -826,11 +929,23 @@ async function compileHtmlWithWkhtmltopdf(htmlContent) {
  * y concatena las planas oficiales de cada Report Diario validado (REQ-1198)
  */
 async function generarPdfEdpBuffer(data) {
+  if (data?.db && data?.proyecto?.id_proyecto && !Number(data.proyecto.horas_mes_minimas)) {
+    try {
+      const pRes = await data.db.query(`SELECT json_field->'crm_v1' AS crm FROM tpry_proyecto WHERE id_proyecto = $1`, [data.proyecto.id_proyecto]);
+      const crm = pRes.rows?.[0]?.crm || {};
+      const linMes = Array.isArray(crm.lineas_servicio)
+        ? crm.lineas_servicio.find(l => String(l?.unidad || l?.unidad_cobro || l?.unidad_medida || '').toLowerCase().includes('mes'))
+        : null;
+      const hMes = Number(crm.horas_mes_minimas || linMes?.pisoMinimo || linMes?.cantidad_horas || 0);
+      if (hMes > 0) data.proyecto.horas_mes_minimas = hMes;
+    } catch (_) {}
+  }
   const excluirAnexos = data?.excluirAnexos !== undefined
     ? Boolean(data.excluirAnexos)
     : !Boolean(data?.edp?.incluir_anexos_dossier);
 
-  let reportsResueltos = Array.isArray(data?.reports) ? [...data.reports] : [];
+  let reportsResueltos = (Array.isArray(data?.reports) ? [...data.reports] : [])
+    .filter(r => r?.es_reporte_interno !== true);
   if (reportsResueltos.some(r => !r.cliente_firma_canvas_base64 && r.id_doc_firma_cliente)) {
     reportsResueltos = await Promise.all(reportsResueltos.map(async (r) => {
       if (!r.cliente_firma_canvas_base64 && r.id_doc_firma_cliente) {
@@ -859,15 +974,27 @@ async function generarPdfEdpBuffer(data) {
     const caratulaBuffer = await compileHtmlWithWkhtmltopdf(htmlCaratula);
     const masterPdf = await PDFDocument.load(caratulaBuffer);
 
-    for (const rep of reportesOficiales) {
-      const repBuffer = await generarPdfReportDiario({
-        report: rep,
-        reporte: rep,
-        proyecto: data.proyecto,
-        db: data.db,
-        excluirAnexos,
-        codigoFes: rep.codigo_validacion_fes || null
-      });
+    // Compilación paralela en lotes de 5 para evitar timeout de Nginx (504) en OTs con 20+ días
+    const BATCH_SIZE = 5;
+    const repBuffers = [];
+    for (let i = 0; i < reportesOficiales.length; i += BATCH_SIZE) {
+      const batch = reportesOficiales.slice(i, i + BATCH_SIZE);
+      const batchBuffers = await Promise.all(
+        batch.map(rep =>
+          generarPdfReportDiario({
+            report: rep,
+            reporte: rep,
+            proyecto: data.proyecto,
+            db: data.db,
+            excluirAnexos,
+            codigoFes: rep.codigo_validacion_fes || null
+          })
+        )
+      );
+      repBuffers.push(...batchBuffers);
+    }
+
+    for (const repBuffer of repBuffers) {
       const repPdf = await PDFDocument.load(repBuffer);
       const copiedPages = await masterPdf.copyPages(repPdf, repPdf.getPageIndices());
       copiedPages.forEach(p => masterPdf.addPage(p));

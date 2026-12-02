@@ -281,6 +281,13 @@
               >
                 {{ getEtiquetaSemaforo(s.estado_global) }}
               </span>
+              <span
+                v-if="esServicioRental(s)"
+                class="text-[8.5px] px-2 py-0.5 rounded-full font-bold uppercase tracking-wider font-mono border bg-teal-500/15 text-teal-300 border-teal-500/40"
+                title="Arriendo corrido sin operador — Los reportes diarios son opcionales y no constituyen incumplimiento"
+              >
+                Arriendo Corrido (Reportes Opcionales)
+              </span>
               <span v-if="s.candado_activo" class="text-[9px] text-purple-300 font-mono font-bold flex items-center gap-0.5">
                 🔒 Concluido
               </span>
@@ -344,7 +351,7 @@
                         : 'ring-2 ring-cyan-400 border-cyan-400 bg-cyan-950/50 text-white shadow-md')
                     : d.es_laboral === false
                     ? 'bg-red-950/80 text-red-200 border-red-500/80 hover:bg-red-900/85'
-                    : getClaseFranjaDia(d)
+                    : getClaseFranjaDia(d, s)
                 ]"
                 :title="d.es_laboral === false
                   ? `${d.motivo_no_laboral || 'Fin de Semana / Feriado'} (${d.fecha}) — NO LABORAL. Usa el botón [+] de la esquina para habilitarlo como laboral.`
@@ -409,6 +416,14 @@
                   <div v-if="d.estado_reporte === 'CERRADO_POR_DEFECTO'" class="mt-0.5">
                     <span class="px-1 py-0.2 rounded bg-amber-500/25 text-amber-300 border border-amber-500/50 text-[7px] font-bold uppercase whitespace-nowrap">
                       ⚠️ Cierre Auto (Revisar PMO)
+                    </span>
+                  </div>
+                  <div v-if="d.es_reporte_interno" class="mt-0.5">
+                    <span
+                      class="px-1 py-0.2 rounded bg-indigo-500/25 text-indigo-300 border border-indigo-400/50 text-[7px] font-bold uppercase whitespace-nowrap"
+                      title="Reporte Interno Administrativo (No Facturable en EDP)"
+                    >
+                      Reg. Interno
                     </span>
                   </div>
                   <div class="text-[8px] opacity-80 mt-0.5 flex items-center gap-1 font-normal">
@@ -483,6 +498,13 @@
                 class="px-1.5 py-0.2 rounded text-[9px] font-mono font-bold border bg-amber-500/20 text-amber-300 border-amber-500/50"
               >
                 ⚠️ Cierre Auto (Revisar PMO)
+              </span>
+              <span
+                v-if="getJornadaSeleccionada(s)?.es_reporte_interno"
+                class="px-1.5 py-0.2 rounded text-[9px] font-mono font-bold border bg-indigo-500/20 text-indigo-300 border-indigo-400/50"
+                title="Reporte Interno Administrativo (No Facturable en EDP)"
+              >
+                Reg. Interno
               </span>
             </span>
             <div class="flex items-center gap-1.5">
@@ -1073,6 +1095,7 @@
       :solo-lectura="false"
       @close="modalEDPAbierto = false"
       @edp-actualizado="onEdpActualizado"
+      @seleccionar-edp="(nuevoIdEdp) => abrirModalEDP(edpDataModal?.proyecto?.id_proyecto || edpDataModal?.id_proyecto, nuevoIdEdp)"
     />
 
     <!-- 3. Modal Detalle OC / HES -->
@@ -2081,11 +2104,13 @@ const onItsActualizado = () => {
   cargarDatos()
 }
 
-const abrirModalEDP = async (s) => {
-  if (!s || !s.id_proyecto) return
+const abrirModalEDP = async (s, idEdp = null) => {
+  const idProyecto = typeof s === 'object' ? s?.id_proyecto : s
+  if (!idProyecto) return
   cargandoEDP.value = true
   try {
-    const { data } = await apiAxios.get(`/operaciones/report/edp/resumen/${s.id_proyecto}`)
+    const url = `/operaciones/report/edp/resumen/${idProyecto}${idEdp ? `?id_edp=${idEdp}` : ''}`
+    const { data } = await apiAxios.get(url)
     if (data?.success && data.data) {
       edpDataModal.value = data.data
       modalEDPAbierto.value = true
@@ -2100,8 +2125,13 @@ const abrirModalEDP = async (s) => {
   }
 }
 
-const onEdpActualizado = () => {
+const onEdpActualizado = async () => {
   cargarDatos()
+  const idProy = edpDataModal.value?.proyecto?.id_proyecto || edpDataModal.value?.id_proyecto
+  const idEdp = edpDataModal.value?.id_edp || edpDataModal.value?.edp_activo?.id_edp || null
+  if (idProy && modalEDPAbierto.value) {
+    await abrirModalEDP(idProy, idEdp)
+  }
 }
 
 const abrirModalOC = (s) => {
@@ -2399,9 +2429,24 @@ const getEtiquetaSemaforo = (estado) => {
   }
 }
 
-const getClaseFranjaDia = (d) => {
+const esServicioRental = (s) => Boolean(
+  s && (
+    s.es_rental === true ||
+    String(s.linea_servicio || '').toUpperCase() === 'RENTAL' ||
+    String(s.categoria_servicio || '').toUpperCase() === 'RENTAL' ||
+    s.sin_operador === true
+  )
+)
+
+const getClaseFranjaDia = (d, s = null) => {
   if (d.estado_reporte === 'CERRADO_POR_DEFECTO') return 'bg-amber-500/20 text-amber-200 border-amber-500/60'
+  if (d.es_reporte_interno) return 'bg-indigo-500/20 text-indigo-200 border-indigo-400/50'
   if (d.tiene_report) return 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+  if (esServicioRental(s)) {
+    return d.es_hoy
+      ? 'bg-teal-500/15 text-teal-300 border-teal-500/40 font-bold'
+      : 'bg-teal-500/5 text-teal-300/80 border-teal-500/20'
+  }
   if (d.es_hoy) {
     if (d.estado === 'rojo') return 'bg-red-500/20 text-red-300 border-red-500/50 font-bold'
     if (d.estado === 'amarillo') return 'bg-amber-500/20 text-amber-300 border-amber-500/50 font-bold'

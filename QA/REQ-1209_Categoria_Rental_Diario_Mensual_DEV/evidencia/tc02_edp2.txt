@@ -1,0 +1,57 @@
+                                                                                                 LUIS OMAR GHISELLINI JARA ARRENDAMIENTO DE MAQUINARIAS Y VEHICULOS
+                                                                                                                                      MOTORIZADOS EN GENERAL E.I.R.L.
+                                                                                                                                                                                RUT: 52004162-1
+                                                                                                                                                                Giro: ARRIENDO DE MAQUINARIAS
+                                                                                                                                                  BOTROLHUE KM 9.5 HIJUELA 24 CAMINO LABRANZA
+
+DOCUMENTO DE COBRO CONTRACTUAL Y CONCILIACIÓN
+                                                                                                                                                                                     OT: GSP-2612-00087
+ESTADO DE PAGO N° 2 — AVANCE PARCIAL
+                                                                                                                                                                                    Fecha Emisión: 01/12/2026
+Folio Sistema: EDP-181-02
+
+
+ 1. DATOS DEL CLIENTE MANDANTE                                                                            2. DATOS DE FAENA Y PERÍODO
+ FORESTAL MININCO S.A.                                                                                    [QA-REQ1209 - TC02] Obra Rental Mensual 38d
+ RUT: 91440000-7                                                                                          Ubicación: Parque Enea, Pudahuel
+ Contacto: Administración de Obra                                                                         Período Cobro: 01/12/2026 al 08/12/2026
+ Condición de Pago: Crédito 30 Días                                                                       Ejecutivo Comercial: Jorge Ponce
+
+
+  RESUMEN DE PERÍODO DE ARRIENDO CORRIDO (MODALIDAD RENTAL — SIN OPERADOR)
+
+                     DESDE                                                   HASTA                            DÍAS CORRIDOS LIQUIDADOS                                       BASE DE CÁLCULO
+                 01/12/2026                                             08/12/2026                                   8 DÍAS                                           Mes Comercial = 30 días
+
+
+
+ 3. LIQUIDACIÓN FINANCIERA DEL ESTADO DE PAGO                                                                                                                   VALORES EN MONEDA NACIONAL (CLP)
+
+ CONCEPTO / SERVICIO                                                                     UNIDAD                          CANTIDAD                           TARIFA UNITARIA               SUBTOTAL NETO
+
+ RENTAL — PLATAFORMA / ALZAHOMBRE RENTAL
+                                                                                     Valor Fijo Mensual          8/30 días (Prop. Base 30d)                         $ 1.500.000                   $ 400.000
+ Arriendo Mensual Plataforma JLG 450AJ Sin Operador (Base 30 días)
+
+                                                                                                                                           SUBTOTAL NETO A FACTURAR:                              $ 400.000
+
+                                                                                                                                                                    I.V.A. (19%):                  $ 76.000
+
+                                                                                                                       TOTAL GENERAL A FACTURAR (BRUTO):                                        $ 476.000
+
+
+  OBSERVACIONES DEL ESTADO DE PAGO
+  [QA-REQ1209 TC-02] Corte 2 Extensión 8 días proporcionales
+
+
+
+ 4. CERTIFICACIÓN Y EMISIÓN DE ESTADO DE PAGO (CIRCUITO FES INTERNO)
+
+
+
+                                         V°B° Control de Gestión                                                                 Pendiente Facturación y Firma Contabilidad
+
+
+                                          1. Control de Gestión                                                                          2. Contabilidad y Facturación
+                                     Conciliación de Reports y Emisión FES                                                        Emisión Factura Laudus, Carga DTE y Firma FES
+

@@ -371,6 +371,13 @@
                     🦺 SOLO RIGGER
                   </span>
                   <span
+                    v-if="getFichaOperativa(p).esRental"
+                    class="text-[8px] font-black uppercase px-1.5 py-0.5 rounded bg-teal-500/20 text-teal-300 border border-teal-400/40"
+                    title="Servicio RENTAL sin operador — Reportes diarios opcionales"
+                  >
+                    RENTAL · SIN OPERADOR
+                  </span>
+                  <span
                     v-if="col.id === 'ejecucion' && getBadgeEdpEnEjecucion(p)"
                     class="text-[8.5px] font-mono font-bold uppercase px-1.5 py-0.5 rounded border"
                     :class="getBadgeEdpEnEjecucion(p).classes"
@@ -429,6 +436,14 @@
                 <div class="flex items-center justify-between gap-1">
                   <span class="text-slate-400 text-[9px] uppercase font-bold">👷 Operador:</span>
                   <span
+                    v-if="getFichaOperativa(p).esRental && !getFichaOperativa(p).operadorNombre"
+                    class="font-bold truncate max-w-[155px] text-teal-300"
+                    title="Arriendo Rental sin operador (Reportes opcionales)"
+                  >
+                    RENTAL · SIN OPERADOR
+                  </span>
+                  <span
+                    v-else
                     class="font-semibold truncate max-w-[155px]"
                     :class="getFichaOperativa(p).sinOperador ? 'text-amber-400 font-bold' : 'text-cyan-200'"
                     :title="getFichaOperativa(p).operadorLabel"
@@ -742,6 +757,12 @@
                     class="text-[8px] font-black uppercase px-1.5 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-400/40 shrink-0"
                   >
                     🦺 SOLO RIGGER
+                  </span>
+                  <span
+                    v-if="getFichaOperativa(p).esRental"
+                    class="text-[8px] font-black uppercase px-1.5 py-0.5 rounded bg-teal-500/20 text-teal-300 border border-teal-400/40 shrink-0"
+                  >
+                    RENTAL · SIN OPERADOR
                   </span>
                 </div>
 
@@ -1857,6 +1878,7 @@
               <option value="CAMION_PLUMA">Camiones Pluma</option>
               <option value="TRANSPORTE">Camas Bajas / Tractos</option>
               <option value="MANIPULADOR">Horquillas / Manipuladores</option>
+              <option value="RENTAL">Plataformas y Equipos Rental</option>
               <option value="ESCOLTA">Camionetas y Apoyo</option>
             </select>
             <!-- Buscador -->
@@ -2046,7 +2068,7 @@
     <PerspectivaContabilidad
       v-else-if="activeView === 'contabilidad'"
       :key="contabilidadRefreshKey"
-      @abrir-edp="(p) => abrirCaratulaEdpPMO(p.id_proyecto)"
+      @abrir-edp="(p) => abrirCaratulaEdpPMO(p.id_proyecto, p.id_edp || p.edp_pendiente_conta?.id_edp || null)"
       @abrir-its="(p) => abrirItsModalPMO(p.id_proyecto)"
       @abrir-facturacion="(p) => abrirProyecto(p.id_proyecto, 'liquidacion')"
       @descargar-pdf-edp="(idProyecto) => abrirPdfEdpEnPestana(idProyecto)"
@@ -2182,6 +2204,7 @@
       :solo-lectura="false"
       @close="modalCaratulaEDPAbiertoPMO = false"
       @edp-actualizado="onEdpActualizadoPMO"
+      @seleccionar-edp="(nuevoIdEdp) => abrirCaratulaEdpPMO(edpDataPMO?.proyecto?.id_proyecto || edpDataPMO?.id_proyecto, nuevoIdEdp)"
       @abrir-gestion-jornadas="(id) => { modalCaratulaEDPAbiertoPMO = false; abrirProyecto(id, 'operaciones'); }"
     />
 
@@ -2223,6 +2246,7 @@ const idProyectoItsPMO = ref(null)
 const modalCaratulaEDPAbiertoPMO = ref(false)
 const edpDataPMO = ref(null)
 const cargandoCaratulaPMO = ref(false)
+const idEdpSeleccionadoPMO = ref(null)
 
 const datosAnalistaPMO = ref({
   kpis: {
@@ -2587,13 +2611,15 @@ const onItsActualizadoPMO = () => {
   cargarProyectos()
 }
 
-const abrirCaratulaEdpPMO = async (idProyecto) => {
+const abrirCaratulaEdpPMO = async (idProyecto, idEdp = null) => {
   if (!idProyecto) return
   cargandoCaratulaPMO.value = true
   try {
-    const { data } = await apiAxios.get(`/operaciones/report/edp/resumen/${idProyecto}`)
+    const url = `/operaciones/report/edp/resumen/${idProyecto}${idEdp ? `?id_edp=${idEdp}` : ''}`
+    const { data } = await apiAxios.get(url)
     if (data?.success) {
       edpDataPMO.value = data.data
+      idEdpSeleccionadoPMO.value = data.data?.id_edp || idEdp || null
       modalCaratulaEDPAbiertoPMO.value = true
     } else {
       alert('No se pudo cargar el resumen del EDP: ' + (data?.message || 'Error desconocido'))
@@ -2612,11 +2638,13 @@ const onEdpActualizadoPMO = async () => {
   contabilidadRefreshKey.value += 1
   await Promise.allSettled([cargarPendientesAnalista(), cargarProyectos()])
   const idProyRef = edpDataPMO.value?.proyecto?.id_proyecto || edpDataPMO.value?.id_proyecto
+  const idEdpRef = edpDataPMO.value?.id_edp || edpDataPMO.value?.edp_activo?.id_edp || idEdpSeleccionadoPMO.value
   if (idProyRef) {
     try {
-      const { data } = await apiAxios.get(`/operaciones/report/edp/resumen/${idProyRef}`)
+      const { data } = await apiAxios.get(`/operaciones/report/edp/resumen/${idProyRef}${idEdpRef ? `?id_edp=${idEdpRef}` : ''}`)
       if (data?.success) {
         edpDataPMO.value = data.data
+        idEdpSeleccionadoPMO.value = data.data?.id_edp || idEdpRef || null
       }
     } catch (e) {
       console.error('Error al refrescar EDP en modal:', e)
@@ -3730,11 +3758,15 @@ const calcularProductividadEquipo = (eq, diasVentana) => {
 
 const resolverGrupoCategoriaEquipo = (eq) => {
   const c = `${eq.nombre_categoria || ''} ${eq.tipo_equipo || ''} ${eq.nombre_equipo || ''} ${eq.modelo || ''}`.toUpperCase()
+  const catServ = String(eq.categoria_servicio || eq.linea_servicio || '').toUpperCase()
+  if (eq.es_rental || catServ === 'RENTAL' || c.includes('RENTAL') || c.includes('ALZAHOMBRE') || c.includes('PLATAFORMA') || c.includes('TIJERA') || c.includes('GENIE') || c.includes('JLG')) {
+    return { id: 'RENTAL', nombre: 'Plataformas y Equipos Rental', orden: 4 }
+  }
   if (c.includes('PLUMA')) {
     return { id: 'CAMION_PLUMA', nombre: 'Camiones Pluma', orden: 2 }
   }
-  if (c.includes('HORQUILLA') || c.includes('MANIPULADOR') || c.includes('MANITOU') || c.includes('ALZAHOMBRE') || c.includes('PLATAFORMA')) {
-    return { id: 'MANIPULADOR', nombre: 'Horquillas, Manipuladores y Plataformas', orden: 4 }
+  if (c.includes('HORQUILLA') || c.includes('MANIPULADOR') || c.includes('MANITOU')) {
+    return { id: 'MANIPULADOR', nombre: 'Horquillas y Manipuladores', orden: 5 }
   }
   if (c.includes('GRÚA') || c.includes('GRUA') || c.includes('TELESCOPICA') || c.includes('LIEBHERR') || c.includes('GROVE') || c.includes('TADANO') || c.includes('XCMG') || c.includes('SANY')) {
     return { id: 'GRUA', nombre: 'Grúas Telescópicas', orden: 1 }
@@ -3743,9 +3775,9 @@ const resolverGrupoCategoriaEquipo = (eq) => {
     return { id: 'TRANSPORTE', nombre: 'Tractocamiones y Camas Bajas', orden: 3 }
   }
   if (c.includes('CAMIONETA') || c.includes('ESCOLTA') || c.includes('VEHÍCULO') || c.includes('VEHICULO') || c.includes('APOYO') || c.includes('FURGON')) {
-    return { id: 'ESCOLTA', nombre: 'Camionetas, Escoltas y Vehículos de Apoyo', orden: 5 }
+    return { id: 'ESCOLTA', nombre: 'Camionetas, Escoltas y Vehículos de Apoyo', orden: 6 }
   }
-  return { id: 'OTROS', nombre: 'Otros Equipos y Maquinaria', orden: 6 }
+  return { id: 'OTROS', nombre: 'Otros Equipos y Maquinaria', orden: 7 }
 }
 
 // Pre-indexación O(P + R) para Flota Gantt: evita O(E * D * P) en cada render
@@ -4152,7 +4184,7 @@ const kpisGantt = computed(() => {
   }
 })
 
-const categoriasAbiertasGantt = ref(new Set(['GRUA', 'CAMION_PLUMA', 'TRANSPORTE', 'MANIPULADOR', 'ESCOLTA', 'OTROS']))
+const categoriasAbiertasGantt = ref(new Set(['GRUA', 'CAMION_PLUMA', 'TRANSPORTE', 'MANIPULADOR', 'RENTAL', 'ESCOLTA', 'OTROS']))
 
 const gruposCategoriaGantt = computed(() => {
   const mapa = new Map()
@@ -4463,23 +4495,37 @@ const formatFecha = (fStr) => {
 }
 
 const calcularSubtotalLinea = (l) => {
-  if (!l) return 0
+  if (!l || l.incluido_en_tarifa === true || l.incluido === true) return 0
+  if (l.es_apoyo_operativo === true && !l.valor_unitario && !l.valorUnitario) return 0
+  const vu = Number(l.valor_unitario !== undefined ? l.valor_unitario : (l.valorUnitario !== undefined ? l.valorUnitario : (l.precio_unitario || l.tarifa || 0))) || 0
+  const unid = String(l.unidad || l.unidad_cobro || '').trim().toUpperCase()
+  const tipo = String(l.tipo || l.categoria || '').trim().toUpperCase()
+  if (tipo === 'TRASLADOS' || tipo.includes('TRASLADO') || tipo.includes('FLETE') || unid.includes('TRASLADO') || unid.includes('FLETE') || unid === 'VALOR FIJO' || unid.includes('ALZADA')) {
+    return Math.round(vu)
+  }
+  if ((unid.includes('HORA') || unid.includes('HRS') || unid.includes('BOLSA')) && (unid.includes('MES') || unid.includes('MENSUAL') || unid.includes('BOLSA'))) {
+    const meses = Math.max(1, Number(l.cantidad_meses !== undefined && l.cantidad_meses !== null ? l.cantidad_meses : l.cantidad) || 1)
+    const horas = Math.max(1, Number(l.cantidad_horas !== undefined && l.cantidad_horas !== null ? l.cantidad_horas : (l.pisoMinimo || 180)) || 180)
+    return Math.round(meses * horas * vu)
+  }
+  if (unid.includes('HORA') && (unid.includes('DIARI') || unid.includes('DIA') || unid.includes('DÍA') || unid.includes('MINIMA') || unid.includes('MÍNIMA') || unid.includes('JORNADA'))) {
+    const dias = Math.max(1, Number(l.cantidad_dias !== undefined && l.cantidad_dias !== null ? l.cantidad_dias : l.cantidad) || 1)
+    const horas = Math.max(1, Number(l.cantidad_horas !== undefined && l.cantidad_horas !== null ? l.cantidad_horas : (l.pisoMinimo || 8)) || 8)
+    return Math.round(dias * horas * vu)
+  }
+  if (unid.includes('MES') || unid.includes('MENSUAL')) {
+    const meses = Math.max(1, Number(l.cantidad_meses !== undefined && l.cantidad_meses !== null ? l.cantidad_meses : l.cantidad) || 1)
+    return Math.round(meses * vu)
+  }
+  if (unid.includes('DIARI') || unid.includes('DIA') || unid.includes('DÍA') || unid.includes('JORNADA')) {
+    const dias = Math.max(1, Number(l.cantidad_dias !== undefined && l.cantidad_dias !== null ? l.cantidad_dias : l.cantidad) || 1)
+    return Math.round(dias * vu)
+  }
   if (l.subtotal !== undefined && l.subtotal !== null && Number(l.subtotal) > 0) {
-    return Number(l.subtotal)
+    return Math.round(Number(l.subtotal))
   }
-  const vu = Number(l.valor_unitario !== undefined ? l.valor_unitario : (l.valorUnitario || 0))
-  if (l.unidad === 'Horas Diarias Minimas' || l.unidad === 'Horas Diarias' || l.unidad === 'Diario' || l.unidad === 'Jornada') {
-    const dias = Number(l.cantidad_dias !== undefined ? l.cantidad_dias : l.cantidad) || 1
-    const horas = Number(l.cantidad_horas !== undefined ? l.cantidad_horas : (l.pisoMinimo || 8))
-    return dias * horas * vu
-  }
-  if (l.unidad === 'Horas Mes Minimas' || l.unidad === 'Horas Mensuales Minimas' || l.unidad === 'Mensual') {
-    const meses = Number(l.cantidad_meses !== undefined ? l.cantidad_meses : l.cantidad) || 1
-    const horas = Number(l.cantidad_horas !== undefined ? l.cantidad_horas : (l.pisoMinimo || 180))
-    return meses * horas * vu
-  }
-  const cant = Number(l.cantidad) || 1
-  return cant * vu
+  const cant = Math.max(1, Number(l.cantidad) || 1)
+  return Math.round(cant * vu)
 }
 
 const formatMonto = (p) => {
@@ -4543,6 +4589,7 @@ const getFichaOperativa = (p) => {
   if (!p) {
     return {
       esSoloRigger: false,
+      esRental: false,
       fechaVentaIso: '',
       fechaEjecIniIso: '',
       fechaEjecFinIso: '',
@@ -4568,7 +4615,16 @@ const getFichaOperativa = (p) => {
   const lineas = Array.isArray(crm.lineas_servicio) ? crm.lineas_servicio : []
   const repList = getReportsProyecto(p.id_proyecto)
 
-  // 1. Detectar si es Servicio Solo Rigger / Solo Personal Certificado
+  // 1. Detectar si es Servicio Solo Rigger / Solo Personal Certificado o Servicio RENTAL (sin operador)
+  const esRental = Boolean(
+    p.es_rental === true ||
+    p.sin_operador === true ||
+    String(crm.categoria_servicio || '').toUpperCase() === 'RENTAL' ||
+    String(crm.linea_servicio || '').toUpperCase() === 'RENTAL' ||
+    crm.sin_operador === true ||
+    (lineas.length > 0 && lineas.some(l => String(l.categoria_servicio || l.linea_servicio || l.tipo || '').toUpperCase() === 'RENTAL' || l.sin_operador === true))
+  )
+
   const esSoloRigger = Boolean(
     crm.modalidad_tarifa === 'SOLO_RIGGER' ||
     crm.requiere_maquinaria === false ||
@@ -4663,7 +4719,7 @@ const getFichaOperativa = (p) => {
 
   // 4. Resolver Operador
   let operadorNombre = ''
-  if (!esSoloRigger) {
+  if (!esSoloRigger && !esRental) {
     // SSOT Relacional: tpry_rel_persona (Operador / Chofer)
     const relOp = Array.isArray(p.personas_asignadas)
       ? p.personas_asignadas.find(per => /operador|chofer|conductor/i.test(per.rol_asignado || ''))
@@ -4683,10 +4739,10 @@ const getFichaOperativa = (p) => {
       }
     }
   }
-  const sinOperador = !esSoloRigger && !operadorNombre
+  const sinOperador = !esSoloRigger && !esRental && !operadorNombre
   const operadorLabel = esSoloRigger
     ? 'No aplica (Solo Rigger)'
-    : (operadorNombre || '⚠️ Sin Operador')
+    : (esRental ? 'RENTAL · SIN OPERADOR' : (operadorNombre || '⚠️ Sin Operador'))
 
   // 5. Resolver Rigger
   let riggerNombre = ''
@@ -4727,6 +4783,7 @@ const getFichaOperativa = (p) => {
 
   return {
     esSoloRigger,
+    esRental,
     equiposIds: Array.from(allEqIds),
     fechaVentaIso,
     fechaEjecIniIso,
@@ -5130,7 +5187,8 @@ const atenderDeepLinkQuery = async () => {
   if (route.query.id_proyecto) {
     const accionParam = String(route.query.accion || '').trim().toLowerCase()
     if (accionParam === 'caratula' || accionParam === 'edp') {
-      await abrirCaratulaEdpPMO(Number(route.query.id_proyecto))
+      const idEdpQuery = route.query.id_edp ? Number(route.query.id_edp) : null
+      await abrirCaratulaEdpPMO(Number(route.query.id_proyecto), idEdpQuery)
     } else if (accionParam === 'its') {
       abrirItsModalPMO(Number(route.query.id_proyecto))
     } else {
@@ -5140,9 +5198,9 @@ const atenderDeepLinkQuery = async () => {
 }
 
 watch(
-  () => [route.query.id_proyecto, route.query.view, route.query.accion],
-  async ([newId, newView, newAccion], [oldId, oldView, oldAccion]) => {
-    if (newId !== oldId || newView !== oldView || newAccion !== oldAccion) {
+  () => [route.query.id_proyecto, route.query.view, route.query.accion, route.query.id_edp],
+  async ([newId, newView, newAccion, newIdEdp], [oldId, oldView, oldAccion, oldIdEdp]) => {
+    if (newId !== oldId || newView !== oldView || newAccion !== oldAccion || newIdEdp !== oldIdEdp) {
       await atenderDeepLinkQuery()
     }
   }

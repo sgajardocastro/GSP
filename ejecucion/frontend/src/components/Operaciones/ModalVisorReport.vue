@@ -1422,6 +1422,21 @@
           <span v-if="hayModificaciones || (soloModoRrhh && esLiquidacionPersonalModificada)" class="text-[11px] font-mono text-amber-300 bg-amber-500/10 px-2 py-0.5 rounded border border-amber-500/30 hidden sm:inline-block">
             Modificaciones no guardadas
           </span>
+
+          <button
+            v-if="!readonly && reportLocal?.id_reporte_avance"
+            type="button"
+            :disabled="esLiquidadoEdp || anulandoReport"
+            @click="abrirModalAnularFes"
+            class="px-3 py-1.5 rounded-lg text-xs font-bold font-mono transition-all flex items-center gap-1.5 border"
+            :class="esLiquidadoEdp
+              ? 'bg-slate-800/50 text-slate-500 border-white/10 opacity-45 cursor-not-allowed'
+              : 'bg-rose-600/20 hover:bg-rose-600 text-rose-300 hover:text-white border-rose-500/40 cursor-pointer'"
+            :title="esLiquidadoEdp ? 'Inmutabilidad EDP: No se puede anular un report vinculado a un EDP activo' : 'Anular este report con Firma FES y reenumerar correlativos'"
+          >
+            <span>🗑️</span>
+            <span>Anular Report (FES)</span>
+          </button>
         </div>
 
         <!-- Lado Derecho: Acciones de Guardar / PDF / Cerrar -->
@@ -1737,6 +1752,88 @@
         </button>
       </div>
     </div>
+
+    <!-- Modal Confirmación de Anulación con Firma FES (SPEC-142 / P1-4) -->
+    <div
+      v-if="mostrarModalAnularFes"
+      class="fixed inset-0 z-[10000] bg-black/80 backdrop-blur-sm flex items-center justify-center p-4"
+      @click.self="cerrarModalAnularFes"
+    >
+      <div class="bg-[#0b1021] border border-rose-500/40 rounded-2xl w-full max-w-md overflow-hidden shadow-2xl animate-fadeIn">
+        <div class="bg-gradient-to-r from-rose-950/80 to-[#0b1021] border-b border-white/10 px-5 py-3.5 flex items-center justify-between">
+          <div class="flex items-center gap-2 text-rose-300 font-mono font-bold text-xs uppercase tracking-wider">
+            <span>🗑️</span>
+            <span>Anular Report Diario con Firma FES</span>
+          </div>
+          <button type="button" @click="cerrarModalAnularFes" class="text-slate-400 hover:text-white cursor-pointer text-sm">✕</button>
+        </div>
+
+        <form @submit.prevent="ejecutarAnulacionConPin" class="p-5 space-y-4">
+          <div class="bg-slate-900/80 border border-white/10 rounded-xl p-3 text-xs space-y-1 font-mono">
+            <div class="flex justify-between">
+              <span class="text-slate-400">Report ID / Día:</span>
+              <strong class="text-amber-300">#{{ reportLocal?.id_reporte_avance }} · Día {{ reportLocal?.dia_correlativo || 1 }}</strong>
+            </div>
+            <div class="flex justify-between">
+              <span class="text-slate-400">Fecha:</span>
+              <strong class="text-white">{{ reportLocal?.fecha_reporte_iso || reportLocal?.fecha_reporte || '-' }}</strong>
+            </div>
+            <div class="flex justify-between">
+              <span class="text-slate-400">Horas Facturables:</span>
+              <strong class="text-cyan-300">{{ reportLocal?.horas_facturables || 0 }} hrs</strong>
+            </div>
+          </div>
+
+          <div class="space-y-1.5">
+            <label class="block text-[11px] font-mono font-bold uppercase text-slate-300">
+              Motivo de Anulación (Obligatorio)
+            </label>
+            <textarea
+              v-model="formAnularFes.motivo"
+              rows="2"
+              placeholder="Ej. Registro duplicado en faena para el mismo día"
+              class="w-full bg-[#050810] border border-white/20 rounded-xl px-3 py-2 text-xs text-white focus:border-rose-400 focus:outline-none"
+            ></textarea>
+          </div>
+
+          <div class="space-y-1.5">
+            <label class="block text-[11px] font-mono font-bold uppercase text-cyan-300">
+              PIN Firma Electrónica Simple (4 Dígitos)
+            </label>
+            <input
+              v-model="formAnularFes.pin"
+              type="password"
+              maxlength="4"
+              inputmode="numeric"
+              placeholder="••••"
+              class="w-full bg-[#050810] border border-white/20 rounded-xl px-3 py-2 text-center tracking-[0.8em] text-lg font-mono font-bold text-cyan-300 focus:border-cyan-400 focus:outline-none"
+            />
+          </div>
+
+          <div v-if="errorAnularFes" class="text-xs text-rose-400 font-semibold bg-rose-950/40 border border-rose-500/30 rounded-lg px-3 py-2">
+            ⚠️ {{ errorAnularFes }}
+          </div>
+
+          <div class="flex items-center justify-end gap-2.5 pt-1">
+            <button
+              type="button"
+              @click="cerrarModalAnularFes"
+              :disabled="anulandoReport"
+              class="px-4 py-2 rounded-xl text-xs font-bold bg-slate-800 hover:bg-slate-700 text-slate-300 border border-white/10 cursor-pointer"
+            >
+              Cancelar
+            </button>
+            <button
+              type="submit"
+              :disabled="anulandoReport"
+              class="px-4 py-2 rounded-xl text-xs font-bold font-mono bg-rose-600 hover:bg-rose-500 text-white cursor-pointer disabled:opacity-50"
+            >
+              {{ anulandoReport ? '⏳ Anulando...' : '🔐 Firmar FES y Anular' }}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
   </div>
 </Teleport>
 </template>
@@ -1771,7 +1868,7 @@ const props = defineProps({
   }
 })
 
-const emit = defineEmits(['close', 'report-validado'])
+const emit = defineEmits(['close', 'report-validado', 'report-anulado'])
 
 // Estado reactivo local del report
 const reportLocal = ref({})
@@ -3262,6 +3359,61 @@ const ejecutarValidacionConPin = async () => {
     }
   } finally {
     validando.value = false
+  }
+}
+
+const mostrarModalAnularFes = ref(false)
+const anulandoReport = ref(false)
+const errorAnularFes = ref('')
+const formAnularFes = reactive({
+  motivo: '',
+  pin: ''
+})
+
+const abrirModalAnularFes = () => {
+  if (esLiquidadoEdp.value) return
+  formAnularFes.motivo = ''
+  formAnularFes.pin = ''
+  errorAnularFes.value = ''
+  mostrarModalAnularFes.value = true
+}
+
+const cerrarModalAnularFes = () => {
+  if (anulandoReport.value) return
+  mostrarModalAnularFes.value = false
+}
+
+const ejecutarAnulacionConPin = async () => {
+  if (!reportLocal.value?.id_reporte_avance) return
+  if (String(formAnularFes.motivo || '').trim().length < 5) {
+    errorAnularFes.value = 'Debe ingresar un motivo válido (mínimo 5 caracteres).'
+    return
+  }
+  if (!/^\d{4}$/.test(String(formAnularFes.pin || '').trim())) {
+    errorAnularFes.value = 'El PIN FES debe contener exactamente 4 dígitos numéricos.'
+    return
+  }
+  try {
+    anulandoReport.value = true
+    errorAnularFes.value = ''
+    const { data } = await apiAxios.post(`/operaciones/report/${reportLocal.value.id_reporte_avance}/anular`, {
+      motivo: formAnularFes.motivo.trim(),
+      pin: formAnularFes.pin.trim(),
+      id_user: currentUserAnalista.value?.id_user || 10
+    })
+    if (data?.success) {
+      mostrarModalAnularFes.value = false
+      window.dispatchEvent(new CustomEvent('gsp:reports-updated', { detail: { id_proyecto: reportLocal.value.id_proyecto } }))
+      emit('report-anulado', data.data)
+      alert(`✅ Report #${reportLocal.value.id_reporte_avance} anulado con Firma FES.\nCódigo FES: ${data.data?.codigo_fes || 'Certificado'}`)
+      cerrar()
+    } else {
+      errorAnularFes.value = data?.message || 'No se pudo anular el report.'
+    }
+  } catch (err) {
+    errorAnularFes.value = err.response?.data?.message || err.response?.data?.error || err.message || 'Error anulando report.'
+  } finally {
+    anulandoReport.value = false
   }
 }
 

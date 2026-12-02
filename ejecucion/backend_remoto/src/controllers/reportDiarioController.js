@@ -7,6 +7,7 @@ const { generarPdfReportDiario, esBorradorReportObsoleto } = require('../service
 const { isLineaCobroUnico, calcularSubtotalLinea } = require('../utils/lineaCobroUnico');
 const { conciliarEdpProyectoCanonica, calcularLiquidacionProyecto } = require('../services/motorValorizacionService');
 const { formatearCondicionPagoCrm } = require('../services/edpPdfService');
+const { calcularSubestadoContabilidadEdp } = require('./estadoPagoController');
 const { buildStoragePath, resolveStoragePath, STORAGE_ROOT } = require('../config/storageConfig');
 const { config } = require('../config/config');
 
@@ -982,6 +983,8 @@ async function ejecutarRolloverJornadasProyecto(dbClient, id_proyecto) {
 
   const eqRes = await dbClient.query(
     `SELECT re.id_equipo,
+            re.rol_equipo,
+            re.seccion_asignacion,
             re.genera_report_diario,
             to_char(re.fecha_plan_ini AT TIME ZONE 'America/Santiago', 'YYYY-MM-DD') AS fecha_ini_cl,
             to_char(re.fecha_plan_fin AT TIME ZONE 'America/Santiago', 'YYYY-MM-DD') AS fecha_fin_cl
@@ -992,7 +995,11 @@ async function ejecutarRolloverJornadasProyecto(dbClient, id_proyecto) {
     [id_proyecto]
   );
 
-  const equiposOperativos = eqRes.rows.filter(eq => eq.genera_report_diario !== false);
+  const equiposOperativos = eqRes.rows.filter(eq =>
+    eq.genera_report_diario !== false &&
+    String(eq.seccion_asignacion || '').toUpperCase() !== 'TRASLADO_AUXILIAR' &&
+    !/(CAMA\s*BAJA|TRACTO|CAMIONETA|FLETE|TRASLADO|ESCOLTA)/i.test(String(eq.rol_equipo || ''))
+  );
   if (equiposOperativos.length === 0) {
     return { cerradas_12h: cerradas12h, dias_omitidos_insertados: diasOmitidosInsertados };
   }
@@ -2400,7 +2407,7 @@ const reportDiarioController = {
           )
         GROUP BY p.id_proyecto, p.codi_proyecto, p.nombre_proyecto, p.id_proyecto_estado, clt.razon_social, clt.name_empresa, p.json_field, its.id_its, its.folio_its, its.estado_its, its.total_ingresos_facturables, its.total_costos_operacionales, its.utilidad_bruta, its.margen_porcentaje
         ORDER BY p.id_proyecto DESC
-        LIMIT 50;
+        LIMIT 300;
       `;
       const otsRes = await db.query(otsQuery);
       const otIdsList = otsRes.rows.map(o => Number(o.id_proyecto)).filter(Boolean);
@@ -2961,11 +2968,21 @@ const reportDiarioController = {
         });
       }
 
+      const esReporteInterno = Boolean(
+        req.body.es_reporte_interno === true ||
+        String(req.body.es_reporte_interno || '').toLowerCase() === 'true'
+      );
       const esContingencia = (contingencia_sin_firma === true || contingencia_sin_firma === 'true');
       const motivoContingenciaTrim = String(motivo_sin_firma_cliente || '').trim() || 'Cliente ausente al cierre de faena';
       let ajustesContingencia = null;
 
-      if (esContingencia) {
+      if (esReporteInterno) {
+        ajustesContingencia = {
+          es_reporte_interno: true,
+          sin_firma_mandante: true,
+          fecha_registro_interno: new Date().toISOString()
+        };
+      } else if (esContingencia) {
         const glosaContingencia = `[CONTINGENCIA TERRENO - SIN FIRMA PRESENCIAL MANDANTE: ${motivoContingenciaTrim}]`;
         if (!String(observacion_trabajo || '').includes(glosaContingencia)) {
           observacion_trabajo = observacion_trabajo
@@ -3171,6 +3188,37 @@ const reportDiarioController = {
         }
       }
 
+      // SPEC-142 (P1-4): Compuerta anti-duplicados en origen por (id_proyecto, id_equipo, fecha_reporte)
+      if (!id_reporte_avance && id_proyecto && fechaBase && req.body.forzar_segundo_turno !== true) {
+        const dupCheck = await db.query(
+          `SELECT id_reporte_avance, estado_reporte, id_edp
+           FROM tedp_reporte_avance
+           WHERE id_proyecto = $1
+             AND COALESCE(id_equipo, 0) = COALESCE($2::int, 0)
+             AND fecha_reporte::date = $3::date
+             AND COALESCE(estado_reporte, '') != 'ANULADO'
+             AND (token_report IS NULL OR token_report NOT LIKE 'FLT-%')
+           ORDER BY
+             CASE WHEN estado_reporte = 'VALIDADO_ANALISTA' THEN 1 ELSE 2 END ASC,
+             id_reporte_avance ASC
+           LIMIT 1`,
+          [id_proyecto, id_equipo || null, fechaBase]
+        );
+        if (dupCheck.rows.length > 0) {
+          const existente = dupCheck.rows[0];
+          if (existente.estado_reporte === 'VALIDADO_ANALISTA' || existente.id_edp) {
+            const fullEx = await db.query('SELECT * FROM tedp_reporte_avance WHERE id_reporte_avance = $1', [existente.id_reporte_avance]);
+            return res.status(200).json({
+              success: true,
+              duplicate_prevented: true,
+              message: `Ya existe un reporte validado/liquidado (#${existente.id_reporte_avance}) para la fecha ${fechaBase}. Se evitó duplicidad.`,
+              data: fullEx.rows[0]
+            });
+          }
+          id_reporte_avance = existente.id_reporte_avance;
+        }
+      }
+
       if (id_reporte_avance) {
         // Candado duro de inmutabilidad EDP (SPEC-139 / REQ-1190)
         const checkEdpLock = await db.query(`
@@ -3235,7 +3283,8 @@ const reportDiarioController = {
             id_doc_foto_odometro_termino = COALESCE($40, id_doc_foto_odometro_termino),
             id_doc_firma_cliente = COALESCE($41, id_doc_firma_cliente),
             ajustes_analista = CASE WHEN $42::jsonb IS NOT NULL THEN COALESCE(ajustes_analista, '{}'::jsonb) || $42::jsonb ELSE ajustes_analista END,
-            estado_reporte = 'PENDIENTE_VALIDACION',
+            estado_reporte = $44,
+            es_reporte_interno = $45,
             estado_jornada = 'FINALIZADA'
           WHERE id_reporte_avance = $43
           RETURNING *;
@@ -3283,7 +3332,9 @@ const reportDiarioController = {
           id_doc_foto_odometro_termino || null,
           id_doc_firma_cliente || null,
           ajustesContingencia ? JSON.stringify(ajustesContingencia) : null,
-          id_reporte_avance
+          id_reporte_avance,
+          esReporteInterno ? 'REGISTRO_INTERNO' : 'PENDIENTE_VALIDACION',
+          esReporteInterno
         ]);
         reportGuardado = upRes.rows[0];
       } else {
@@ -3337,10 +3388,11 @@ const reportDiarioController = {
             ajustes_analista,
             fecha_transmision_termino,
             estado_reporte,
+            es_reporte_interno,
             estado_jornada,
             fecha_registro
           ) VALUES (
-            $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41, $42, $43, $44, CURRENT_TIMESTAMP, 'PENDIENTE_VALIDACION', 'FINALIZADA', CURRENT_TIMESTAMP
+            $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41, $42, $43, $44, CURRENT_TIMESTAMP, $45, $46, 'FINALIZADA', CURRENT_TIMESTAMP
           )
           RETURNING *;
         `;
@@ -3389,7 +3441,9 @@ const reportDiarioController = {
           id_doc_foto_odometro_inicio || null,
           id_doc_foto_odometro_termino || null,
           id_doc_firma_cliente || null,
-          ajustesContingencia ? JSON.stringify(ajustesContingencia) : null
+          ajustesContingencia ? JSON.stringify(ajustesContingencia) : null,
+          esReporteInterno ? 'REGISTRO_INTERNO' : 'PENDIENTE_VALIDACION',
+          esReporteInterno
         ]);
         reportGuardado = inRes.rows[0];
       }
@@ -4815,6 +4869,11 @@ const reportDiarioController = {
       if (req.query.incluir_traslado !== undefined) {
         options.incluirTraslado = req.query.incluir_traslado === 'true' || req.query.incluir_traslado === true;
       }
+      if (req.query.fecha_corte_inicio) options.fechaCorteInicio = req.query.fecha_corte_inicio;
+      if (req.query.fecha_corte_fin) options.fechaCorteFin = req.query.fecha_corte_fin;
+      if (req.query.dias_arriendo_cobrados !== undefined && req.query.dias_arriendo_cobrados !== '') {
+        options.diasArriendoCobrados = Number(req.query.dias_arriendo_cobrados);
+      }
 
       // 5.1 Motor Único Canónico SSOT (Cálculo Backend Único)
       const liquidacion = await calcularLiquidacionProyecto(id_proyecto, db, options);
@@ -4851,6 +4910,12 @@ const reportDiarioController = {
           e.cerrar_ot_al_facturar, e.excepcion_piso_minimo, e.motivo_excepcion,
           e.incluir_traslado,
           ${conColAnexos ? 'COALESCE(e.incluir_anexos_dossier, false) AS incluir_anexos_dossier,' : 'false AS incluir_anexos_dossier,'}
+          e.observaciones,
+          COALESCE(e.edicion_manual_lineas, false) AS edicion_manual_lineas,
+          e.dias_respaldados_override,
+          TO_CHAR(e.fecha_emision, 'YYYY-MM-DD') AS fecha_emision_iso,
+          TO_CHAR(e.fecha_corte_inicio, 'YYYY-MM-DD') AS fecha_corte_inicio_iso,
+          TO_CHAR(e.fecha_corte_fin, 'YYYY-MM-DD') AS fecha_corte_fin_iso,
           e.fecha_emision, e.fecha_corte_inicio, e.fecha_corte_fin,
           e.monto_subtotal_base, e.descuento_tesoreria, e.motivo_descuento,
           e.monto_neto, e.monto_iva, e.monto_total,
@@ -4867,6 +4932,7 @@ const reportDiarioController = {
           u2.name_frst AS u2_name, u2.apellido_pat AS u2_apellido, u2.email AS u2_email, u2.rut AS u2_rut,
           ud.name_frst AS ud_name, ud.apellido_pat AS ud_apellido, ud.email AS ud_email,
           COALESCE((SELECT SUM(d2.monto_neto) FROM tedp_factura_dte d2 WHERE d2.id_edp = e.id_edp), 0) AS monto_facturado_edp,
+          COALESCE((SELECT COUNT(*) FROM tedp_factura_dte d4 WHERE d4.id_edp = e.id_edp), 0)::int AS facturas_count,
           GREATEST(
             0,
             COALESCE(e.monto_neto, 0) - COALESCE((SELECT SUM(d3.monto_neto) FROM tedp_factura_dte d3 WHERE d3.id_edp = e.id_edp), 0)
@@ -4913,11 +4979,19 @@ const reportDiarioController = {
         }
       }
 
-      const estadosPago = (edpsRes.rows || []).map(row => ({
-        ...row,
-        monto_facturado_edp: Number(row.monto_facturado_edp || 0),
-        saldo_pendiente_edp: Number(row.saldo_pendiente_edp || 0)
-      }));
+      const estadosPago = (edpsRes.rows || []).map(row => {
+        const montoFact = Number(row.monto_facturado_edp || 0);
+        const cntDteRow = Number(row.facturas_count || 0);
+        const { aprobado_contabilidad, subestado_contabilidad } = calcularSubestadoContabilidadEdp(row, montoFact, cntDteRow);
+        return {
+          ...row,
+          monto_facturado_edp: montoFact,
+          saldo_pendiente_edp: Number(row.saldo_pendiente_edp || 0),
+          facturas_count: cntDteRow,
+          aprobado_contabilidad,
+          subestado_contabilidad
+        };
+      });
 
       const edpActivo = options.idEdp
         ? estadosPago.find(e => Number(e.id_edp) === Number(options.idEdp)) || null
@@ -4945,11 +5019,18 @@ const reportDiarioController = {
       if (edpActivo?.id_edp) {
         try {
           const dteRes = await db.query(
-            'SELECT * FROM tedp_factura_dte WHERE id_edp = $1 ORDER BY id_factura_dte ASC',
+            `SELECT d.*,
+                    NULLIF(TRIM(COALESCE(u_reg.name_frst, '') || ' ' || COALESCE(u_reg.apellido_pat, '')), '') AS u_reg_nombre,
+                    u_reg.email AS u_reg_email
+             FROM tedp_factura_dte d
+             LEFT JOIN tsec_users u_reg ON d.registrado_por = u_reg.id_user
+             WHERE d.id_edp = $1
+             ORDER BY d.id_factura_dte ASC`,
             [edpActivo.id_edp]
           );
           facturasDteActivas = (dteRes.rows || []).map(f => ({
             ...f,
+            registrado_por_nombre: f.u_reg_nombre || f.u_reg_email || null,
             monto_neto: Math.round(Number(f.monto_neto || 0)),
             monto_iva: Math.round(Number(f.monto_iva || 0)),
             monto_total: Math.round(Number(f.monto_total || 0)),
@@ -4963,7 +5044,8 @@ const reportDiarioController = {
           COUNT(CASE WHEN id_edp IS NULL THEN 1 END) AS disponibles,
           COUNT(CASE WHEN id_edp IS NOT NULL THEN 1 END) AS liquidados
         FROM tedp_reporte_avance
-        WHERE id_proyecto = $1 AND COALESCE(estado_reporte, '') != 'ANULADO';
+        WHERE id_proyecto = $1 AND COALESCE(estado_reporte, '') != 'ANULADO'
+          AND COALESCE(es_reporte_interno, false) = false;
       `, [id_proyecto]);
       const reportesDisponiblesCount = Number(repCountRes.rows[0]?.disponibles || 0);
       const reportesLiquidadosCount = Number(repCountRes.rows[0]?.liquidados || 0);
@@ -4973,12 +5055,31 @@ const reportDiarioController = {
         : (proyecto.json_field || {});
       // Sanear copias en memoria para impedir contaminación desde llaves legacy de EDP en json_field
       const {
+        edp_ajustes_v1: _depEdpAjustes,
         edp_flujo_v1: _depEdpFlujo,
         liquidacion_v1: _depLiqV1,
         liquidacion_guardada: _depLiqGuardada,
         facturas_dte: _depFacturasDte,
         ...jfProy
       } = jfProyRaw;
+
+      let reportesCandidatosCorte = [];
+      try {
+        const candRes = await db.query(`
+          SELECT r.id_reporte_avance, r.dia_correlativo,
+                 TO_CHAR(r.fecha_reporte, 'YYYY-MM-DD') AS fecha_reporte,
+                 r.estado_reporte, r.horas_facturables, r.id_edp,
+                 COALESCE(eq.patente, 'S/P') AS equipo_patente
+          FROM tedp_reporte_avance r
+          LEFT JOIN tequ_equipo eq ON r.id_equipo = eq.id_equipo
+          WHERE r.id_proyecto = $1
+            AND COALESCE(r.estado_reporte, '') != 'ANULADO'
+            AND COALESCE(r.es_reporte_interno, false) = false
+            AND (r.id_edp IS NULL OR ($2::bigint IS NOT NULL AND r.id_edp = $2::bigint))
+          ORDER BY r.fecha_reporte ASC, r.dia_correlativo ASC, r.id_reporte_avance ASC;
+        `, [id_proyecto, edpActivo?.id_edp || null]);
+        reportesCandidatosCorte = candRes.rows || [];
+      } catch (_) {}
 
       const crmV1Proy = jfProy.crm_v1 || {};
       const requiereOc = Boolean(crmV1Proy.requiere_oc_hes ?? jfProy.datos_generales?.requiere_oc_hes ?? false);
@@ -5055,6 +5156,10 @@ const reportDiarioController = {
         const esInfoActivo = (edpActivo.naturaleza_edp || 'DE_COBRO') === 'INFORMATIVO';
         const edpValidado = Boolean(firma2Rel || firma1Rel);
         const habFacturar = Boolean(!esInfoActivo && edpValidado && (!requiereOc || tieneOc));
+        const {
+          aprobado_contabilidad: aprobadoContabFlujo,
+          subestado_contabilidad: subestadoContabFlujo
+        } = calcularSubestadoContabilidadEdp(edpActivo, montoFacturadoEdp, facturasDteActivas.length);
 
         edpFlujo = {
           id_edp_activo: edpActivo.id_edp,
@@ -5071,6 +5176,8 @@ const reportDiarioController = {
           estado_facturacion_inmediata: esInfoActivo
             ? 'NO_FACTURABLE_INFORMATIVO'
             : (habFacturar ? 'HABILITADO_FACTURAR' : 'ESPERANDO_OC_CLIENTE'),
+          aprobado_contabilidad: aprobadoContabFlujo,
+          subestado_contabilidad: subestadoContabFlujo,
           firma_1_analista: firma1Rel,
           firma_2_contabilidad: firma2Rel,
           firma_3_comercial: edpActivo.firma_3_comercial || null,
@@ -5085,6 +5192,13 @@ const reportDiarioController = {
             : null
         };
       }
+
+      const {
+        aprobado_contabilidad: aprobadoContabilidadActivo,
+        subestado_contabilidad: subestadoContabilidadActivo
+      } = edpActivo
+        ? calcularSubestadoContabilidadEdp(edpActivo, montoFacturadoEdp, facturasDteActivas.length)
+        : { aprobado_contabilidad: false, subestado_contabilidad: 'PENDIENTE_REVISION_Y_FACTURA' };
 
       const habilitadoFacturar = Boolean(edpFlujo?.habilitado_facturar);
 
@@ -5107,7 +5221,9 @@ const reportDiarioController = {
                   nombre: ultDte.nombre_archivo || `Factura_${ultDte.folio_dte}.pdf`
                 }
               : null,
-            estado_financiero: edpActivo?.estado_edp === 'FACTURADO_CONFORME' ? 'FACTURADO_CONFORME' : 'FACTURACION_PARCIAL'
+            estado_financiero: (edpActivo?.estado_edp === 'FACTURADO_CONFORME' && aprobadoContabilidadActivo)
+              ? 'FACTURADO_CONFORME'
+              : (edpActivo?.estado_edp === 'FACTURACION_PARCIAL' ? 'FACTURACION_PARCIAL' : (edpActivo?.estado_edp || 'EN_CONTABILIDAD'))
           }
         : null;
 
@@ -5121,20 +5237,29 @@ const reportDiarioController = {
           tipo_emision: edpActivo?.tipo_emision || liquidacion.modo_edp || null,
           naturaleza_edp: edpActivo?.naturaleza_edp || 'DE_COBRO',
           estado_edp: edpActivo?.estado_edp || 'BORRADOR',
-          es_facturado: edpActivo?.estado_edp === 'FACTURADO_CONFORME',
+          aprobado_contabilidad: aprobadoContabilidadActivo,
+          subestado_contabilidad: subestadoContabilidadActivo,
+          es_facturado: Boolean(edpActivo?.estado_edp === 'FACTURADO_CONFORME' && aprobadoContabilidadActivo),
           incluir_anexos_dossier: Boolean(edpActivo?.incluir_anexos_dossier),
-          fecha_corte_inicio: edpActivo?.fecha_corte_inicio || null,
-          fecha_corte_fin: edpActivo?.fecha_corte_fin || null,
+          edicion_manual_lineas: Boolean(edpActivo?.edicion_manual_lineas),
+          observaciones: edpActivo?.observaciones || null,
+          dias_respaldados_override: edpActivo?.dias_respaldados_override ?? null,
+          fecha_emision: edpActivo?.fecha_emision_iso || edpActivo?.fecha_emision || null,
+          fecha_corte_inicio: edpActivo?.fecha_corte_inicio_iso || edpActivo?.fecha_corte_inicio || null,
+          fecha_corte_fin: edpActivo?.fecha_corte_fin_iso || edpActivo?.fecha_corte_fin || null,
           monto_facturado_edp: montoFacturadoEdp,
           saldo_pendiente_edp: saldoPendienteEdp,
           edps_anteriores_json: liquidacion.cuadro_acumulativo?.edps_anteriores || [],
           modalidad: liquidacion.modalidad,
+          es_rental: Boolean(liquidacion.es_rental),
+          periodo_rental: liquidacion.periodo_rental || null,
           estados_pago: estadosPago,
           edp_activo: edpActivo,
           facturas_dte: facturasDteActivas,
           cuadro_acumulativo: liquidacion.cuadro_acumulativo || liquidacion.resumen_financiero?.cuadro_acumulativo || null,
           reportes_disponibles_count: reportesDisponiblesCount,
           reportes_liquidados_count: reportesLiquidadosCount,
+          reportes_candidatos_corte: reportesCandidatosCorte,
           proyecto: {
             id_proyecto: proyecto.id_proyecto,
             codi_proyecto: proyecto.codi_proyecto,
@@ -6350,21 +6475,54 @@ const reportDiarioController = {
     }
   },
 
-  // SPEC-142: Anulación directa de report y reenumeración 1..N con candado EDP
+  // SPEC-142: Anulación directa de report con Firma FES obligatoria y reenumeración 1..N con candado EDP
   anularReportDiario: async (req, res) => {
     const idReporte = parseInt(req.params.id, 10);
-    const motivo = req.body?.motivo || 'Anulación individual de report desde Bandeja / PMO';
-    const modificadoPor = req.user?.name_frst ? `${req.user.name_frst} ${req.user.apellido_pat || ''}`.trim() : (req.user?.email || 'Control Gestión');
-    const userId = req.user?.id_user || null;
+    const motivo = String(req.body?.motivo || '').trim();
+    const rawPin = req.body?.pin ? String(req.body.pin).trim() : '';
+    const rawHash = String(req.body?.pass_fes || req.body?.pin_hash || req.body?.pass_hash_fes || '').trim();
+    const targetUserId = Number(req.body?.id_user || req.user?.id_user || 10);
     const isoNow = new Date().toISOString();
 
     if (!idReporte || isNaN(idReporte)) {
       return res.status(400).json({ success: false, message: 'ID de reporte inválido' });
     }
+    if (motivo.length < 5) {
+      return res.status(400).json({ success: false, message: 'Debe indicar un motivo de anulación válido (mínimo 5 caracteres).' });
+    }
+    if (!rawPin && !rawHash) {
+      return res.status(400).json({ success: false, message: 'El PIN de 4 dígitos para Firma Electrónica Simple (FES) es obligatorio para anular un report.' });
+    }
 
     const client = await db.connect();
     try {
       await client.query('BEGIN');
+
+      // 0. Validar usuario firmante y PIN FES (SHA-256)
+      const uRes = await client.query(
+        'SELECT id_user, name_frst, apellido_pat, rut, email, pass_hash_fes FROM tsec_users WHERE id_user = $1',
+        [targetUserId]
+      );
+      if (uRes.rows.length === 0) {
+        await client.query('ROLLBACK');
+        return res.status(404).json({ success: false, message: 'Usuario firmante no encontrado.' });
+      }
+      const firmante = uRes.rows[0];
+      if (!firmante.pass_hash_fes) {
+        await client.query('ROLLBACK');
+        return res.status(400).json({ success: false, message: 'El usuario no tiene un PIN FES enrolado en su cuenta.' });
+      }
+      const computedHash = /^[a-f0-9]{64}$/i.test(rawHash)
+        ? rawHash.toLowerCase()
+        : crypto.createHash('sha256').update((rawPin || rawHash).toLowerCase()).digest('hex');
+      if (computedHash !== String(firmante.pass_hash_fes).toLowerCase()) {
+        await client.query('ROLLBACK');
+        return res.status(401).json({ success: false, message: 'PIN de Firma Electrónica Simple (FES) incorrecto.' });
+      }
+
+      const nombreFirmante = `${firmante.name_frst || ''} ${firmante.apellido_pat || ''}`.trim() || firmante.email || 'Control Gestión';
+      const shortSig = crypto.createHash('sha256').update(`${idReporte}|${firmante.id_user}|${isoNow}|${motivo}`).digest('hex').slice(0, 8).toUpperCase();
+      const codigoFes = `FES-ANUL-${idReporte}-${shortSig}`;
 
       // 1. Verificar existencia del report
       const repRes = await client.query(
@@ -6421,7 +6579,7 @@ const reportDiarioController = {
         });
       }
 
-      // 3. Archivar con estado_reporte = 'ANULADO', estado_jornada = 'ANULADO' + auditoría forense en ajustes_analista.anulacion_pmo
+      // 3. Archivar con estado_reporte = 'ANULADO', estado_jornada = 'ANULADO' + auditoría forense FES en ajustes_analista.anulacion_pmo
       await client.query(`
         UPDATE tedp_reporte_avance
         SET estado_reporte = 'ANULADO',
@@ -6431,15 +6589,31 @@ const reportDiarioController = {
               'anulacion_pmo', jsonb_build_object(
                 'anulado_por', $1::text,
                 'id_user', $2::integer,
+                'rut_firmante', $6::text,
+                'email_firmante', $7::text,
                 'fecha_anulacion', $3::text,
                 'motivo', $4::text,
                 'horas_operadas_previas', COALESCE(horas_operadas, 0),
                 'estado_previo', estado_reporte,
-                'dia_correlativo_previo', dia_correlativo
+                'dia_correlativo_previo', dia_correlativo,
+                'fes_anulacion', jsonb_build_object(
+                  'codigo_fes', $8::text,
+                  'metodo', 'PIN_SHA256',
+                  'fecha_firma', $3::text
+                )
               )
             )
         WHERE id_reporte_avance = $5
-      `, [modificadoPor, userId, isoNow, motivo, idReporte]);
+      `, [
+        nombreFirmante,
+        firmante.id_user,
+        isoNow,
+        motivo,
+        idReporte,
+        firmante.rut || '',
+        firmante.email || '',
+        codigoFes
+      ]);
 
       // 4. Limpiar filas huérfanas en tits_jornada_detalle si el ITS está en borrador/corrección
       await client.query(`
@@ -6480,14 +6654,27 @@ const reportDiarioController = {
         RETURNING r.id_reporte_avance, r.id_equipo, r.dia_correlativo, r.fecha_reporte
       `, [rep.id_proyecto]);
 
+      // Verificar si quedan otros reports activos en la misma fecha (ej. duplicado saneado manteniendo día laboral PMO)
+      const activeSameDay = await client.query(
+        `SELECT COUNT(*)::int AS cnt
+         FROM tedp_reporte_avance
+         WHERE id_proyecto = $1
+           AND fecha_reporte::date = $2::date
+           AND COALESCE(estado_reporte, '') != 'ANULADO'
+           AND (token_report IS NULL OR token_report NOT LIKE 'FLT-%')`,
+        [rep.id_proyecto, rep.fecha_reporte]
+      );
+
       await client.query('COMMIT');
 
       return res.status(200).json({
         success: true,
-        message: `Reporte #${idReporte} (Día ${rep.dia_correlativo}) anulado exitosamente. Correlativos reenumerados.`,
+        message: `Reporte #${idReporte} (Día ${rep.dia_correlativo}) anulado y certificado con FES (${codigoFes}). Correlativos reenumerados.`,
         data: {
           id_reporte_avance: idReporte,
           id_proyecto: rep.id_proyecto,
+          codigo_fes: codigoFes,
+          dia_aun_tiene_reports_activos: (activeSameDay.rows[0]?.cnt || 0) > 0,
           reports_reenumerados: reenumRes.rows
         }
       });

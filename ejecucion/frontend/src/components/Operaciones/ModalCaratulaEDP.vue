@@ -136,6 +136,43 @@
         </div>
       </div>
 
+      <!-- CONMUTADOR DE CORTES EDP (SPEC-038 §9 / INV-EDP-19) -->
+      <div
+        v-if="(edpData?.estados_pago || []).length > 1"
+        class="bg-[#070c1a] px-6 py-2.5 border-b border-white/10 flex items-center gap-2 overflow-x-auto flex-shrink-0"
+      >
+        <span class="text-[10px] font-mono font-bold uppercase tracking-wider text-slate-400 whitespace-nowrap mr-1">
+          Cortes EDP ({{ edpData.estados_pago.length }}):
+        </span>
+        <button
+          v-for="edp in edpData.estados_pago"
+          :key="edp.id_edp"
+          type="button"
+          @click="Number(edp.id_edp) !== Number(idEdpActivo) && emit('seleccionar-edp', edp.id_edp)"
+          :class="Number(edp.id_edp) === Number(idEdpActivo)
+            ? 'bg-amber-500/20 text-amber-200 border-amber-400/70 shadow-sm shadow-amber-500/10'
+            : 'bg-[#0b1329] text-slate-300 border-white/10 hover:border-amber-500/40 hover:text-white'"
+          class="px-3 py-1 rounded-lg border text-xs font-mono flex items-center gap-1.5 whitespace-nowrap transition-all cursor-pointer flex-shrink-0"
+        >
+          <span class="font-bold">{{ edp.numero_edp || ('EDP #' + edp.id_edp) }}</span>
+          <span class="text-slate-500">·</span>
+          <span class="font-semibold">{{ formatMoneda(edp.monto_neto) }}</span>
+          <span class="text-slate-500">·</span>
+          <span
+            :class="{
+              'text-emerald-300': edp.estado_edp === 'FACTURADO_CONFORME',
+              'text-purple-300': edp.estado_edp === 'FACTURACION_PARCIAL',
+              'text-amber-300': ['EN_CONTABILIDAD', 'BORRADOR'].includes(edp.estado_edp),
+              'text-rose-300': ['OBSERVADO_CONTABILIDAD', 'DEVUELTO_CONTABILIDAD'].includes(edp.estado_edp),
+              'text-sky-300': edp.estado_edp === 'EMITIDO_INFORMATIVO'
+            }"
+            class="text-[10px] font-bold uppercase"
+          >
+            {{ edp.estado_edp }}
+          </span>
+        </button>
+      </div>
+
       <!-- CONTENIDO CON SCROLL -->
       <div class="flex-1 overflow-y-auto p-6 space-y-6 text-slate-200" id="caratula-edp-imprimible">
 
@@ -265,29 +302,31 @@
               </div>
             </div>
 
-            <!-- HITO 2: CONTABILIDAD Y FACTURACIÓN (MARITZA SEGUEL) — OCULTO EN MODO INFORMATIVO -->
-            <div v-if="!esInformativo" :class="esFacturado ? 'bg-emerald-950/20 border-emerald-500/40' : (esFacturacionParcial ? 'bg-purple-950/20 border-purple-500/40' : (flujoEdp?.firma_1_analista ? 'bg-cyan-950/20 border-cyan-500/40' : 'bg-[#0b1224] border-white/10'))" class="border rounded-xl p-4 flex flex-col justify-between gap-3">
+            <!-- HITO 2: CONTABILIDAD Y FACTURACIÓN (MARITZA SEGUEL / CATALINA RAIN) — DESACOPLADO (INV-EDP-20) -->
+            <div v-if="!esInformativo" :class="esFacturado ? 'bg-emerald-950/20 border-emerald-500/40' : (esFacturacionParcial ? 'bg-purple-950/20 border-purple-500/40' : (aprobadoContabilidad ? 'bg-teal-950/20 border-teal-500/40' : (facturasEdp.length > 0 ? 'bg-amber-950/20 border-amber-500/40' : (flujoEdp?.firma_1_analista ? 'bg-cyan-950/20 border-cyan-500/40' : 'bg-[#0b1224] border-white/10'))))" class="border rounded-xl p-4 flex flex-col justify-between gap-3">
               <div>
-                <div class="flex items-center justify-between gap-2">
+                <div class="flex items-center justify-between gap-2 flex-wrap">
                   <span class="font-mono font-black text-[11px] uppercase text-emerald-400">Hito 2 • Contabilidad (Maritza Seguel)</span>
-                  <span v-if="esFacturado" class="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-mono text-[10px] font-bold">✓ Facturado y Firmado FES</span>
+                  <span v-if="esFacturado" class="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 font-mono text-[10px] font-bold">✓ Facturado y Aprobado FES</span>
                   <span v-else-if="esFacturacionParcial" class="px-2 py-0.5 rounded bg-purple-500/20 text-purple-300 font-mono text-[10px] font-bold">🟣 Fact. Parcial ({{ facturasEdp.length }} DTE)</span>
+                  <span v-else-if="aprobadoContabilidad && facturasEdp.length === 0" class="px-2 py-0.5 rounded bg-teal-500/20 text-teal-300 font-mono text-[10px] font-bold">✓ Aprobado Maritza · Pend. Factura</span>
+                  <span v-else-if="!aprobadoContabilidad && facturasEdp.length > 0" class="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 font-mono text-[10px] font-bold">🧾 DTE Cargado · ⏳ Pend. Aprob. Maritza</span>
                   <span v-else-if="flujoEdp?.firma_1_analista" class="px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-300 font-mono text-[10px] font-bold">En Contabilidad</span>
                   <span v-else class="px-2 py-0.5 rounded bg-slate-800 text-slate-400 font-mono text-[10px] font-bold">En espera Hito 1</span>
                 </div>
                 <p class="text-[11px] text-slate-400 mt-1">
-                  Genera la(s) factura(s) en <strong>Laudus</strong>, sube el documento PDF al sistema y firma que subió la factura (o rechaza/devuelve a Yiara con observaciones).
+                  Flujo independiente: <strong>Facturación</strong> sube la(s) factura(s) de Laudus y <strong>Contabilidad (Maritza Seguel)</strong> aprueba formalmente el EDP con PIN FES (antes o después de facturar).
                 </p>
 
                 <div v-if="flujoEdp?.firma_2_contabilidad" class="mt-2.5 pt-2 border-t border-white/10 text-[11px] space-y-0.5">
                   <div class="text-white font-bold">
-                    {{ flujoEdp.firma_2_contabilidad.nombre_firmante }}
+                    ✓ Aprobado FES: {{ flujoEdp.firma_2_contabilidad.nombre_firmante }}
                     <span v-if="folioFacturaGuardada || flujoEdp.firma_2_contabilidad.factura_numero" class="text-emerald-300 font-mono ml-1">· DTE #{{ folioFacturaGuardada || flujoEdp.firma_2_contabilidad.factura_numero }}</span>
                   </div>
                   <div class="font-mono text-emerald-400 text-[10px]">{{ flujoEdp.firma_2_contabilidad.codigo_fes }}</div>
                   <div class="text-slate-400 text-[10px]">{{ formatearFechaHora(flujoEdp.firma_2_contabilidad.fecha_firma) }}</div>
                 </div>
-                <div v-else class="mt-2.5 pt-2 border-t border-white/10 text-[11px] flex items-center justify-between">
+                <div class="mt-2 pt-2 border-t border-white/10 text-[11px] flex items-center justify-between">
                   <span class="text-slate-400">Documento Laudus en Sistema:</span>
                   <span v-if="facturasEdp.length > 0" class="font-mono font-bold text-emerald-400">
                     ✓ {{ facturasEdp.length }} DTE(s): #{{ folioFacturaGuardada }}
@@ -313,6 +352,7 @@
                     <span>{{ facturasEdp.length > 0 ? '+ Subir otra Factura' : (formFactura.archivo ? 'Cambiar PDF Laudus' : '1. Subir PDF Laudus') }}</span>
                   </button>
                   <button
+                    v-if="esAprobadorContabilidad"
                     type="button"
                     @click="abrirModalPinFes(2)"
                     :disabled="soloLectura || !flujoEdp?.firma_1_analista"
@@ -320,12 +360,20 @@
                     :class="(soloLectura || !flujoEdp?.firma_1_analista) ? 'bg-slate-800 text-slate-500 cursor-not-allowed' : 'bg-emerald-600 hover:bg-emerald-500 text-white cursor-pointer shadow'"
                   >
                     <span>🔏</span>
-                    <span>{{ esFacturado ? 'Re-Firmar Carga' : (esFacturacionParcial ? '2. Firmar / Cerrar EDP' : '2. Firmar Subida') }}</span>
+                    <span>{{ aprobadoContabilidad ? 'Re-Firmar Aprob. FES' : '2. Aprobar EDP Contabilidad (FES)' }}</span>
                   </button>
+                  <div
+                    v-else
+                    class="py-1.5 px-2.5 rounded-lg bg-slate-900/70 border border-amber-500/30 text-amber-300 font-mono text-[10px] font-bold flex items-center justify-center gap-1 text-center"
+                    title="Segregación de funciones: la aprobación formal FES corresponde a Jefatura de Contabilidad (Maritza Seguel)"
+                  >
+                    <span>🔒</span>
+                    <span>Aprob. FES: Maritza Seguel</span>
+                  </div>
                 </div>
 
                 <button
-                  v-if="!esFacturado && facturasEdp.length === 0"
+                  v-if="esAprobadorContabilidad && !esFacturado && facturasEdp.length === 0"
                   type="button"
                   @click="abrirModalDevolucionConta"
                   :disabled="soloLectura || !flujoEdp?.firma_1_analista"
@@ -565,9 +613,9 @@
           </div>
         </div>
 
-        <!-- CONTROL DE FECHAS OFICIALES DEL EDP (SPEC-038 INV-EDP-15) -->
+        <!-- CONTROL DE FECHAS OFICIALES DEL EDP (SPEC-038 INV-EDP-15 / INV-EDP-19) -->
         <div
-          v-if="esHabilitadoEdicion && !esFacturado && !soloLectura && idEdpActivo"
+          v-if="esHabilitadoEdicion && !esFacturado && !soloLectura"
           class="bg-[#080d1a] border border-amber-500/35 rounded-xl p-3.5 flex flex-wrap items-end justify-between gap-3 text-xs shadow-sm"
         >
           <div class="flex flex-wrap items-end gap-3">
@@ -599,6 +647,19 @@
                 type="date"
                 v-model="formFechasEdp.fecha_corte_fin"
                 class="bg-[#050810] border border-amber-500/40 rounded-lg px-2.5 py-1.5 text-xs font-mono text-white focus:border-amber-400 outline-none [color-scheme:dark]"
+              />
+            </div>
+            <div>
+              <label class="text-[10px] font-mono font-bold uppercase text-amber-300 block mb-1" title="Vacío = cálculo automático por fechas únicas de los reports del corte">
+                🔢 Jornadas Respaldadas
+              </label>
+              <input
+                type="number"
+                min="0"
+                step="1"
+                v-model="formFechasEdp.dias_respaldados_override"
+                placeholder="Auto"
+                class="w-24 bg-[#050810] border border-amber-500/40 rounded-lg px-2.5 py-1.5 text-xs font-mono text-white focus:border-amber-400 outline-none"
               />
             </div>
           </div>
@@ -684,7 +745,17 @@
             <h5 class="text-xs font-mono font-bold text-slate-200 uppercase tracking-wider flex items-center gap-2">
               <span>📋 Detalle de Servicios & Tarifas Conciliadas</span>
             </h5>
-            <div class="flex items-center gap-2">
+            <div class="flex items-center gap-2 flex-wrap">
+              <button
+                v-if="esHabilitadoEdicion && !props.soloLectura && !esFacturado && idEdpActivo && (edpData?.edicion_manual_lineas || edpData?.edp_activo?.edicion_manual_lineas)"
+                type="button"
+                @click="restaurarLineasDesdeCotizacion"
+                :disabled="restaurandoCotizacion"
+                class="px-2.5 py-1 rounded bg-sky-600/20 hover:bg-sky-600/30 text-sky-300 border border-sky-500/40 text-[11px] font-mono font-bold cursor-pointer transition-colors disabled:opacity-50"
+                title="Descartar edición manual y recargar líneas vigentes de la cotización"
+              >
+                {{ restaurandoCotizacion ? '⏳ Restaurando...' : '🔄 Restaurar desde Cotización' }}
+              </button>
               <button
                 v-if="esHabilitadoEdicion && !props.soloLectura"
                 type="button"
@@ -928,11 +999,76 @@
           </div>
         </div>
 
-        <!-- RESUMEN DE FIRMAS Y RESPALDOS DE TERRENO -->
-        <div class="bg-[#050810] border border-white/15 rounded-xl p-4 space-y-3">
-          <h5 class="text-xs font-mono font-bold text-slate-300 uppercase tracking-wider flex items-center gap-2">
-            <span>✍️ Respaldos de Terreno Firmados por el Mandante ({{ edpData?.reports_validados?.length || 0 }} Jornadas)</span>
-          </h5>
+        <!-- RESUMEN DE PERÍODO RENTAL O FIRMAS Y RESPALDOS DE TERRENO -->
+        <div v-if="esRentalSinReports" class="bg-violet-950/30 border border-violet-500/40 rounded-xl p-4 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h5 class="text-xs font-mono font-bold text-violet-200 uppercase tracking-wider flex items-center gap-2">
+              <span>📅 Período de Arriendo Corrido (Rental Sin Operador)</span>
+            </h5>
+            <span class="px-2 py-0.5 rounded bg-violet-500/20 border border-violet-400/40 text-violet-200 text-[10px] font-mono font-bold">
+              Período Contractual Rental
+            </span>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs font-mono">
+            <div class="bg-[#080d1a] border border-white/10 rounded-lg p-3">
+              <div class="text-[10px] text-slate-400 uppercase">Desde</div>
+              <div class="text-sm font-bold text-white mt-0.5">{{ rentalPeriodoInfo.desde }}</div>
+            </div>
+            <div class="bg-[#080d1a] border border-white/10 rounded-lg p-3">
+              <div class="text-[10px] text-slate-400 uppercase">Hasta</div>
+              <div class="text-sm font-bold text-white mt-0.5">{{ rentalPeriodoInfo.hasta }}</div>
+            </div>
+            <div class="bg-[#080d1a] border border-violet-500/30 rounded-lg p-3">
+              <div class="text-[10px] text-violet-300 uppercase">Días Corridos Cobrados</div>
+              <div class="text-sm font-black text-emerald-300 mt-0.5">{{ rentalPeriodoInfo.diasCobrados }} días</div>
+            </div>
+          </div>
+          <div class="text-[11px] text-violet-200/90 bg-[#080d1a]/80 border border-violet-500/20 rounded-lg px-3 py-2">
+            Regla Contractual: 1 Mes = 30 días + proporcional por días adicionales
+          </div>
+        </div>
+        <div v-else class="bg-[#050810] border border-white/15 rounded-xl p-4 space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <h5 class="text-xs font-mono font-bold text-slate-300 uppercase tracking-wider flex items-center gap-2">
+              <span>✍️ Respaldos de Terreno Firmados por el Mandante ({{ edpData?.reports_validados?.length || 0 }} Jornadas)</span>
+            </h5>
+            <button
+              v-if="esHabilitadoEdicion && !edpVisadoHito1 && !esFacturado && !soloLectura && (edpData?.reportes_candidatos_corte?.length > 0)"
+              type="button"
+              @click="guardarJornadasBorradorEdp"
+              :disabled="guardandoJornadas"
+              class="px-3 py-1 rounded-lg bg-emerald-600/20 hover:bg-emerald-600 text-emerald-300 hover:text-slate-950 border border-emerald-500/40 font-mono text-[11px] font-bold cursor-pointer transition-colors disabled:opacity-50"
+            >
+              {{ guardandoJornadas ? '⏳ Actualizando...' : '💾 Actualizar Jornadas de este EDP' }}
+            </button>
+          </div>
+          <!-- Selector de Jornadas en Borrador (SPEC-038 INV-EDP-21) -->
+          <div
+            v-if="esHabilitadoEdicion && !edpVisadoHito1 && !esFacturado && !soloLectura && (edpData?.reportes_candidatos_corte?.length > 0)"
+            class="bg-[#080d1a] border border-emerald-500/25 rounded-lg p-3 space-y-2"
+          >
+            <div class="text-[11px] font-mono text-emerald-300 font-bold">
+              Seleccione las jornadas que integran este Estado de Pago ({{ reportesSeleccionadosBorrador.length }} seleccionadas):
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
+              <label
+                v-for="cand in edpData.reportes_candidatos_corte"
+                :key="cand.id_reporte_avance"
+                class="flex items-center gap-2 bg-[#050810] border border-white/10 rounded px-2.5 py-1.5 text-[11px] cursor-pointer hover:border-emerald-500/40"
+              >
+                <input
+                  type="checkbox"
+                  :value="Number(cand.id_reporte_avance)"
+                  v-model="reportesSeleccionadosBorrador"
+                  class="rounded border-slate-600 text-emerald-500 bg-slate-950"
+                />
+                <span class="font-mono text-amber-300 font-bold">{{ formatearFecha(cand.fecha_reporte) }}</span>
+                <span class="font-mono text-slate-300">{{ cand.equipo_patente }}</span>
+                <span class="ml-auto font-mono text-emerald-400 font-bold">{{ Number(cand.horas_facturables || 0).toFixed(1) }}h</span>
+                <span class="text-[9px] font-mono text-slate-400">{{ cand.estado_reporte === 'VALIDADO_ANALISTA' ? 'VAL' : 'DEF' }}</span>
+              </label>
+            </div>
+          </div>
           <div class="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
             <div 
               v-for="rep in edpData?.reports_validados || []" 
@@ -1239,7 +1375,10 @@
                     </thead>
                     <tbody class="divide-y divide-white/5 text-slate-200">
                       <tr v-for="dte in facturasEdp" :key="dte.id_factura_dte || dte.folio_dte" class="hover:bg-white/[0.03]">
-                        <td class="py-2 px-2.5 font-black text-emerald-400 whitespace-nowrap">#{{ dte.folio_dte }}</td>
+                        <td class="py-2 px-2.5 font-black text-emerald-400 whitespace-nowrap">
+                          #{{ dte.folio_dte }}
+                          <span v-if="dte.registrado_por_nombre" class="block text-[9px] font-normal text-cyan-300">{{ dte.registrado_por_nombre }}</span>
+                        </td>
                         <td class="py-2 px-2 text-slate-300 whitespace-nowrap">{{ formatearFecha(dte.fecha_emision || dte.fecha_facturacion) }}</td>
                         <td class="py-2 px-2 text-right text-white font-bold whitespace-nowrap">{{ formatMoneda(dte.monto_neto) }}</td>
                         <td class="py-2 px-2 text-right text-emerald-300 whitespace-nowrap">{{ formatMoneda(dte.monto_total || dte.monto_bruto) }}</td>
@@ -1278,12 +1417,12 @@
                 <div v-if="facturasEdp.length > 0" class="flex items-center justify-between gap-2 bg-purple-500/10 border border-purple-500/30 rounded-lg px-2.5 py-1.5 text-[10.5px] font-mono">
                   <span class="text-purple-200 font-bold">➕ Cargar {{ facturasEdp.length + 1 }}ª Factura DTE sobre este EDP</span>
                   <button
-                    v-if="flujoEdp?.firma_1_analista"
+                    v-if="esAprobadorContabilidad && flujoEdp?.firma_1_analista"
                     type="button"
                     @click="abrirModalPinFes(2)"
                     class="px-2 py-0.5 rounded bg-emerald-600/30 hover:bg-emerald-600 text-emerald-200 hover:text-white border border-emerald-500/40 font-bold text-[10px] cursor-pointer transition-colors"
                   >
-                    🔏 Firmar / Cerrar EDP Actual
+                    🔏 Firmar / Aprobar EDP Actual
                   </button>
                 </div>
 
@@ -1381,19 +1520,20 @@
                     type="button"
                     @click="guardarFacturaYConcluir(false)"
                     :disabled="guardandoFactura || !formFactura.factura_numero"
-                    class="px-3 py-1.5 bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-slate-300 font-bold rounded-lg text-xs transition-colors cursor-pointer"
-                    title="Registrar esta factura DTE en el EDP sin firmar aún"
+                    class="px-3.5 py-1.5 bg-blue-600 hover:bg-blue-500 disabled:opacity-40 text-white font-bold rounded-lg text-xs transition-colors cursor-pointer shadow"
+                    title="Registrar esta factura DTE en el EDP (sin cerrar ni firmar aprobación contable)"
                   >
-                    {{ facturasEdp.length > 0 ? '+ Agregar Factura DTE' : 'Guardar Datos' }}
+                    {{ guardandoFactura ? 'Guardando...' : (facturasEdp.length > 0 ? '+ Agregar Factura DTE' : '🧾 Guardar y Asociar Factura DTE') }}
                   </button>
                   <button
+                    v-if="esAprobadorContabilidad"
                     type="button"
                     @click="guardarFacturaYAbrirFirmaPaso2"
                     :disabled="guardandoFactura || !formFactura.factura_numero || !flujoEdp?.firma_1_analista"
                     class="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-black rounded-lg text-xs uppercase tracking-wider flex items-center gap-1.5 cursor-pointer shadow-lg shadow-emerald-600/30"
                   >
                     <span>🔏</span>
-                    <span>{{ guardandoFactura ? 'Guardando...' : 'Guardar Factura y Firmar Carga (FES)' }}</span>
+                    <span>{{ guardandoFactura ? 'Guardando...' : 'Guardar Factura y Aprobar EDP (FES)' }}</span>
                   </button>
                 </div>
               </div>
@@ -1688,7 +1828,7 @@
                   </span>
                 </div>
                 <h3 class="text-sm font-extrabold text-white mt-1">
-                  {{ esInformativo ? 'Emisión / Visación EDP Informativo' : (pasoFirmaSeleccionado === 1 ? 'Hito 1: Control de Gestión (Yiara Mendoza)' : 'Hito 2: Contabilidad (Factura Emitida)') }}
+                  {{ esInformativo ? 'Emisión / Visación EDP Informativo' : (pasoFirmaSeleccionado === 1 ? 'Hito 1: Control de Gestión (Yiara Mendoza)' : 'Hito 2: Aprobación Contabilidad (Maritza Seguel)') }}
                 </h3>
                 <p class="text-[11px] text-slate-400 mt-0.5">
                   Revise el documento a la izquierda e ingrese su PIN de 4 dígitos para certificar el Estado de Pago.
@@ -1696,7 +1836,7 @@
               </div>
 
               <!-- Si no está cerrado conforme o se solicitó firma explícita -->
-              <div v-if="!esFacturado || forzarFirmaEnPreview" class="space-y-4">
+              <div v-if="(!esFacturado || forzarFirmaEnPreview) && !(pasoFirmaSeleccionado === 2 && !esInformativo && !esAprobadorContabilidad)" class="space-y-4">
 
                 <!-- REQ-1198: Switch Configuración Dossier Ejecutivo antes de firmar -->
                 <div v-if="esAutorizadoBorradorEdp" class="bg-slate-900/80 border border-emerald-500/30 rounded-xl p-3 space-y-1.5">
@@ -1753,8 +1893,8 @@
                   </div>
                 </div>
 
-                <!-- Aviso y opción de cierre conforme en Hito 2 cuando hay saldo pendiente (Multi-Factura SPEC-141) -->
-                <div v-if="!esInformativo && pasoFirmaSeleccionado === 2 && saldoPendienteFacturarEdp > 0" class="bg-purple-950/30 border border-purple-500/40 rounded-xl p-3 space-y-2 text-xs">
+                <!-- Aviso y opción de cierre conforme en Hito 2 cuando ya hay DTE(s) pero saldo pendiente (Multi-Factura SPEC-141) -->
+                <div v-if="!esInformativo && pasoFirmaSeleccionado === 2 && facturasEdp.length > 0 && saldoPendienteFacturarEdp > 0" class="bg-purple-950/30 border border-purple-500/40 rounded-xl p-3 space-y-2 text-xs">
                   <div class="text-purple-200 font-mono text-[10.5px]">
                     🟣 Facturado acumulado: <strong class="text-white">{{ formatMoneda(montoFacturadoAcumuladoEdp) }}</strong> de <strong class="text-white">{{ formatMoneda(totalNetoEdp) }}</strong> (Saldo: <strong class="text-amber-300">{{ formatMoneda(saldoPendienteFacturarEdp) }}</strong>).
                   </div>
@@ -1819,11 +1959,11 @@
                   class="w-full py-3 bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 text-white font-black rounded-xl text-xs sm:text-sm uppercase tracking-wider shadow-lg shadow-emerald-900/40 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-40 transition-all transform active:scale-98"
                 >
                   <span>🔏</span>
-                  <span>{{ procesandoFirma ? 'Certificando Firma...' : (esInformativo ? 'Firmar y Emitir EDP Informativo' : (pasoFirmaSeleccionado === 1 ? 'Firmar Hito 1: Emitir EDP' : 'Firmar Hito 2: Certificar Facturación')) }}</span>
+                  <span>{{ procesandoFirma ? 'Certificando Firma...' : (esInformativo ? 'Firmar y Emitir EDP Informativo' : (pasoFirmaSeleccionado === 1 ? 'Firmar Hito 1: Emitir EDP' : 'Firmar Hito 2: Aprobar EDP Contabilidad')) }}</span>
                 </button>
 
                 <!-- Opción de Devolver para Contabilidad (Hito 2) -->
-                <div v-if="!esInformativo && pasoFirmaSeleccionado === 2 && facturasEdp.length === 0" class="pt-2 border-t border-white/10">
+                <div v-if="!esInformativo && pasoFirmaSeleccionado === 2 && esAprobadorContabilidad && facturasEdp.length === 0" class="pt-2 border-t border-white/10">
                   <button
                     type="button"
                     @click="modalPrevisualizacionPdfEdpAbierto = false; abrirModalDevolucionConta()"
@@ -1833,6 +1973,15 @@
                   </button>
                 </div>
 
+              </div>
+
+              <!-- Segregación de Funciones en Preview para Facturación (Catalina) -->
+              <div v-else-if="pasoFirmaSeleccionado === 2 && !esInformativo && !esAprobadorContabilidad" class="bg-amber-950/20 border border-amber-500/30 rounded-xl p-4 text-center space-y-2 font-mono">
+                <span class="text-2xl">🔒</span>
+                <h4 class="text-xs font-bold text-amber-300 uppercase">Aprobación FES Exclusiva de Contabilidad</h4>
+                <p class="text-[11px] text-slate-300">
+                  Su perfil está habilitado para visualizar el dossier y cargar Facturas DTE de Laudus. La aprobación formal FES del Hito 2 corresponde a Maritza Seguel o Administración.
+                </p>
               </div>
 
               <!-- Si ya está firmado Hito 2 -->
@@ -1885,7 +2034,7 @@ const props = defineProps({
   }
 })
 
-const emit = defineEmits(['close', 'edp-actualizado', 'abrir-gestion-jornadas'])
+const emit = defineEmits(['close', 'edp-actualizado', 'abrir-gestion-jornadas', 'seleccionar-edp'])
 
 // Enrutamiento relacional estricto por id_edp (SPEC-141)
 const idEdpActivo = computed(() => props.edpData?.id_edp || props.edpData?.edp_activo?.id_edp || props.edpData?.edp?.id_edp || null)
@@ -1985,9 +2134,13 @@ const extraerFechaIsoLocal = (fStr, fallbackHoy = false) => {
 const formFechasEdp = ref({
   fecha_emision: '',
   fecha_corte_inicio: '',
-  fecha_corte_fin: ''
+  fecha_corte_fin: '',
+  dias_respaldados_override: ''
 })
 const guardandoFechasEdp = ref(false)
+const reportesSeleccionadosBorrador = ref([])
+const guardandoJornadas = ref(false)
+const restaurandoCotizacion = ref(false)
 
 // Requerimientos de Modificación (RFC de EDP) (Spec 59 / REQ-037)
 const modalSolicitudRfcAbierto = ref(false)
@@ -2156,13 +2309,41 @@ const solicitudesAjuste = computed(() => {
   return props.edpData?.proyecto?.json_field?.edp_solicitudes_ajuste || []
 })
 
+// SPEC-038 §10 (INV-EDP-20): Segregación de Funciones entre Subida de Factura (Catalina) y Aprobación FES Contabilidad (Maritza)
+const esAprobadorContabilidad = computed(() => {
+  const u = currentUser.value || {}
+  const idUser = Number(u.id_user)
+  const idRol = Number(u.id_rol)
+  const email = String(u.email || '').trim().toLowerCase()
+  if ([88, 89].includes(idUser) || email.startsWith('crain@') || email.startsWith('bmartinez@')) return false
+  if (idRol === 1 || Boolean(u.es_admin) || Boolean(u.isAdmin)) return true
+  const rolesArr = Array.isArray(u.roles) ? u.roles : []
+  if (rolesArr.some(r => Number(r?.id_rol ?? r) === 1 || ['ADMIN', 'SUPER_ADMIN'].includes(String(r?.name_rol ?? r).toUpperCase()))) {
+    return true
+  }
+  if ([1, 2, 3, 4, 55, 61].includes(idUser)) return true
+  if (['mseguel@', 'psandoval@', 'sgajardoc@', 'omar.ghiselini@', 'jponce@', 'lguser@'].some(p => email.startsWith(p))) {
+    return true
+  }
+  return false
+})
+
 const estadoEdpActual = computed(() => {
   const activo = props.edpData?.edp_activo || (props.edpData?.estados_pago && props.edpData.estados_pago.find(e => Number(e.id_edp) === Number(idEdpActivo.value)))
   return String(activo?.estado_edp || props.edpData?.estado_edp || props.edpData?.edp?.estado_edp || flujoEdp.value?.estado || 'BORRADOR').toUpperCase()
 })
 
+const aprobadoContabilidad = computed(() => {
+  const activo = props.edpData?.edp_activo || (props.edpData?.estados_pago && props.edpData.estados_pago.find(e => Number(e.id_edp) === Number(idEdpActivo.value)))
+  if (activo?.aprobado_contabilidad !== undefined) return Boolean(activo.aprobado_contabilidad)
+  if (flujoEdp.value?.aprobado_contabilidad !== undefined) return Boolean(flujoEdp.value.aprobado_contabilidad)
+  if (flujoEdp.value?.firma_2_contabilidad || activo?.id_user_firma_2) return true
+  const f1Presente = Boolean(flujoEdp.value?.firma_1_analista || activo?.id_user_firma_1)
+  return Boolean(!f1Presente && estadoEdpActual.value === 'FACTURADO_CONFORME')
+})
+
 const esFacturado = computed(() => {
-  return estadoEdpActual.value === 'FACTURADO_CONFORME'
+  return estadoEdpActual.value === 'FACTURADO_CONFORME' && aprobadoContabilidad.value
 })
 
 const esInformativo = computed(() => {
@@ -2259,12 +2440,18 @@ const etiquetaEstadoFlujoEdp = computed(() => {
     if (f?.firma_1_analista || estadoEdpActual.value === 'EMITIDO_INFORMATIVO') return 'ℹ️ Emitido Informativo (Control de Gestión)'
     return '⏳ Hito 1: Pendiente Emisión Informativa'
   }
-  if (esFacturado.value) return '✅ Facturado en Laudus y Firmado Contabilidad (Maritza Seguel)'
-  if (esFacturacionParcial.value) return '🟣 Facturación Parcial en Laudus — Saldo Pendiente por Facturar'
+  if (esFacturado.value) return '✅ Facturado en Laudus y Aprobado Contabilidad (Maritza Seguel)'
+  if (esFacturacionParcial.value) {
+    return aprobadoContabilidad.value
+      ? '🟣 Facturación Parcial en Laudus (Aprobado Contabilidad)'
+      : '🟣 Facturación Parcial en Laudus — Pendiente Aprobación Maritza'
+  }
   const f = flujoEdp.value
   if (!f) return '⏳ Hito 1: Pendiente Emisión Control de Gestión (Yiara Mendoza)'
   if (f.estado === 'OBSERVADO_CONTABILIDAD' || estadoEdpActual.value === 'OBSERVADO_CONTABILIDAD') return '↩️ Devuelto con Observaciones a Control de Gestión (Yiara Mendoza)'
-  if (f.firma_1_analista) return '🟢 En Contabilidad (Maritza Seguel) — Pendiente Factura Laudus'
+  if (aprobadoContabilidad.value && facturasEdp.value.length === 0) return '✅ Aprobado Contabilidad (Maritza Seguel) — Pendiente Subir Factura Laudus'
+  if (!aprobadoContabilidad.value && facturasEdp.value.length > 0) return '🧾 Factura(s) DTE Cargada(s) — Pendiente Aprobación Formal FES (Maritza Seguel)'
+  if (f.firma_1_analista) return '🟢 En Contabilidad (Maritza Seguel) — Pendiente Aprobación y Factura'
   return '⏳ Hito 1: Pendiente Emisión Control de Gestión (Yiara Mendoza)'
 })
 
@@ -2279,7 +2466,7 @@ const tituloPasoFirmaActual = computed(() => {
   if (pasoFirmaSeleccionado.value === 1) {
     return 'Hito 1: Control de Gestión (Yiara Mendoza) — Validar Reports y Emitir EDP'
   }
-  return 'Hito 2: Contabilidad (Maritza Seguel) — Certificar Carga de Factura Laudus'
+  return 'Hito 2: Contabilidad (Maritza Seguel) — Aprobar Formalmente el EDP con PIN FES'
 })
 
 const esValorFijo = computed(() => {
@@ -2290,6 +2477,39 @@ const esValorFijo = computed(() => {
     const t = String(l.tipo || l.categoria || '').toUpperCase()
     return u.includes('FIJO') || u.includes('ALZADA') || t.includes('FIJO')
   })
+})
+
+const esRentalSinReports = computed(() => {
+  const reps = props.edpData?.reports_validados || []
+  if (reps.length > 0) return false
+  const fIni = formFechasEdp.value.fecha_corte_inicio || props.edpData?.fecha_corte_inicio || props.edpData?.edp_activo?.fecha_corte_inicio
+  const fFin = formFechasEdp.value.fecha_corte_fin || props.edpData?.fecha_corte_fin || props.edpData?.edp_activo?.fecha_corte_fin
+  const flagRental = Boolean(props.edpData?.es_rental || props.edpData?.edp_activo?.es_rental || props.edpData?.proyecto?.es_rental)
+  return flagRental || Boolean(fIni && fFin)
+})
+
+const rentalPeriodoInfo = computed(() => {
+  const fIni = formFechasEdp.value.fecha_corte_inicio || props.edpData?.fecha_corte_inicio || props.edpData?.edp_activo?.fecha_corte_inicio || props.edpData?.periodo_rental?.fecha_inicio
+  const fFin = formFechasEdp.value.fecha_corte_fin || props.edpData?.fecha_corte_fin || props.edpData?.edp_activo?.fecha_corte_fin || props.edpData?.periodo_rental?.fecha_fin
+  let diasCalc = 0
+  if (fIni && fFin) {
+    const d1 = new Date(String(fIni).slice(0, 10) + 'T00:00:00')
+    const d2 = new Date(String(fFin).slice(0, 10) + 'T00:00:00')
+    if (!isNaN(d1) && !isNaN(d2) && d2 >= d1) {
+      diasCalc = Math.round((d2 - d1) / 86400000) + 1
+    }
+  }
+  const diasCobrados = Number(
+    props.edpData?.dias_arriendo_cobrados ??
+    props.edpData?.edp_activo?.dias_arriendo_cobrados ??
+    props.edpData?.periodo_rental?.dias_cobrados ??
+    diasCalc
+  ) || 0
+  return {
+    desde: fIni ? formatearFecha(fIni) : '---',
+    hasta: fFin ? formatearFecha(fFin) : '---',
+    diasCobrados
+  }
 })
 
 const periodoArriendoTexto = computed(() => {
@@ -2507,13 +2727,19 @@ watch(() => props.edpData, (nuevo) => {
     }))
   }
   const edpObj = nuevo?.edp_activo || nuevo?.edp || nuevo || {}
+  const diasOvr = edpObj.dias_respaldados_override ?? nuevo?.dias_respaldados_override
   formFechasEdp.value = {
     fecha_emision: extraerFechaIsoLocal(edpObj.fecha_emision || nuevo?.fecha_emision, true),
     fecha_corte_inicio: extraerFechaIsoLocal(edpObj.fecha_corte_inicio || nuevo?.fecha_corte_inicio),
-    fecha_corte_fin: extraerFechaIsoLocal(edpObj.fecha_corte_fin || nuevo?.fecha_corte_fin)
+    fecha_corte_fin: extraerFechaIsoLocal(edpObj.fecha_corte_fin || nuevo?.fecha_corte_fin),
+    dias_respaldados_override: (diasOvr !== null && diasOvr !== undefined) ? Number(diasOvr) : ''
   }
-  descuentoTesoreria.value = Number(nuevo?.descuento_tesoreria ?? nuevo?.edp_activo?.descuento_tesoreria ?? nuevo?.proyecto?.json_field?.edp_ajustes_v1?.descuento_global ?? 0)
-  motivoDescuentoTesoreria.value = nuevo?.motivo_descuento || nuevo?.edp_activo?.motivo_descuento || nuevo?.proyecto?.json_field?.edp_ajustes_v1?.motivo_ajuste || ''
+  descuentoTesoreria.value = Number(nuevo?.descuento_tesoreria ?? nuevo?.edp_activo?.descuento_tesoreria ?? 0)
+  motivoDescuentoTesoreria.value = nuevo?.motivo_descuento || nuevo?.edp_activo?.motivo_descuento || ''
+  const idsActivos = Array.isArray(edpObj.reportes_ids) && edpObj.reportes_ids.length > 0
+    ? edpObj.reportes_ids.map(Number)
+    : (Array.isArray(nuevo?.reports_validados) ? nuevo.reports_validados.map(r => Number(r.id_reporte_avance)).filter(Boolean) : [])
+  reportesSeleccionadosBorrador.value = [...new Set(idsActivos)]
 
   // Sincronizar OC existente
   const ocGuardada = nuevo?.proyecto?.json_field?.oc_v1 || nuevo?.proyecto?.json_field?.ordenes_compra?.[0]
@@ -2556,7 +2782,7 @@ watch(() => props.edpData, (nuevo) => {
     observaciones: ''
   }
 
-  // Sincronizar observaciones del Estado de Pago activo
+  // Sincronizar observaciones del Estado de Pago activo (100% relacional)
   observacionesEdpLocal.value = nuevo?.edp_activo?.observaciones || nuevo?.observaciones || ''
 
   // Sincronizar configuración de Dossier Ejecutivo vs Extendido (REQ-1198)
@@ -2566,7 +2792,8 @@ watch(() => props.edpData, (nuevo) => {
 
 const guardarFechasEdp = async () => {
   const targetIdEdp = idEdpActivo.value
-  if (!targetIdEdp) return
+  const idProyecto = props.edpData?.proyecto?.id_proyecto || props.edpData?.id_proyecto
+  if (!targetIdEdp && !idProyecto) return
   if (
     formFechasEdp.value.fecha_corte_inicio &&
     formFechasEdp.value.fecha_corte_fin &&
@@ -2575,27 +2802,45 @@ const guardarFechasEdp = async () => {
     alert('⚠️ La fecha de término del período de cobro debe ser mayor o igual a la fecha de inicio.')
     return
   }
+  const diasOverridePayload = (formFechasEdp.value.dias_respaldados_override === '' || formFechasEdp.value.dias_respaldados_override === null)
+    ? null
+    : Number(formFechasEdp.value.dias_respaldados_override)
   guardandoFechasEdp.value = true
   try {
-    const res = await apiAxios.put(`/operaciones/edp/${targetIdEdp}/fechas`, {
-      fecha_emision: formFechasEdp.value.fecha_emision || null,
-      fecha_corte_inicio: formFechasEdp.value.fecha_corte_inicio || null,
-      fecha_corte_fin: formFechasEdp.value.fecha_corte_fin || null,
-      id_user: currentUser.value?.id_user || 1
-    })
+    const res = targetIdEdp
+      ? await apiAxios.put(`/operaciones/edp/${targetIdEdp}/fechas`, {
+          fecha_emision: formFechasEdp.value.fecha_emision || null,
+          fecha_corte_inicio: formFechasEdp.value.fecha_corte_inicio || null,
+          fecha_corte_fin: formFechasEdp.value.fecha_corte_fin || null,
+          dias_respaldados_override: diasOverridePayload,
+          id_user: currentUser.value?.id_user || 1
+        })
+      : await apiAxios.post('/operaciones/edp/ajustes-tesoreria', {
+          id_proyecto: idProyecto,
+          id_edp: null,
+          id_user: currentUser.value?.id_user || 1,
+          fecha_emision: formFechasEdp.value.fecha_emision || null,
+          fecha_corte_inicio: formFechasEdp.value.fecha_corte_inicio || null,
+          fecha_corte_fin: formFechasEdp.value.fecha_corte_fin || null,
+          dias_respaldados_override: diasOverridePayload
+        })
     if (res.data?.success) {
+      const nuevoId = res.data?.data?.id_edp
       if (props.edpData) {
+        if (nuevoId && !props.edpData.id_edp) props.edpData.id_edp = nuevoId
         props.edpData.fecha_emision = formFechasEdp.value.fecha_emision
         props.edpData.fecha_corte_inicio = formFechasEdp.value.fecha_corte_inicio
         props.edpData.fecha_corte_fin = formFechasEdp.value.fecha_corte_fin
+        props.edpData.dias_respaldados_override = diasOverridePayload
         if (props.edpData.edp_activo) {
           props.edpData.edp_activo.fecha_emision = formFechasEdp.value.fecha_emision
           props.edpData.edp_activo.fecha_corte_inicio = formFechasEdp.value.fecha_corte_inicio
           props.edpData.edp_activo.fecha_corte_fin = formFechasEdp.value.fecha_corte_fin
+          props.edpData.edp_activo.dias_respaldados_override = diasOverridePayload
         }
       }
       pdfPreviewTimestampEdp.value = Date.now()
-      emit('edp-actualizado')
+      emit('edp-actualizado', nuevoId ? { id_edp: nuevoId } : undefined)
       alert('✅ Fechas del Estado de Pago actualizadas correctamente.')
     } else {
       alert(`⚠️ ${res.data?.message || 'No se pudieron actualizar las fechas del EDP.'}`)
@@ -2610,18 +2855,31 @@ const guardarFechasEdp = async () => {
 
 const guardarObservacionesEdp = async () => {
   const targetIdEdp = props.edpData?.edp_activo?.id_edp || props.edpData?.id_edp
-  if (!targetIdEdp) return
+  const idProyecto = props.edpData?.proyecto?.id_proyecto || props.edpData?.id_proyecto
+  if (!targetIdEdp && !idProyecto) return
   guardandoObservaciones.value = true
   try {
-    const res = await apiAxios.put(`/operaciones/edp/${targetIdEdp}/observaciones`, {
-      observaciones: observacionesEdpLocal.value
-    })
+    const res = targetIdEdp
+      ? await apiAxios.put(`/operaciones/edp/${targetIdEdp}/observaciones`, {
+          observaciones: observacionesEdpLocal.value
+        })
+      : await apiAxios.post('/operaciones/edp/ajustes-tesoreria', {
+          id_proyecto: idProyecto,
+          id_edp: null,
+          id_user: currentUser.value?.id_user || 1,
+          observaciones: observacionesEdpLocal.value
+        })
     if (res.data?.success) {
+      const nuevoId = res.data?.data?.id_edp
+      if (props.edpData && nuevoId && !props.edpData.id_edp) {
+        props.edpData.id_edp = nuevoId
+      }
       if (props.edpData?.edp_activo) {
         props.edpData.edp_activo.observaciones = observacionesEdpLocal.value
       }
+      pdfPreviewTimestampEdp.value = Date.now()
       alert('✓ Observaciones del Estado de Pago guardadas exitosamente.')
-      emit('edp-actualizado')
+      emit('edp-actualizado', nuevoId ? { id_edp: nuevoId } : undefined)
     }
   } catch (err) {
     console.error('Error al guardar observaciones del EDP:', err)
@@ -2657,29 +2915,40 @@ const guardarAjustesTesoreria = async () => {
   try {
     const lineasNormalizadas = (lineasEditables.value || []).map(l => ({
       ...l,
+      concepto: String(l.descripcion || l.concepto || '').trim(),
+      descripcion: String(l.descripcion || l.concepto || '').trim(),
       subtitulo: l.subtitulo || '',
       monto_subtotal: calcularSubtotalLinea(l),
       subtotal_calculado: calcularSubtotalLinea(l)
     }))
+    const diasOverrideAj = (formFechasEdp.value.dias_respaldados_override === '' || formFechasEdp.value.dias_respaldados_override === null)
+      ? null
+      : Number(formFechasEdp.value.dias_respaldados_override)
     const payload = {
       id_proyecto: idProyecto,
       id_edp: idEdpActivo.value,
       id_user: currentUser.value.id_user || 1,
       lineas_ajustadas: lineasNormalizadas,
       descuento_global: descuentoTesoreria.value,
-      motivo_ajuste: motivoDescuentoTesoreria.value
+      motivo_ajuste: motivoDescuentoTesoreria.value,
+      observaciones: observacionesEdpLocal.value || '',
+      dias_respaldados_override: diasOverrideAj
     }
-    if (idEdpActivo.value && formFechasEdp.value.fecha_emision) {
+    if (formFechasEdp.value.fecha_emision) {
       payload.fecha_emision = formFechasEdp.value.fecha_emision
-      payload.fecha_corte_inicio = formFechasEdp.value.fecha_corte_inicio || null
-      payload.fecha_corte_fin = formFechasEdp.value.fecha_corte_fin || null
     }
+    payload.fecha_corte_inicio = formFechasEdp.value.fecha_corte_inicio || null
+    payload.fecha_corte_fin = formFechasEdp.value.fecha_corte_fin || null
     const { data } = await apiAxios.post('/operaciones/edp/ajustes-tesoreria', payload)
     if (data?.success) {
+      const nuevoId = data?.data?.id_edp
+      if (props.edpData && nuevoId && !props.edpData.id_edp) {
+        props.edpData.id_edp = nuevoId
+      }
       pdfPreviewTimestampEdp.value = Date.now()
       alert(`✅ ${data.message || 'Ajustes de tarifas y descuentos guardados exitosamente.'}`)
       modoAjusteTesoreria.value = false
-      emit('edp-actualizado')
+      emit('edp-actualizado', nuevoId ? { id_edp: nuevoId } : undefined)
     } else {
       alert(`⚠️ ${data?.message || 'No se pudieron guardar los ajustes'}`)
     }
@@ -2688,6 +2957,65 @@ const guardarAjustesTesoreria = async () => {
     alert('Error al guardar ajustes: ' + (e.response?.data?.message || e.message))
   } finally {
     guardandoAjustes.value = false
+  }
+}
+
+const guardarJornadasBorradorEdp = async () => {
+  const idProyecto = props.edpData?.proyecto?.id_proyecto || props.edpData?.id_proyecto
+  if (!idProyecto) return
+  guardandoJornadas.value = true
+  try {
+    let targetIdEdp = idEdpActivo.value
+    if (!targetIdEdp) {
+      const resEmit = await apiAxios.post('/operaciones/edp/emitir-corte', {
+        id_proyecto: idProyecto,
+        reportes_ids: reportesSeleccionadosBorrador.value,
+        tipo_emision: props.edpData?.tipo_emision || 'CIERRE_MENSUAL',
+        naturaleza_edp: 'DE_COBRO',
+        observaciones: observacionesEdpLocal.value || '',
+        fecha_corte_inicio: formFechasEdp.value.fecha_corte_inicio || undefined,
+        fecha_corte_fin: formFechasEdp.value.fecha_corte_fin || undefined
+      })
+      targetIdEdp = resEmit.data?.data?.id_edp || null
+    } else {
+      await apiAxios.put(`/operaciones/edp/${targetIdEdp}/jornadas`, {
+        reportes_ids: reportesSeleccionadosBorrador.value,
+        id_user: currentUser.value?.id_user || 1
+      })
+    }
+    if (props.edpData && targetIdEdp && !props.edpData.id_edp) {
+      props.edpData.id_edp = targetIdEdp
+    }
+    pdfPreviewTimestampEdp.value = Date.now()
+    emit('edp-actualizado', targetIdEdp ? { id_edp: targetIdEdp } : undefined)
+    alert(`✅ Jornadas del Estado de Pago actualizadas (${reportesSeleccionadosBorrador.value.length} reportes).`)
+  } catch (err) {
+    console.error('Error actualizando jornadas del borrador:', err)
+    alert('❌ No se pudieron actualizar las jornadas: ' + (err.response?.data?.message || err.message))
+  } finally {
+    guardandoJornadas.value = false
+  }
+}
+
+const restaurarLineasDesdeCotizacion = async () => {
+  if (!idEdpActivo.value) return
+  if (!window.confirm('¿Descartar los cambios manuales en las líneas y recargar directamente desde la cotización vigente?')) return
+  restaurandoCotizacion.value = true
+  try {
+    const { data } = await apiAxios.delete(`/operaciones/edp/${idEdpActivo.value}/edicion-manual`, {
+      data: { id_user: currentUser.value?.id_user || 1 }
+    })
+    if (data?.success) {
+      modoAjusteTesoreria.value = false
+      pdfPreviewTimestampEdp.value = Date.now()
+      emit('edp-actualizado', { id_edp: idEdpActivo.value })
+      alert('✅ Líneas restauradas desde la cotización vigente.')
+    }
+  } catch (err) {
+    console.error('Error restaurando líneas desde cotización:', err)
+    alert('❌ Error al restaurar líneas: ' + (err.response?.data?.message || err.message))
+  } finally {
+    restaurandoCotizacion.value = false
   }
 }
 
@@ -2705,9 +3033,10 @@ const sincronizarCobroDesdeIts = async () => {
       const edicionLibre = its.categorias_sin_costo?.edicion_libre_v1 || {}
       const nuevasLineas = []
 
-      const lineasComerciales = Array.isArray(props.edpData?.lineas_cotizadas) && props.edpData.lineas_cotizadas.length > 0
-        ? props.edpData.lineas_cotizadas
-        : (props.edpData?.proyecto?.json_field?.crm_v1?.lineas_servicio || [])
+      const crmLineas = props.edpData?.proyecto?.json_field?.crm_v1?.lineas_servicio
+      const lineasComerciales = (Array.isArray(crmLineas) && crmLineas.length > 0)
+        ? crmLineas
+        : (Array.isArray(props.edpData?.lineas_cotizadas) ? props.edpData.lineas_cotizadas : [])
 
       const construirTextosComerciales = (lc, fallbackDesc, fallbackSub = '') => {
         if (!lc) {
@@ -2745,20 +3074,20 @@ const sincronizarCobroDesdeIts = async () => {
         return noTraslados[0] || lineasComerciales.find(l => !String(l.tipo || '').toUpperCase().includes('TRASLADO')) || null
       }
 
-      // 1. Servicio fijo o valor fijo pactado
+      // 1. Servicio fijo o valor fijo pactado (cruzando por monto y sin pisar traslados)
       const vFijo = Number(edicionLibre.total_ingresos_fijo || its.valor_fijo_pactado || (its.es_valor_fijo ? its.total_ingresos_horas : 0)) || 0
       if (vFijo > 0) {
         const lcFijo = lineasComerciales.find(l => {
           const u = String(l.unidad || '').toUpperCase()
           const t = String(l.tipo || '').toUpperCase()
           return u.includes('FIJO') || u.includes('ALZADA') || (t.includes('FIJO') && !t.includes('TRASLADO'))
-        })
+        }) || lineasComerciales.find(l => Number(l.valorUnitario ?? l.valor_unitario ?? 0) === vFijo)
         const txtFijo = construirTextosComerciales(lcFijo, 'Servicio Valor Fijo / Suma Alzada')
         nuevasLineas.push({
           descripcion: txtFijo.descripcion,
           subtitulo: txtFijo.subtitulo,
           tipo: lcFijo?.tipo || 'EQUIPO',
-          unidad: 'Valor Fijo',
+          unidad: lcFijo?.unidad || 'Valor Fijo',
           cantidad: 1,
           valorUnitario: vFijo,
           monto_subtotal: vFijo,
@@ -3341,12 +3670,11 @@ const getUrlArchivoAdjunto = (archivo) => {
   return '#'
 }
 
-// Previsualización + PIN FES Integrado (Circuito 2 Pasos EDP / 1 Paso Informativo)
+// Previsualización + PIN FES Integrado (Circuito 2 Pasos Desacoplados EDP / 1 Paso Informativo)
 const abrirModalPinFes = async (paso = null) => {
   const pasoTarget = esInformativo.value ? 1 : (Number(paso) || pasoSugeridoFirma.value || 1)
-  if (pasoTarget === 2 && !tieneFacturaSubidaModal.value && !formFactura.value.factura_numero) {
-    alert('⚠️ Antes de firmar el Hito 2 de Contabilidad, debes subir al menos un PDF de Factura DTE generada en Laudus.')
-    irABloqueFacturaYSubir()
+  if ((pasoTarget === 2 || pasoTarget === 3) && !esAprobadorContabilidad.value) {
+    alert('🔒 Segregación de Funciones: La Aprobación Formal FES de Contabilidad corresponde exclusivamente a Maritza Seguel o Administración.')
     return
   }
   forzarFirmaEnPreview.value = true
@@ -3439,19 +3767,20 @@ const procesarFirmaComercial = async () => {
   pinError.value = ''
 
   try {
+    // Segregación de funciones: Hito 2 exclusivo de Aprobación Contabilidad (Maritza / Admin)
+    if (!esInformativo.value && Number(pasoFirmaSeleccionado.value) === 2 && !esAprobadorContabilidad.value) {
+      pinError.value = 'Segregación de Funciones: La Aprobación Formal FES de Contabilidad corresponde exclusivamente a Maritza Seguel o Administración.'
+      procesandoFirma.value = false
+      return
+    }
+
     // Si es Paso 2 (Contabilidad) y hay datos de una factura nueva en el formulario pendiente de guardar, persistirla primero
-    if (!esInformativo.value && Number(pasoFirmaSeleccionado.value) === 2) {
-      if (formFactura.value.factura_numero) {
-        await persistirFacturaSoporte(false)
-        facturaRecienGuardada.value = true
-        formFactura.value.factura_numero = ''
-        formFactura.value.archivo = null
-        formFactura.value.observaciones = ''
-      } else if (!tieneFacturaSubidaModal.value) {
-        pinError.value = 'Debes subir primero el PDF de al menos una Factura Laudus antes de firmar.'
-        procesandoFirma.value = false
-        return
-      }
+    if (!esInformativo.value && Number(pasoFirmaSeleccionado.value) === 2 && formFactura.value.factura_numero) {
+      await persistirFacturaSoporte(false)
+      facturaRecienGuardada.value = true
+      formFactura.value.factura_numero = ''
+      formFactura.value.archivo = null
+      formFactura.value.observaciones = ''
     }
 
     const pinHash = await sha256Hex(pin)

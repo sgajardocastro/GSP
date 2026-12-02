@@ -215,3 +215,21 @@ Gate: **100% PASA** en DEV antes de desplegar a PROD. Además: build de la PWA c
 3. **Impacto en PWA (`Surveys.vue` y `ReportDiarioIzaje.vue`) y Control PMO:**
    - **PWA Operador:** Si tiene un turno activo `< 12 horas` (diurno o nocturno), entra directo a cerrarlo y firmarlo. Si el turno anterior ya superó las `12 horas` o ayer no se hizo report, amanece directo en la página del nuevo día sin bloqueos `409`.
    - **Control de Gestión (PMO) / EDP:** Los registros en `'CERRADO_POR_DEFECTO'` aparecen en Torre de Control / Control en Vivo con alerta ámbar `⚠️ Cierre por Defecto (Revisar / Papel)` y requieren validación PMO con PIN FES (o anulación si no hubo faena) antes de poder incluirse en un EDP `DE_COBRO`.
+
+### 6.5. `INV-17`: Reporte Interno Administrativo Opcional en Servicios RENTAL (`REQ-1209`)
+1. **Propósito Operacional:**
+   - En servicios `RENTAL` (`sin_operador = true`), el cobro al mandante es corrido sin necesidad de reports comerciales. Sin embargo, Operaciones puede registrar de forma **100% opcional** un **Reporte Interno Administrativo** (`es_reporte_interno = true`) para trazabilidad interna de patio, entrega, inspección o soporte técnico.
+2. **Los 5 Eslabones E2E (`REQ-1209` — Reporte Interno):**
+   - **Eslabón 1 — Captura en UI (PWA y Consola Web):**
+     - En OTs `RENTAL`, la creación de reportes es opcional (`0` reports requeridos). Si se registra un Reporte Interno Administrativo, permite **cierre directo en 1 paso sin firma del mandante**.
+   - **Eslabón 2 — Contrato API (`reportDiarioController.js`, `proyectoController.js`):**
+     - Los endpoints de creación/cierre aceptan `es_reporte_interno: true` omitiendo firma de cliente cuando aplica.
+     - `cerrarOperacionProyecto` y las transiciones de estado **jamás bloquean** una OT `RENTAL` por ausencia de reports ni por existencia de reportes internos.
+     - Los reportes con `es_reporte_interno = true` quedan **estrictamente excluidos** de la bolsa de cobros EDP (`estadoPagoController.js`).
+   - **Eslabón 3 — Persistencia Relacional PostgreSQL (`tedp_reporte_avance`):**
+     - Columna `tedp_reporte_avance.es_reporte_interno BOOLEAN NOT NULL DEFAULT false`.
+     - Todo report comercial estándar mantiene `es_reporte_interno = false`; todo reporte administrativo interno persiste `es_reporte_interno = true`.
+   - **Eslabón 4 — Visualización Interna en Consola Web:**
+     - Torre de Control / Control en Vivo identifica los registros con `es_reporte_interno = true` mediante insignia `Reporte Interno (No Facturable)` y no levanta alertas de pendiente de cobro ni bloqueo de cierre.
+   - **Eslabón 5 — Salida en Documentos Oficiales PDF / Correo (`edpPdfService.js`, `reportDiarioPdfService.js`):**
+     - Los reportes con `es_reporte_interno = true` quedan **100% excluidos** de los PDFs oficiales de EDP y dossiers enviados al cliente.

@@ -1323,3 +1323,52 @@ Para permitir la validación operativa en el ambiente de desarrollo (`DEV`) junt
 3. **Conmutación Instantánea Sin Pérdida (Round-Trip Safe):**
    - Cambiar de `'arbol'` a `'clasico'` o viceversa en cualquier momento sincroniza en memoria `serviciosArbol.value` $\leftrightarrow$ `lines.value`.
    - Todas las validaciones de guardado (`guardarOportunidad`), emisión de PDF (`generarPDF`) y paso a Operaciones (`generarRequerimiento`) operan indistintamente desde ambas vistas gracias a la proyección sincronizada en `lines.value`.
+
+---
+
+## 27. Bloque Canónico de Datos para Transferencia Bancaria en Cotización PDF (`REQ-1208`)
+
+1. **Ubicación Canónica en el Documento:**
+   - En el motor de compilación HTML-to-PDF (`generarCotizacionVersion` en `proyectoModel.js`), inmediatamente después de la sección de *Exclusiones y Condiciones Especiales* y previo al bloque de cierre confidencial (`footer`), se renderiza de forma obligatoria el recuadro formal de recaudación.
+
+2. **Diseño y Estructura Bimodal (Scotiabank + Santander):**
+   - Una tabla con borde sólido y tipografía formal de alta legibilidad, compuesta por:
+     - **Cabecera Principal:** `Datos para Transferencia Bancaria` (texto centrado en negrita, mayúsculas).
+     - **Columna 1 (Scotiabank):**
+       - `CUENTA CORRIENTE: 3640004917`
+       - `BANCO: SCOTIABANK`
+       - `RUT: 52.004.162-1`
+       - `NOMBRE: ARRIENDO SAN PABLO EIRL`
+     - **Columna 2 (Santander):**
+       - `CUENTA CORRIENTE: 92158136`
+       - `BANCO: SANTANDER`
+       - `RUT: 52.004.162-1`
+       - `NOMBRE: ARRIENDO SAN PABLO EIRL`
+     - **Fila Inferior de Comprobante:**
+       - `ENVIAR COMPROBANTE A: [email_ejecutivo_comercial] con copia a gerencia@arriendosanpablo.cl`.
+
+---
+
+## 28. Categoría RENTAL Diario y Mensual — Cobro Corrido Sin Report (`REQ-1209`)
+
+1. **Principio de Negocio Inmutable:**
+   - **"Si es sin operador es RENTAL y se cobra de corrido sin Report."**
+   - Todo servicio de arriendo de maquinaria o equipamiento sin operador (`sin_operador = true`, `linea_servicio = 'RENTAL'`) se estructura comercialmente para devengar por tiempo calendario corrido, sin requerir reports diarios de faena firmados por el mandante para su liquidación en ITS o EDP.
+
+2. **Los 5 Eslabones E2E (`REQ-1209` — Preventa & Estructurador):**
+   - **Eslabón 1 — Captura en UI (`GestorOportunidades.vue`):**
+     - Categoría `RENTAL` seleccionable tanto en la **Vista Clásica (Plana)** como en la **Vista Árbol por Servicios** (conmutación round-trip segura entre `serviciosArbol` y `lines`).
+     - Al seleccionar categoría `RENTAL` (o marcar `sin_operador = true`), la línea fija automáticamente `linea_servicio = 'RENTAL'`, `sin_operador = true` y habilita las unidades de cobro:
+       - `Valor Fijo Diario`: `Subtotal = cantidad_dias * valor_unitario` (o `cantidad * dias * valor_unitario` según dotación).
+       - `Valor Fijo Mensual`: `Subtotal = cantidad_meses * valor_unitario`, bajo la regla base fija inmutable **`1 mes = 30 días`**.
+   - **Eslabón 2 — Contrato API (`POST /api/proyectos`, `PUT /api/proyectos/:id`):**
+     - El payload de líneas de servicio (`items` / `servicios`) transporta explícitamente `categoria: 'RENTAL'`, `linea_servicio: 'RENTAL'`, `sin_operador: true`, `unidad_cobro` (`'Valor Fijo Diario'` | `'Valor Fijo Mensual'`), `cantidad`, `valor_unitario` y `subtotal`.
+   - **Eslabón 3 — Persistencia Relacional PostgreSQL (`tequ_categoria`, `tequ_subcategoria`, `tpry_proyecto`):**
+     - Catálogo maestro `tequ_categoria` con categoría activa `'RENTAL'` y sus subcategorías en `tequ_subcategoria` (`'EQUIPO RENTAL SIN OPERADOR'`, `'PLATAFORMA / ALZAHOMBRE RENTAL'`, `'GENERADOR / APOYO RENTAL'`).
+     - Persistencia de la estructura comercial en `tpry_proyecto` y sus líneas asociadas preservando `linea_servicio = 'RENTAL'` y `sin_operador = true` en el handoff a Operaciones.
+   - **Eslabón 4 — Visualización Interna en Consola Web:**
+     - En el Gestor de Oportunidades y en Torre de Control, las OTs con líneas `RENTAL` exhiben el distintivo de modalidad `RENTAL (Sin Operador / Cobro Corrido)` con sus tarifas diaria o mensual (base 30 días).
+   - **Eslabón 5 — Salida en Documentos Oficiales PDF / Correo (`generarCotizacionVersion`):**
+     - La cotización PDF renderiza las líneas `RENTAL` indicando claramente la modalidad sin operador, la unidad (`Valor Fijo Diario` o `Valor Fijo Mensual (Base 30 días)`), el valor unitario y el subtotal neto.
+     - **Invariante de Resolución No-Nula (`INV-COT-RENTAL-01`):** En `proyectoModel.generarCotizacionVersion` y `motorValorizacionService.calcularSubtotalNodo`, la lectura de `cantidad_dias`, `cantidad_meses` y `cantidad_horas` evalúa explícitamente `!== undefined && !== null` antes de hacer fallback a `cantidad` (o rango `fecha_plan_ini`..`fecha_plan_fin` en `Valor Fijo Diario`), y `utils/lineaCobroUnico.js` jamás clasifica unidades periódicas (`DIARI`, `DIA`, `SEMAN`, `MES`, `MENSUAL`) como cobro único.
+

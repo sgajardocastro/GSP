@@ -160,7 +160,8 @@ function buildItsHtml(data) {
       const s = String(l.subcategoria || '').toUpperCase();
       const d = String(l.descripcion || l.concepto || '').toUpperCase();
       const u = String(l.unidad || '').toUpperCase();
-      const esF = u.includes('FIJO') || u.includes('SUMA ALZADA') || t.includes('FIJO') || d.includes('VALOR FIJO');
+      const esPer = u.includes('DIARI') || u === 'DIA' || u === 'DÍA' || u.includes('MES') || u.includes('MENSUAL') || u.includes('SEMAN');
+      const esF = !esPer && (u.includes('FIJO') || u.includes('SUMA ALZADA') || t.includes('FIJO') || d.includes('VALOR FIJO'));
       const esTr = t.includes('TRASLADO') || t.includes('FLETE') || u.includes('FLETE') || u.includes('TRASLADO') || d.includes('FLETE') || d.includes('TRASLADO');
       const esSec = Boolean(l.id_linea_servicio_padre || t.includes('PERSONAL') || s.includes('RIGGER') || d.includes('RIGGER') || ['OTROS', 'ACCESORIO', 'HIJO_COMERCIAL', 'PERSONAL'].includes(String(l.rol_nodo || '').toUpperCase()));
       return esF && !esTr && esSec;
@@ -256,10 +257,21 @@ function buildItsHtml(data) {
   };
 
   const formatearHrsMinEquipo = (eqObj, lMatch) => {
-    if (eqObj?.horas_minimas) return eqObj.horas_minimas;
+    const unid = String(lMatch?.unidad || lMatch?.unidad_cobro || lineaMensual?.unidad || '').toUpperCase();
+    const esHorasMes = unid.includes('MES') && (unid.includes('HORA') || unid.includes('MINIMA') || unid.includes('MÍNIMA') || unid.includes('BOLSA'));
+    if (esHorasMes) {
+      const hrsMes = Number(
+        lMatch?.pisoMinimo || lMatch?.piso_minimo || lMatch?.horas_minimas || lMatch?.cantidad_horas ||
+        lineaMensual?.pisoMinimo || lineaMensual?.cantidad_horas ||
+        crmV1?.horas_mes_minimas ||
+        (Number(its?.horas_minimas_pactadas) > 12 ? its.horas_minimas_pactadas : 180)
+      ) || 180;
+      return `${hrsMes} HORAS MENSUALES`;
+    }
+    if (eqObj?.horas_minimas && eqObj.horas_minimas !== 'MODALIDAD MENSUAL') return eqObj.horas_minimas;
     if (esValorFijo) return 'NO APLICA (VALOR FIJO)';
-    const unid = String(lMatch?.unidad || lMatch?.unidad_cobro || '').toUpperCase();
-    if (unid.includes('MES') || esModalidadMensual) return 'MODALIDAD MENSUAL';
+    if (unid.includes('MES') || esModalidadMensual) return 'MODALIDAD MENSUAL (BASE 30D)';
+    if (!unid.includes('HORA') && (unid.includes('DIARI') || unid === 'DIA' || unid === 'DÍA')) return 'MODALIDAD RENTAL DIARIO';
     if (unid.includes('FIJO') || unid.includes('SUMA ALZADA')) return 'NO APLICA (VALOR FIJO)';
     const hrs = Number(lMatch?.pisoMinimo || lMatch?.piso_minimo || lMatch?.horas_minimas || lMatch?.cantidad_horas || (Number(its?.horas_minimas_pactadas) > 0 ? its.horas_minimas_pactadas : 8));
     return `${hrs} HORAS DIARIAS`;
@@ -267,16 +279,19 @@ function buildItsHtml(data) {
 
   const formatearValorHoraEquipo = (eqObj, lMatch, jMatch) => {
     if (esValorFijo) return '— (VALOR FIJO)';
-    const unid = String(lMatch?.unidad || lMatch?.unidad_cobro || '').toUpperCase();
-    if (unid.includes('FIJO') || unid.includes('SUMA ALZADA')) return '— (VALOR FIJO)';
+    const unid = String(lMatch?.unidad || lMatch?.unidad_cobro || lineaMensual?.unidad || '').toUpperCase();
+    if ((unid.includes('FIJO') || unid.includes('SUMA ALZADA')) && !unid.includes('DIARI') && !unid.includes('MES')) return '— (VALOR FIJO)';
     const lCompatible = lMatch && esCompatibleFamiliaEquipo(lMatch, eqObj);
     const val = Number(
       (eqObj?.valor_hora !== undefined && eqObj?.valor_hora !== null && Number(eqObj.valor_hora) > 0)
         ? eqObj.valor_hora
         : ((lCompatible ? (lMatch.valorUnitario || lMatch.precio_unitario || lMatch.valor_unitario) : 0) || jMatch?.tarifa_hora || (lMatch?.valorUnitario || lMatch?.precio_unitario || lMatch?.valor_unitario) || valorHora || 0)
     );
+    const esHorasMes = unid.includes('MES') && (unid.includes('HORA') || unid.includes('MINIMA') || unid.includes('MÍNIMA') || unid.includes('BOLSA'));
+    if (esHorasMes) return `$${formatCLP(val)} / HR`;
     if (unid.includes('MES') || esModalidadMensual) return `$${formatCLP(val)} / MES`;
-    return `$${formatCLP(val)}`;
+    if (!unid.includes('HORA') && (unid.includes('DIARI') || unid === 'DIA' || unid === 'DÍA')) return `$${formatCLP(val)} / DÍA`;
+    return `$${formatCLP(val)} / HR`;
   };
 
   const esEquipoOperativoCheck = (eqObj, lMatch) => {
@@ -496,7 +511,7 @@ function buildItsHtml(data) {
     // 3. Monto Viático (Escala tabular: < 8h = $0; 8h = $7.000; +$1.000/h extra, tope $18.000)
     const hrsViatNum = minViat / 60;
     const hRed = Math.round(hrsViatNum);
-    const viaticoMonto = hRed < 8 ? 0 : Math.min(18000, 7000 + (hRed - 8) * 1000);
+    const viaticoMonto = (j.aplica_viatico === false || hRed < 8) ? 0 : Math.min(18000, 7000 + (hRed - 8) * 1000);
     totViaticosMonto += viaticoMonto;
 
     const hrsRep = Number(j.horas_report || 0);
@@ -534,7 +549,7 @@ function buildItsHtml(data) {
     const glosaExtra = glosaTexto ? `<br/><span style="font-size: 7.5px; color: #0284c7; font-weight: 700;">${glosaTexto}</span>` : '';
     const tipoServicioLabel = esViajeJornada
       ? `Registro de Viaje${j.tipo_viaje ? `<br/><span style="font-size: 7.5px; color: #475569; font-weight: bold;">(${String(j.tipo_viaje).replace(/_/g, ' ')})</span>` : ''}${j.comentario_viaje ? `<br/><span style="font-size: 7px; color: #64748b; font-style: italic;">${j.comentario_viaje}</span>` : ''}${glosaExtra}`
-      : `${((esValorFijo || String(j.tipo_servicio || '').includes('Fijo')) ? 'Valor Fijo' : (j.tipo_servicio || 'Hora'))}${glosaExtra}`;
+      : `${((esValorFijo || (String(j.tipo_servicio || '').includes('Fijo') && !String(j.tipo_servicio || '').toUpperCase().includes('DIARI') && !String(j.tipo_servicio || '').toUpperCase().includes('MES'))) ? 'Valor Fijo' : (j.tipo_servicio || 'Hora'))}${glosaExtra}`;
 
     const condTexto = j.conductor_nombre ||
       edicionLibreMeta?.conductores?.[j.id_jornada] ||
@@ -637,7 +652,10 @@ function buildItsHtml(data) {
 
   const sumMonto = (arr) => (arr || []).reduce((acc, r) => acc + getRowAmount(r), 0);
 
-  const totAlim = sumMonto(alimRows) || totViaticosMonto;
+  const tieneAlimGuardado = Array.isArray(costos?.alimentacion) && costos.alimentacion.length > 0;
+  const totAlim = tieneAlimGuardado
+    ? sumMonto(alimRows)
+    : (pensionRows.length > 0 ? 0 : totViaticosMonto);
   const totPeajes = sumMonto(peajesRows);
   // INV-PEN-01 & INV-PEN-04: totPensionGsp entra al balance P&L GSP; totPensionMandante es passthrough reembolsable
   const totPensionGsp = pensionRows.reduce((acc, r) => acc + r._pen.gsp, 0);
@@ -1059,6 +1077,20 @@ function buildItsHtml(data) {
       ? Number(its.total_ingresos_fletes)
       : valorFlete;
   }
+  const esRentalIts = Boolean(its?.es_rental) || (jornadas || []).some(
+    j => j.es_arriendo_rental || String(j.tipo_servicio || '').toUpperCase().includes('RENTAL')
+  );
+  const tieneJornadasOperador = (jornadas || []).some(
+    j => !j.es_oculta &&
+      !j.es_arriendo_rental &&
+      !String(j.tipo_servicio || '').toUpperCase().includes('RENTAL') &&
+      !String(j.tipo_servicio || '').toLowerCase().includes('flete') &&
+      !String(j.tipo_servicio || '').toLowerCase().includes('traslado') &&
+      j.tipo_servicio !== 'Registro de Viaje'
+  );
+  const jornadasRentalList = (jornadas || []).filter(j => !j.es_oculta && (j.es_arriendo_rental || String(j.tipo_servicio || '').toUpperCase().includes('RENTAL')));
+  const diasRentalPdf = Number(its?.periodo_rental?.dias_cobrados || jornadasRentalList.reduce((acc, j) => acc + Number(j.horas_report || 0), 0) || totalHoras || 1);
+
   const totalCostos = Number(its?.total_costos_operacionales) || (totAlim + totPeajes + totPension + totMovil + totPext + totFeriados + totSubcont + totExtra + totComb + totCostoOperadores);
   const utilidad = (its?.utilidad_bruta !== undefined && its?.utilidad_bruta !== null && Number(its?.total_ingresos_facturables) === totalVenta)
     ? Number(its.utilidad_bruta)
@@ -1343,7 +1375,48 @@ function buildItsHtml(data) {
         </table>
     </div>
 
-    <!-- 2. CONTROL DE FLOTA Y VALIDACION DE HORAS -->
+    <!-- 2. CONTROL DE FLOTA Y VALIDACION DE HORAS / RENTAL -->
+    ${(esRentalIts && !tieneJornadasOperador) ? `
+    <div style="margin-bottom: 10px;">
+        <div style="font-size: 10.5px; font-weight: 900; text-transform: uppercase; background-color: #f0f9ff; color: #0369a1; padding: 5px 8px; border: 1px solid #bae6fd; border-bottom: none; letter-spacing: 0.3px;">
+            2. CONTROL DE FLOTA Y PERÍODO DE ARRIENDO CORRIDO (MODALIDAD RENTAL — SIN OPERADOR)
+        </div>
+        <table style="width: 100%; border-collapse: collapse; font-size: 9px; border: 1px solid #cbd5e1;">
+            <thead>
+                <tr style="background-color: #f8fafc; font-weight: 700; text-transform: uppercase; color: #475569; border-bottom: 1px solid #cbd5e1; font-size: 8.5px;">
+                    <th style="padding: 4px 6px; text-align: center; border-right: 1px solid #cbd5e1;">Desde</th>
+                    <th style="padding: 4px 6px; text-align: center; border-right: 1px solid #cbd5e1;">Hasta</th>
+                    <th style="padding: 4px 6px; text-align: center; border-right: 1px solid #cbd5e1;">Equipo / Patente</th>
+                    <th style="padding: 4px 6px; text-align: left; border-right: 1px solid #cbd5e1;">Detalle Período</th>
+                    <th style="padding: 4px 6px; text-align: center; border-right: 1px solid #cbd5e1;">Días Corridos</th>
+                    <th style="padding: 4px 6px; text-align: right; border-right: 1px solid #cbd5e1;">Subtotal Neto</th>
+                    <th style="padding: 4px 6px; text-align: center;">Referencia</th>
+                </tr>
+            </thead>
+            <tbody>
+                ${(jornadasRentalList.length > 0 ? jornadasRentalList : [{
+                  fecha_inicio: its?.periodo_rental?.fecha_inicio || fIni,
+                  fecha_fin: its?.periodo_rental?.fecha_fin || fFin,
+                  patente: jorGruaReal?.patente || 'RENTAL',
+                  glosa_fila: 'Arriendo Corrido RENTAL (Base Mes Comercial = 30 días)',
+                  horas_report: diasRentalPdf,
+                  subtotal: ingresoHoras,
+                  numero_report: `RENTAL-${diasRentalPdf}D`
+                }]).map(jr => `
+                <tr style="border-bottom: 1px solid #e2e8f0;">
+                    <td style="padding: 4px 6px; text-align: center; font-family: monospace; border-right: 1px solid #cbd5e1;">${formatDateCL(jr.fecha_inicio || jr.fecha) || fIni}</td>
+                    <td style="padding: 4px 6px; text-align: center; font-family: monospace; border-right: 1px solid #cbd5e1;">${formatDateCL(jr.fecha_fin || its?.periodo_rental?.fecha_fin) || fFin}</td>
+                    <td style="padding: 4px 6px; text-align: center; font-weight: bold; border-right: 1px solid #cbd5e1;">${jr.patente || 'RENTAL'}</td>
+                    <td style="padding: 4px 6px; text-align: left; border-right: 1px solid #cbd5e1;">${jr.glosa_fila || 'Arriendo Corrido RENTAL'}</td>
+                    <td style="padding: 4px 6px; text-align: center; font-family: monospace; font-weight: bold; border-right: 1px solid #cbd5e1;">${Number(jr.horas_report || diasRentalPdf)} d</td>
+                    <td style="padding: 4px 6px; text-align: right; font-family: monospace; font-weight: bold; border-right: 1px solid #cbd5e1;">$${formatCLP(jr.subtotal || 0)}</td>
+                    <td style="padding: 4px 6px; text-align: center; font-family: monospace;">${jr.numero_report || 'RENTAL'}</td>
+                </tr>
+                `).join('')}
+            </tbody>
+        </table>
+    </div>
+    ` : `
     <div style="margin-bottom: 10px;">
         <div style="font-size: 10.5px; font-weight: 900; text-transform: uppercase; background-color: #f1f5f9; color: #0f172a; padding: 5px 8px; border: 1px solid #cbd5e1; border-bottom: none; letter-spacing: 0.3px;">
             2. CONTROL DE FLOTA Y VALIDACION DE HORAS
@@ -1381,6 +1454,7 @@ function buildItsHtml(data) {
             </tbody>
         </table>
     </div>
+    `}
 
     <!-- 3. PLANILLA DE COSTOS OPERACIONALES A PAGAR (PARA CONTABILIDAD) -->
     <div style="margin-bottom: 12px;">
@@ -1421,7 +1495,7 @@ function buildItsHtml(data) {
                                     </tr>
                                 ` : `
                                     <tr style="border-bottom: 1px solid #f1f5f9;">
-                                        <td style="padding: 3px 5px; font-weight: bold;">1. Ingresos Horas Trabajadas</td>
+                                        <td style="padding: 3px 5px; font-weight: bold;">${(esRentalIts && !tieneJornadasOperador) ? `1. Arriendo Corrido RENTAL (${diasRentalPdf} días)` : '1. Ingresos Horas Trabajadas'}</td>
                                         <td style="padding: 3px 5px; text-align: right; font-weight: 800;">$${formatCLP(ingresoHoras)} (${getPct(ingresoHoras)}%)</td>
                                     </tr>
                                     <tr style="border-bottom: 1px solid #f1f5f9;">

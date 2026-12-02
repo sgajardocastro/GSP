@@ -744,11 +744,48 @@
           </div>
         </v-card>
 
-        <!-- FORMULARIO DE CONFORMIDAD Y FIRMA TÁCTIL MANDANTE -->
+        <!-- SWITCH REGISTRO INTERNO ADMINISTRATIVO (INV-17 / REQ-1209) -->
         <v-card
-          class="pa-5 rounded-3xl border-2 border-emerald-500/60 text-white shadow-2xl"
+          class="pa-4 rounded-3xl border-2 text-white shadow-xl"
+          :class="form.es_reporte_interno ? 'border-indigo-400/70' : 'border-slate-700/80'"
           style="background-color: #0b1120;"
         >
+          <label class="d-flex align-center justify-space-between cursor-pointer select-none ga-3">
+            <div>
+              <div class="text-sm font-black text-indigo-300">
+                Registro Interno Administrativo (Sin firma cliente — Opcional)
+              </div>
+              <div class="text-xs text-slate-400 mt-0.5">
+                {{ esServicioRental ? 'Servicio RENTAL: activado por defecto para control interno (No facturable en EDP).' : 'Activa esta opción si el registro es solo para trazabilidad interna sin firma de mandante.' }}
+              </div>
+            </div>
+            <input
+              v-model="form.es_reporte_interno"
+              type="checkbox"
+              class="w-6 h-6 rounded text-indigo-500 focus:ring-indigo-400 cursor-pointer shrink-0"
+            />
+          </label>
+        </v-card>
+
+        <!-- FORMULARIO DE CONFORMIDAD Y FIRMA TÁCTIL MANDANTE -->
+        <v-card
+          class="pa-5 rounded-3xl border-2 text-white shadow-2xl"
+          :class="form.es_reporte_interno ? 'border-indigo-500/60' : 'border-emerald-500/60'"
+          style="background-color: #0b1120;"
+        >
+          <template v-if="form.es_reporte_interno">
+            <div class="d-flex align-center ga-3 mb-3">
+              <span class="text-3xl">📋</span>
+              <div>
+                <div class="text-xl font-black text-indigo-300">Cierre Interno Administrativo</div>
+                <div class="text-sm text-slate-300 font-medium">Sin firma del cliente mandante (1 paso)</div>
+              </div>
+            </div>
+            <div class="mb-3 p-3.5 rounded-xl bg-indigo-950/60 border border-indigo-400/50 text-xs text-indigo-200 font-bold">
+              🔒 Modo Registro Interno activo: se exime la firma presencial del cliente y no requiere contingencia. Este registro queda excluido de EDP/Facturación.
+            </div>
+          </template>
+          <template v-else>
           <div class="d-flex align-center ga-3 mb-4">
             <span class="text-3xl">✍️</span>
             <div>
@@ -830,6 +867,7 @@
           <div v-else class="mb-2.5 p-3 rounded-xl bg-amber-950/60 border border-amber-500/50 text-center text-xs text-amber-200 font-bold">
             🔒 Firma presencial eximida por contingencia en terreno. Puede cerrar el report directamente.
           </div>
+          </template>
 
           <div class="text-xs text-slate-300 text-center my-3 bg-slate-900/90 py-2.5 px-3 rounded-xl border border-white/10 font-medium">
             🛰️ Al sellar se capturará geoposición GPS inmutable y estampa de tiempo oficial.
@@ -1000,6 +1038,13 @@ const horometroMinimoInicio = ref(0)
 const contingenciaSinFirma = ref(false)
 const motivoSinFirmaCliente = ref('')
 
+const esServicioRental = computed(() => {
+  const p = proyecto.value || {}
+  const crm = p.json_field?.crm_v1 || {}
+  const linea = String(p.linea_negocio || p.linea_servicio || p.categoria_servicio || crm.categoria_servicio || crm.linea_servicio || p.tipo_ot || '').toUpperCase()
+  return Boolean(p.es_rental || p.sin_operador || crm.sin_operador || linea === 'RENTAL' || linea.includes('RENTAL'))
+})
+
 const esLineaProfesional = computed(() => {
   const linea = String(proyecto.value?.linea_negocio || proyecto.value?.tipo_ot || '').toUpperCase()
   return linea === 'PROFESIONAL' || linea === 'OT-STAFF' || Boolean(proyecto.value?.es_solo_staff)
@@ -1061,7 +1106,8 @@ const form = reactive({
   cliente_nombre: '',
   cliente_rut: '',
   cliente_cargo: 'Supervisor en Obra',
-  cliente_firma_canvas_base64: ''
+  cliente_firma_canvas_base64: '',
+  es_reporte_interno: false
 })
 
 const snackbar = reactive({
@@ -1081,6 +1127,36 @@ const equipoSeleccionado = computed(() => {
 })
 
 const operadorNombre = computed(() => {
+  // SPEC-144 INV-REP-RELEVO-01: Si el usuario en sesión es parte de los operadores de la OT/equipo, prioridad 1 absoluta
+  const uidSes = Number(idUserSesion() || 0)
+  if (uidSes > 0) {
+    const matchSesion = personas.value.find(p => Number(p.id_user) === uidSes && (
+      (p.rol_asignado || p.cargo || '').toUpperCase().includes('OPERADOR') ||
+      (p.rol_asignado || p.cargo || '').toUpperCase().includes('CHOFER') ||
+      (p.rol_asignado || p.cargo || '').toUpperCase().includes('CONDUCTOR') ||
+      (p.rol_asignado || p.cargo || '').toUpperCase().includes('MAQUINISTA')
+    ))
+    if (matchSesion) {
+      return `${matchSesion.name_frst || ''} ${matchSesion.apellido_pat || ''}`.trim()
+    }
+  }
+
+  // SPEC-144 INV-REP-RELEVO-02: Búsqueda por vigencia temporal de turno (fecha_reporte)
+  const fechaRef = form.fecha_reporte || fechaHoyChile()
+  if (fechaRef) {
+    const opTurno = personas.value.find(p => {
+      const r = (p.rol_asignado || p.cargo || '').toUpperCase()
+      const esOp = r.includes('OPERADOR') || r.includes('CHOFER') || r.includes('CONDUCTOR') || r.includes('MAQUINISTA')
+      if (!esOp) return false
+      const ini = p.fecha_plan_ini ? String(p.fecha_plan_ini).slice(0, 10) : ''
+      const fin = p.fecha_plan_fin ? String(p.fecha_plan_fin).slice(0, 10) : ''
+      return (!ini || fechaRef >= ini) && (!fin || fechaRef <= fin)
+    })
+    if (opTurno) {
+      return `${opTurno.name_frst || ''} ${opTurno.apellido_pat || ''}`.trim()
+    }
+  }
+
   if (equipoSeleccionado.value?.operador_nombre) {
     return equipoSeleccionado.value.operador_nombre
   }
@@ -1235,6 +1311,7 @@ const restaurarBorradorFormulario = () => {
       if (f.cliente_rut) form.cliente_rut = f.cliente_rut
       if (f.cliente_cargo) form.cliente_cargo = f.cliente_cargo
       if (f.cliente_firma_canvas_base64) form.cliente_firma_canvas_base64 = f.cliente_firma_canvas_base64
+      if (f.es_reporte_interno !== undefined) form.es_reporte_interno = Boolean(f.es_reporte_interno)
     }
     sincronizarCajasHora()
   } catch (e) { /* sin efecto */ }
@@ -1447,6 +1524,11 @@ const cargarContexto = async (idEqParam = null) => {
     if (res.data && res.data.success) {
       const d = res.data.data
       proyecto.value = d.proyecto || {}
+      if (d.jornada_activa && d.jornada_activa.es_reporte_interno !== undefined) {
+        form.es_reporte_interno = Boolean(d.jornada_activa.es_reporte_interno)
+      } else if (esServicioRental.value) {
+        form.es_reporte_interno = true
+      }
       datosContextoReemplazo.value = {
         es_reemplazo: Boolean(d.es_reemplazo),
         patente_reemplazada: d.patente_reemplazada || null,
@@ -1593,8 +1675,34 @@ const cargarContexto = async (idEqParam = null) => {
   }
 }
 
-// REQ-1060 / INV-8: operador = operador del equipo seleccionado; si no existe, persona con rol OPERADOR de la OT o el usuario autenticado. Nunca 1 ni 55.
+// REQ-1060 / SPEC-144 INV-REP-RELEVO-01: operador = prioridad 1 usuario en sesión si está asignado a la OT; prioridad 2 operador de turno vigente según fecha_reporte; fallback operador de equipo o titular. Nunca 1 ni 55.
 const resolverIdOperador = () => {
+  // SPEC-144 INV-REP-RELEVO-01: Si el usuario en sesión es parte de los operadores de la OT/equipo, prioridad 1 absoluta
+  const uidSes = Number(idUserSesion() || 0)
+  if (uidSes > 0) {
+    const matchSesion = personas.value.find(p => Number(p.id_user) === uidSes && (
+      (p.rol_asignado || p.cargo || '').toUpperCase().includes('OPERADOR') ||
+      (p.rol_asignado || p.cargo || '').toUpperCase().includes('CHOFER') ||
+      (p.rol_asignado || p.cargo || '').toUpperCase().includes('CONDUCTOR') ||
+      (p.rol_asignado || p.cargo || '').toUpperCase().includes('MAQUINISTA')
+    ))
+    if (matchSesion?.id_user) return Number(matchSesion.id_user)
+  }
+
+  // SPEC-144 INV-REP-RELEVO-02: Búsqueda por vigencia temporal de turno (fecha_reporte)
+  const fechaRef = form.fecha_reporte || fechaHoyChile()
+  if (fechaRef) {
+    const opTurno = personas.value.find(p => {
+      const r = (p.rol_asignado || p.cargo || '').toUpperCase()
+      const esOp = r.includes('OPERADOR') || r.includes('CHOFER') || r.includes('CONDUCTOR') || r.includes('MAQUINISTA')
+      if (!esOp) return false
+      const ini = p.fecha_plan_ini ? String(p.fecha_plan_ini).slice(0, 10) : ''
+      const fin = p.fecha_plan_fin ? String(p.fecha_plan_fin).slice(0, 10) : ''
+      return (!ini || fechaRef >= ini) && (!fin || fechaRef <= fin)
+    })
+    if (opTurno?.id_user) return Number(opTurno.id_user)
+  }
+
   if (equipoSeleccionado.value?.id_user_operador) {
     return Number(equipoSeleccionado.value.id_user_operador)
   }
@@ -1642,6 +1750,7 @@ const iniciarNuevaJornadaDejandoAnteriorPmo = async () => {
       horometro_inicio: null,
       odometro_inicio: null,
       forzar_nueva_jornada: true,
+      es_reporte_interno: Boolean(form.es_reporte_interno),
       device_timestamp: new Date().toISOString()
     }
     const res = await api.post('/operaciones/report/inicio-jornada', payload)
@@ -1735,6 +1844,7 @@ const guardarInicioJornada = async () => {
       id_doc_foto_odometro_inicio: null,
       foto_tablero_inicio: idDocFotoInicio ? null : (esLineaProfesional.value ? null : (form.foto_tablero_inicio || null)),
       foto_odometro_inicio: null,
+      es_reporte_interno: Boolean(form.es_reporte_interno),
       device_timestamp: new Date().toISOString()
     }
 
@@ -1822,7 +1932,12 @@ const sellarYTransmitirReport = async () => {
 
     const motivoContingenciaFinal = (motivoSinFirmaCliente.value || '').trim() || 'Cliente ausente al cierre de faena'
 
-    if (contingenciaSinFirma.value) {
+    if (form.es_reporte_interno) {
+      // INV-17 (REQ-1209): Cierre directo en 1 paso sin firma del cliente ni contingencia
+      if (!form.cliente_nombre || form.cliente_nombre.trim().length < 2) {
+        form.cliente_nombre = 'Registro Interno Administrativo'
+      }
+    } else if (contingenciaSinFirma.value) {
       if (!form.cliente_nombre || form.cliente_nombre.trim().length < 2) {
         form.cliente_nombre = 'Cliente Ausente (Contingencia)'
       }
@@ -1880,7 +1995,7 @@ const sellarYTransmitirReport = async () => {
     }
 
     let firmaDataUrlOptimizada = null
-    if (!contingenciaSinFirma.value && form.cliente_firma_canvas_base64) {
+    if (!form.es_reporte_interno && !contingenciaSinFirma.value && form.cliente_firma_canvas_base64) {
       firmaDataUrlOptimizada = form.cliente_firma_canvas_base64
       try {
         const blobFirma = await comprimirImagenABlob(form.cliente_firma_canvas_base64, 600, 0.75)
@@ -1939,9 +2054,10 @@ const sellarYTransmitirReport = async () => {
       cliente_nombre: form.cliente_nombre,
       cliente_rut: form.cliente_rut || '',
       cliente_cargo: form.cliente_cargo,
-      cliente_firma_canvas_base64: contingenciaSinFirma.value ? null : (firmaDataUrlOptimizada || form.cliente_firma_canvas_base64 || null),
-      contingencia_sin_firma: Boolean(contingenciaSinFirma.value),
-      motivo_sin_firma_cliente: contingenciaSinFirma.value ? motivoContingenciaFinal : null,
+      cliente_firma_canvas_base64: (form.es_reporte_interno || contingenciaSinFirma.value) ? null : (firmaDataUrlOptimizada || form.cliente_firma_canvas_base64 || null),
+      contingencia_sin_firma: form.es_reporte_interno ? false : Boolean(contingenciaSinFirma.value),
+      motivo_sin_firma_cliente: form.es_reporte_interno ? null : (contingenciaSinFirma.value ? motivoContingenciaFinal : null),
+      es_reporte_interno: Boolean(form.es_reporte_interno),
       latitud_inicio_servicio: geo.latitud,
       longitud_inicio_servicio: geo.longitud,
       accuracy_firma: geo.accuracy,
@@ -1952,7 +2068,9 @@ const sellarYTransmitirReport = async () => {
     if (res.data && res.data.success) {
       borrarRespaldoJornada() // REQ-1060: jornada cerrada, se elimina el respaldo local
       borrarBorradorFormulario()
-      snackbar.text = `✅ Report Día ${diaCorrelativo.value} sellado y transmitido exitosamente!`
+      snackbar.text = form.es_reporte_interno
+        ? `✅ Registro Interno Día ${diaCorrelativo.value} cerrado administrativamente!`
+        : `✅ Report Día ${diaCorrelativo.value} sellado y transmitido exitosamente!`
       snackbar.color = 'success'
       snackbar.show = true
 

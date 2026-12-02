@@ -651,6 +651,7 @@ class ProyectoModel {
           const esFijoGrua = (l) => {
             if (!l) return false;
             const unid = String(l.unidad || l.tipo_unidad || '').toUpperCase();
+            if (unid.includes('DIARI') || unid === 'DIA' || unid === 'DÍA' || unid.includes('MES') || unid.includes('SEMAN')) return false;
             const desc = String(l.descripcion || l.concepto || '').toUpperCase();
             return unid.includes('FIJO') || unid.includes('SUMA ALZADA') || unid.includes('GLOBAL') || desc.includes('VALOR FIJO') || desc.includes('SUMA ALZADA');
           };
@@ -1113,17 +1114,35 @@ class ProyectoModel {
         let tarifaTexto = '';
         
         if (unidad === 'Horas Diarias Minimas') {
-          const dias = Number(line.cantidad_dias !== undefined ? line.cantidad_dias : line.cantidad) || 1;
-          const horas = Number(line.cantidad_horas !== undefined ? line.cantidad_horas : line.pisoMinimo) || 8;
+          const dias = Number((line.cantidad_dias !== undefined && line.cantidad_dias !== null) ? line.cantidad_dias : line.cantidad) || 1;
+          const horas = Number((line.cantidad_horas !== undefined && line.cantidad_horas !== null) ? line.cantidad_horas : line.pisoMinimo) || 8;
           cantBaseTexto = `${dias} ${dias === 1 ? 'Día' : 'Días'} × ${horas} hrs/día`;
           tarifaTexto = `${formatCLP(price)} / hr`;
           totalLine = dias * horas * price;
         } else if (unidad === 'Horas Mes Minimas' || unidad === 'Horas Mensuales Minimas') {
-          const meses = Number(line.cantidad_meses !== undefined ? line.cantidad_meses : line.cantidad) || 1;
-          const horas = Number(line.cantidad_horas !== undefined ? line.cantidad_horas : line.pisoMinimo) || 180;
+          const meses = Number((line.cantidad_meses !== undefined && line.cantidad_meses !== null) ? line.cantidad_meses : line.cantidad) || 1;
+          const horas = Number((line.cantidad_horas !== undefined && line.cantidad_horas !== null) ? line.cantidad_horas : line.pisoMinimo) || 180;
           cantBaseTexto = `${meses} ${meses === 1 ? 'Mes' : 'Meses'} × ${horas} hrs/mes`;
           tarifaTexto = `${formatCLP(price)} / hr`;
           totalLine = meses * horas * price;
+        } else if (unidad === 'Valor Fijo Diario') {
+          let dias = Number((line.cantidad_dias !== undefined && line.cantidad_dias !== null) ? line.cantidad_dias : line.cantidad) || 0;
+          if (dias <= 0 && line.fecha_plan_ini && line.fecha_plan_fin) {
+            const dIni = new Date(`${String(line.fecha_plan_ini).slice(0, 10)}T00:00:00Z`);
+            const dFin = new Date(`${String(line.fecha_plan_fin).slice(0, 10)}T00:00:00Z`);
+            if (!isNaN(dIni.getTime()) && !isNaN(dFin.getTime()) && dFin >= dIni) {
+              dias = Math.floor((dFin - dIni) / 86400000) + 1;
+            }
+          }
+          if (dias <= 0) dias = 1;
+          cantBaseTexto = `${dias} ${dias === 1 ? 'Día' : 'Días'} corridos`;
+          tarifaTexto = `${formatCLP(price)} / día`;
+          totalLine = dias * price;
+        } else if (unidad === 'Valor Fijo Mensual') {
+          const meses = Number((line.cantidad_meses !== undefined && line.cantidad_meses !== null) ? line.cantidad_meses : line.cantidad) || 1;
+          cantBaseTexto = `${meses} ${meses === 1 ? 'Mes' : 'Meses'} (Base 30 días)`;
+          tarifaTexto = `${formatCLP(price)} / mes`;
+          totalLine = meses * price;
         } else if (unidad === 'Traslado') {
           const cant = Number(line.cantidad) || 1;
           cantBaseTexto = `${cant} ${cant === 1 ? 'Viaje' : 'Viajes'}`;
@@ -1174,7 +1193,13 @@ class ProyectoModel {
       const regimenOpDefinido = String((p.json_field && p.json_field.ejecucion_v1 && p.json_field.ejecucion_v1.regimen_operacional) || crm.regimen_operacional || '').toUpperCase(); const glosaPoliticaOperacional = regimenOpDefinido === 'RURAL' ? 'POLÍTICA RURAL (Cobro inicio a término en obra)' : (regimenOpDefinido === 'URBANO' ? 'POLÍTICA URBANA (Cobro salida de base a término en obra)' : 'Sujeto a Verificación Operacional (Según Condiciones Generales)'); const esUrbano = kmEstimado <= 30;
       const penCot = crm.pensiones || (crm.snapshot_comercial && crm.snapshot_comercial.pensiones) || {};
       const fmtPenCot = (val) => val === 'CLIENTE' ? 'Costeado por Cliente' : (val === 'SAN_PABLO' ? 'Costeado por San Pablo' : 'Por Definir');
-      let clausulaRegimen = `• CÓMPUTO DE HORAS SEGÚN POLÍTICA OPERACIONAL: En servicios bajo Política Urbana, el cobro de horas al cliente se contabiliza desde la salida del equipo de la base Grúas San Pablo hasta el término del servicio en obra. En servicios bajo Política Rural, el cobro de horas al cliente se contabiliza desde el inicio hasta el término del servicio en obra.`;
+      const esCotRental = String(crm.categoria_servicio || '').toUpperCase() === 'RENTAL' ||
+        String(crm.linea_servicio || '').toUpperCase() === 'RENTAL' ||
+        crm.sin_operador === true ||
+        lineas.some(l => l.sin_operador === true || String(l.linea_servicio || '').toUpperCase() === 'RENTAL');
+      let clausulaRegimen = esCotRental
+        ? `• RÉGIMEN RENTAL (SIN OPERADOR): El equipo se entrega en modalidad de arriendo corrido sin operador, con liquidación según período calendario (Base Mes Comercial = 30 días).`
+        : `• CÓMPUTO DE HORAS SEGÚN POLÍTICA OPERACIONAL: En servicios bajo Política Urbana, el cobro de horas al cliente se contabiliza desde la salida del equipo de la base Grúas San Pablo hasta el término del servicio en obra. En servicios bajo Política Rural, el cobro de horas al cliente se contabiliza desde el inicio hasta el término del servicio en obra.`;
       if (!esCaso5) {
         clausulaRegimen = esUrbano
           ? `• RÉGIMEN URBANO (≤ 30 km): La jornada y el cómputo de horas de arriendo inician al momento de la salida del equipo desde las instalaciones de Grúas San Pablo (Panamericana Sur Km 678, Temuco) y finalizan al retornar a las mismas.`
@@ -1464,6 +1489,40 @@ class ProyectoModel {
             <div style="font-weight: bold; font-size: 8.5px; color: #2d3748; margin-top: 6px;">Exclusiones y Condiciones Especiales:</div>
             <div class="conditions-box" style="white-space: pre-wrap;">${condicionesHtml}</div>
           ` : ''}
+
+          <!-- DATOS PARA TRANSFERENCIA BANCARIA (REQ-1208) -->
+          <div style="margin-top: 10px; page-break-inside: avoid;">
+            <table style="width: 100%; border-collapse: collapse; border: 1.5px solid #1a202c; font-family: inherit;">
+              <thead>
+                <tr>
+                  <th colspan="2" style="background-color: #f1f5f9; color: #0f172a; font-weight: bold; font-size: 10px; text-transform: uppercase; padding: 5px 8px; border-bottom: 1.5px solid #1a202c; text-align: center; letter-spacing: 0.5px;">
+                    Datos para Transferencia Bancaria
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td style="width: 50%; vertical-align: top; padding: 6px 10px; border-right: 1.5px solid #1a202c; font-size: 9px; line-height: 1.45; color: #0f172a;">
+                    <strong>CUENTA CORRIENTE:</strong> 3640004917<br>
+                    <strong>BANCO:</strong> SCOTIABANK<br>
+                    <strong>RUT:</strong> 52.004.162-1<br>
+                    <strong>NOMBRE:</strong> ARRIENDO SAN PABLO EIRL
+                  </td>
+                  <td style="width: 50%; vertical-align: top; padding: 6px 10px; font-size: 9px; line-height: 1.45; color: #0f172a;">
+                    <strong>CUENTA CORRIENTE:</strong> 92158136<br>
+                    <strong>BANCO:</strong> SANTANDER<br>
+                    <strong>RUT:</strong> 52.004.162-1<br>
+                    <strong>NOMBRE:</strong> ARRIENDO SAN PABLO EIRL
+                  </td>
+                </tr>
+                <tr>
+                  <td colspan="2" style="border-top: 1px solid #cbd5e1; padding: 4px 10px; font-size: 8.5px; color: #334155; line-height: 1.35;">
+                    <strong>ENVIAR COMPROBANTE A:</strong> ${ejecutivoEmail || 'gerencia@arriendosanpablo.cl'} con copia a <strong>gerencia@arriendosanpablo.cl</strong>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
           
           <div class="footer">
             Documento de carácter confidencial emitido por el Holding de Empresas de Grúas San Pablo.<br>
@@ -1785,22 +1844,32 @@ class ProyectoModel {
         if (!l) return '8 hrs diarias mínimas';
         const hrs = Number(l.pisoMinimo || l.horas_minimas || l.cantidad_horas || 8.0);
         const u = String(l.unidad || '').toUpperCase().trim();
+        const esLinRental = l.sin_operador === true || String(l.linea_servicio || '').toUpperCase() === 'RENTAL' || String(l.tipo || '').toUpperCase().includes('RENTAL');
+        const sufijoRental = esLinRental ? ' — RENTAL (Sin Operador)' : '';
+        if (u.includes('VALOR FIJO') && u.includes('DIAR')) {
+          const dias = Number(l.cantidad_dias || l.cantidad || 1);
+          return `Valor Fijo Diario (${dias} ${dias === 1 ? 'Día' : 'Días'})${sufijoRental}`;
+        }
+        if (u.includes('VALOR FIJO') && u.includes('MES')) {
+          const meses = Number(l.cantidad_meses || l.cantidad || 1);
+          return `Valor Fijo Mensual Base 30 días (${meses} ${meses === 1 ? 'Mes' : 'Meses'})${sufijoRental}`;
+        }
         if (u.includes('MES')) {
           const meses = Number(l.cantidad_meses || l.cantidad || 1);
-          return `${hrs} hrs mensuales mínimas (${meses} ${meses === 1 ? 'Mes' : 'Meses'})`;
+          return `${hrs} hrs mensuales mínimas (${meses} ${meses === 1 ? 'Mes' : 'Meses'})${sufijoRental}`;
         }
         if (u.includes('DIA') || u.includes('DÍA') || u.includes('JORNADA') || u === 'HORAS') {
           const dias = Number(l.cantidad_dias || l.cantidad || 1);
-          return `${hrs} hrs diarias mínimas (${dias} ${dias === 1 ? 'Día' : 'Días'})`;
+          return `${hrs} hrs diarias mínimas (${dias} ${dias === 1 ? 'Día' : 'Días'})${sufijoRental}`;
         }
         if (u.includes('FIJO') || u.includes('SERVICIO') || u.includes('MANIOBRA')) {
-          return 'Servicio a Valor Fijo Convenido';
+          return `Servicio a Valor Fijo Convenido${sufijoRental}`;
         }
         if (u.includes('TRASLADO') || u.includes('FLETE') || u.includes('VIAJE')) {
           const cant = Number(l.cantidad || 1);
           return `${l.unidad || 'Traslado'} (${cant} ${cant === 1 ? 'Viaje' : 'Viajes'})`;
         }
-        return `${hrs} hrs diarias mínimas`;
+        return `${hrs} hrs diarias mínimas${sufijoRental}`;
       };
 
       // Filtrar exclusivamente líneas de Equipos Principales (excluyendo Personal Certificado y Traslados)
@@ -3536,11 +3605,27 @@ ProyectoModel.prototype.cerrarOperacionProyecto = async function(id_proyecto, { 
     }
     const proy = proyRes.rows[0];
 
+    // Auto-cerrar reportes internos administrativos abiertos para que jamás bloqueen el cierre operacional
+    await client.query(`
+      UPDATE tedp_reporte_avance
+      SET estado_reporte = 'REGISTRO_INTERNO',
+          estado_jornada = 'FINALIZADA',
+          fecha_termino_servicio = COALESCE(fecha_termino_servicio, CURRENT_TIMESTAMP)
+      WHERE id_proyecto = $1
+        AND COALESCE(es_reporte_interno, false) = true
+        AND COALESCE(estado_reporte, '') != 'ANULADO'
+        AND (
+          UPPER(COALESCE(estado_reporte, '')) = 'JORNADA_EN_CURSO'
+          OR UPPER(COALESCE(estado_jornada, '')) = 'JORNADA_EN_CURSO'
+        )
+    `, [id_proyecto]);
+
     const openRes = await client.query(`
       SELECT id_reporte_avance, fecha_reporte, estado_reporte, estado_jornada, id_user_operador
       FROM tedp_reporte_avance
       WHERE id_proyecto = $1
         AND COALESCE(estado_reporte, '') != 'ANULADO'
+        AND COALESCE(es_reporte_interno, false) = false
         AND (
           UPPER(COALESCE(estado_reporte, '')) = 'JORNADA_EN_CURSO'
           OR UPPER(COALESCE(estado_jornada, '')) = 'JORNADA_EN_CURSO'

@@ -16,11 +16,21 @@ function isLineaCobroUnico(linea) {
   const desc = String(linea.descripcion || linea.concepto || '').trim().toUpperCase();
   const subcat = String(linea.subcategoria || '').trim().toUpperCase();
 
-  const esFijo = unidad.includes('FIJO') || 
+  const esPeriodico = unidad.includes('DIARI') ||
+                      unidad === 'DIA' ||
+                      unidad === 'DÍA' ||
+                      unidad.includes('JORNADA') ||
+                      unidad.includes('SEMAN') ||
+                      unidad.includes('MES') ||
+                      unidad.includes('MENSUAL');
+
+  const esFijo = !esPeriodico && (
+                 unidad.includes('FIJO') || 
                  unidad.includes('ALZADA') || 
                  tipo.includes('FIJO') || 
                  desc.includes('VALOR FIJO') ||
-                 desc.includes('SUMA ALZADA');
+                 desc.includes('SUMA ALZADA')
+                 );
 
   const esTraslado = tipo === 'TRASLADOS' || 
                      tipo.includes('TRASLADO') || 
@@ -59,29 +69,44 @@ function calcularSubtotalLinea(linea, ctx = {}) {
   const valUnit = Number(linea.valorUnitario !== undefined ? linea.valorUnitario : (linea.valor_unitario !== undefined ? linea.valor_unitario : (linea.precio_unitario || linea.tarifa || 0))) || 0;
 
   if (isLineaCobroUnico(linea)) {
-    return valUnit;
+    return Math.round(valUnit);
+  }
+
+  if (ctx.diasFaena === undefined && ctx.totalHorasFacturables === undefined) {
+    const { calcularSubtotalNodo } = require('../services/motorValorizacionService');
+    return calcularSubtotalNodo(linea);
   }
 
   const unidad = String(linea.unidad || linea.unidad_cobro || '').trim().toUpperCase();
   const cant = Number(linea.cantidad || 1);
 
-  if (unidad.includes('DIARIO') || unidad.includes('DIA') || unidad.includes('JORNADA')) {
-    const dias = Math.max(1, ctx.diasFaena || Number(linea.cantidad_dias) || cant);
-    return valUnit * dias * (Number(linea.cantidad_horas) || 1);
+  if (unidad.includes('MES') || unidad.includes('MENSUAL') || unidad.includes('BOLSA')) {
+    const meses = Math.max(1, Number(linea.cantidad_meses !== undefined && linea.cantidad_meses !== null ? linea.cantidad_meses : (cant || 1)) || 1);
+    if (!unidad.includes('HORA') && !unidad.includes('MINIMA') && !unidad.includes('MÍNIMA') && !unidad.includes('BOLSA')) {
+      return Math.round(valUnit * meses);
+    }
+    const hrsMes = Math.max(1, Number(linea.cantidad_horas || linea.pisoMinimo || 180) || 180);
+    const hrs = ctx.totalHorasFacturables !== undefined ? Math.max(hrsMes * meses, Number(ctx.totalHorasFacturables || 0)) : (hrsMes * meses);
+    return Math.round(valUnit * hrs);
   }
 
-  if (unidad.includes('MES') || unidad.includes('MENSUAL')) {
-    const meses = Number(linea.cantidad_meses || cant || 1);
-    const hrsMes = Number(linea.cantidad_horas || linea.pisoMinimo || 180);
-    return valUnit * meses * hrsMes;
+  if (unidad.includes('DIARI') || unidad === 'DIA' || unidad === 'DÍA' || unidad.includes('JORNADA')) {
+    const dias = Math.max(1, Number(ctx.diasFaena || (linea.cantidad_dias !== undefined && linea.cantidad_dias !== null ? linea.cantidad_dias : cant) || 1));
+    if (!unidad.includes('HORA') && !unidad.includes('MINIMA') && !unidad.includes('MÍNIMA')) {
+      return Math.round(valUnit * dias);
+    }
+    const hrsDia = Math.max(1, Number(linea.cantidad_horas || linea.pisoMinimo || 1) || 1);
+    return Math.round(valUnit * dias * hrsDia);
   }
 
-  if (unidad.includes('HORA') || unidad.includes('MINIMA')) {
-    const hrs = Number(ctx.totalHorasFacturables !== undefined ? ctx.totalHorasFacturables : (Number(linea.cantidad_horas || linea.pisoMinimo || 8) * Number(linea.cantidad_dias || cant || 1)));
-    return valUnit * hrs;
+  if (unidad.includes('HORA') || unidad.includes('MINIMA') || unidad.includes('MÍNIMA')) {
+    const dias = Math.max(1, Number(linea.cantidad_dias !== undefined && linea.cantidad_dias !== null ? linea.cantidad_dias : (cant || 1)) || 1);
+    const hrsBase = Math.max(1, Number(linea.cantidad_horas || linea.pisoMinimo || 8) || 8) * dias;
+    const hrs = ctx.totalHorasFacturables !== undefined ? Number(ctx.totalHorasFacturables || 0) : hrsBase;
+    return Math.round(valUnit * hrs);
   }
 
-  return valUnit * cant;
+  return Math.round(valUnit * cant);
 }
 
 module.exports = {

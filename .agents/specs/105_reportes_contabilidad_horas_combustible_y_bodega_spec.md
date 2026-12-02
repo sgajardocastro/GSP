@@ -1,10 +1,10 @@
 # 📑 ESPECIFICACIÓN TÉCNICA Y FUNCIONAL CANÓNICA: REPORTES OPERATIVO-CONTABLES EN PERSPECTIVA CONTABILIDAD (HORAS OPERADORES CON REPORT VALIDADO FES, ANEXOS RH LG-STORAGE, COMBUSTIBLE, BODEGA Y SÁBANA GENERAL COMPLETA)
 
 - **ID Especificación:** `SPEC-105`
-- **Requerimientos Backlog:** `REQ-1080`, `REQ-1081`, `REQ-1094`, `REQ-1193`, `REQ-1194`, `REQ-1205`
-- **Versión:** `v2.1`
+- **Requerimientos Backlog:** `REQ-1080`, `REQ-1081`, `REQ-1094`, `REQ-1193`, `REQ-1194`, `REQ-1205`, `REQ-1210` (P0-2)
+- **Versión:** `v2.2`
 - **Ambientes de Despliegue:** `DEV` (`sch_leangsp`) y `PROD` (`sch_leangsp_prod`)
-- **Fecha:** 2026-11-30
+- **Fecha:** 2026-12-02
 - **Estado:** APROBADO E IMPLEMENTACIÓN EN CURSO (DEV)
 
 ---
@@ -240,3 +240,33 @@ Al solicitar la eliminación de un anexo de contrato:
    - **Caso Testigo 4 (Cuadratura de Viáticos):** Las columnas `Horas Viático` y `Valor Viático` deben coincidir exactamente con $(\text{Término} - \text{Llegada}) - \text{Colación}$ sobre reportes validados.
 5. **Cero Impacto en Archivos Ajenos:**
    - Verificación de aislamiento estricto de git diff en el repositorio.
+
+---
+
+## 7. Gobernanza del Motor Único de Valorización en Perspectiva Contabilidad y Cuadratura Cabecera-Detalle EDP (`SPEC-130`)
+
+1. **Fuente Única para `Monto Cotizado / Comprometido`:**
+   - Queda terminantemente prohibido reimplementar fórmulas manuales (`valUnit * hrs * dias * cant`) o rescatar subtotales/totales históricos (`l.subtotal`, `crm_v1.totales.neto`) cuando existan líneas de servicio en la OT.
+   - Todo cálculo de `Monto Cotizado` en `getPerspectivaContabilidad` (`estadoPagoController.js`), `itsController.js` y `lineaCobroUnico.js` debe delegar obligatoriamente en `calcularSubtotalNodo(linea)` de `motorValorizacionService.js` (`SPEC-130`):
+     - `Horas Mes Minimas`: $\text{meses} \times \text{bolsaHoras} \times \text{valorUnitario}$ (jamás multiplicado por `cantidad_dias`).
+     - `Horas Diarias Minimas`: $\text{dias} \times \text{horasMinimas} \times \text{valorUnitario}$ (sin duplicar `cantidad` $\times$ `cantidad_dias`).
+     - `Cobros Únicos / Traslados / Valor Fijo`: $1 \times \text{valorUnitario}$.
+2. **No Truncamiento de Sobretiempo Real sobre Piso Mínimo:**
+   - En contratos con líneas por tiempo (`Horas Diarias Minimas`, `Horas Mes Minimas`, `Hora Efectiva`), el `Monto Liquidado` devengado por `conciliarEdpProyectoCanonica` puede superar legítimamente al `Monto Cotizado` cuando las horas reales operadas exceden el piso mínimo o bolsa mensual pactada. El tope al monto comprometido solo aplica en contratos `100% Suma Alzada / Valor Fijo` sin líneas horarias.
+3. **Cuadratura Estricta Cabecera vs. Detalle en Estados de Pago (`tedp_estado_pago`):**
+   - Cuando un EDP activo posea líneas detalladas reales en `tedp_estado_pago_detalle`, el neto líquido del corte corresponde deterministamente a `GREATEST(0, SUM(monto_subtotal) - COALESCE(monto_descuento_edp_anteriores, 0) - COALESCE(descuento_tesoreria, 0))` (coincidiendo 1:1 con `tedp_estado_pago.monto_neto`), evitando inflar cortes `CIERRE_MENSUAL` donde `SUM(monto_subtotal)` representa la base bruta acumulada antes de deducir avances previos (`EDP-036-02`).
+
+---
+
+## 8. Desglose Multi-EDP / Multi-Factura DTE en Perspectiva Contabilidad e Imputación Exacta de Factura por Report (`REQ-1210` — P0-2 / Ref. `SPEC-038 §9 INV-EDP-19`)
+
+1. **Modelo Visual en Submenú `1. Procesos` (`PerspectivaContabilidad.vue` — Opción A):**
+   - Se mantiene **1 fila maestra por OT/Servicio**, incorporando en la Columna 3 chips individuales por cada EDP `DE_COBRO` activo (`estados_pago_lista`, excluyendo `ANULADO` y `EMITIDO_INFORMATIVO`) y un botón desplegable que expande una **sub-fila de Cuenta Corriente Multi-EDP** con el detalle individual de cada corte (`numero_edp`, `tipo_emision`, período, firmas FES, `monto_neto`, `monto_facturado_edp`, `saldo_pendiente_edp`, píldoras de `facturas_dte` de ese EDP y botones directos `[ 📄 PDF EDP ↗ ]`, `[ 🔏 Carátula ]` y `[ 🧾 + Facturar EDP ]`).
+2. **Selector Obligatorio de EDP Destino al Cargar Facturas DTE:**
+   - En el Modal `DTE`, toda carga de factura muestra el selector de Estado de Pago Destino (`formSoporte.id_edp`), preseleccionado si se invocó desde la sub-fila de un EDP concreto o si solo existe `1` EDP pendiente de facturación, y **obligatorio sin preselección** cuando existen `2` o más EDPs pendientes en el servicio. El saldo sugerido y el umbral de cierre se calculan contra `saldo_pendiente_edp` del corte seleccionado, enviando `id_edp` en `POST /api/operaciones/edp/proyecto/:id_proyecto/soporte-documental`.
+3. **Trazabilidad Exacta de `Factura Nro` por Jornada en Submenú `2. Horas Operadores` y `Planilla SERVICIOS` (`estadoPagoController.getPerspectivaContabilidad`):**
+   - La consulta `repsRes` selecciona `ra.id_edp`.
+   - En servicios con EDPs emitidos (`estados_pago_lista.length > 0`), cada jornada (`detalleJornadasPersonal` y `hojaServicios`) recibe en `factura_nro` / `facturado` **exclusivamente el(los) folio(s) DTE del `id_edp` al cual pertenece ese report (`ra.id_edp`)**.
+   - Los reports que aún permanecen libres (`ra.id_edp IS NULL`) o asociados a un EDP sin factura (`BORRADOR` / `EN_CONTABILIDAD`) muestran `factura_nro = ''` y `facturado = 'N'` (`esta = 'V'` o `'P'`), erradicando la contaminación de folios de meses anteriores sobre jornadas nuevas en curso.
+4. **Exportación Excel Multi-EDP (`GSP_Contabilidad_Procesos_{fecha}.xlsx`):**
+   - Incorpora hoja secundaria **`Detalle_EDPs_y_DTEs`** con `1` fila por cada Estado de Pago emitido y sus facturas DTE asociadas, preservando intacta la hoja principal `Avance_Procesos`.
