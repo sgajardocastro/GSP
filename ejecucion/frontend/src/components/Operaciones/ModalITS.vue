@@ -2189,15 +2189,19 @@ const esServicioValorFijo = computed(() => {
     return t === 'HORA' || t === 'MENSUAL';
   });
   if (tieneJornadaHoraOMensual) return false;
+  if (its.value?.es_valor_fijo === false && (Number(its.value?.valor_hora_pactado || 0) > 0 || Number(its.value?.valor_adicionales_fijos || 0) > 0)) {
+    return false;
+  }
   const tieneFijo = jList.some(j => String(j.tipo_servicio || '').trim().toUpperCase().includes('FIJO'));
   const todasOperativasFijas = tieneFijo && jList.length > 0 && jList.every(j => {
     const t = String(j.tipo_servicio || '').trim().toUpperCase();
     const esViajeOFlete = t.includes('VIAJE') || t.includes('TRASLADO') || t.includes('FLETE');
     return esViajeOFlete || t.includes('FIJO');
   });
+  const soloAdicionalesFijos = Number(its.value?.valor_adicionales_fijos || 0) > 0 && !its.value?.es_valor_fijo;
   return Boolean(
     its.value?.es_valor_fijo ||
-    Number(its.value?.valor_fijo_pactado || 0) > 0 ||
+    (!soloAdicionalesFijos && Number(its.value?.valor_hora_pactado || 0) === 0 && Number(its.value?.valor_fijo_pactado || 0) > 0) ||
     todasOperativasFijas
   );
 });
@@ -2630,9 +2634,10 @@ const cargarITS = async () => {
         const esViajeFlete = t.includes('VIAJE') || t.includes('TRASLADO') || t.includes('FLETE');
         return esViajeFlete || t.includes('FIJO');
       });
+      const soloAdicionalesLoad = Number(its.value.valor_adicionales_fijos || 0) > 0 && !its.value.es_valor_fijo;
       const esFijoDetectado = !tieneJornadaHoraLoad && Boolean(
         its.value.es_valor_fijo ||
-        Number(its.value.valor_fijo_pactado || 0) > 0 ||
+        (!soloAdicionalesLoad && Number(its.value.valor_hora_pactado || 0) === 0 && Number(its.value.valor_fijo_pactado || 0) > 0) ||
         todasOperativasFijasLoad
       );
       if (tieneJornadaHoraLoad) {
@@ -3293,10 +3298,13 @@ const recalcularTotales = () => {
     if (resumenFinancieroCanonica.value.subtotal_fletes_neto !== undefined) {
       totalIngFletes = Number(resumenFinancieroCanonica.value.subtotal_fletes_neto);
     }
+    if (resumenFinancieroCanonica.value.subtotal_adicionales_neto !== undefined && Number(resumenFinancieroCanonica.value.subtotal_adicionales_neto) > 0 && !esFijo) {
+      its.value.valor_fijo_pactado = Number(resumenFinancieroCanonica.value.subtotal_adicionales_neto);
+    }
     its.value.total_horas_report = totalHrs;
     its.value.total_ingresos_horas = totalIngHoras;
     its.value.total_ingresos_fletes = totalIngFletes;
-    its.value.total_ingresos_facturables = Number(resumenFinancieroCanonica.value.total_neto || (totalIngHoras + totalIngFletes));
+    its.value.total_ingresos_facturables = Number(resumenFinancieroCanonica.value.total_neto || (totalIngHoras + (Number(its.value.valor_fijo_pactado) || 0) + totalIngFletes));
   } else {
     its.value.total_horas_report = totalHrs;
     if (modoAjusteIngresos.value) {

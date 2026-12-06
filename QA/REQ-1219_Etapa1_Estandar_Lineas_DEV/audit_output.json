@@ -1,0 +1,605 @@
+{
+  "timestamp": "2026-12-06T03:53:26.819Z",
+  "environment": "DEV (sch_leangsp / lg-gsp-dev)",
+  "hard_gate": {
+    "tcfg_backlog_req1219": [
+      {
+        "id": 3419,
+        "codigo_req": "REQ-1219",
+        "nombre_requerimiento": "Etapa 1: Clasificador Jerarquico SSOT de Lineas Comerciales (SPEC-129)",
+        "descripcion": "Implementacion acotada DEV-only en clasificadorLineasComercialesService.js, Report Diario, Control Vivo, ITS y EDP",
+        "prioridad": "Alta",
+        "fecha_registro": "2026-12-06T03:00:00.000Z",
+        "fecha_implementacion": "2026-12-06T03:00:00.000Z",
+        "solicitado_por": null,
+        "estado": "Implementado",
+        "creado_por": null,
+        "creado_at": "2026-12-06T03:50:22.919Z",
+        "updated_at": "2026-12-06T03:50:22.919Z",
+        "adjuntos": []
+      }
+    ],
+    "tcfg_releases_2_0_20": [
+      {
+        "id": 2167,
+        "version": "2.0.20",
+        "fecha_release": "2026-12-06T03:00:00.000Z",
+        "titulo": "Etapa 1 Clasificador SSOT Lineas Comerciales (DEV)",
+        "tipo_release": "Feature",
+        "descripcion_impacto": "Clasificador SSOT SPEC-129 activo en DEV (PM2 10) para Report, ITS y EDP",
+        "requerimientos_asociados": [
+          "REQ-1219"
+        ],
+        "publicado_por": "Sergio Gajardo",
+        "creado_at": "2026-12-06T03:50:31.776Z"
+      }
+    ]
+  },
+  "dev_web": {
+    "url": "https://servidor.leanglobal.cl/lg-gsp-dev/",
+    "status": 200,
+    "ok": true
+  },
+  "witness_ots": [
+    {
+      "id_proyecto": 214,
+      "codigo_esperado": "GSP-2612-00124",
+      "codigo_bd": "GSP-2612-00124",
+      "lineas_count": 3,
+      "lineas_clasificadas": [
+        {
+          "idx": 0,
+          "descripcion": "HORAS MINIMAS DIARIAS GRUA 70 TON",
+          "tipo": "GRUAS TELESCOPICAS",
+          "unidad_raw": "Horas Diarias Minimas",
+          "rol_nodo": "RAIZ",
+          "cod_unidad": "HRS_DIA_MIN",
+          "es_principal_operativo": true,
+          "es_valor_fijo_unitario": false,
+          "subtotal_comercial": 900000
+        },
+        {
+          "idx": 1,
+          "descripcion": "TRASLADO GRUA",
+          "tipo": "TRASLADOS",
+          "unidad_raw": "TRASLADO IDA/VUELTA",
+          "rol_nodo": "TRASLADO",
+          "cod_unidad": "TRASLADO_IDA_VUELTA",
+          "es_principal_operativo": false,
+          "es_valor_fijo_unitario": true,
+          "subtotal_comercial": 200000
+        },
+        {
+          "idx": 2,
+          "descripcion": "RIGGER CERTIFICADO",
+          "tipo": "PERSONAL CERTIFICADO",
+          "unidad_raw": "Valor Fijo",
+          "rol_nodo": "PERSONAL",
+          "cod_unidad": "VALOR_FIJO",
+          "es_principal_operativo": false,
+          "es_valor_fijo_unitario": true,
+          "subtotal_comercial": 80000
+        }
+      ],
+      "ssot_modalidad": {
+        "modalidad_cobro": "HRS_DIA",
+        "es_valor_fijo": false,
+        "es_mensual": false,
+        "horas_minimas": 9,
+        "horas_minimas_mes": null
+      },
+      "ssot_resumen_its": {
+        "es_valor_fijo": false,
+        "es_mensual_ot": false,
+        "es_solo_traslado": false,
+        "valor_hora_principal": 100000,
+        "horas_minimas": 9,
+        "valor_fijo_principal": 0,
+        "valor_adicionales_fijos": 80000,
+        "lineas_adicionales_fijas": [
+          {
+            "descripcion": "RIGGER CERTIFICADO",
+            "subtitulo": "RIGGER",
+            "tipo": "PERSONAL CERTIFICADO",
+            "rol_nodo": "PERSONAL",
+            "unidad": "Valor Fijo",
+            "cantidad": 1,
+            "valorUnitario": 80000,
+            "monto_subtotal": 80000
+          }
+        ],
+        "valor_flete": 200000,
+        "venta_neta_proyectada": 1180000
+      },
+      "reconciliacion_matematica": {
+        "suma_lineas_no_apoyo": 1180000,
+        "venta_neta_proyectada": 1180000,
+        "cuadra_venta_neta": true
+      },
+      "live_dev_api": {
+        "its_status": 200,
+        "its_modalidad": "POR_HORA",
+        "its_resumen_financiero": {
+          "subtotal_equipos_neto": 900000,
+          "subtotal_fletes_neto": 200000,
+          "subtotal_adicionales_neto": 80000,
+          "subtotal_base": 1180000,
+          "total_horas_facturables": 9
+        },
+        "contexto_status": 200,
+        "contexto_horas_minimas": 9
+      }
+    },
+    {
+      "id_proyecto": 186,
+      "codigo_esperado": "GSP-2612-00105",
+      "codigo_bd": "GSP-2612-00105",
+      "lineas_count": 3,
+      "lineas_clasificadas": [
+        {
+          "idx": 0,
+          "descripcion": "HORAS MINIMAS DIARIAS GRUA 250 TON",
+          "tipo": "GRUAS TELESCOPICAS",
+          "unidad_raw": "Horas Diarias Minimas",
+          "rol_nodo": "RAIZ",
+          "cod_unidad": "HRS_DIA_MIN",
+          "es_principal_operativo": true,
+          "es_valor_fijo_unitario": false,
+          "subtotal_comercial": 5900000
+        },
+        {
+          "idx": 1,
+          "descripcion": "TRASLADO DE GRUA ",
+          "tipo": "TRASLADOS",
+          "unidad_raw": "TRASLADO IDA/VUELTA",
+          "rol_nodo": "TRASLADO",
+          "cod_unidad": "TRASLADO_IDA_VUELTA",
+          "es_principal_operativo": false,
+          "es_valor_fijo_unitario": true,
+          "subtotal_comercial": 4490000
+        },
+        {
+          "idx": 2,
+          "descripcion": "Servicio de Rigger Certificado",
+          "tipo": "PERSONAL CERTIFICADO",
+          "unidad_raw": "Valor Fijo",
+          "rol_nodo": "PERSONAL",
+          "cod_unidad": "VALOR_FIJO",
+          "es_principal_operativo": false,
+          "es_valor_fijo_unitario": true,
+          "subtotal_comercial": 200000
+        }
+      ],
+      "ssot_modalidad": {
+        "modalidad_cobro": "HRS_DIA",
+        "es_valor_fijo": false,
+        "es_mensual": false,
+        "horas_minimas": 10,
+        "horas_minimas_mes": null
+      },
+      "ssot_resumen_its": {
+        "es_valor_fijo": false,
+        "es_mensual_ot": false,
+        "es_solo_traslado": false,
+        "valor_hora_principal": 295000,
+        "horas_minimas": 10,
+        "valor_fijo_principal": 0,
+        "valor_adicionales_fijos": 200000,
+        "lineas_adicionales_fijas": [
+          {
+            "descripcion": "Servicio de Rigger Certificado",
+            "subtitulo": "RIGGER",
+            "tipo": "PERSONAL CERTIFICADO",
+            "rol_nodo": "PERSONAL",
+            "unidad": "Valor Fijo",
+            "cantidad": 1,
+            "valorUnitario": 200000,
+            "monto_subtotal": 200000
+          }
+        ],
+        "valor_flete": 4490000,
+        "venta_neta_proyectada": 10590000
+      },
+      "reconciliacion_matematica": {
+        "suma_lineas_no_apoyo": 10590000,
+        "venta_neta_proyectada": 10590000,
+        "cuadra_venta_neta": true
+      },
+      "live_dev_api": {
+        "its_status": 200,
+        "its_modalidad": "POR_HORA",
+        "its_resumen_financiero": {
+          "subtotal_equipos_neto": 8112500,
+          "subtotal_fletes_neto": 4490000,
+          "subtotal_adicionales_neto": 200000,
+          "subtotal_base": 12802500,
+          "total_horas_facturables": 27.5
+        },
+        "contexto_status": 200,
+        "contexto_horas_minimas": 10
+      }
+    },
+    {
+      "id_proyecto": 132,
+      "codigo_esperado": "GSP-2611-00070",
+      "codigo_bd": "GSP-2611-00070",
+      "lineas_count": 3,
+      "lineas_clasificadas": [
+        {
+          "idx": 0,
+          "descripcion": "HORAS MINIMAS DIARIAS GRUA 70 TON CON OPERADOR Y COMBUSTIBLE",
+          "tipo": "GRUAS TELESCOPICAS",
+          "unidad_raw": "Horas Diarias Minimas",
+          "rol_nodo": "RAIZ",
+          "cod_unidad": "HRS_DIA_MIN",
+          "es_principal_operativo": true,
+          "es_valor_fijo_unitario": false,
+          "subtotal_comercial": 990000
+        },
+        {
+          "idx": 1,
+          "descripcion": "TRASLADO IDA Y VUELTA GRUA 70 TON A VILLARRICA",
+          "tipo": "TRASLADOS",
+          "unidad_raw": "TRASLADO IDA/VUELTA",
+          "rol_nodo": "TRASLADO",
+          "cod_unidad": "TRASLADO_IDA_VUELTA",
+          "es_principal_operativo": false,
+          "es_valor_fijo_unitario": true,
+          "subtotal_comercial": 1100000
+        },
+        {
+          "idx": 2,
+          "descripcion": "Servicio de Rigger Certificado",
+          "tipo": "PERSONAL CERTIFICADO",
+          "unidad_raw": "Valor Fijo",
+          "rol_nodo": "PERSONAL",
+          "cod_unidad": "VALOR_FIJO",
+          "es_principal_operativo": false,
+          "es_valor_fijo_unitario": true,
+          "subtotal_comercial": 60000
+        }
+      ],
+      "ssot_modalidad": {
+        "modalidad_cobro": "HRS_DIA",
+        "es_valor_fijo": false,
+        "es_mensual": false,
+        "horas_minimas": 9,
+        "horas_minimas_mes": null
+      },
+      "ssot_resumen_its": {
+        "es_valor_fijo": false,
+        "es_mensual_ot": false,
+        "es_solo_traslado": false,
+        "valor_hora_principal": 110000,
+        "horas_minimas": 9,
+        "valor_fijo_principal": 0,
+        "valor_adicionales_fijos": 60000,
+        "lineas_adicionales_fijas": [
+          {
+            "descripcion": "Servicio de Rigger Certificado",
+            "subtitulo": "RIGGER",
+            "tipo": "PERSONAL CERTIFICADO",
+            "rol_nodo": "PERSONAL",
+            "unidad": "Valor Fijo",
+            "cantidad": 1,
+            "valorUnitario": 60000,
+            "monto_subtotal": 60000
+          }
+        ],
+        "valor_flete": 1100000,
+        "venta_neta_proyectada": 2150000
+      },
+      "reconciliacion_matematica": {
+        "suma_lineas_no_apoyo": 2150000,
+        "venta_neta_proyectada": 2150000,
+        "cuadra_venta_neta": true
+      },
+      "live_dev_api": {
+        "its_status": 200,
+        "its_modalidad": "POR_HORA",
+        "its_resumen_financiero": {
+          "subtotal_equipos_neto": 990000,
+          "subtotal_fletes_neto": 1100000,
+          "subtotal_adicionales_neto": 60000,
+          "subtotal_base": 2150000,
+          "total_horas_facturables": 9
+        },
+        "contexto_status": 200,
+        "contexto_horas_minimas": 9
+      }
+    },
+    {
+      "id_proyecto": 35,
+      "codigo_esperado": "GSP-2611-00006",
+      "codigo_bd": "GSP-2611-00006",
+      "lineas_count": 3,
+      "lineas_clasificadas": [
+        {
+          "idx": 0,
+          "descripcion": "Servicio de Rigger Certificado",
+          "tipo": "PERSONAL CERTIFICADO",
+          "unidad_raw": "Valor Fijo",
+          "rol_nodo": "PERSONAL",
+          "cod_unidad": "VALOR_FIJO",
+          "es_principal_operativo": false,
+          "es_valor_fijo_unitario": true,
+          "subtotal_comercial": 1200000
+        },
+        {
+          "idx": 1,
+          "descripcion": "SERVICIO GRUA CERTIFICADA",
+          "tipo": "GRUAS TELESCOPICAS",
+          "unidad_raw": "Horas Mes Minimas",
+          "rol_nodo": "RAIZ",
+          "cod_unidad": "HRS_MES_MIN",
+          "es_principal_operativo": true,
+          "es_valor_fijo_unitario": false,
+          "subtotal_comercial": 11900000
+        },
+        {
+          "idx": 2,
+          "descripcion": "TRASLADO GRUA TEMUCO A SANTIAGO Y RETORNO",
+          "tipo": "TRASLADOS",
+          "unidad_raw": "TRASLADO IDA/VUELTA",
+          "rol_nodo": "TRASLADO",
+          "cod_unidad": "TRASLADO_IDA_VUELTA",
+          "es_principal_operativo": false,
+          "es_valor_fijo_unitario": true,
+          "subtotal_comercial": 1500000
+        }
+      ],
+      "ssot_modalidad": {
+        "modalidad_cobro": "HRS_MES",
+        "es_valor_fijo": false,
+        "es_mensual": true,
+        "horas_minimas": 0,
+        "horas_minimas_mes": 170
+      },
+      "ssot_resumen_its": {
+        "es_valor_fijo": false,
+        "es_mensual_ot": true,
+        "es_solo_traslado": false,
+        "valor_hora_principal": 70000,
+        "horas_minimas": 170,
+        "valor_fijo_principal": 0,
+        "valor_adicionales_fijos": 1200000,
+        "lineas_adicionales_fijas": [
+          {
+            "descripcion": "Servicio de Rigger Certificado",
+            "subtitulo": "RIGGER",
+            "tipo": "PERSONAL CERTIFICADO",
+            "rol_nodo": "PERSONAL",
+            "unidad": "Valor Fijo",
+            "cantidad": 1,
+            "valorUnitario": 1200000,
+            "monto_subtotal": 1200000
+          }
+        ],
+        "valor_flete": 1500000,
+        "venta_neta_proyectada": 14600000
+      },
+      "reconciliacion_matematica": {
+        "suma_lineas_no_apoyo": 14600000,
+        "venta_neta_proyectada": 14600000,
+        "cuadra_venta_neta": true
+      },
+      "live_dev_api": {
+        "its_status": 200,
+        "its_modalidad": "POR_HORA",
+        "its_resumen_financiero": {
+          "subtotal_equipos_neto": 16240000,
+          "subtotal_fletes_neto": 1500000,
+          "subtotal_adicionales_neto": 1200000,
+          "subtotal_base": 18940000,
+          "total_horas_facturables": 232
+        },
+        "contexto_status": 200,
+        "contexto_horas_minimas": 0
+      }
+    },
+    {
+      "id_proyecto": 200,
+      "codigo_esperado": "GSP-2612-00113",
+      "codigo_bd": "GSP-2612-00113",
+      "lineas_count": 1,
+      "lineas_clasificadas": [
+        {
+          "idx": 0,
+          "descripcion": "SERVICIO DE GRUA PARA IZAJE DE RETROEXCAVADORA EN SUCURSAL FINNING PADRE LAS CASA",
+          "tipo": "GRUAS TELESCOPICAS",
+          "unidad_raw": "Valor Fijo",
+          "rol_nodo": "RAIZ",
+          "cod_unidad": "VALOR_FIJO",
+          "es_principal_operativo": true,
+          "es_valor_fijo_unitario": true,
+          "subtotal_comercial": 600000
+        }
+      ],
+      "ssot_modalidad": {
+        "modalidad_cobro": "VALOR_FIJO",
+        "es_valor_fijo": true,
+        "es_mensual": false,
+        "horas_minimas": 0,
+        "horas_minimas_mes": null
+      },
+      "ssot_resumen_its": {
+        "es_valor_fijo": true,
+        "es_mensual_ot": false,
+        "es_solo_traslado": false,
+        "valor_hora_principal": 0,
+        "horas_minimas": 0,
+        "valor_fijo_principal": 600000,
+        "valor_adicionales_fijos": 0,
+        "lineas_adicionales_fijas": [],
+        "valor_flete": 0,
+        "venta_neta_proyectada": 600000
+      },
+      "reconciliacion_matematica": {
+        "suma_lineas_no_apoyo": 600000,
+        "venta_neta_proyectada": 600000,
+        "cuadra_venta_neta": true
+      },
+      "live_dev_api": {
+        "its_status": 200,
+        "its_modalidad": "VALOR_FIJO",
+        "its_resumen_financiero": {
+          "subtotal_equipos_neto": 600000,
+          "subtotal_fletes_neto": 0,
+          "subtotal_adicionales_neto": 0,
+          "subtotal_base": 600000,
+          "total_horas_facturables": 1
+        },
+        "contexto_status": 200,
+        "contexto_horas_minimas": 0
+      }
+    }
+  ],
+  "synthetic_cases": {
+    "I4_inverted_order": {
+      "clasificaciones": [
+        {
+          "rol_nodo": "PERSONAL",
+          "cod_unidad": "VALOR_FIJO",
+          "es_principal_operativo": false
+        },
+        {
+          "rol_nodo": "TRASLADO",
+          "cod_unidad": "TRASLADO_IDA_VUELTA",
+          "es_principal_operativo": false
+        },
+        {
+          "rol_nodo": "RAIZ",
+          "cod_unidad": "HRS_DIA_MIN",
+          "es_principal_operativo": true
+        }
+      ],
+      "modalidad": {
+        "lineaPrincipal": {
+          "tipo": "GRUAS TELESCOPICAS",
+          "subcategoria": "GRUA 50 TON",
+          "descripcion": "Grúa 50T",
+          "unidad": "Horas Diarias Minimas",
+          "pisoMinimo": 8,
+          "cantidad_dias": 1,
+          "cantidad_horas": 8,
+          "valorUnitario": 110000
+        },
+        "clasificacion": {
+          "rol_nodo": "RAIZ",
+          "linea_negocio": "IZAJE",
+          "cod_unidad": "HRS_DIA_MIN",
+          "unidad_canonica": "Horas Diarias Minimas",
+          "es_principal_operativo": true,
+          "es_traslado": false,
+          "es_personal": false,
+          "es_accesorio_u_otros": false,
+          "es_valor_fijo_unitario": false,
+          "subtotal_comercial": 880000
+        },
+        "modalidadCobro": "HRS_DIA",
+        "esValorFijo": false,
+        "esMensual": false,
+        "horasMinimas": 8
+      },
+      "resumen": {
+        "esValorFijoPrincipal": false,
+        "esMensualOT": false,
+        "esSoloTraslado": false,
+        "valorHoraPrincipal": 110000,
+        "horasMinimasPrincipal": 8,
+        "valorFijoPrincipal": 0,
+        "valorAdicionalesFijos": 85000,
+        "lineasAdicionalesFijas": [
+          {
+            "descripcion": "Rigger Certificado",
+            "subtitulo": "RIGGER",
+            "tipo": "PERSONAL CERTIFICADO",
+            "rol_nodo": "PERSONAL",
+            "unidad": "Valor Fijo",
+            "cantidad": 1,
+            "valorUnitario": 85000,
+            "monto_subtotal": 85000
+          }
+        ],
+        "valorFlete": 320000,
+        "unidadFlete": "TRASLADO IDA/VUELTA",
+        "ventaNetaProyectada": 1285000,
+        "lineasEquiposComerciales": [
+          {
+            "tipo": "GRUAS TELESCOPICAS",
+            "subcategoria": "GRUA 50 TON",
+            "descripcion": "Grúa 50T",
+            "unidad": "Horas Diarias Minimas",
+            "pisoMinimo": 8,
+            "cantidad_dias": 1,
+            "cantidad_horas": 8,
+            "valorUnitario": 110000
+          }
+        ]
+      }
+    },
+    "I9_inverse_fixed_crane_hourly_personal": {
+      "clasificaciones": [
+        {
+          "rol_nodo": "RAIZ",
+          "cod_unidad": "VALOR_FIJO",
+          "es_principal_operativo": true
+        },
+        {
+          "rol_nodo": "PERSONAL",
+          "cod_unidad": "HORA_EFECTIVA",
+          "es_principal_operativo": false
+        }
+      ],
+      "modalidad": {
+        "lineaPrincipal": {
+          "tipo": "GRUAS TELESCOPICAS",
+          "subcategoria": "GRUA 70 TON",
+          "descripcion": "Grúa 70T Valor Fijo",
+          "unidad": "Valor Fijo",
+          "cantidad": 1,
+          "valorUnitario": 600000
+        },
+        "clasificacion": {
+          "rol_nodo": "RAIZ",
+          "linea_negocio": "IZAJE",
+          "cod_unidad": "VALOR_FIJO",
+          "unidad_canonica": "Valor Fijo",
+          "es_principal_operativo": true,
+          "es_traslado": false,
+          "es_personal": false,
+          "es_accesorio_u_otros": false,
+          "es_valor_fijo_unitario": true,
+          "subtotal_comercial": 600000
+        },
+        "modalidadCobro": "VALOR_FIJO",
+        "esValorFijo": true,
+        "esMensual": false,
+        "horasMinimas": 0
+      },
+      "resumen": {
+        "esValorFijoPrincipal": true,
+        "esMensualOT": false,
+        "esSoloTraslado": false,
+        "valorHoraPrincipal": 0,
+        "horasMinimasPrincipal": 0,
+        "valorFijoPrincipal": 600000,
+        "valorAdicionalesFijos": 0,
+        "lineasAdicionalesFijas": [],
+        "valorFlete": 0,
+        "unidadFlete": "",
+        "ventaNetaProyectada": 660000,
+        "lineasEquiposComerciales": [
+          {
+            "tipo": "GRUAS TELESCOPICAS",
+            "subcategoria": "GRUA 70 TON",
+            "descripcion": "Grúa 70T Valor Fijo",
+            "unidad": "Valor Fijo",
+            "cantidad": 1,
+            "valorUnitario": 600000
+          }
+        ]
+      }
+    }
+  }
+}

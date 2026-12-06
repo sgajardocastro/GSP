@@ -5,6 +5,11 @@ const { exec } = require("child_process");
 const archivoModel = require("./archivoModel");
 const { buildStoragePath, STORAGE_ROOT } = require("../config/storageConfig");
 const { normalizarLineaCobroUnico, isLineaCobroUnico } = require("../utils/lineaCobroUnico");
+const {
+  getModoClasificador,
+  resolverPrincipalYModalidadOT,
+  registrarShadowDiff
+} = require("../services/clasificadorLineasComercialesService");
 
 function esLineaRiggerFantasma(l) {
   if (!l || typeof l !== 'object') return false;
@@ -691,16 +696,43 @@ class ProyectoModel {
             delete parsed.crm_v1._modo_borrador_comercial_operaciones;
 
             if (estadoActual >= 3) {
+              const modoCls = getModoClasificador();
+              const ssotRes = resolverPrincipalYModalidadOT({ crm_v1: { ...parsed.crm_v1, lineas_operativas_vigentes: lineasPromovidas } });
+              let legacyPiso = null;
+              let legacyFijo = false;
               const lineaGruaPrincipal = lineasPromovidas.find(esLineaEquipoGrua);
               if (lineaGruaPrincipal && esFijoGrua(lineaGruaPrincipal)) {
-                nuevoPisoMinimoParaReports = 0;
-                parsed.crm_v1.pisoMinimo = 0;
-                parsed.crm_v1.es_valor_fijo = true;
+                legacyPiso = 0;
+                legacyFijo = true;
               } else {
                 const lineaGrua = lineasPromovidas.filter(esLineaEquipoGrua).find(l => Number(l.pisoMinimo || l.cantidad_horas || 0) > 0);
                 if (lineaGrua) {
                   const pm = Number(lineaGrua.pisoMinimo || lineaGrua.cantidad_horas || 0);
-                  if (pm > 0 && pm <= 24) nuevoPisoMinimoParaReports = pm;
+                  if (pm > 0 && pm <= 24) legacyPiso = pm;
+                }
+              }
+              if (modoCls === 'SHADOW') {
+                registrarShadowDiff('proyectoModel.promoverCotizacion', id_proyecto, { legacyPiso, legacyFijo }, { piso: ssotRes.horasMinimas, esValorFijo: ssotRes.esValorFijo });
+              }
+              if (modoCls === 'ACTIVE') {
+                if (ssotRes.esValorFijo) {
+                  nuevoPisoMinimoParaReports = 0;
+                  parsed.crm_v1.pisoMinimo = 0;
+                  parsed.crm_v1.es_valor_fijo = true;
+                } else {
+                  parsed.crm_v1.es_valor_fijo = false;
+                  if (ssotRes.horasMinimas > 0 && ssotRes.horasMinimas <= 24) {
+                    nuevoPisoMinimoParaReports = ssotRes.horasMinimas;
+                    parsed.crm_v1.pisoMinimo = ssotRes.horasMinimas;
+                  }
+                }
+              } else {
+                if (legacyFijo) {
+                  nuevoPisoMinimoParaReports = 0;
+                  parsed.crm_v1.pisoMinimo = 0;
+                  parsed.crm_v1.es_valor_fijo = true;
+                } else if (legacyPiso) {
+                  nuevoPisoMinimoParaReports = legacyPiso;
                 }
               }
             }
@@ -744,11 +776,29 @@ class ProyectoModel {
             parsed.crm_v1.lineas_operativas_vigentes = parsed.crm_v1.lineas_operativas_vigentes.map(normalizarLineaCobroUnico);
           }
 
-          // Validación transversal: si la grúa principal es Valor Fijo, asegurar pisoMinimo = 0 y es_valor_fijo = true
+          // Validación transversal: resolver modalidad y piso exclusivamente desde el elemento principal (REQ-1219)
           const lineasFinales = parsed.crm_v1.lineas_operativas_vigentes || parsed.crm_v1.lineas_servicio || [];
           if (Array.isArray(lineasFinales)) {
+            const modoCls = getModoClasificador();
+            const ssotFinal = resolverPrincipalYModalidadOT({ crm_v1: { ...parsed.crm_v1, lineas_operativas_vigentes: lineasFinales } });
             const gruaP = lineasFinales.find(esLineaEquipoGrua);
-            if (gruaP && esFijoGrua(gruaP)) {
+            const legacyFijo = Boolean(gruaP && esFijoGrua(gruaP));
+            if (modoCls === 'SHADOW') {
+              registrarShadowDiff('proyectoModel.validacionTransversal', id_proyecto, { legacyFijo }, { esValorFijo: ssotFinal.esValorFijo, horasMinimas: ssotFinal.horasMinimas });
+            }
+            if (modoCls === 'ACTIVE') {
+              if (ssotFinal.esValorFijo) {
+                parsed.crm_v1.pisoMinimo = 0;
+                parsed.crm_v1.es_valor_fijo = true;
+                nuevoPisoMinimoParaReports = 0;
+              } else {
+                parsed.crm_v1.es_valor_fijo = false;
+                if (ssotFinal.horasMinimas >= 0) {
+                  parsed.crm_v1.pisoMinimo = ssotFinal.horasMinimas;
+                  if (ssotFinal.horasMinimas > 0) nuevoPisoMinimoParaReports = ssotFinal.horasMinimas;
+                }
+              }
+            } else if (legacyFijo) {
               parsed.crm_v1.pisoMinimo = 0;
               parsed.crm_v1.es_valor_fijo = true;
               nuevoPisoMinimoParaReports = 0;

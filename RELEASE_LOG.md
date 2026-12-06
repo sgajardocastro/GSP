@@ -2,6 +2,21 @@
 
 Este archivo contiene el historial detallado de versiones y mejoras liberadas en los ambientes del Ecosistema GSP (Web, PWA y Backend).
 
+## [Portal Web GSP y Backend API] - Versión 2.0.20 - Etapa 1: Clasificador Jerárquico SSOT de Líneas Comerciales (SPEC-129) en Report Diario, ITS y EDP
+- **Ambiente:** `dev` (SOLO DEV — rama `feature/etapa1-lineas-negocio` para revisión con Jorge, sin pase a PROD)
+- **Fecha de Despliegue:** 2026-12-06
+- **Ruta de Despliegue:** `/var/www/html/lg-gsp-dev`, `/home/nodeadmin/proyectos/lean-services-gsp` (PM2 ID 10) y esquema PostgreSQL `sch_leangsp`
+- **Requerimientos Asociados:** `REQ-1219` (`SPEC-016 §29`, `SPEC-088 §6.6`, `SPEC-046 §13`, `SPEC-038 §14 INV-EDP-24`, `SPEC-129`)
+- **Especificación Técnica:**
+  - **[Servicio SSOT & Pruebas (`clasificadorLineasComercialesService.js`, `clasificadorLineasComerciales.test.js`)]**:
+    - Clasificador jerárquico único con vocabulario `SPEC-129` (`RAIZ`, `PERSONAL`, `ACCESORIO`, `TRASLADO`, `OTROS`, `HIJO_COMERCIAL`, `APOYO_OPERATIVO`), códigos de unidad cerrados (`HRS_DIA_MIN`, `HRS_MES_MIN`, `HORA_EFECTIVA`, `VALOR_FIJO`, `TRASLADO_*`, `TARIFA_KM`) y switch `MODO_CLASIFICADOR_LINEAS` (`SHADOW` / `ACTIVE`, activo en DEV).
+    - Auditoría en modo sombra sobre los 214 proyectos reales clonados desde PROD antes de su activación en DEV.
+  - **[Backend (`proyectoModel.js`, `reportDiarioController.js`, `reportDiarioPdfService.js`, `controlVivoController.js`, `itsController.js`, `itsPdfService.js`)]**:
+    - Resolución SSOT del equipo principal operativo y de su modalidad/piso mínimo contractual (inmunidad ante líneas `PERSONAL`, `ACCESORIO` o `TRASLADO` a `VALOR_FIJO`, y ante inversión de orden comercial `I4` o caso inverso `I9`).
+    - Restauración bidireccional al validar Report Diario PMO (`validarReportDiario`) y segregación explícita de `valor_adicionales_fijos` y `lineas_adicionales_fijas` en ITS y PDF ITS.
+  - **[Frontend (`ModalITS.vue`, `ModalCaratulaEDP.vue`)]**:
+    - Protección de `es_valor_fijo` en ITS cuando existen adicionales fijos sobre un servicio por hora, cuadratura exacta de totales ITS y preservación de líneas individuales adicionales en `sincronizarCobroDesdeIts` hacia EDP.
+
 ## [Portal Web GSP y Backend API] - Versión 2.0.19 - Homologación de Ambientes, Inclusión Garantizada de Hoja Verde en Dossier EDP/Correo y Consolidación v2.0.18 + REQ-1217
 - **Ambiente:** `dev` (previo a pase controlado `prod-v2.0.19`)
 - **Fecha de Despliegue:** 2026-12-05

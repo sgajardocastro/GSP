@@ -14,6 +14,11 @@ const { v4: uuidv4 } = require('uuid');
 const { PDFDocument } = require('pdf-lib');
 const db = require('../config/dbConfig');
 const { STORAGE_ROOT, resolveStoragePath } = require('../config/storageConfig');
+const {
+  getModoClasificador,
+  resolverPrincipalYModalidadOT,
+  registrarShadowDiff
+} = require('./clasificadorLineasComercialesService');
 
 function decodificarStringPdf(rawStr) {
   if (!rawStr) return '';
@@ -336,14 +341,23 @@ function buildReportDiarioHtml(data) {
     const d = String(l?.descripcion || '').toUpperCase();
     return u.includes('FIJO') || u.includes('GLOBAL') || u.includes('SUMA ALZADA') || d.includes('VALOR FIJO');
   });
-  const esValorFijo = Boolean(lineaValorFijo) ||
+  const legacyEsValorFijo = Boolean(lineaValorFijo) ||
     String(report.unidad_cobro || '').toUpperCase().includes('FIJO') ||
     String(report.unidad_cobro || '').toUpperCase().includes('GLOBAL') ||
     String(jfProy.crm_v1?.cotizacion?.unidad || '').toUpperCase().includes('FIJO') ||
     String(jfProy.crm_v1?.snapshot_comercial?.unidad || '').toUpperCase().includes('FIJO');
 
-  const esContratoMensual = !esValorFijo && (Boolean(lineaMensual) || String(report.unidad_cobro || '').toUpperCase().includes('MES'));
-  const horasMinimasMes = lineaMensual ? Number(lineaMensual.cantidad_horas || lineaMensual.pisoMinimo || 180) : 180;
+  const legacyEsContratoMensual = !legacyEsValorFijo && (Boolean(lineaMensual) || String(report.unidad_cobro || '').toUpperCase().includes('MES'));
+  const modoClsPdf = getModoClasificador();
+  const ssotPdf = resolverPrincipalYModalidadOT(jfProy, report.id_equipo);
+  if (modoClsPdf === 'SHADOW') {
+    registrarShadowDiff('reportDiarioPdfService', report.id_proyecto, { legacyEsValorFijo, legacyEsContratoMensual }, { esValorFijo: ssotPdf.esValorFijo, esMensual: ssotPdf.esMensual });
+  }
+  const esValorFijo = modoClsPdf === 'ACTIVE' ? ssotPdf.esValorFijo : legacyEsValorFijo;
+  const esContratoMensual = modoClsPdf === 'ACTIVE' ? ssotPdf.esMensual : legacyEsContratoMensual;
+  const horasMinimasMes = (modoClsPdf === 'ACTIVE' && ssotPdf.horasMinimasMes)
+    ? ssotPdf.horasMinimasMes
+    : (lineaMensual ? Number(lineaMensual.cantidad_horas || lineaMensual.pisoMinimo || 180) : 180);
 
   const horasMinimasRawInput = (report.horas_minimas !== undefined && report.horas_minimas !== null && String(report.horas_minimas).trim() !== '' && !Number.isNaN(Number(report.horas_minimas)))
     ? report.horas_minimas

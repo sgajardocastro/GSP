@@ -5,6 +5,11 @@ const { config } = require('../config/config');
 const { buildStoragePath, STORAGE_ROOT } = require('../config/storageConfig');
 const archivoModel = require('../models/archivoModel');
 const SCHEMA = config.dbSchema || 'sch_leangsp';
+const {
+  getModoClasificador,
+  resolverPrincipalYModalidadOT,
+  registrarShadowDiff
+} = require('../services/clasificadorLineasComercialesService');
 
 // --- UTILIDADES DE TIEMPO (Zona Horaria America/Santiago UTC-3) ---
 function getChileTime() {
@@ -2202,6 +2207,11 @@ const controlVivoController = {
         const diaCorr = calcularDiaCorrelativoCalendario();
         // REQ-1100: Resolver piso mínimo contractual desde la cotización enviada vigente o estructura operativa vigente
         const resolverPisoMinimoContractual = (targetEqId) => {
+          const modoCls = getModoClasificador();
+          const ssotRes = resolverPrincipalYModalidadOT(jsonField, targetEqId);
+          if (modoCls === 'ACTIVE') {
+            return ssotRes.horasMinimas;
+          }
           const crmObj = jsonField.crm_v1 || {};
           const cots = Array.isArray(crmObj.cotizaciones_historicas) ? crmObj.cotizaciones_historicas : [];
           const enviadas = cots

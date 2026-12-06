@@ -3077,9 +3077,26 @@ const sincronizarCobroDesdeIts = async () => {
         return noTraslados[0] || lineasComerciales.find(l => !String(l.tipo || '').toUpperCase().includes('TRASLADO')) || null
       }
 
-      // 1. Servicio fijo o valor fijo pactado (cruzando por monto y sin pisar traslados)
+      // 1. Servicio fijo o valor fijo pactado (cruzando por monto y sin pisar traslados; REQ-1219: preservar múltiples adicionales fijos sin fusionar)
+      const adicionalesIts = Array.isArray(its.lineas_adicionales_fijas) ? its.lineas_adicionales_fijas : []
       const vFijo = Number(edicionLibre.total_ingresos_fijo || its.valor_fijo_pactado || (its.es_valor_fijo ? its.total_ingresos_horas : 0)) || 0
-      if (vFijo > 0) {
+      if (!its.es_valor_fijo && adicionalesIts.length > 0 && !edicionLibre.total_ingresos_fijo) {
+        adicionalesIts.forEach(ad => {
+          const montoAd = Number(ad.monto_subtotal ?? ad.valorUnitario ?? 0) || 0
+          if (montoAd <= 0) return
+          nuevasLineas.push({
+            descripcion: ad.descripcion || 'Adicional Valor Fijo',
+            subtitulo: ad.subtitulo || '',
+            tipo: ad.tipo || 'OTROS',
+            unidad: ad.unidad || 'Valor Fijo',
+            cantidad: 1,
+            valorUnitario: montoAd,
+            monto_subtotal: montoAd,
+            subtotal_calculado: montoAd,
+            _tarifaEditada: true
+          })
+        })
+      } else if (vFijo > 0) {
         const lcFijo = lineasComerciales.find(l => {
           const u = String(l.unidad || '').toUpperCase()
           const t = String(l.tipo || '').toUpperCase()

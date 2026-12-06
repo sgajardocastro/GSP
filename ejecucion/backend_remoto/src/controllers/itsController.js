@@ -3,6 +3,11 @@ const itsPdfService = require('../services/itsPdfService');
 const { isLineaCobroUnico, normalizarLineaCobroUnico } = require('../utils/lineaCobroUnico');
 const { esCompatibleFamiliaEquipo, calcularLiquidacionProyecto, esProyectoRental, calcularSubtotalNodo } = require('../services/motorValorizacionService');
 const {
+  getModoClasificador,
+  resumirParametrosComercialesOT,
+  registrarShadowDiff
+} = require('../services/clasificadorLineasComercialesService');
+const {
   resolverTarifaOperador,
   resolverTarifaTraslado,
   obtenerTarifasDesdeBD,
@@ -724,6 +729,7 @@ const itsController = {
       let valorHoraPactado = 0;
       let valorFijoPactado = 0;
       let valorAdicionalesFijosPactados = 0;
+      let lineasAdicionalesFijas = [];
       let valorFletePactado = 0;
       let unidadFletePactado = '';
       let horasMinimas = 8.0;
@@ -745,7 +751,6 @@ const itsController = {
 
         if (esLineaTraslado) {
           tieneLineaTraslado = true;
-          // SPEC-128: Traslado es cobro único plano (1 × precio), nunca multiplicado por cantidad
           valorFletePactado += (sub > 0 ? sub : precio);
           if (!unidadFletePactado && unid) unidadFletePactado = unid;
         } else {
@@ -792,15 +797,39 @@ const itsController = {
         valorAdicionalesFijosPactados = 0;
       }
 
-      const esSoloTraslado = tieneLineaTraslado && !tieneLineaPorHora && !esValorFijoComercial && valorFijoPactado === 0 && valorAdicionalesFijosPactados === 0;
+      let esSoloTraslado = tieneLineaTraslado && !tieneLineaPorHora && !esValorFijoComercial && valorFijoPactado === 0 && valorAdicionalesFijosPactados === 0;
 
       if ((esValorFijoComercial && !tieneLineaPorHora) || esSoloTraslado) {
         valorHoraPactado = 0;
         horasMinimas = 0;
       }
 
+      const modoClsIts = getModoClasificador();
+      const ssotIts = resumirParametrosComercialesOT(proyecto.json_field || {});
+      if (modoClsIts === 'SHADOW') {
+        registrarShadowDiff('itsController.resumenComercial', id_proyecto,
+          { esValorFijoComercial, valorFijoPactado, valorAdicionalesFijosPactados, valorHoraPactado, horasMinimas, valorFletePactado },
+          { esValorFijoPrincipal: ssotIts.esValorFijoPrincipal, valorFijoPrincipal: ssotIts.valorFijoPrincipal, valorAdicionalesFijos: ssotIts.valorAdicionalesFijos, valorHoraPrincipal: ssotIts.valorHoraPrincipal, horasMinimasPrincipal: ssotIts.horasMinimasPrincipal, valorFlete: ssotIts.valorFlete }
+        );
+      }
+      if (modoClsIts === 'ACTIVE') {
+        esValorFijoComercial = ssotIts.esValorFijoPrincipal;
+        tieneLineaPorHora = !ssotIts.esValorFijoPrincipal && !ssotIts.esSoloTraslado;
+        esSoloTraslado = ssotIts.esSoloTraslado;
+        valorHoraPactado = ssotIts.valorHoraPrincipal;
+        horasMinimas = ssotIts.horasMinimasPrincipal;
+        valorFijoPactado = ssotIts.valorFijoPrincipal;
+        valorAdicionalesFijosPactados = ssotIts.valorAdicionalesFijos;
+        lineasAdicionalesFijas = ssotIts.lineasAdicionalesFijas;
+        valorFletePactado = ssotIts.valorFlete;
+        unidadFletePactado = ssotIts.unidadFlete;
+        ventaNetaProyectadaComercial = ssotIts.ventaNetaProyectada;
+      }
+
       // Helper por equipo para resolver su línea comercial exacta en faenas multimáquina (sin aplastar tarifas)
-      const lineasEquiposComerciales = lineas.filter(l => {
+      const lineasEquiposComerciales = (modoClsIts === 'ACTIVE' && ssotIts.lineasEquiposComerciales.length > 0)
+        ? ssotIts.lineasEquiposComerciales
+        : lineas.filter(l => {
         const t = String(l.tipo || l.categoria || '').toUpperCase();
         const s = String(l.subcategoria || '').toUpperCase();
         const d = String(l.descripcion || l.concepto || '').toUpperCase();
@@ -1935,6 +1964,8 @@ const itsController = {
               : (valorFletePactado > 0 ? valorFletePactado : 0);
             its.unidad_flete_pactado = unidadFletePactado;
             its.venta_neta_proyectada_comercial = ventaNetaProyectadaComercial;
+            its.valor_adicionales_fijos = valorAdicionalesFijosPactados;
+            its.lineas_adicionales_fijas = lineasAdicionalesFijas;
             const adicionalesYaEnJornadas = jornadas
               .filter(j => !j.es_oculta && !esJornadaTraslado(j) && j.tipo_servicio !== 'Registro de Viaje' && (
                 String(j.patente || '').toUpperCase() === 'PERSONAL' ||
@@ -1976,6 +2007,8 @@ const itsController = {
           horas_minimas_pactadas: (esValorFijoComercial || esSoloTraslado) ? 0 : horasMinimas,
           valor_hora_pactado: (esValorFijoComercial || esSoloTraslado) ? 0 : valorHoraPactado,
           valor_fijo_pactado: esValorFijoComercial ? valorFijoPactado : valorAdicionalesFijosPactados,
+          valor_adicionales_fijos: valorAdicionalesFijosPactados,
+          lineas_adicionales_fijas: lineasAdicionalesFijas,
           es_valor_fijo: esValorFijoComercial,
           valor_flete_pactado: valorFletePactado,
           unidad_flete_pactado: unidadFletePactado,

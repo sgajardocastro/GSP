@@ -1372,3 +1372,14 @@ Para permitir la validación operativa en el ambiente de desarrollo (`DEV`) junt
      - La cotización PDF renderiza las líneas `RENTAL` indicando claramente la modalidad sin operador, la unidad (`Valor Fijo Diario` o `Valor Fijo Mensual (Base 30 días)`), el valor unitario y el subtotal neto.
      - **Invariante de Resolución No-Nula (`INV-COT-RENTAL-01`):** En `proyectoModel.generarCotizacionVersion` y `motorValorizacionService.calcularSubtotalNodo`, la lectura de `cantidad_dias`, `cantidad_meses` y `cantidad_horas` evalúa explícitamente `!== undefined && !== null` antes de hacer fallback a `cantidad` (o rango `fecha_plan_ini`..`fecha_plan_fin` en `Valor Fijo Diario`), y `utils/lineaCobroUnico.js` jamás clasifica unidades periódicas (`DIARI`, `DIA`, `SEMAN`, `MES`, `MENSUAL`) como cobro único.
 
+
+---
+
+## 29. Jerarquía Determinista de Líneas Comerciales — Etapa 1 Estándar (`REQ-1219`)
+
+1. **Regla de Jerarquía en el Origen (`proyectoModel.js`):**
+   - Al guardar o actualizar una cotización/proyecto, la determinación de modalidad y piso mínimo de la OT (`es_valor_fijo`, `pisoMinimo`) **jamás** depende del orden posicional de las filas ni de excluir únicamente `RIGGER`/`TRASLADO`.
+   - Se delega en el clasificador único `clasificadorLineasComercialesService.js` usando el vocabulario `SPEC-129` (`RAIZ`, `PERSONAL`, `ACCESORIO`, `TRASLADO`, `OTROS`, `HIJO_COMERCIAL`, `APOYO_OPERATIVO`): solo la línea principal (`RAIZ`) define `pisoMinimo` y `es_valor_fijo` del equipo principal.
+   - Si Comercial ingresa primero un `Canastillo` (`ACCESORIO`) o `Cargo Fijo` (`OTROS`) en `Valor Fijo` y luego una `Grúa` por `Horas Diarias Mínimas`, la OT preserva intacta la modalidad horaria y el piso mínimo de la grúa.
+2. **Interruptor de Despliegue Seguro (`MODO_CLASIFICADOR_LINEAS`):**
+   - `SHADOW` (calcula en paralelo y registra `[SHADOW-DIFF]` en logs sin alterar valores) $\to$ `ACTIVE` (aplica en DEV y tras validación en PROD).

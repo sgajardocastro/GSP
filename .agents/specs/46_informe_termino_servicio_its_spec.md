@@ -720,3 +720,15 @@ Verificar que ningún registro con pensiones a cargo del mandante tenga inflado 
        1. **`Horas Mes Minimas` (Bolsa Mensual con Operador):** Imprime en `HRS MÍNIMAS` el piso mensual real (`"${hrsMes} HORAS MENSUALES"`, ej. `180 HORAS MENSUALES`) y en `VALOR HORA` la tarifa horaria (`"$58.000 / HR"`).
        2. **`Valor Fijo Mensual` (Rental / Suma Fija Mensual sin bolsa horaria):** Imprime `"MODALIDAD MENSUAL (BASE 30D)"` y `"$X.XXX.XXX / MES"`.
 
+
+---
+
+## 13. Desacople de Cobros Fijos Adicionales vs. Valor Fijo del Principal — Etapa 1 (`REQ-1219`)
+
+1. **Principio de Separación (Cero Contaminación Cruzada):**
+   - `itsController.js`, `itsPdfService.js` y `ModalITS.vue` consumen `resumirParametrosComercialesOT(jsonField)` desde `clasificadorLineasComercialesService.js`.
+   - `its.es_valor_fijo` es `true` **únicamente** cuando el elemento principal (`RAIZ`) está pactado a `VALOR_FIJO`. La existencia de personal por hora (`PERSONAL` en `HORA_EFECTIVA`/`HRS_DIA_MIN`) **jamás** apaga `es_valor_fijo` del equipo principal (Caso I9).
+   - Recíprocamente, cuando el equipo principal es horario (`HRS_DIA_MIN` o `HRS_MES_MIN`) y coexisten adicionales en `VALOR_FIJO` (`Rigger`, `Canastillo`, `ACCESORIO`, `OTROS`), `ModalITS.vue` **jamás** promueve la OT a `esServicioValorFijo = true`.
+2. **Paridad 1:1 API $\leftrightarrow$ Modal ITS $\leftrightarrow$ PDF ITS:**
+   - La API expone explícitamente `valor_fijo_pactado` (equipo principal si es fijo, o suma de adicionales fijos para retrocompatibilidad de guardado), `valor_adicionales_fijos` y `lineas_adicionales_fijas[]` (respetando `calcularSubtotalNodo(l)` con `cantidad`).
+   - El Modal ITS (`ModalITS.vue`) y el PDF oficial (`itsPdfService.js`) cuadran al peso los ingresos de: (1) Horas del principal, (2) Valor fijo del principal (si aplica), (3) Adicionales fijos y (4) Fletes/Traslados.

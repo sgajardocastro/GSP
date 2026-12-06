@@ -10,6 +10,11 @@ const { formatearCondicionPagoCrm } = require('../services/edpPdfService');
 const { calcularSubestadoContabilidadEdp } = require('./estadoPagoController');
 const { buildStoragePath, resolveStoragePath, STORAGE_ROOT } = require('../config/storageConfig');
 const { config } = require('../config/config');
+const {
+  getModoClasificador,
+  resolverPrincipalYModalidadOT,
+  registrarShadowDiff
+} = require('../services/clasificadorLineasComercialesService');
 
 function resolverUrlFotoReport(rawVal, idDocFallback) {
   const isProdEnv =
@@ -101,6 +106,7 @@ function esUnidadFijaReport(l) {
 }
 
 function esModalidadValorFijoOT(jsonField = {}, targetIdEquipo = null) {
+  let legacyVal = false;
   try {
     const jf = typeof jsonField === 'string' ? JSON.parse(jsonField || '{}') : (jsonField || {});
     const lineas = obtenerLineasOperativasVigentes(jf);
@@ -111,115 +117,121 @@ function esModalidadValorFijoOT(jsonField = {}, targetIdEquipo = null) {
       : null;
 
     if (lineaEquipo) {
-      return esUnidadFijaReport(lineaEquipo);
+      legacyVal = esUnidadFijaReport(lineaEquipo);
+    } else {
+      const lineasEquipo = lineas.filter(esLineaEquipoReport);
+      if (lineasEquipo.length > 0) {
+        const tieneEquipoPorHora = lineasEquipo.some(l => {
+          const u = String(l.unidad || l.unidad_medida || l.um || '').toUpperCase();
+          return u.includes('HORA') || u.includes('MINIMA') || u.includes('MES');
+        });
+        if (tieneEquipoPorHora) legacyVal = false;
+        else if (lineasEquipo.some(esUnidadFijaReport)) legacyVal = true;
+      }
+      if (!legacyVal && lineasEquipo.length === 0) {
+        const crm = jf.crm_v1 || {};
+        const cotiz = crm.cotizacion || {};
+        const snap = crm.snapshot_comercial || {};
+        const ejec = jf.ejecucion_v1 || {};
+        const serv = ejec.servicio || {};
+        const crmUnidad = String(cotiz.unidad || snap.unidad || jf.unidad_cobro || serv.unidad_cobro || '').toUpperCase();
+        if (crmUnidad.includes('FIJO') || crmUnidad.includes('GLOBAL') || crmUnidad.includes('SUMA ALZADA')) {
+          legacyVal = true;
+        }
+      }
     }
 
-    const lineasEquipo = lineas.filter(esLineaEquipoReport);
-    if (lineasEquipo.length > 0) {
-      const tieneEquipoPorHora = lineasEquipo.some(l => {
-        const u = String(l.unidad || l.unidad_medida || l.um || '').toUpperCase();
-        return u.includes('HORA') || u.includes('MINIMA') || u.includes('MES');
-      });
-      if (tieneEquipoPorHora) return false;
-      if (lineasEquipo.some(esUnidadFijaReport)) return true;
+    const modo = getModoClasificador();
+    const ssot = resolverPrincipalYModalidadOT(jf, targetIdEquipo);
+    if (modo === 'SHADOW') {
+      registrarShadowDiff('reportDiario.esModalidadValorFijoOT', targetIdEquipo || 'OT', { legacyVal }, { ssotVal: ssot.esValorFijo });
+      return legacyVal;
     }
-
-    const crm = jf.crm_v1 || {};
-    const cotiz = crm.cotizacion || {};
-    const snap = crm.snapshot_comercial || {};
-    const ejec = jf.ejecucion_v1 || {};
-    const serv = ejec.servicio || {};
-    const crmUnidad = String(
-      cotiz.unidad ||
-      snap.unidad ||
-      jf.unidad_cobro ||
-      serv.unidad_cobro ||
-      ''
-    ).toUpperCase();
-    if (crmUnidad.includes('FIJO') || crmUnidad.includes('GLOBAL') || crmUnidad.includes('SUMA ALZADA')) {
-      return true;
-    }
+    if (modo === 'ACTIVE') return ssot.esValorFijo;
   } catch (e) {
     console.warn('[SPEC-088] Error en esModalidadValorFijoOT:', e.message);
   }
-  return false;
+  return legacyVal;
 }
 
 function resolverModalidadCobroOT(jsonField = {}, targetIdEquipo = null) {
+  let legacyMod = 'HRS_DIA';
   try {
     const jf = typeof jsonField === 'string' ? JSON.parse(jsonField || '{}') : (jsonField || {});
+    const modo = getModoClasificador();
+    const ssot = resolverPrincipalYModalidadOT(jf, targetIdEquipo);
+    if (modo === 'ACTIVE') return ssot.modalidadCobro;
+
     if (esModalidadValorFijoOT(jf, targetIdEquipo)) {
-      return 'VALOR_FIJO';
+      legacyMod = 'VALOR_FIJO';
+    } else {
+      const lineas = obtenerLineasOperativasVigentes(jf);
+      const eqIdNum = Number(targetIdEquipo || 0);
+      const lineaEquipo = eqIdNum > 0
+        ? lineas.find(l => l && (Number(l.equipo_asignado_id) === eqIdNum || Number(l.id_equipo) === eqIdNum))
+        : null;
+      const esUnidadMensual = lineaEquipo
+        ? String(lineaEquipo?.unidad || '').toUpperCase().includes('MES')
+        : lineas.some(l => String(l?.unidad || '').toUpperCase().includes('MES'));
+      if (esUnidadMensual) legacyMod = 'HRS_MES';
     }
-    const lineas = obtenerLineasOperativasVigentes(jf);
-    const eqIdNum = Number(targetIdEquipo || 0);
-    const lineaEquipo = eqIdNum > 0
-      ? lineas.find(l => l && (Number(l.equipo_asignado_id) === eqIdNum || Number(l.id_equipo) === eqIdNum))
-      : null;
-    const esUnidadMensual = lineaEquipo
-      ? String(lineaEquipo?.unidad || '').toUpperCase().includes('MES')
-      : lineas.some(l => String(l?.unidad || '').toUpperCase().includes('MES'));
-    if (esUnidadMensual) {
-      return 'HRS_MES';
+    if (modo === 'SHADOW') {
+      registrarShadowDiff('reportDiario.resolverModalidadCobroOT', targetIdEquipo || 'OT', { legacyMod }, { ssotMod: ssot.modalidadCobro });
     }
   } catch (e) {
     console.warn('[SPEC-088] Error en resolverModalidadCobroOT:', e.message);
   }
-  return 'HRS_DIA';
+  return legacyMod;
 }
 
 function resolverPisoMinimoContractualOT(jsonField = {}, targetIdEquipo = null) {
+  let legacyPiso = 8.0;
   try {
     const jf = typeof jsonField === 'string' ? JSON.parse(jsonField || '{}') : (jsonField || {});
+    const modo = getModoClasificador();
+    const ssot = resolverPrincipalYModalidadOT(jf, targetIdEquipo);
+    if (modo === 'ACTIVE') return ssot.horasMinimas;
 
-    // SPEC-088 INV-9: En servicios de Valor Fijo, el piso mínimo diario de cobro al cliente es estrictamente 0.00
     if (esModalidadValorFijoOT(jf, targetIdEquipo)) {
-      return 0.0;
+      legacyPiso = 0.0;
+    } else {
+      const lineas = obtenerLineasOperativasVigentes(jf);
+      const eqIdNum = Number(targetIdEquipo || 0);
+      let lineaEquipo = eqIdNum > 0
+        ? lineas.find(l => l && (Number(l.equipo_asignado_id) === eqIdNum || Number(l.id_equipo) === eqIdNum))
+        : null;
+      if (!lineaEquipo) {
+        lineaEquipo = lineas.find(l => {
+          if (!l) return false;
+          const t = String(l.tipo || '').toUpperCase();
+          return (t.includes('GRUA') || t.includes('GRÚA') || t.includes('CAMION') || t.includes('CAMIÓN') || t.includes('MAQUINARIA'));
+        });
+      }
+      if (!lineaEquipo) {
+        lineaEquipo = lineas.find(l => l && (Number(l.pisoMinimo || l.cantidad_horas || 0) > 0 || String(l.unidad || '').toUpperCase().includes('MES')));
+      }
+      const esUnidadMensual = lineaEquipo
+        ? String(lineaEquipo?.unidad || '').toUpperCase().includes('MES')
+        : lineas.some(l => String(l?.unidad || '').toUpperCase().includes('MES'));
+      if (esUnidadMensual) {
+        legacyPiso = 0.0;
+      } else if (lineaEquipo && lineaEquipo.pisoMinimo !== undefined && lineaEquipo.pisoMinimo !== null && Number(lineaEquipo.pisoMinimo) >= 0 && Number(lineaEquipo.pisoMinimo) <= 24) {
+        legacyPiso = Number(lineaEquipo.pisoMinimo);
+      } else if (lineaEquipo && lineaEquipo.cantidad_horas && Number(lineaEquipo.cantidad_horas) > 0 && Number(lineaEquipo.cantidad_horas) <= 24) {
+        legacyPiso = Number(lineaEquipo.cantidad_horas);
+      } else if (jf.ejecucion_v1?.servicio?.horas_minimas !== undefined && jf.ejecucion_v1?.servicio?.horas_minimas !== null && Number(jf.ejecucion_v1.servicio.horas_minimas) >= 0) {
+        legacyPiso = Number(jf.ejecucion_v1.servicio.horas_minimas);
+      } else if (jf.horas_minimas !== undefined && jf.horas_minimas !== null && Number(jf.horas_minimas) >= 0) {
+        legacyPiso = Number(jf.horas_minimas);
+      }
     }
-
-    const lineas = obtenerLineasOperativasVigentes(jf);
-    const eqIdNum = Number(targetIdEquipo || 0);
-
-    let lineaEquipo = eqIdNum > 0
-      ? lineas.find(l => l && (Number(l.equipo_asignado_id) === eqIdNum || Number(l.id_equipo) === eqIdNum))
-      : null;
-
-    if (!lineaEquipo) {
-      lineaEquipo = lineas.find(l => {
-        if (!l) return false;
-        const t = String(l.tipo || '').toUpperCase();
-        return (t.includes('GRUA') || t.includes('GRÚA') || t.includes('CAMION') || t.includes('CAMIÓN') || t.includes('MAQUINARIA'));
-      });
-    }
-    if (!lineaEquipo) {
-      lineaEquipo = lineas.find(l => l && (Number(l.pisoMinimo || l.cantidad_horas || 0) > 0 || String(l.unidad || '').toUpperCase().includes('MES')));
-    }
-
-    const esUnidadMensual = lineaEquipo
-      ? String(lineaEquipo?.unidad || '').toUpperCase().includes('MES')
-      : lineas.some(l => String(l?.unidad || '').toUpperCase().includes('MES'));
-
-    // REQ-1109: Servicios mensuales no aplican piso mínimo diario de horas (acumulan horas reales al mes)
-    if (esUnidadMensual) {
-      return 0.0;
-    }
-
-    if (lineaEquipo && lineaEquipo.pisoMinimo !== undefined && lineaEquipo.pisoMinimo !== null && Number(lineaEquipo.pisoMinimo) >= 0 && Number(lineaEquipo.pisoMinimo) <= 24) {
-      return Number(lineaEquipo.pisoMinimo);
-    }
-    if (lineaEquipo && lineaEquipo.cantidad_horas && Number(lineaEquipo.cantidad_horas) > 0 && Number(lineaEquipo.cantidad_horas) <= 24) {
-      return Number(lineaEquipo.cantidad_horas);
-    }
-    if (jf.ejecucion_v1?.servicio?.horas_minimas !== undefined && jf.ejecucion_v1?.servicio?.horas_minimas !== null && Number(jf.ejecucion_v1.servicio.horas_minimas) >= 0) {
-      return Number(jf.ejecucion_v1.servicio.horas_minimas);
-    }
-    if (jf.horas_minimas !== undefined && jf.horas_minimas !== null && Number(jf.horas_minimas) >= 0) {
-      return Number(jf.horas_minimas);
+    if (modo === 'SHADOW') {
+      registrarShadowDiff('reportDiario.resolverPisoMinimoContractualOT', targetIdEquipo || 'OT', { legacyPiso }, { ssotPiso: ssot.horasMinimas });
     }
   } catch (e) {
     console.warn('[REQ-1100] Error en resolverPisoMinimoContractualOT:', e.message);
   }
-  return 8.0;
+  return legacyPiso;
 }
 
 // --- SPEC-106 / REQ-1081: LIQUIDACIÓN DIARIA DE PERSONAL Y VIÁTICOS EN EL REPORT DIARIO ---
@@ -4200,12 +4212,15 @@ const reportDiarioController = {
       // Código de certificación digital FES
       const codigoFes = `FES-REP-${id}-${Date.now().toString(36).toUpperCase()}`;
 
-      // SPEC-088 INV-9: Resolver modalidad para asegurar que Valor Fijo preserve horas_minimas = 0 y unidad_cobro = VALOR_FIJO
+      // SPEC-088 INV-9 / REQ-1219: Resolver modalidad y restaurar bidireccionalmente reports contaminados
       let modalidadCobroOT = 'HRS_DIA';
+      let pisoContractualOT = null;
       try {
         const pryResMod = await db.query('SELECT json_field FROM tpry_proyecto WHERE id_proyecto = $1', [rep.id_proyecto]);
         if (pryResMod.rows.length > 0) {
-          modalidadCobroOT = resolverModalidadCobroOT(pryResMod.rows[0].json_field || {}, nuevoIdEquipo || rep.id_equipo);
+          const jfMod = pryResMod.rows[0].json_field || {};
+          modalidadCobroOT = resolverModalidadCobroOT(jfMod, nuevoIdEquipo || rep.id_equipo);
+          pisoContractualOT = resolverPisoMinimoContractualOT(jfMod, nuevoIdEquipo || rep.id_equipo);
         }
       } catch (e) {
         console.warn('Error resolviendo modalidadCobro en validarReportDiario:', e.message);
@@ -4213,6 +4228,8 @@ const reportDiarioController = {
       if (modalidadCobroOT === 'VALOR_FIJO') {
         nuevoSobretiempo = 0;
       }
+
+      const debeRestaurarModalidad = getModoClasificador() === 'ACTIVE' && String(rep.unidad_cobro || '').toUpperCase() === 'VALOR_FIJO' && modalidadCobroOT !== 'VALOR_FIJO';
 
       // 4.5 Actualizar en BD el estado, fecha_reporte (INV-15) y firma FES
       const requiereReenum = Boolean(difFechaReporte || difEquipo);
@@ -4239,8 +4256,8 @@ const reportDiarioController = {
           id_user_operador = $15,
           id_user_rigger = $16,
           id_equipo = COALESCE($17, id_equipo),
-          horas_minimas = CASE WHEN $18 = 'VALOR_FIJO' THEN 0.00 ELSE horas_minimas END,
-          unidad_cobro = CASE WHEN $18 = 'VALOR_FIJO' THEN 'VALOR_FIJO' ELSE unidad_cobro END,
+          horas_minimas = CASE WHEN $18 = 'VALOR_FIJO' THEN 0.00 WHEN ${debeRestaurarModalidad ? 'true' : 'false'} THEN ${Number(pisoContractualOT || 0).toFixed(2)} ELSE horas_minimas END,
+          unidad_cobro = CASE WHEN $18 = 'VALOR_FIJO' THEN 'VALOR_FIJO' WHEN ${debeRestaurarModalidad ? 'true' : 'false'} THEN $18 ELSE unidad_cobro END,
           fecha_reporte = COALESCE($20::date, fecha_reporte),
           dia_correlativo = CASE WHEN $21::boolean THEN -id_reporte_avance ELSE dia_correlativo END
         WHERE id_reporte_avance = $19

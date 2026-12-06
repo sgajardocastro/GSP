@@ -235,3 +235,10 @@ Gate: **100% PASA** en DEV antes de desplegar a PROD. Además: build de la PWA c
      - Torre de Control / Control en Vivo identifica los registros con `es_reporte_interno = true` mediante insignia `Reporte Interno (No Facturable)` y no levanta alertas de pendiente de cobro ni bloqueo de cierre.
    - **Eslabón 5 — Salida en Documentos Oficiales PDF / Correo (`edpPdfService.js`, `reportDiarioPdfService.js`):**
      - Los reportes con `es_reporte_interno = true` quedan **100% excluidos** de los PDFs oficiales de EDP y dossiers enviados al cliente.
+
+### 6.6. Consolidación Etapa 1 SSOT de Modalidad y Restauración Bidireccional (`REQ-1219`)
+1. **Clasificador Único Compartido (`clasificadorLineasComercialesService.js`):**
+   - `reportDiarioController.js`, `controlVivoController.js` y `reportDiarioPdfService.js` **prohíben** mantener clasificadores locales independientes (`esLineaEquipoReport`, `lineaValorFijo`, etc.). Todos consumen `resolverPrincipalYModalidadOT(jsonField, idEquipo)` desde `clasificadorLineasComercialesService.js`.
+   - Solo la línea principal (`RAIZ`) gobierna `unidad_cobro` y `horas_minimas` del Report Diario y la leyenda de piso mínimo en `reportDiarioPdfService.js`. Las líneas de `PERSONAL`, `ACCESORIO` (ej. Canastillo), `OTROS` y `TRASLADO` jamás alteran el Report del elemento principal, sin importar su unidad ni su orden en la cotización.
+2. **Restauración Bidireccional en Re-Validación (`validarReportDiario`):**
+   - Cuando un Report contaminado históricamente como `VALOR_FIJO` (`horas_minimas = 0`) pertenece en realidad a un elemento principal horario (`HRS_DIA` o `HRS_MES`), `validarReportDiario` restaura deterministamente `unidad_cobro` y `horas_minimas` al valor contractual del principal (`RAIZ`).
