@@ -49,6 +49,7 @@ router.post('/ajustes-tesoreria', estadoPagoController.guardarAjustesTesoreria);
 // 9. Firma FES y Despacho Condicional del Comercial y Circuito de 3 Firmas EDP (Spec 57 / REQ-028)
 router.post('/firmar-comercial', estadoPagoController.firmarComercialEdp);
 router.post('/firmar-paso', estadoPagoController.firmarPasoEdp);
+router.post('/:id_edp/despachar-cliente', estadoPagoController.despacharEdpCliente);
 
 // 10. Requerimiento de Cambio / RFC de EDP y Notificación Omnicanal (Spec 59 / REQ-037)
 router.post('/solicitar-modificacion', estadoPagoController.solicitarModificacionEDP);

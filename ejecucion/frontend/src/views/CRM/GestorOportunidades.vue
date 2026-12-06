@@ -7939,7 +7939,7 @@
             </span>
           </label>
           <p class="text-[10.5px] text-slate-400 pl-6 leading-relaxed">
-            Marcado por defecto: genera un Dossier 100% limpio (solo Carátula y 1 plana oficial FES por Report Diario, sin adjuntos ni borradores).
+            Opcional: si se marca, genera un Dossier Ejecutivo sin respaldos escaneados ni adjuntos (desmarcado por defecto para incluir Hoja Verde y respaldos autorizados).
           </p>
         </div>
 
@@ -8427,7 +8427,7 @@ const formEmitirCorte = reactive({
   motivo_excepcion: '',
   observaciones: '',
   incluir_traslado: true,
-  excluir_anexos_dossier: true,
+  excluir_anexos_dossier: false,
   cerrar_ot_al_facturar: false
 })
 
@@ -14805,8 +14805,16 @@ const cargarDatosCotizacion = async () => {
           siteVisit.value.radios_trabajo = crm.radios_trabajo || ''
           siteVisit.value.alturas_trabajo = crm.alturas_trabajo || ''
           siteVisit.value.visita_terreno = crm.visita_terreno || false
-          siteVisit.value.fecha_hora_inicio = crm.fecha_hora_inicio || ''
-          siteVisit.value.fecha_hora_termino = crm.fecha_hora_termino || ''
+          const toDatetimeLocal = (val, defaultTime = '08:00') => {
+            if (!val) return ''
+            const s = String(val).trim()
+            if (/^20(2[4-9]|3[0-5])-\d{2}-\d{2}T\d{2}:\d{2}/.test(s)) return s.slice(0, 16)
+            if (/^20(2[4-9]|3[0-5])-\d{2}-\d{2} \d{2}:\d{2}/.test(s)) return `${s.slice(0, 10)}T${s.slice(11, 16)}`
+            if (/^20(2[4-9]|3[0-5])-\d{2}-\d{2}/.test(s)) return `${s.slice(0, 10)}T${defaultTime}`
+            return ''
+          }
+          siteVisit.value.fecha_hora_inicio = toDatetimeLocal(crm.fecha_hora_inicio || p.fecha_plan_ini, '08:00')
+          siteVisit.value.fecha_hora_termino = toDatetimeLocal(crm.fecha_hora_termino || p.fecha_plan_fin || crm.fecha_hora_inicio || p.fecha_plan_ini, '18:00')
           siteVisit.value.contacto_terreno_nombre = crm.contacto_terreno_nombre || crm.contacto_visita || ''
           siteVisit.value.contacto_terreno_telefono = crm.contacto_terreno_telefono || crm.telefono_contacto_visita || ''
           siteVisit.value.contacto_terreno_email = crm.contacto_terreno_email || crm.correo_contacto_visita || ''
@@ -15529,6 +15537,16 @@ const buildPayload = () => {
     ? (uEjecutivo.telefono || uEjecutivo.celular || uEjecutivo.movil || jdEjecutivo.telefono || jdEjecutivo.celular || opportunity.value.vendedor_telefono || '')
     : (opportunity.value.vendedor_telefono || currentUser.telefono || currentUser.movil || currentUser.celular || '')
 
+  const normalizarFechaColumna = (rawVal, horaDefault = '08:00:00') => {
+    if (!rawVal) return null
+    const s = String(rawVal).trim()
+    const m = s.match(/^(20(?:2[4-9]|3[0-5])-\d{2}-\d{2})(?:[T ](\d{2}:\d{2}))?/)
+    if (!m) return null
+    return m[2] ? `${m[1]} ${m[2]}:00` : `${m[1]} ${horaDefault}`
+  }
+  const fechaIniCol = normalizarFechaColumna(siteVisit.value.fecha_hora_inicio || opportunity.value.fecha_tentativa, '08:00:00')
+  const fechaFinCol = normalizarFechaColumna(siteVisit.value.fecha_hora_termino || siteVisit.value.fecha_hora_inicio || opportunity.value.fecha_tentativa, '18:00:00')
+
   const descUnificada = opportunity.value.descripcion || siteVisit.value.detalle_servicio || ''
   return {
     // Columnas reales de la tabla tpry_proyecto (ver core_entities.md)
@@ -15538,7 +15556,8 @@ const buildPayload = () => {
     codi_proyecto:        antecedentes.value.identificador_formal || null,
     objetivo_proyecto:    descUnificada,
     observacion_proyecto: descUnificada || null,
-    fecha_plan_ini:       opportunity.value.fecha_tentativa || null,
+    fecha_plan_ini:       fechaIniCol,
+    fecha_plan_fin:       fechaFinCol,
     id_proyecto_estado:   opportunity.value.id_proyecto_estado || 1,
     id_usuario_creacion:  idEjecutivoResponsable,
     id_user_creacion:     idEjecutivoResponsable,
@@ -17345,7 +17364,7 @@ const abrirModalEmitirCorte = async () => {
     return te.includes('RAMPLA') || te.includes('CAMIÓN PLATAFORMA') || te.includes('CAMION PLATAFORMA') || te.includes('CAMA BAJA') || te.includes('TRACTO')
   })
   formEmitirCorte.incluir_traslado = hayReporteCamionTraslado
-  formEmitirCorte.excluir_anexos_dossier = true
+  formEmitirCorte.excluir_anexos_dossier = false
   formEmitirCorte.cerrar_ot_al_facturar = false
 
   mostrarModalEmitirCorte.value = true

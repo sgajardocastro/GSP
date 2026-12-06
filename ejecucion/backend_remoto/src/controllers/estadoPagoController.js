@@ -468,8 +468,8 @@ exports.emitirCorteEdp = async (req, res) => {
     } = req.body;
 
     const incluirAnexosDossier = req.body.incluir_anexos_dossier !== undefined
-      ? parseBoolStrict(req.body.incluir_anexos_dossier, false)
-      : (req.body.excluir_anexos !== undefined ? !parseBoolStrict(req.body.excluir_anexos, true) : false);
+      ? parseBoolStrict(req.body.incluir_anexos_dossier, true)
+      : (req.body.excluir_anexos !== undefined ? !parseBoolStrict(req.body.excluir_anexos, false) : true);
 
     const idProy = Number(id_proyecto);
     if (!idProy) {
@@ -956,18 +956,18 @@ exports.getEstadosPagoPorProyecto = async (req, res) => {
     let edps = await estadoPagoModel.getEstadosPagoPorProyecto(idProy);
     try {
       const anexRes = await db.query(
-        `SELECT id_edp, COALESCE(incluir_anexos_dossier, false) AS incluir_anexos_dossier
+        `SELECT id_edp, COALESCE(incluir_anexos_dossier, true) AS incluir_anexos_dossier
          FROM tedp_estado_pago
          WHERE id_proyecto = $1 AND COALESCE(estado_edp, '') != 'ANULADO'`,
         [idProy]
       );
-      const anexMap = new Map((anexRes.rows || []).map(r => [Number(r.id_edp), Boolean(r.incluir_anexos_dossier)]));
+      const anexMap = new Map((anexRes.rows || []).map(r => [Number(r.id_edp), r.incluir_anexos_dossier !== false]));
       edps = (edps || []).map(e => ({
         ...e,
-        incluir_anexos_dossier: anexMap.has(Number(e.id_edp)) ? anexMap.get(Number(e.id_edp)) : Boolean(e.incluir_anexos_dossier)
+        incluir_anexos_dossier: anexMap.has(Number(e.id_edp)) ? anexMap.get(Number(e.id_edp)) : (e.incluir_anexos_dossier !== false)
       }));
     } catch (_) {
-      edps = (edps || []).map(e => ({ ...e, incluir_anexos_dossier: Boolean(e.incluir_anexos_dossier) }));
+      edps = (edps || []).map(e => ({ ...e, incluir_anexos_dossier: e.incluir_anexos_dossier !== false }));
     }
 
     // 2. Obtener reportes validados no asociados a ningún EDP aún (disponibles para liquidar)
@@ -1559,7 +1559,7 @@ exports.generarPdfEdp = async (req, res) => {
       observaciones: edp?.observaciones || null,
       motivo_excepcion: edp?.motivo_excepcion || null,
       incluir_traslado: edp?.incluir_traslado !== undefined ? Boolean(edp.incluir_traslado) : true,
-      incluir_anexos_dossier: Boolean(edp?.incluir_anexos_dossier)
+      incluir_anexos_dossier: edp?.incluir_anexos_dossier !== false
     };
 
     const requiereOcPdf = Boolean(crmV1.requiere_oc_hes ?? jf.datos_generales?.requiere_oc_hes ?? false);
@@ -1590,7 +1590,7 @@ exports.generarPdfEdp = async (req, res) => {
 
     const excluirAnexos = req.query.excluir_anexos !== undefined
       ? (String(req.query.excluir_anexos).toLowerCase() !== 'false' && String(req.query.excluir_anexos) !== '0')
-      : !Boolean(edp?.incluir_anexos_dossier);
+      : (edp?.incluir_anexos_dossier === false);
 
     // 6. Compilar datos para el PDF con wkhtmltopdf
     const edpData = {
@@ -2155,9 +2155,18 @@ exports.guardarAjustesTesoreria = async (req, res) => {
       for (const l of lineas_ajustadas) {
         const cant = Number(l.cantidad) || 1;
         const valU = Number(l.valorUnitario ?? l.valor_unitario ?? l.precio_unitario ?? 0);
-        const sub = (l.monto_subtotal !== undefined && l.monto_subtotal !== null && !isNaN(Number(l.monto_subtotal)))
-          ? Math.round(Number(l.monto_subtotal))
-          : Math.round(cant * valU);
+        const unidadStr = String(l.unidad || l.unidad_cobro || l.unidad_medida || 'GL').slice(0, 20);
+        const unidadUp = unidadStr.toUpperCase();
+        const esHoraDirecta = unidadUp.includes('HORA') &&
+          !unidadUp.includes('MINIMA') &&
+          !unidadUp.includes('MÍNIMA') &&
+          !unidadUp.includes('DIARIA') &&
+          !unidadUp.includes('MES');
+        const sub = (esHoraDirecta && cant > 0 && valU > 0)
+          ? Math.round(cant * valU)
+          : ((l.monto_subtotal !== undefined && l.monto_subtotal !== null && !isNaN(Number(l.monto_subtotal)))
+              ? Math.round(Number(l.monto_subtotal))
+              : Math.round(cant * valU));
         sumLineas += sub;
         await client.query(`
           INSERT INTO tedp_estado_pago_detalle (
@@ -2169,7 +2178,7 @@ exports.guardarAjustesTesoreria = async (req, res) => {
           ordIdx++,
           String(l.descripcion || l.concepto || l.subcategoria || l.tipo || 'Línea de servicio').slice(0, 255),
           l.glosa_adicional || l.subtitulo || null,
-          String(l.unidad || l.unidad_cobro || l.unidad_medida || 'GL').slice(0, 20),
+          unidadStr,
           cant,
           valU,
           sub,
@@ -3112,8 +3121,8 @@ exports.firmarPasoEdp = async (req, res) => {
         const autoTotal = Number(autoResFin.monto_total ?? autoLiq.monto_total ?? (autoNeto + autoIva));
 
         const incluirAnexosAuto = req.body.incluir_anexos_dossier !== undefined
-          ? parseBoolStrict(req.body.incluir_anexos_dossier, false)
-          : (req.body.excluir_anexos !== undefined ? !parseBoolStrict(req.body.excluir_anexos, true) : false);
+          ? parseBoolStrict(req.body.incluir_anexos_dossier, true)
+          : (req.body.excluir_anexos !== undefined ? !parseBoolStrict(req.body.excluir_anexos, false) : true);
 
         let insEdp;
         try {
@@ -3317,6 +3326,8 @@ exports.firmarPasoEdp = async (req, res) => {
                obs_firma_1 = $3,
                copia_cliente_enviada = $4,
                email_cliente_copia = $5,
+               fecha_envio_cliente = CASE WHEN $4 THEN NOW() ELSE fecha_envio_cliente END,
+               id_user_envio_cliente = CASE WHEN $4 THEN $1 ELSE id_user_envio_cliente END,
                id_user_devolucion = NULL,
                fecha_devolucion = NULL,
                motivo_devolucion = NULL,
@@ -3378,6 +3389,8 @@ exports.firmarPasoEdp = async (req, res) => {
              obs_firma_1 = $3,
              copia_cliente_enviada = $4,
              email_cliente_copia = $5,
+             fecha_envio_cliente = CASE WHEN $4 THEN NOW() ELSE fecha_envio_cliente END,
+             id_user_envio_cliente = CASE WHEN $4 THEN $1 ELSE id_user_envio_cliente END,
              id_user_devolucion = NULL,
              fecha_devolucion = NULL,
              motivo_devolucion = NULL,
@@ -3643,6 +3656,140 @@ exports.firmarPasoEdp = async (req, res) => {
 };
 
 // 11.0 Visor inline de PDF de Factura DTE almacenado en disco
+// REQ-1216 (SPEC-038 §13): Despacho / Reenvío formal de EDP visado al Cliente Mandante (Control de Gestión / Admin / Comercial Titular)
+exports.despacharEdpCliente = async (req, res) => {
+  try {
+    const idEdp = Number(req.params.id_edp);
+    if (!idEdp || idEdp <= 0) {
+      return res.status(400).json({ success: false, message: 'id_edp inválido' });
+    }
+
+    const solicitante = await resolverUsuarioSolicitantePdf(req, db);
+    if (!solicitante) {
+      return res.status(401).json({ success: false, message: 'Usuario no autenticado o sesión expirada.' });
+    }
+
+    const edpRes = await db.query(`
+      SELECT e.*, p.codi_proyecto, p.nombre_proyecto, p.id_usuario_creacion, p.json_field,
+             COALESCE(clt.razon_social, clt.name_empresa, p.json_field->'crm_v1'->>'cliente_nombre', 'Cliente Mandante') AS cliente_nombre,
+             COALESCE(NULLIF(p.json_field->'crm_v1'->>'contacto_email', ''), NULLIF(p.json_field->'crm_v1'->>'cliente_email', ''), '') AS cliente_email_default,
+             COALESCE(u_crea.email, '') AS creador_email
+      FROM tedp_estado_pago e
+      JOIN tpry_proyecto p ON e.id_proyecto = p.id_proyecto
+      LEFT JOIN tpar_empresas clt ON p.id_empresa_cliente = clt.id_empresa
+      LEFT JOIN tsec_users u_crea ON p.id_usuario_creacion = u_crea.id_user
+      WHERE e.id_edp = $1
+      LIMIT 1
+    `, [idEdp]);
+
+    if (edpRes.rows.length === 0) {
+      return res.status(404).json({ success: false, message: 'Estado de Pago no encontrado.' });
+    }
+
+    const edp = edpRes.rows[0];
+    if (String(edp.estado_edp || '').toUpperCase() === 'ANULADO') {
+      return res.status(404).json({ success: false, message: 'El Estado de Pago se encuentra anulado.' });
+    }
+
+    const visadoHito1 = Boolean(
+      edp.id_user_firma_1 ||
+      ['EN_CONTABILIDAD', 'FACTURACION_PARCIAL', 'FACTURADO_CONFORME', 'EMITIDO_INFORMATIVO'].includes(String(edp.estado_edp || '').toUpperCase())
+    );
+    if (!visadoHito1) {
+      return res.status(403).json({
+        success: false,
+        code: 'BORRADOR_NO_VISADO',
+        message: 'Candado INV-EDP-12: El EDP aún está en revisión de Control de Gestión (sin firma Hito 1) y no puede ser enviado al cliente.'
+      });
+    }
+
+    const jf = typeof edp.json_field === 'string' ? JSON.parse(edp.json_field || '{}') : (edp.json_field || {});
+    const crmV1 = jf.crm_v1 || {};
+    const rolesNames = solicitante.rolesNames || [];
+    const rolesIds = solicitante.rolesIds || [];
+    const emailSol = String(solicitante.email || '').toLowerCase();
+    const uidSol = Number(solicitante.id_user);
+
+    const esGlobal = Boolean(
+      rolesIds.includes(1) ||
+      rolesNames.some(r => ['ADMIN', 'ADM_COM', 'GSP_PROG', 'GSP_APROB', 'GSP_CONTA'].includes(r) || r.includes('ADMIN') || r.includes('PMO') || r.includes('CONTROL')) ||
+      [1, 19, 46, 55, 65].includes(uidSol) ||
+      ['sgajardo', 'controlflota@', 'jponce@', 'omar.ghiselini@'].some(e => emailSol.includes(e))
+    );
+    const idVendedor = Number(crmV1.id_vendedor || edp.id_usuario_creacion || 0);
+    const emailVendedor = String(crmV1.vendedor_email || edp.creador_email || '').trim().toLowerCase();
+    const esTitularComercial =
+      Number(edp.id_usuario_creacion) === uidSol ||
+      (idVendedor > 0 && idVendedor === uidSol) ||
+      (emailSol && emailVendedor && emailSol === emailVendedor);
+
+    if (!esGlobal && !esTitularComercial) {
+      return res.status(403).json({
+        success: false,
+        code: 'ACCESO_DENEGADO',
+        message: 'Acceso denegado: solo el Ejecutivo Comercial titular de la OT, Gerencia Comercial, Control de Gestión o Administración pueden despachar este EDP.'
+      });
+    }
+
+    const emailDestino = String(req.body?.email_destino || edp.email_cliente_copia || edp.cliente_email_default || '').trim().toLowerCase();
+    if (!emailDestino || !emailDestino.includes('@')) {
+      return res.status(400).json({
+        success: false,
+        code: 'EMAIL_INVALIDO',
+        message: 'Debe especificar un correo electrónico válido para el cliente mandante.'
+      });
+    }
+
+    const mensajeAdicional = String(req.body?.mensaje_adicional || '').trim();
+    const { BASE_URL_WEB } = notificacionService.getBaseUrls();
+    const edpPdfUrl = `${BASE_URL_WEB}/api/operaciones/edp/${edp.id_edp}/pdf`;
+    const montoNetoFmt = `$${Math.round(Number(edp.monto_neto || 0)).toLocaleString('es-CL')} + IVA`;
+    const nombreRemitente = `${solicitante.name_frst || ''} ${solicitante.apellido_pat || ''}`.trim() || solicitante.email;
+    const ccLista = ['controlflota@arriendosanpablo.cl', emailVendedor, emailSol]
+      .filter(em => em && em.includes('@') && em !== emailDestino)
+      .filter((em, idx, arr) => arr.indexOf(em) === idx);
+
+    await notificacionService.despacharEmailSmtp({
+      para: emailDestino,
+      cc: ccLista,
+      asunto: `[Grúas San Pablo] Estado de Pago Formal ${edp.numero_edp} — ${edp.codi_proyecto} (${edp.cliente_nombre})`,
+      titulo: `Estado de Pago Oficial: ${edp.numero_edp} (${edp.codi_proyecto})`,
+      subtitulo: `Despacho Oficial al Mandante — ${edp.cliente_nombre}`,
+      contenido: `<p>Estimado Cliente Mandante (<strong>${edp.cliente_nombre}</strong>):</p>
+      <p>Le remitimos el enlace oficial del <strong>Estado de Pago ${edp.numero_edp}</strong> correspondiente a la Orden de Trabajo <strong>${edp.codi_proyecto}</strong>, despachado por <strong>${nombreRemitente}</strong>.</p>
+      ${mensajeAdicional ? `<p style="background:#1e293b; border-left:3px solid #f59e0b; padding:10px 12px; color:#f8fafc;">${mensajeAdicional}</p>` : ''}
+      <div style="background:#0f172a; border:1px solid #334155; border-radius:8px; padding:14px; margin:14px 0; color:#e2e8f0;">
+        <p style="margin:4px 0;"><strong>Folio EDP:</strong> ${edp.numero_edp}</p>
+        <p style="margin:4px 0;"><strong>Cliente Mandante:</strong> ${edp.cliente_nombre}</p>
+        <p style="margin:4px 0;"><strong>Obra / Faena:</strong> ${crmV1.obra_nombre || edp.nombre_proyecto || 'Faena'}</p>
+        <p style="margin:4px 0;"><strong>Monto Neto Liquidado:</strong> <span style="color:#fbbf24; font-weight:bold;">${montoNetoFmt}</span></p>
+        ${edp.codigo_fes_1 ? `<p style="margin:4px 0;"><strong>Código FES Certificación:</strong> <code>${edp.codigo_fes_1}</code></p>` : ''}
+      </div>`,
+      botonTexto: 'VER / DESCARGAR ESTADO DE PAGO (PDF)',
+      botonUrl: edpPdfUrl
+    }).catch(e => console.warn('[DESPACHAR_EDP_CLIENTE] Aviso SMTP:', e.message));
+
+    const upd = await db.query(`
+      UPDATE tedp_estado_pago
+      SET copia_cliente_enviada = true,
+          email_cliente_copia = $1,
+          fecha_envio_cliente = NOW(),
+          id_user_envio_cliente = $2
+      WHERE id_edp = $3
+      RETURNING id_edp, copia_cliente_enviada, email_cliente_copia, fecha_envio_cliente, id_user_envio_cliente
+    `, [emailDestino, uidSol, edp.id_edp]);
+
+    return res.status(200).json({
+      success: true,
+      message: `EDP ${edp.numero_edp} despachado formalmente a ${emailDestino}.`,
+      ...upd.rows[0]
+    });
+  } catch (err) {
+    console.error('[DESPACHAR_EDP_CLIENTE] Error:', err);
+    return res.status(500).json({ success: false, message: err.message });
+  }
+};
+
 exports.verPdfFacturaDte = async (req, res) => {
   try {
     const safeName = path.basename(String(req.params.filename || '').trim());
@@ -4747,12 +4894,30 @@ exports.getPerspectivaContabilidad = async (req, res) => {
     const rawEmp = id_empresa !== undefined && id_empresa !== '' ? id_empresa : _id_empresa;
     const empFilter = (rawEmp && rawEmp !== 'TODAS' && Number(rawEmp) > 0) ? Number(rawEmp) : null;
 
+    // Resolver perfil RBAC del solicitante (REQ-1216)
+    const solicitanteRbac = await resolverUsuarioSolicitantePdf(req, db);
+    const rolesSolicitante = Array.isArray(solicitanteRbac?.rolesNames) ? solicitanteRbac.rolesNames : [];
+    const rolesIdsSolicitante = Array.isArray(solicitanteRbac?.rolesIds) ? solicitanteRbac.rolesIds : [];
+    const emailSolicitante = String(solicitanteRbac?.email || '').toLowerCase();
+    const uidSolicitante = Number(solicitanteRbac?.id_user || 0);
+    const esAdminOControlGlobal = Boolean(
+      rolesIdsSolicitante.includes(1) ||
+      rolesSolicitante.some(r => ['ADMIN', 'COORD', 'GSP_PROG', 'GSP_APROB', 'GSP_CONTA'].includes(r) || r.includes('ADMIN') || r.includes('PMO') || r.includes('CONTA') || r.includes('TESOR')) ||
+      [1, 19, 46, 55, 65].includes(uidSolicitante) ||
+      ['sgajardo', 'controlflota@', 'mseguel@', 'pamela', 'jponce@', 'omar.ghiselini@'].some(e => emailSolicitante.includes(e))
+    );
+    const esAdmCom = rolesSolicitante.some(r => r === 'ADM_COM');
+    const esComercialRestringido = Boolean(solicitanteRbac && !esAdminOControlGlobal && !esAdmCom && rolesSolicitante.includes('COMERCIAL'));
+    const esSoloComercialOAdmCom = Boolean(solicitanteRbac && !esAdminOControlGlobal && (esAdmCom || rolesSolicitante.includes('COMERCIAL')));
+
     // 1. Obtener todos los proyectos comerciales adjudicados / en ejecución / cerrados (id_proyecto_estado >= 3)
     const proyRes = await db.query(`
       SELECT
         p.*,
         COALESCE(clt.razon_social, clt.name_empresa, p.json_field->'crm_v1'->>'cliente_nombre', p.json_field->>'cliente_nombre', 'Cliente Comercial') AS cliente_nombre,
         COALESCE(clt.rut_empresa, p.json_field->'crm_v1'->>'cliente_rut', '') AS cliente_rut,
+        COALESCE(NULLIF(p.json_field->'crm_v1'->>'contacto_email', ''), NULLIF(p.json_field->'crm_v1'->>'cliente_email', ''), '') AS cliente_email_bd,
+        COALESCE(u_crea.email, '') AS creador_email,
         its.id_its,
         its.folio_its,
         its.estado_its,
@@ -4762,6 +4927,7 @@ exports.getPerspectivaContabilidad = async (req, res) => {
         COALESCE(its.margen_porcentaje, 0) AS its_margen_pct
       FROM tpry_proyecto p
       LEFT JOIN tpar_empresas clt ON p.id_empresa_cliente = clt.id_empresa
+      LEFT JOIN tsec_users u_crea ON p.id_usuario_creacion = u_crea.id_user
       LEFT JOIN LATERAL (
         SELECT i.*
         FROM tits_informe_termino i
@@ -5042,7 +5208,7 @@ exports.getPerspectivaContabilidad = async (req, res) => {
         e.monto_neto, e.monto_total, e.monto_acumulado_obra_neto, e.monto_descuento_edp_anteriores,
         e.fecha_corte_inicio, e.fecha_corte_fin, e.folio_factura_erp, e.estado_edp, e.paso_actual,
         e.id_user_firma_1, e.fecha_firma_1, e.codigo_fes_1, e.obs_firma_1,
-        e.copia_cliente_enviada, e.email_cliente_copia,
+        e.copia_cliente_enviada, e.email_cliente_copia, e.fecha_envio_cliente, e.id_user_envio_cliente,
         e.id_user_firma_2, e.fecha_firma_2, e.codigo_fes_2, e.obs_firma_2,
         e.id_user_devolucion, e.fecha_devolucion, e.motivo_devolucion,
         e.firma_1_analista, e.firma_2_contabilidad, e.firma_3_comercial, e.observaciones,
@@ -5251,6 +5417,16 @@ exports.getPerspectivaContabilidad = async (req, res) => {
       const empId = Number(p.id_empresa || crmV1.id_empresa_emisora || 9);
       if (empFilter && empFilter !== empId) {
         continue;
+      }
+
+      const idVendedorPry = Number(crmV1.id_vendedor || p.id_usuario_creacion || 0) || null;
+      const vendedorEmailPry = String(crmV1.vendedor_email || p.creador_email || '').trim().toLowerCase();
+      if (esComercialRestringido) {
+        const esMiCartera =
+          Number(p.id_usuario_creacion) === uidSolicitante ||
+          (idVendedorPry && idVendedorPry === uidSolicitante) ||
+          (emailSolicitante && vendedorEmailPry && vendedorEmailPry === emailSolicitante);
+        if (!esMiCartera) continue;
       }
 
       const dloPry = (jf && (jf.dias_laborales_override || (jf.ejecucion_v1 && jf.ejecucion_v1.dias_laborales_override))) || {};
@@ -5647,9 +5823,72 @@ exports.getPerspectivaContabilidad = async (req, res) => {
 
       const fechasRepsProyecto = repsProyecto.map(r => r.fecha_reporte_fmt).filter(Boolean).sort();
       const primerReportFecha = fechasRepsProyecto.length > 0 ? fechasRepsProyecto[0] : null;
+      const ultimoReportFecha = fechasRepsProyecto.length > 0 ? fechasRepsProyecto[fechasRepsProyecto.length - 1] : null;
 
       const ocPrincipalObj = jf.oc_v1 || ordenesCompra[0] || null;
       const ocArchivoRaw = jf.oc_v1?.archivo_url || jf.oc_v1?.archivo?.url || ordenesCompra[0]?.archivo_url || ordenesCompra[0]?.archivo?.url || (ordenesCompra[0]?.archivo?.id_doc ? `/api/archivo/ver/${ordenesCompra[0].archivo.id_doc}` : null) || (jf.oc_v1?.archivo?.id_doc ? `/api/archivo/ver/${jf.oc_v1.archivo.id_doc}` : null);
+
+      const eqRelLista = equiposRelPorProyecto.get(p.id_proyecto) || [];
+      const equipoPrincipalPatente = eqRelLista[0]?.patente || repsProyecto[0]?.equipo_patente || 'S/P';
+      const opTerminadaFlag = Boolean(
+        Number(p.id_proyecto_estado) >= 6 ||
+        String(p.estado_its || '').toUpperCase() === 'CONCLUIDO' ||
+        jf?.ejecucion_v1?.cierre_operativo?.cerrado === true
+      );
+      const enFaenaFlag = Boolean(
+        !opTerminadaFlag && (
+          totalReports > 0 ||
+          jf?.ejecucion_v1?.viaje_iniciado ||
+          jf?.ejecucion_v1?.preparacion_salida?.preparacion_finalizada ||
+          edpsProyectoLista.length > 0
+        )
+      );
+      const faseOperativa = opTerminadaFlag ? 'TERMINADA' : (enFaenaFlag ? 'EN_FAENA' : 'EN_PREPARACION');
+
+      const edpsVisadosDeCobro = edpsProyectoLista.filter(e => e.visado_hito_1 && e.estado_edp !== 'CERRADO_INTERNO');
+      const edpVisadoAlguno = edpsVisadosDeCobro.length > 0 || edpsProyectoLista.some(e => e.estado_edp === 'CERRADO_INTERNO');
+      const edpEntregadoCliente = edpsVisadosDeCobro.length > 0
+        ? edpsVisadosDeCobro.every(e => Boolean(e.copia_cliente_enviada))
+        : Boolean(edpPrincipalRel?.copia_cliente_enviada || f3Comercial);
+
+      const hoyUtcMs = Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth(), new Date().getUTCDate());
+      const calcDiasDesde = (fInput) => {
+        if (!fInput) return 0;
+        const iso = normalizarFechaCorteIso(fInput);
+        if (!iso) return 0;
+        const parts = iso.split('-').map(Number);
+        if (parts.length !== 3 || parts.some(Number.isNaN)) return 0;
+        const tMs = Date.UTC(parts[0], parts[1] - 1, parts[2]);
+        return Math.max(0, Math.floor((hoyUtcMs - tMs) / 86400000));
+      };
+
+      const diasSinEdp = (faseOperativa === 'TERMINADA' && !edpVisadoAlguno && !todosEdpCerradoInterno)
+        ? calcDiasDesde(ultimoReportFecha || p.fecha_plan_fin || p.fecha_creacion)
+        : 0;
+      const edpSinEnviar = edpsVisadosDeCobro.find(e => !e.copia_cliente_enviada && e.saldo_pendiente_edp > 0);
+      const diasEdpSinEnviar = (edpSinEnviar && !facturado)
+        ? calcDiasDesde(edpSinEnviar.fecha_firma_1 || edpSinEnviar.fecha_emision)
+        : 0;
+      const diasEsperandoOc = (requiereOcHes && !tieneOc && !facturado)
+        ? calcDiasDesde(edpPrincipalRel?.fecha_firma_1 || ultimoReportFecha || p.fecha_plan_ini || p.fecha_creacion)
+        : 0;
+
+      const pilarReportsOk = Boolean(
+        opTerminadaFlag &&
+        reportsPendientes === 0 &&
+        (esProyRentalCont || todosEdpCerradoInterno || (reportsValidados > 0 && reportsLibresCount === 0))
+      );
+      const pilarItsOk = String(p.estado_its || '').toUpperCase() === 'CONCLUIDO';
+      const pilarEdpOk = Boolean(
+        edpsProyectoLista.length > 0 &&
+        edpsProyectoLista.every(e => !['BORRADOR', 'OBSERVADO_CONTABILIDAD', 'DEVUELTO_CONTABILIDAD'].includes(String(e.estado_edp || ''))) &&
+        (todosEdpsAprobadosConta || todosEdpCerradoInterno)
+      );
+      const pilarFacturaOk = Boolean(
+        todosEdpCerradoInterno ||
+        (tieneFacturasEmitidas && saldoPendienteFacturar <= 0)
+      );
+      const pilaresTotalCumplidos = [pilarReportsOk, pilarItsOk, pilarEdpOk, pilarFacturaOk].filter(Boolean).length;
 
       procesos.push({
         id_proyecto: p.id_proyecto,
@@ -5663,11 +5902,16 @@ exports.getPerspectivaContabilidad = async (req, res) => {
         empresa_emisora: empresaCorto,
         cliente_nombre: p.cliente_nombre,
         cliente_rut: p.cliente_rut,
+        cliente_email: String(p.cliente_email_bd || '').trim().toLowerCase(),
+        id_vendedor: idVendedorPry,
         vendedor_nombre: vendedorNombre,
+        vendedor_email: vendedorEmailPry,
+        equipo_principal_patente: equipoPrincipalPatente,
+        fase_operativa: faseOperativa,
         distancia_km: distanciaKm,
         fecha_inicio: p.fecha_plan_ini ? new Date(p.fecha_plan_ini).toISOString().split('T')[0] : (primerReportFecha || (p.fecha_creacion ? new Date(p.fecha_creacion).toISOString().split('T')[0] : null)),
         fecha_creacion: p.fecha_creacion ? new Date(p.fecha_creacion).toISOString().split('T')[0] : null,
-        fecha_termino: p.fecha_plan_fin ? new Date(p.fecha_plan_fin).toISOString().split('T')[0] : null,
+        fecha_termino: p.fecha_plan_fin ? new Date(p.fecha_plan_fin).toISOString().split('T')[0] : (ultimoReportFecha || null),
         // 1. Comprometido
         monto_comprometido: montoComprometido,
         requiere_oc_hes: requiereOcHes,
@@ -5700,15 +5944,32 @@ exports.getPerspectivaContabilidad = async (req, res) => {
           horas_sobretiempo: Number(r.horas_sobretiempo || 0),
           estado_reporte: r.estado_reporte
         })),
-        // 3. ITS (Gestión Interna)
+        // 3. ITS (Gestión Interna — oculta costos salariales a roles comerciales)
         id_its: p.id_its || null,
         folio_its: p.folio_its || null,
         estado_its: p.estado_its || 'SIN_ITS',
         monto_its_neto: montoItsNeto,
-        monto_its_costos: montoItsCostos,
-        margen_its_pct: margenItsPct,
+        monto_its_costos: esSoloComercialOAdmCom ? null : montoItsCostos,
+        margen_its_pct: esSoloComercialOAdmCom ? null : margenItsPct,
         // 4. EDP (Prefactura Comercial y 3 Firmas FES)
         edp_emitido: edpEmitido,
+        edp_visado_alguno: edpVisadoAlguno,
+        edp_entregado_cliente: edpEntregadoCliente,
+        fecha_envio_cliente: edpPrincipalRel?.fecha_envio_cliente || null,
+        email_cliente_copia: edpPrincipalRel?.email_cliente_copia || null,
+        dias_sin_edp: diasSinEdp,
+        dias_edp_sin_enviar: diasEdpSinEnviar,
+        dias_esperando_oc: diasEsperandoOc,
+        archivado_biblioteca: Boolean(p.archivado_biblioteca),
+        fecha_archivo_biblioteca: p.fecha_archivo_biblioteca || null,
+        pilares_biblioteca: {
+          reports_ok: pilarReportsOk,
+          its_ok: pilarItsOk,
+          edp_ok: pilarEdpOk,
+          factura_ok: pilarFacturaOk,
+          total_cumplidos: pilaresTotalCumplidos,
+          listo_archivar: pilaresTotalCumplidos === 4
+        },
         edp_estado: tieneEdpCerradoInterno ? 'CERRADO_INTERNO' : (edpFlujo?.estado || (esCierreTotalFacturado ? 'FACTURADO_CONFORME' : (edpEmitido ? 'EMITIDO' : 'PENDIENTE'))),
         edp_paso_actual: edpFlujo?.paso_actual || 1,
         firma_1_analista: f1Analista,
@@ -6967,7 +7228,7 @@ exports.getPerspectivaContabilidad = async (req, res) => {
           devengado_reports: kpiDevengadoReports,
           devengado_horas: Number(kpiDevengadoHoras.toFixed(1)),
           cerrado_its_neto: kpiCerradoItsNeto,
-          cerrado_its_costos: kpiCerradoItsCostos,
+          cerrado_its_costos: esSoloComercialOAdmCom ? null : kpiCerradoItsCostos,
           cerrado_its_count: kpiCerradoItsCount,
           emitido_edp_neto: kpiEmitidoEdpNeto,
           emitido_edp_count: kpiEmitidoEdpCount,
@@ -6979,32 +7240,32 @@ exports.getPerspectivaContabilidad = async (req, res) => {
           brecha_por_facturar_neto: brechaPorFacturarNeto
         },
         procesos,
-        horas_personal: {
-          resumen_trabajadores: resumenTrabajadores,
-          detalle_jornadas: detalleJornadasPersonal
-        },
-        ventas_equipos: {
-          resumen_equipos: resumenEquipos,
-          detalle_asignaciones: detalleAsignacionesEquipo
-        },
-        combustible_flota: {
-          aviso_estructura: 'Estructura homologada con Combustible Enero 2026.xlsx (Hoja2 y sistema). La captura de Guía, Surtidor y Litros en terreno aún no se encuentra activa en la PWA/Web, por lo que se exponen los horómetros/odómetros de reports y los montos de combustible registrados en ITS.',
-          resumen_vehiculos: resumenCombustibleVehiculos,
-          detalle_cargas: detalleCargasCombustible
-        },
-        salidas_bodega: {
-          aviso_estructura: 'Estructura homologada con Salidas bodega enero - marzo 2026.xlsx (Hoja2 y Sistema). Actualmente la base de datos no dispone del maestro de Centros de Costos ni del clasificador de Cuentas Contables en el Kardex de Bodega (tinv_movimiento), ni existen consumos registrados en el período.',
-          resumen_cuentas: resumenCuentasBodega,
-          detalle_salidas: detalleSalidasBodega
-        },
-        rh_anexos: {
-          anexos: anexosRhList,
-          padron_trabajadores: padronTrabajadoresRh
-        },
-        servicios_sabana: {
-          hoja_viaticos: hojaViaticos,
-          hoja_servicios: hojaServicios
-        }
+        horas_personal: esSoloComercialOAdmCom
+          ? { resumen_trabajadores: [], detalle_jornadas: [] }
+          : { resumen_trabajadores: resumenTrabajadores, detalle_jornadas: detalleJornadasPersonal },
+        ventas_equipos: esSoloComercialOAdmCom
+          ? { resumen_equipos: [], detalle_asignaciones: [] }
+          : { resumen_equipos: resumenEquipos, detalle_asignaciones: detalleAsignacionesEquipo },
+        combustible_flota: esSoloComercialOAdmCom
+          ? { aviso_estructura: '', resumen_vehiculos: [], detalle_cargas: [] }
+          : {
+              aviso_estructura: 'Estructura homologada con Combustible Enero 2026.xlsx (Hoja2 y sistema). La captura de Guía, Surtidor y Litros en terreno aún no se encuentra activa en la PWA/Web, por lo que se exponen los horómetros/odómetros de reports y los montos de combustible registrados en ITS.',
+              resumen_vehiculos: resumenCombustibleVehiculos,
+              detalle_cargas: detalleCargasCombustible
+            },
+        salidas_bodega: esSoloComercialOAdmCom
+          ? { aviso_estructura: '', resumen_cuentas: [], detalle_salidas: [] }
+          : {
+              aviso_estructura: 'Estructura homologada con Salidas bodega enero - marzo 2026.xlsx (Hoja2 y Sistema). Actualmente la base de datos no dispone del maestro de Centros de Costos ni del clasificador de Cuentas Contables en el Kardex de Bodega (tinv_movimiento), ni existen consumos registrados en el período.',
+              resumen_cuentas: resumenCuentasBodega,
+              detalle_salidas: detalleSalidasBodega
+            },
+        rh_anexos: esSoloComercialOAdmCom
+          ? { anexos: [], padron_trabajadores: [] }
+          : { anexos: anexosRhList, padron_trabajadores: padronTrabajadoresRh },
+        servicios_sabana: esSoloComercialOAdmCom
+          ? { hoja_viaticos: [], hoja_servicios: [] }
+          : { hoja_viaticos: hojaViaticos, hoja_servicios: hojaServicios }
       }
     });
   } catch (error) {

@@ -2066,7 +2066,7 @@ async function calcularLiquidacionProyecto(idProyecto, dbPool, options = {}) {
         e.folio_factura_erp, e.estado_edp, e.incluir_traslado, e.snapshot_conciliacion_json,
         COALESCE(e.edicion_manual_lineas, false) AS edicion_manual_lineas,
         e.dias_respaldados_override,
-        COALESCE(e.incluir_anexos_dossier, false) AS incluir_anexos_dossier
+        COALESCE(e.incluir_anexos_dossier, true) AS incluir_anexos_dossier
       FROM tedp_estado_pago e
       WHERE e.id_proyecto = $1 AND COALESCE(e.estado_edp, '') != 'ANULADO'
       ORDER BY e.correlativo_edp ASC, e.id_edp ASC;
@@ -2084,7 +2084,7 @@ async function calcularLiquidacionProyecto(idProyecto, dbPool, options = {}) {
           e.folio_factura_erp, e.estado_edp, e.incluir_traslado, e.snapshot_conciliacion_json,
           false AS edicion_manual_lineas,
           NULL::integer AS dias_respaldados_override,
-          false AS incluir_anexos_dossier
+          true AS incluir_anexos_dossier
         FROM tedp_estado_pago e
         WHERE e.id_proyecto = $1 AND COALESCE(e.estado_edp, '') != 'ANULADO'
         ORDER BY e.correlativo_edp ASC, e.id_edp ASC;

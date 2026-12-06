@@ -2,6 +2,61 @@
 
 Este archivo contiene el historial detallado de versiones y mejoras liberadas en los ambientes del Ecosistema GSP (Web, PWA y Backend).
 
+## [Portal Web GSP y Backend API] - Versión 2.0.19 - Homologación de Ambientes, Inclusión Garantizada de Hoja Verde en Dossier EDP/Correo y Consolidación v2.0.18 + REQ-1217
+- **Ambiente:** `dev` (previo a pase controlado `prod-v2.0.19`)
+- **Fecha de Despliegue:** 2026-12-05
+- **Ruta de Despliegue:** `/var/www/html/lg-gsp-dev`, `/home/nodeadmin/proyectos/lean-services-gsp` (PM2 ID 10) y esquema PostgreSQL `sch_leangsp`
+- **Requerimientos Asociados:** `REQ-1218` (`SPEC-038 INV-EDP-10`, `SPEC-088 INV-12`), `REQ-1216`, `REQ-1217`, `SPEC-022 §8`
+- **Especificación Técnica:**
+  - **[Backend (`reportDiarioPdfService.js`, `edpPdfService.js`, `motorValorizacionService.js`, `estadoPagoController.js`, `reportDiarioController.js`)]**:
+    - Corrección de `[ANTI-DRAFT-LOCK]` (`esBorradorReportObsoleto` y `resolverAnexosDelReporte`) para permitir hojas verdes y respaldos físicos autorizados explícitamente en `privacidad_pdf.docs_incluidos_pdf` aun cuando tengan `tipo_doc = 'REPORT_DIARIO'` o prefijo `Report_Diario_`, manteniendo bloqueo estricto contra `rep.id_doc_pdf` (bucle recursivo) y borradores digitales sin FES.
+    - Alineación de `incluir_anexos_dossier = true` por defecto en emisión, auto-materialización, visor y despacho por correo de EDPs.
+    - Corrección de URL de descarga PDF en `despacharEdpCliente` usando `notificacionService.getBaseUrls().BASE_URL_WEB`.
+  - **[Frontend (`ModalCaratulaEDP.vue`, `GestorOportunidades.vue`, `Torre.vue`)]**:
+    - `excluirAnexosDossier = ref(false)` y `formEmitirCorte.excluir_anexos_dossier = false` por defecto para incluir respaldos autorizados en Dossier EDP.
+    - Vista inicial `'comercial'` para perfiles `COMERCIAL`/`ADM_COM` sin rol PMO en `Torre.vue`.
+  - **[Base de Datos (`sch_leangsp`)]**:
+    - `ALTER TABLE tedp_estado_pago ALTER COLUMN incluir_anexos_dossier SET DEFAULT true` + regularización de EDPs con `incluir_anexos_dossier = false`.
+
+## [Backend API] - Versión 2.0.14 - Inmunidad de Modalidad en Report Diario ante Cotizaciones Mixtas (Grúa por Horas + Rigger/Flete Valor Fijo)
+- **Ambiente:** `prod` & `dev`
+- **Fecha de Despliegue:** 2026-12-04
+- **Ruta de Despliegue:** `/home/nodeadmin/proyectos/lean-services-gsp-prod` (PM2 ID 13) / `lean-services-gsp` (PM2 ID 10) y esquemas PostgreSQL `sch_leangsp_prod` / `sch_leangsp`
+- **Requerimientos Asociados:** `REQ-1217` (`SPEC-088 INV-9`)
+- **Especificación Técnica:**
+  - **[Backend (`reportDiarioController.js`)]**:
+    - Incorporación de `esLineaEquipoReport` y `esUnidadFijaReport` dentro de `esModalidadValorFijoOT` para evaluar exclusivamente líneas de equipo/grúa principal, excluyendo líneas de `PERSONAL`/`RIGGER` y `TRASLADO`/`FLETE`, e impidiendo que un Rigger o Flete en `Valor Fijo` contamine la modalidad horaria (`HRS_DIA`/`HRS_MES`) y el piso mínimo contractual del Report Diario.
+  - **[Datafix Transversal (`sch_leangsp_prod` & `sch_leangsp`)]**:
+    - Regularización atómica con respaldo `bak_req1217_*` de los 15 reports afectados en PROD (`GSP-2612-00124 #357`, `GSP-2612-00105`, `GSP-2611-00070`, `GSP-2611-00006`) y los 9 reports en DEV.
+
+## [Portal Web GSP y Backend API] - Versión 2.0.18 - Matriz Ejecutiva de Seguimiento Comercial Order-to-Cash (O2C), Despacho de EDP al Mandante y Cierre 4 Pilares a Biblioteca
+- **Ambiente:** `prod` & `dev`
+- **Fecha de Despliegue:** 2026-12-04
+- **Ruta de Despliegue:** `/var/www/html/lg-gsp-prod` y `/var/www/html/lg-gsp-dev`, `/home/nodeadmin/proyectos/lean-services-gsp-prod` (PM2 ID 13) / `lean-services-gsp` (PM2 ID 10) y esquemas PostgreSQL `sch_leangsp_prod` / `sch_leangsp`
+- **Requerimientos Asociados:** `REQ-1216` (`SPEC-038` §13 `INV-EDP-23` / Minuta `2026-12-03` §2.9)
+- **Especificación Técnica:**
+  - **[Base de Datos (`sch_leangsp`)]**:
+    - Columnas `fecha_envio_cliente`, `id_user_envio_cliente` en `tedp_estado_pago` y `archivado_biblioteca`, `fecha_archivo_biblioteca`, `id_user_archivo_biblioteca` en `tpry_proyecto`.
+  - **[Backend (`estadoPagoRoutes.js`, `estadoPagoController.js`, `proyectoRoutes.js`, `proyectosController.js`, `proyectoModel.js`)]**:
+    - Endpoint `POST /api/operaciones/edp/:id_edp/despachar-cliente` con candado `INV-EDP-12` y correo corporativo al mandante.
+    - Endpoint `POST /api/proyectos/:id/archivar-biblioteca` exclusivo para `Yiara Mendoza` (`GSP_PROG`) y `ADMIN` con validación dura de los 4 Pilares (`Reports FES`, `ITS Concluido`, `EDP Aprobado`, `Factura DTE Saldo $0`).
+    - Blindaje RBAC por cartera (`COMERCIAL`), ocultamiento de costos internos ITS para perfiles comerciales y métricas SLA/Aging en `getPerspectivaContabilidad`.
+  - **[Frontend (`MatrizSeguimientoComercial.vue`, `Torre.vue`, `Sidebar.vue`, `Documentos.vue`)]**:
+    - Nueva vista matricial O2C con 6 KPIs clicables de excepción, 9 columnas ejecutivas, subida de OC vía `FormData` (cero Base64), envío de EDP al cliente, unificación de la antigua Sub-vista 4 PMO y sello `Certificado 4/4` en `Documentos.vue`.
+
+## [Portal Web GSP y Backend API] - Versión 2.0.17 - Cálculo Determinista de Líneas Manuales por Hora Directa en EDP (`CASO-20261203-01` / `EDP-118-01`)
+- **Ambiente:** `prod` & `dev`
+- **Fecha de Despliegue:** 2026-12-03
+- **Ruta de Despliegue:** `/var/www/html/lg-gsp-prod` y `/var/www/html/lg-gsp-dev`, `/home/nodeadmin/proyectos/lean-services-gsp-prod` (PM2 ID 13) / `lean-services-gsp` (PM2 ID 10) y esquemas PostgreSQL `sch_leangsp_prod` / `sch_leangsp`
+- **Requerimientos Asociados:** `REQ-1214` (`SPEC-038` §12 `INV-EDP-22` / `CASO-20261203-01`)
+- **Especificación Técnica:**
+  - **[Frontend Carátula EDP (`ModalCaratulaEDP.vue`)]**:
+    - Separación explícita en `calcularSubtotalLinea` para líneas con unidad de hora directa (`Horas` / `Hora Efectiva`, excluyendo `MINIMA`/`DIARIA`/`MES`), multiplicando `Math.round(valUnit * cant)` sin heredar `resumen_financiero.horas_facturables_totales`.
+  - **[Backend (`estadoPagoController.js`)]**:
+    - En `guardarAjustesTesoreria`, validación determinista `Math.round(cant * valU)` para líneas de hora directa antes de persistir `tedp_estado_pago_detalle`.
+  - **[Datafix Producción (`sch_leangsp_prod`)]**:
+    - Regularización de `EDP-118-01` (`id_edp = 57`, `GSP-2611-00061`): líneas `124, 125, 126` corregidas a `$617.500`, `$855.000`, `$855.000` (Neto `$2.947.500`, Bruto `$3.507.525`) y anulación de los 4 reports espurios `195, 239, 240, 241`.
+
 ## [Portal Web GSP y Backend API] - Versión 2.0.16 - Erradicación Total de `edp_ajustes_v1` en `tpry_proyecto.json_field`, Persistencia 100% Relacional de Borradores/Jornadas/Edición Manual y Reparación Crítica de Emisión EDP
 - **Ambiente:** `prod` & `dev` (Pase a Producción Oficial Certificado)
 - **Fecha de Despliegue:** 2026-12-02

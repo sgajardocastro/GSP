@@ -1,13 +1,13 @@
 # 📐 ESPECIFICACIÓN MAESTRA CANÓNICA UNIFICADA (SPEC-038 v3.0): CICLO INTEGRAL DE ESTADOS DE PAGO (EDP), CONCILIACIÓN MULTI-CORTE, DOSSIER PDF Y FACTURACIÓN DTE LAUDUS
 
 - **Documento Maestro:** `38_liquidacion_edp_y_facturacion_spec.md` (`SPEC-038`)
-- **Versión:** `v3.6.0` (Erradicación Total de `edp_ajustes_v1` en `tpry_proyecto.json_field`, Persistencia 100% Relacional de Borradores/Jornadas/Edición Manual y Reparación Crítica de Emisión/Validación EDP — `INV-EDP-21` / `REQ-1213` — 02 de Diciembre de 2026)
+- **Versión:** `v3.8.0` (Matriz Ejecutiva de Seguimiento Comercial Order-to-Cash, Despacho de EDP Visado al Mandante y Compuerta 4 Pilares de Archivo en Biblioteca — `INV-EDP-23` / `REQ-1216` — 04 de Diciembre de 2026)
 - **Estado:** **ÚNICA FUENTE DE VERDAD VIGENTE DEL DOMINIO EDP & FACTURACIÓN**
 - **Especificaciones Absorbidas y Depreciadas por este Documento:** `SPEC-013`, `SPEC-027` *(sección EDP)*, `SPEC-040`, `SPEC-057` *(secciones 3.5 y 3.6 EDP/Facturación)*, `SPEC-059`, `SPEC-062`, `SPEC-099` *(sección EDP)*, `SPEC-103`, `SPEC-126`, `SPEC-127`, `SPEC-139`, `SPEC-141`.
 - **Esquemas PostgreSQL:** `sch_leangsp` (`DEV`) / `sch_leangsp_prod` (`PROD`)
 - **Archivos Gobernados:**
-  - Backend: `ejecucion/backend_remoto/src/routes/estadoPagoRoutes.js`, `ejecucion/backend_remoto/src/services/motorValorizacionService.js`, `ejecucion/backend_remoto/src/controllers/estadoPagoController.js`, `ejecucion/backend_remoto/src/services/edpPdfService.js`, `ejecucion/backend_remoto/src/models/estadoPagoModel.js`, `ejecucion/backend_remoto/src/controllers/reportDiarioController.js`.
-  - Frontend: `ejecucion/frontend/src/views/CRM/GestorOportunidades.vue` (Subpestaña 7, Pasos 2-4), `ejecucion/frontend/src/components/Operaciones/ModalCaratulaEDP.vue`, `ejecucion/frontend/src/views/Torre.vue`, `ejecucion/frontend/src/components/Operaciones/PerspectivaContabilidad.vue`.
+  - Backend: `ejecucion/backend_remoto/src/routes/estadoPagoRoutes.js`, `ejecucion/backend_remoto/src/services/motorValorizacionService.js`, `ejecucion/backend_remoto/src/controllers/estadoPagoController.js`, `ejecucion/backend_remoto/src/services/edpPdfService.js`, `ejecucion/backend_remoto/src/models/estadoPagoModel.js`, `ejecucion/backend_remoto/src/controllers/reportDiarioController.js`, `ejecucion/backend_remoto/src/routes/proyectoRoutes.js`, `ejecucion/backend_remoto/src/controllers/proyectosController.js`, `ejecucion/backend_remoto/src/models/proyectoModel.js`.
+  - Frontend: `ejecucion/frontend/src/views/CRM/GestorOportunidades.vue` (Subpestaña 7, Pasos 2-4), `ejecucion/frontend/src/components/Operaciones/ModalCaratulaEDP.vue`, `ejecucion/frontend/src/views/Torre.vue`, `ejecucion/frontend/src/components/Operaciones/PerspectivaContabilidad.vue`, `ejecucion/frontend/src/components/Operaciones/MatrizSeguimientoComercial.vue`, `ejecucion/frontend/src/components/Sidebar.vue`, `ejecucion/frontend/src/views/Documentos.vue`.
 
 > **REGLA CONSTITUCIONAL DE DOMINIO ÚNICO:** Queda terminantemente prohibido crear nuevos archivos `.md` separados para cambios, parches o evoluciones de Estados de Pago (EDP), su Carátula Web, su PDF Oficial o su Facturación DTE. Toda modificación presente o futura sobre EDP debe actualizar **este único archivo (`38_liquidacion_edp_y_facturacion_spec.md`)** manteniendo trazabilidad completa E2E (`Base de Datos -> Motor -> Controlador -> UI Web -> PDF Oficial`).
 
@@ -116,21 +116,21 @@
 4. **Renderizado en Modal Web (`ModalCaratulaEDP.vue`):**
    - La sección `(-) Deducción Previos` se oculta automáticamente si `edpData?.tipo_emision === 'PARCIAL_AVANCE'`.
 
-### `INV-EDP-10`: Control Discrecional de Anexos en Dossier Oficial EDP y Candado Anti-Borradores *(Ref. `REQ-1198` / doc `REQ-1197`)*
+### `INV-EDP-10`: Inclusión Garantizada de Hoja Verde / Respaldos Autorizados y Control Discrecional en Dossier EDP *(Ref. `REQ-1198` / Actualizado por `REQ-1218` v2.0.19)*
 1. **Base de Datos (`tedp_estado_pago`):**
-   - La tabla maestra incorpora `incluir_anexos_dossier BOOLEAN NOT NULL DEFAULT false`.
-   - Por defecto (`false`), todo nuevo Estado de Pago se emite en **Modo Dossier Ejecutivo para Cliente** (excluyendo respaldos escaneados y adjuntos secundarios).
+   - La tabla maestra incorpora `incluir_anexos_dossier BOOLEAN NOT NULL DEFAULT true`.
+   - Por defecto (`true`), todo nuevo Estado de Pago se emite en **Modo Dossier Completo con Respaldos Autorizados** (incluyendo las hojas verdes escaneadas/adjuntas y fotografías autorizadas por Control de Gestión en `ajustes_analista.privacidad_pdf.docs_incluidos_pdf`), manteniendo la opción de conmutar a Modo Ejecutivo (`false`).
 2. **Interfaz de Usuario Web (`ModalCaratulaEDP.vue` y `ModalEmitirCorte` en `GestorOportunidades.vue`):**
    - Ambos modales presentan el checkbox reactivo:
-     `[✓] Excluir respaldos escaneados y adjuntos secundarios (Dossier Ejecutivo para Cliente)`
-   - Marcado `true` por defecto (`incluir_anexos_dossier = false`), permitiendo conmutar dinámicamente entre Modo Ejecutivo y Modo Extendido (con respaldo adjunto).
-3. **API y Visor Web (`estadoPagoController.js`):**
-   - Nuevo endpoint dedicado **`PUT /api/operaciones/edp/:id_edp/config-dossier`** para persistir `incluir_anexos_dossier` y regenerar de inmediato la vista previa en el Visor Web.
-   - `POST /api/operaciones/edp/emitir-corte` y `GET /api/operaciones/edp/:id_edp/pdf` propagan el flag `excluirAnexos = !Boolean(edp.incluir_anexos_dossier)`.
+     `[ ] Excluir respaldos escaneados y adjuntos secundarios (Dossier Ejecutivo para Cliente)`
+   - Desmarcado (`false`) por defecto (`incluir_anexos_dossier = true`), permitiendo conmutar dinámicamente entre Modo Completo con Hoja Verde (por defecto) y Modo Ejecutivo.
+3. **API, Visor Web y Correo (`estadoPagoController.js`):**
+   - El endpoint **`PUT /api/operaciones/edp/:id_edp/config-dossier`** persiste `incluir_anexos_dossier` y regenera de inmediato la vista previa en el Visor Web.
+   - `POST /api/operaciones/edp/emitir-corte`, `asegurarEdpBorradorRelacional`, `firmarPasoEdp` (auto-materialización) y `GET /api/operaciones/edp/:id_edp/pdf` propagan por defecto `incluir_anexos_dossier = true` (`excluirAnexos = edp?.incluir_anexos_dossier === false` cuando no se fuerza por query param), garantizando que los enlaces enviados por correo (`firmarPasoEdp` y `despacharEdpCliente`) incluyan la Hoja Verde autorizada.
 4. **Estructura Determinista del PDF Oficial (`edpPdfService.js` y `reportDiarioPdfService.js`):**
    - **Hojas `1..N`:** Carátula Ejecutiva y Liquidación Financiera del EDP.
-   - **Anexo de Reports Diarios:** Exactamente **`1` plana oficial FES** por cada reporte diario validado del corte (con sello FES verde de Control de Gestión), **`0` páginas residuales** en Modo Ejecutivo (`excluirAnexos = true`).
-   - **Candado Anti-Draft Inmutable (Modo Extendido):** Cuando `incluir_anexos_dossier = true` (`excluirAnexos = false`), `reportDiarioPdfService.js` (`INV-12` en `SPEC-088`) prohíbe concatenar como respaldo secundario cualquier PDF preliminar de Report Diario, carente de firma `FES-REP-` o con OT/fecha/correlativo discrepante.
+   - **Anexo de Reports Diarios:** **`1` plana oficial FES** por cada reporte diario validado del corte (sello FES verde de Control de Gestión) seguida de las **hojas verdes y respaldos autorizados** en `privacidad_pdf.docs_incluidos_pdf` (`incluir_anexos_dossier = true` por defecto), o **`0` páginas residuales** si el analista marca explícitamente Modo Ejecutivo (`excluirAnexos = true`).
+   - **Candado Anti-Draft Inmutable (`INV-12` en `SPEC-088`):** Prohíbe concatenar el propio `rep.id_doc_pdf` activo (anti-bucle recursivo) o cualquier PDF generado por el sistema sin sello `FES-REP-` / con OT o día discrepante, pero **permite expresamente** las hojas verdes y respaldos autorizados en `docs_incluidos_pdf` aunque lleven `tipo_doc = 'REPORT_DIARIO'` o nombre `Report_Diario_...`.
 
 ### `INV-EDP-11`: Erradicación de Regla 50/50 en Traslados/Fletes y Consistencia Comercial al 100% *(Ref. `REQ-1199` / doc `REQ-1198`)*
 1. **Regla Única de Devengo de Fletes (`motorValorizacionService.js`):**
@@ -245,7 +245,7 @@
 
 ### 2.1. Tabla Maestra `tedp_estado_pago`
 Columnas canónicas activas:
-- **Identificación y Corte:** `id_edp` (PK), `id_proyecto` (FK `tpry_proyecto`), `numero_edp`, `correlativo_edp`, `naturaleza_edp` (`'DE_COBRO' | 'INFORMATIVO'`), `tipo_emision` (`'PARCIAL_AVANCE' | 'CIERRE_MENSUAL' | 'TERMINO_ANTICIPADO'`), `cerrar_ot_al_facturar`, `incluir_traslado BOOLEAN NOT NULL DEFAULT true`, `incluir_anexos_dossier BOOLEAN NOT NULL DEFAULT false`, `edicion_manual_lineas BOOLEAN NOT NULL DEFAULT false`, `dias_respaldados_override INTEGER NULL`, `fecha_emision`, `fecha_corte_inicio`, `fecha_corte_fin` (`CHECK fecha_corte_fin >= fecha_corte_inicio`), `dias_liquidados`, `horas_periodo`, `horas_acumuladas_fecha`.
+- **Identificación y Corte:** `id_edp` (PK), `id_proyecto` (FK `tpry_proyecto`), `numero_edp`, `correlativo_edp`, `naturaleza_edp` (`'DE_COBRO' | 'INFORMATIVO'`), `tipo_emision` (`'PARCIAL_AVANCE' | 'CIERRE_MENSUAL' | 'TERMINO_ANTICIPADO'`), `cerrar_ot_al_facturar`, `incluir_traslado BOOLEAN NOT NULL DEFAULT true`, `incluir_anexos_dossier BOOLEAN NOT NULL DEFAULT true`, `edicion_manual_lineas BOOLEAN NOT NULL DEFAULT false`, `dias_respaldados_override INTEGER NULL`, `fecha_emision`, `fecha_corte_inicio`, `fecha_corte_fin` (`CHECK fecha_corte_fin >= fecha_corte_inicio`), `dias_liquidados`, `horas_periodo`, `horas_acumuladas_fecha`.
 - **Montos y Saldos:** `monto_subtotal_base`, `descuento_tesoreria`, `motivo_descuento`, `id_user_ajuste_tesoreria`, `monto_acumulado_obra_neto`, `monto_descuento_edp_anteriores`, `monto_neto`, `monto_iva`, `monto_total`.
 - **Observaciones y Excepciones del Documento (Visibles en Web y PDF):**
   - `observaciones TEXT` *(Observación del corte / situación operativa o comercial visible para San Pablo y el Cliente)*.
@@ -319,8 +319,8 @@ Motor exclusivo: `xvfb-run wkhtmltopdf` (0% Puppeteer), tamaño A4 vertical:
    - Fichas de cada Report Diario incluido en el corte (excluyendo días con `dias_laborales_override = false` y sin tabla redundante de horómetros).
    - Horarios formateados en `America/Santiago` (`HH:MM`), duración de colación (`1.0 hrs` / `30 min` / `Sin colación` — nunca hora de inicio/fin de colación), observaciones de terreno y estampa de Firma Manuscrita del receptor mandante (o sello de Contingencia Autorizada sin Firma + coordenadas GPS).
    - **Control `excluirAnexos` (`incluir_anexos_dossier`):**
-     - **Modo Ejecutivo (`incluir_anexos_dossier = false`, por defecto):** Hojas `1..N` Carátula + **`1` plana oficial FES** por cada report diario validado (sello FES verde de Control de Gestión) y **`0` páginas residuales** (excluye respaldos escaneados y adjuntos secundarios).
-     - **Modo Extendido (`incluir_anexos_dossier = true`):** Adjunta respaldos físicos/escaneados validados sujeto al **Candado Anti-Draft Loop (`INV-12`)**, prohibiendo concatenar PDFs con estructura de Report Diario preliminar, sin sello `FES-REP-` o con OT/fecha/correlativo discrepante.
+     - **Modo Completo con Hoja Verde (`incluir_anexos_dossier = true`, por defecto):** Hojas `1..N` Carátula + **`1` plana oficial FES** por cada report diario validado + **hojas verdes y respaldos físicos/escaneados autorizados** en `privacidad_pdf.docs_incluidos_pdf`, sujeto al **Candado Anti-Draft Loop (`INV-12`)**, prohibiendo concatenar el propio `rep.id_doc_pdf` o PDFs preliminares sin sello `FES-REP-` o con OT/día discrepante.
+     - **Modo Ejecutivo (`incluir_anexos_dossier = false`, opcional):** Excluye respaldos escaneados y adjuntos secundarios, entregando exclusivamente Carátula + `1` plana oficial FES por report diario (`0` páginas residuales).
 
 ---
 
@@ -354,7 +354,7 @@ Motor exclusivo: `xvfb-run wkhtmltopdf` (0% Puppeteer), tamaño A4 vertical:
 1. **Cuadratura de Horas en Relevos y Días No Correlativos (`INV-EDP-05`):** En `OT #33` (`GSP-2611-00004` — METTCO, `EDP-033-02` con días `03/11` de `9.0 hrs` en `TRPS.20-8` y `12/11` de `10.0 hrs` en `RSPL.82-3`), el motor ignora la fila auxiliar `rel-eq-56` (`is_linea_base: false`, `$0`), elimina la 3ª fila a `$0` del cuadro financiero y cobra exactamente **`19.0 hrs (Parcial) × $58.000 = $1.102.000`** (+ traslado aplicable), cuadrando al 100% con el KPI superior `= 19.0 HRS FACTURABLES`.
 2. **Visibilidad y Persistencia de Observaciones del Corte (`INV-EDP-07`):** Toda observación ingresada al emitir un corte o editada en `ModalCaratulaEDP.vue` persiste en `tedp_estado_pago.observaciones`, sobrevive intacta a la firma FES del Paso 1, es visible y editable en la Carátula Web para San Pablo y se imprime en la Página 1 del PDF Oficial para el cliente.
 3. **Aislamiento `DE_COBRO` vs `INFORMATIVO` y Multi-DTE (`INV-EDP-03`):** Cortes informativos no bloquean jornadas ni pasan a Contabilidad; cortes de cobro bloquean jornadas (`409`), descuentan saldos acumulados y soportan múltiples facturas DTE en `tedp_factura_dte`.
-4. **Dossier Ejecutivo vs Extendido y Candado Anti-Draft (`INV-EDP-10` & `INV-12`):** Con `incluir_anexos_dossier = false` (checkbox por defecto), el PDF Oficial contiene carátula + exactamente 1 plana FES por report validado (`0` páginas residuales); al activar `incluir_anexos_dossier = true` vía `PUT /config-dossier`, no concatena ningún PDF preliminar sin sello `FES-REP-` o discrepante.
+4. **Dossier Completo con Hoja Verde vs Ejecutivo y Candado Anti-Draft (`INV-EDP-10` & `INV-12`):** Con `incluir_anexos_dossier = true` (por defecto), el PDF Oficial descargado y el enlace enviado por correo contienen carátula + 1 plana FES por report validado + hojas verdes/respaldos autorizados en `docs_incluidos_pdf` (sin bloquear archivos con `tipo_doc = 'REPORT_DIARIO'` que no sean `rep.id_doc_pdf` ni borradores sin FES); al desactivar `incluir_anexos_dossier = false` vía `PUT /config-dossier`, entrega carátula + exactamente 1 plana FES por report (`0` páginas residuales).
 5. **Consistencia Comercial al 100% en Traslados/Fletes (`INV-EDP-11`):** Todo traslado/flete incluido (`incluir_traslado !== false`) devenga `cantidad = 1` y `100%` del valor unitario en UI, BD y PDF, sin liquidaciones `0.5` / `50%`.
 6. **Gobernanza RBAC Pre-Hito 1 FES (`INV-EDP-12`):** Perfil `COMERCIAL` recibe bloqueo visual en UI y `HTTP 403 EDP_NO_VISADO` en ambos endpoints `/pdf` mientras el EDP esté en `BORRADOR` o `id_user_firma_1 IS NULL`; al firmar Hito 1 FES, la descarga se libera deterministamente.
 
@@ -1070,3 +1070,167 @@ La auditoría empírica sobre el caso reportado por Control de Gestión (`OT #11
 | **`WP-2`** | Frontend Carátula EDP Specialist | `ejecucion/frontend/src/components/Operaciones/ModalCaratulaEDP.vue` | **Paso 2.1:** Eliminar las 4 referencias a `edp_ajustes_v1` (`L2665, L2671, L2672, L2716`).<br>**Paso 2.2:** Agregar input `dias_respaldados_override` en `formFechasEdp` (`CONTROL DE FECHAS OFICIALES DEL EDP`) y enviarlo en `guardarFechasEdp` y `guardarAjustesTesoreria`.<br>**Paso 2.3:** Capturar `id_edp` retornado al guardar fechas/observaciones/líneas cuando `idEdpActivo` era `null` y refrescar con ese `id_edp`.<br>**Paso 2.4:** Agregar botón `[ 🔄 Restaurar desde Cotización ]` (`DELETE /operaciones/edp/${idEdpActivo}/edicion-manual`) cuando `edicion_manual_lineas === true`, y corregir `sincronizarCobroDesdeIts` para cruzar todas las líneas de `crm_v1.lineas_servicio` por monto/tipo sin pisar traslados con `'Servicio Valor Fijo / Suma Alzada'`.<br>**Paso 2.5:** Agregar selección por checkboxes de `reportes_candidatos_corte` + botón `[ 💾 Actualizar Jornadas de este EDP ]` (`PUT /operaciones/edp/${idEdpActivo}/jornadas`) mientras el EDP esté en `BORRADOR` u `OBSERVADO_CONTABILIDAD` sin firma Hito 1.<br>**Verificación dura `WP-2`:**<br>- `Select-String -Path "ejecucion\frontend\src\**\*.vue" -Pattern "edp_ajustes_v1"` = `0` resultados.<br>- `npm run build:dev` en `ejecucion/frontend` = `exit 0`. |
 | **`WP-3`** | Release Governance & Deploy DEV | `Gestión/tareas.md` (`REQ-1213`),<br>`ejecucion/frontend/package.json` (`v2.0.16`),<br>`RELEASE_LOG.md` +<br>Despliegue a `DEV` (`deploy_web_now.js` + sync backend `/home/nodeadmin/proyectos/lean-services-gsp` + `pm2 restart 10`) | Cumplimiento de los 6 pasos del Artículo 7, validación del Hard Gate, subida de artefactos compilados y controladores a `DEV`, reinicio de `PM2 ID 10` (`lean-services-gsp`) y verificación de `0` errores en `/home/nodeadmin/.pm2/logs/lean-services-gsp-error.log`. |
 | **`WP-4`** | QA E2E Business Specialist *(Independiente)* | `QA/REQ-1213_Erradicacion_JSON_EDP_y_Borrador_Relacional_DEV/` | Certificación Cero Confianza en `DEV` ejecutada por subagente independiente (`qa-business-specialist`) con capturas reales Chromium, SQL Caja Blanca en `sch_leangsp` y validación de PDF:<br>- **`TC-01 (Cero JSON en BD y Código):`** `SELECT COUNT(*) FROM sch_leangsp.tpry_proyecto WHERE json_field ? 'edp_ajustes_v1'` = `0`, y guardar ajustes sobre una OT sin EDP crea fila `BORRADOR` en `tedp_estado_pago` dejando `tpry_proyecto.json_field ? 'edp_ajustes_v1' = false` y `snapshot_conciliacion_json IS NULL`.<br>- **`TC-02 (Emisión de Corte sin Rollback):`** `POST /api/operaciones/edp/emitir-corte` seleccionando 2 jornadas responde `HTTP 201` y persiste `id_edp` con exactamente esas 2 jornadas.<br>- **`TC-03 (Edición Manual de Concepto/Glosa y Persistencia 1:1):`** Cambiar una fila de `'Servicio Valor Fijo / Suma Alzada'` a `'TRASLADOS — CAMIONETA'` / `'TRASLADO DE CANASTILLO'` (`$120.000`), guardar, cerrar y reabrir `ModalCaratulaEDP.vue` $\to$ mantiene el texto editado en UI, en `tedp_estado_pago_detalle` y en el PDF oficial.<br>- **`TC-04 (Restaurar desde Cotización):`** Modificar la cotización de origen, pulsar `[ 🔄 Restaurar desde Cotización ]` $\to$ `edicion_manual_lineas = false` y las líneas reflejan la cotización actualizada.<br>- **`TC-05 ( Selección de Jornadas, Override Días Respaldados y Observaciones):`** Ajustar a 2 jornadas respaldadas + línea de término anticipado + observación multi-línea $\to$ PDF Página 1 muestra exactamente `2 DÍAS`, período editado y recuadro `OBSERVACIONES DEL ESTADO DE PAGO`.<br>- **`TC-06 (Validación FES Hito 1):`** Firmar Hito 1 con PIN FES de Yiara Mendoza (`id_user = 65`) $\to$ pasa a `EN_CONTABILIDAD` (`paso_actual = 2`) sin errores. |
+
+---
+
+## 12. Cálculo Determinista de Líneas Manuales por Hora Directa (`INV-EDP-22` / `REQ-1214`)
+
+### 12.1. Origen del Incidente (`CASO-20261203-01` — `GSP-2611-00061` / `EDP-118-01`)
+Cuando Tesorería o Control de Gestión desglosa manualmente el cobro de una grúa por día en líneas con unidad **`Horas`** o **`Hora Efectiva`** (ej. `6.5`, `9`, `9` horas a `$95.000/hr`), la columna `cantidad` representa **directamente las horas de esa línea**, no días ni equipos.
+Anteriormente, `calcularSubtotalLinea` en `ModalCaratulaEDP.vue` agrupaba todas las unidades que contenían `'HORA'` bajo la lógica de piso diario/mensual (`Horas Diarias Minimas`, `Horas Mes Minimas`), buscando `linea.horas_aplicadas` o `id_equipo`. Al estar ambos ausentes en líneas manuales, caía en `resumen_financiero.horas_facturables_totales` (`24.5 hrs`), multiplicando `24.5 × $95.000 = $2.327.500` repetidamente en las 3 líneas (`$7.602.500` neto en lugar de `$2.947.500`).
+
+### 12.2. Regla Inviolable de Bifurcación por Unidad (`ModalCaratulaEDP.vue` & `estadoPagoController.js`)
+1. **Eslabón 1 (UI `ModalCaratulaEDP.vue` — `calcularSubtotalLinea`):**
+   - **Unidad de Hora Directa** (`unidad.includes('HORA') && !unidad.includes('MINIMA') && !unidad.includes('MÍNIMA') && !unidad.includes('DIARIA') && !unidad.includes('MES')`):
+     $$\text{subtotal} = \text{round}(\text{valUnit} \times \text{cant})$$
+     Queda **estrictamente prohibido** usar `resumen_financiero.horas_facturables_totales` o `cant * 8` en este tipo de unidad.
+   - **Unidad de Piso Mínimo** (`Horas Diarias Minimas`, `Horas Mes Minimas`): conserva intacta la resolución por `horas_aplicadas`, `reports_validados` del equipo o `horas_facturables_totales`.
+2. **Eslabón 2 (API `POST /api/operaciones/edp/ajustes-tesoreria` — `estadoPagoController.js`):**
+   - Al persistir `lineas_ajustadas` en `tedp_estado_pago_detalle`, si la unidad es de hora directa (`HORA` sin `MINIMA`/`MÍNIMA`/`DIARIA`/`MES`) y `cant > 0 && valU > 0`, el backend calcula deterministamente `sub = Math.round(cant * valU)` sin confiar ciegamente en un `monto_subtotal` corrupto enviado por clientes cacheados.
+3. **Eslabón 3 (BD PostgreSQL):** Persistencia exacta en `tedp_estado_pago_detalle.monto_subtotal` y cuadratura en `tedp_estado_pago` (`monto_subtotal_base`, `monto_neto`, `monto_iva`, `monto_total`).
+4. **Eslabón 4 y 5 (Consola Web y PDF `edpPdfService.js`):** Reflejo 1:1 de `tedp_estado_pago_detalle`.
+
+---
+
+## 13. Matriz Ejecutiva de Seguimiento Comercial Order-to-Cash (O2C), Despacho de EDP Visado al Mandante y Cierre Certificado 4 Pilares a Biblioteca (`INV-EDP-23` / `REQ-1216`)
+
+- **Origen de Negocio:** Minuta `antecedentes_reuniones/reuniones/2026-12-03_revision_kpi_app_folios_crm_cierre_jorge_ponce.md` (§2.9, TODOs #9 y #10) y Decisiones de Arquitectura aprobadas el `04-Dic-2026`.
+- **Propósito:** Otorgar una vista matricial ejecutiva complementaria al Kanban operativo donde cada Ejecutivo Comercial (`COMERCIAL`) supervise de punta a punta únicamente su cartera adjudicada (*Order-to-Cash*), detecte alertas tempranas de SLA (*trabajos terminados sin EDP*, *EDPs emitidos no entregados al cliente*, *retenciones por falta de OC*, *listos para facturar*), gestione la carga de OC y el envío del EDP visado a su cliente, y donde Control de Gestión (`Yiara Mendoza` / `GSP_PROG`) y `ADMIN` ejecuten el **Cierre Certificado de 4 Pilares hacia Biblioteca**, jubilando la antigua Sub-vista 4 (`matriz_hitos`) de PMO.
+
+### 13.1. Reglas de Negocio e Invariantes (`INV-EDP-23`)
+
+1. **Alcance Estricto Desde OT Adjudicada (`id_proyecto_estado >= 3`):**
+   - La matriz muestra exclusivamente procesos comerciales adjudicados (`id_proyecto_estado >= 3`), excluyendo cotizaciones en Preventa (`1, 2`), desestimadas (`99` o `6` con `motivo_desestimacion`) y requerimientos internos (`INT-` / `es_requerimiento_interno`).
+   - **Prohibición del filtro `st !== 6`:** Las OTs cuya faena terminó (`id_proyecto_estado IN (6, 7)`) permanecen **100% visibles** en el listado activo hasta que sean archivadas formalmente en Biblioteca (`archivado_biblioteca = true`).
+   - Por defecto se listan las OTs con `archivado_biblioteca = false`. Un botón/chip `[ 📚 Archivados en Biblioteca (N) ]` conmuta o incluye las OTs ya archivadas para consulta histórica.
+2. **Aislamiento RBAC por Cartera y Confidencialidad de Costos Internos (`SPEC-060` + `SPEC-106`):**
+   - **Rol `COMERCIAL` (Restringido):** El backend filtra en servidor (fail-closed) devolviendo únicamente las filas donde el usuario autenticado es titular del negocio:
+     `Number(p.id_usuario_creacion) === uid || Number(crmV1.id_vendedor) === uid || String(crmV1.vendedor_email || '').toLowerCase() === userEmail`.
+   - **Supresión de Costos Internos ITS para Ventas:** Cuando el solicitante es `COMERCIAL` o `ADM_COM` (sin rol `ADMIN`, `GSP_PROG` ni `GSP_CONTA`), el backend **enmascara a `null`** los campos `monto_its_costos`, `its_utilidad_bruta` y `margen_its_pct` (remuneraciones/viáticos internos), exponiendo solo `estado_its` (`CONCLUIDO` / `SIN_ITS`) y montos comerciales de venta/EDP/DTE.
+   - **Candado Pre-Hito 1 (`INV-EDP-12`):** Si un EDP está en `BORRADOR` u `OBSERVADO_CONTABILIDAD` sin firma Hito 1 (`!visado_hito_1`), `COMERCIAL` y `ADM_COM` ven `⏳ En Revisión Control` y tienen bloqueada la descarga del PDF preliminar y el envío al cliente (`HTTP 403`).
+3. **Despacho / Reenvío de EDP Visado al Cliente Mandante (Habilitado para PMO, Admin y Comercial Titular):**
+   - Todo EDP con `visado_hito_1 = true` puede ser enviado o reenviado formalmente por correo al cliente mandante tanto por Control de Gestión (`Yiara Mendoza` / `GSP_PROG`) y `ADMIN` como por `ADM_COM` o el `COMERCIAL` titular de esa OT, actualizando relacionalmente `copia_cliente_enviada = true`, `email_cliente_copia`, `fecha_envio_cliente = NOW()` e `id_user_envio_cliente`.
+4. **Compuerta Determinista de 4 Pilares para Archivo en Biblioteca (Exclusivo Yiara Mendoza & `ADMIN`):**
+   - Solo usuarios con perfil `GSP_PROG` (`Yiara Mendoza`, `id_user = 65`, `controlflota@`) o `ADMIN` (`id_rol = 1`, `ADMIN`, `sgajardo`, `jponce@`, `omar.ghiselini@`) pueden ejecutar el archivo a Biblioteca (`HTTP 403` para cualquier otro rol).
+   - El backend rechaza con `HTTP 422 PILARES_INCOMPLETOS` si no se cumplen simultáneamente los **4 Pilares**:
+     1. **`reports_ok` (Reportes Correctos):** Operación terminada (`id_proyecto_estado >= 6` o `its.estado_its = 'CONCLUIDO'` o `cierre_operativo.cerrado = true`), `0` jornadas `JORNADA_EN_CURSO`, `0` reportes comerciales pendientes de validar (`estado_reporte != 'VALIDADO_ANALISTA'`), y para servicios no-Rental al menos `1` reporte validado y `0` reportes libres sin EDP (`id_edp IS NULL`, salvo `SERVICIO_INTERNO`).
+     2. **`its_ok` (Informe de Término de Servicio):** Existe registro en `tits_informe_termino` con `UPPER(COALESCE(estado_its, '')) = 'CONCLUIDO'`.
+     3. **`edp_ok` (Estado de Pago):** Existe al menos `1` EDP `DE_COBRO` activo en `tedp_estado_pago`, `0` EDPs activos en `BORRADOR` / `OBSERVADO_CONTABILIDAD` / `DEVUELTO_CONTABILIDAD`, y todos los EDPs `DE_COBRO` activos cuentan con aprobación Contabilidad (`aprobado_contabilidad = true` o `estado_edp = 'CERRADO_INTERNO'`).
+     4. **`factura_ok` (Factura DTE):** Si no es `CERRADO_INTERNO`, existe al menos `1` factura en `tedp_factura_dte` (o folio ERP histórico conforme) y `saldo_pendiente_facturar <= 0`.
+
+---
+
+### 13.2. Especificación de los 5 Eslabones Obligatorios E2E (`Cero Cables Sueltos`)
+
+#### Eslabón 1 — Captura en UI (Inputs y Acciones por Rol en `MatrizSeguimientoComercial.vue`)
+1. **Modal Rápido "Subir OC Cliente" (`COMERCIAL`, `ADM_COM`, `SECRETARIA`, `GSP_PROG`, `GSP_CONTA`, `ADMIN`):**
+   - Permite seleccionar el archivo PDF de la OC enviándolo mediante **`FormData` (`multipart/form-data`, CERO Base64)** a `POST /api/operaciones/edp/parsear-oc-pdf` (`archivo`, `id_proyecto`), prellenando `numero_oc`, `fecha_emision` y `monto_neto`, y persistiéndolo con `POST /api/operaciones/edp/proyecto/:id_proyecto/soporte-documental`.
+2. **Modal Rápido "Enviar / Reenviar EDP al Cliente" (`COMERCIAL` titular, `ADM_COM`, `GSP_PROG`, `ADMIN`):**
+   - Disponible solo cuando el EDP tiene `visado_hito_1 === true`. Captura `email_destino` (prellenado con `email_cliente_copia || cliente_email`) y `mensaje_opcional`, invocando `POST /api/operaciones/edp/:id_edp/despachar-cliente`.
+3. **Acción "📚 Enviar a Biblioteca" (`GSP_PROG` / Yiara Mendoza y `ADMIN`):**
+   - Botón visible únicamente para `esAutorizadoBiblioteca === true`, habilitado cuando `pilares_biblioteca.total_cumplidos === 4` (con confirmación modal que resume Folio ITS, Folio(s) EDP y Folio(s) Factura DTE) invocando `POST /api/proyectos/:id_proyecto/archivar-biblioteca`.
+
+#### Eslabón 2 — Contratos API (Payloads y Respuestas Exactas)
+1. **`GET /api/operaciones/edp/perspectiva-contabilidad`** (`estadoPagoController.js`):
+   - Acepta query params opcionales: `id_empresa`, `fecha_desde`, `fecha_hasta`, `incluir_archivados` (`'true'` / `'false'`, por defecto incluye todos en el array o marca `archivado_biblioteca` para filtrado instantáneo en UI; **importante**: para no romper `PerspectivaContabilidad.vue`, seguir retornando todos los registros `>= 3` e incluir las propiedades nuevas en cada ítem de `procesos[]`).
+   - Resuelve el usuario autenticado con `resolverUsuarioSolicitantePdf(req, db)`:
+     - Si el usuario tiene rol `COMERCIAL` y NO posee roles globales (`ADMIN`, `ADM_COM`, `GSP_PROG`, `GSP_CONTA`, `COORD`), filtra `procesos` dejando únicamente su cartera propia.
+     - Si el usuario es `COMERCIAL` o `ADM_COM` (sin `ADMIN`, `GSP_PROG`, `GSP_CONTA`), establece `monto_its_costos: null`, `margen_its_pct: null` y retorna `submenus` operativos vacíos (`horas_personal: []`, `combustible: []`, `bodega: []`) por principio de mínimo privilegio.
+   - **Campos nuevos garantizados en cada objeto de `procesos[]`:**
+     - `id_vendedor`: `Number(crmV1.id_vendedor || p.id_usuario_creacion || 0) || null`
+     - `vendedor_email`: `String(crmV1.vendedor_email || p.creador_email || '').toLowerCase()`
+     - `cliente_email`: `String(crmV1.contacto_email || crmV1.cliente_email || p.cliente_email_bd || '').trim().toLowerCase()`
+     - `equipo_principal_patente`: primera patente activa de `equiposPorProyecto` o último report (`'S/P'` si aún no tiene)
+     - `fase_operativa`: `'EN_PREPARACION' | 'EN_FAENA' | 'TERMINADA'`
+     - `edp_entregado_cliente`: `Boolean` (`true` si todos los EDPs visados `DE_COBRO` tienen `copia_cliente_enviada === true` o `f3Comercial`)
+     - `fecha_envio_cliente`: `ISO string | null` (de `edpPrincipalRel?.fecha_envio_cliente`)
+     - `email_cliente_copia`: `string | null`
+     - `dias_sin_edp`: entero $\ge 0$ cuando `fase_operativa === 'TERMINADA'` y `!edpVisadoAlguno` (`CURRENT_DATE - COALESCE(ultimo_report_fecha, fecha_termino)`)
+     - `dias_edp_sin_enviar`: entero $\ge 0$ cuando existe EDP con `visado_hito_1 === true`, `!copia_cliente_enviada` y `!facturado` (`CURRENT_DATE - fecha_firma_1::date`)
+     - `dias_esperando_oc`: entero $\ge 0$ cuando `requiere_oc_hes && !tiene_oc && !facturado`
+     - `archivado_biblioteca`: `Boolean(p.archivado_biblioteca)`
+     - `fecha_archivo_biblioteca`: `p.fecha_archivo_biblioteca || null`
+     - `pilares_biblioteca`: `{ reports_ok: Boolean, its_ok: Boolean, edp_ok: Boolean, factura_ok: Boolean, total_cumplidos: 0..4, listo_archivar: Boolean }`
+2. **`POST /api/operaciones/edp/:id_edp/despachar-cliente`** (`estadoPagoRoutes.js` $\to$ `estadoPagoController.despacharEdpCliente`):
+   - **Request Body:** `{ "email_destino": "cliente@empresa.cl", "mensaje_adicional": "Texto opcional" }`
+   - **Validaciones:**
+     - `401` si token inválido; `404` si `id_edp` no existe o está `ANULADO`.
+     - `403 BORRADOR_NO_VISADO` si `!edp.id_user_firma_1 && !['EN_CONTABILIDAD','FACTURACION_PARCIAL','FACTURADO_CONFORME','EMITIDO_INFORMATIVO'].includes(edp.estado_edp)`.
+     - `403 ACCESO_DENEGADO` si el usuario no es `ADMIN`, `GSP_PROG` (`id_user = 65` / `controlflota@`), `ADM_COM` ni el `COMERCIAL` titular de la OT.
+     - `400 EMAIL_INVALIDO` si `email_destino` no contiene `'@'`.
+   - **Response `200`:** `{ "success": true, "id_edp": 49, "copia_cliente_enviada": true, "email_cliente_copia": "...", "fecha_envio_cliente": "..." }`.
+3. **`POST /api/proyectos/:id/archivar-biblioteca`** (`proyectoRoutes.js` $\to$ `proyectosController.archivarProyectoBiblioteca`):
+   - **Request Body:** `{ "observacion_cierre": "Opcional" }`
+   - **Validaciones:**
+     - `403 SOLO_AUTORIZADOS_BIBLIOTECA` si el usuario autenticado no es `Yiara Mendoza` (`id_user = 65` / `controlflota@` / rol `GSP_PROG`) ni `ADMIN`.
+     - `422 PILARES_INCOMPLETOS` si cualquiera de los 4 pilares (`reports_ok`, `its_ok`, `edp_ok`, `factura_ok`) es `false`, devolviendo `{ success: false, code: 'PILARES_INCOMPLETOS', pilares: { ... }, faltantes: [...] }`.
+   - **Response `200`:** `{ "success": true, "id_proyecto": 48, "archivado_biblioteca": true, "fecha_archivo_biblioteca": "..." }`.
+
+#### Eslabón 3 — Persistencia Relacional PostgreSQL (`sch_leangsp` / `sch_leangsp_prod`)
+Migración DDL 100% idempotente (sin almacenar JSON ni esquemas hardcodeados en el código de aplicación):
+```sql
+ALTER TABLE tedp_estado_pago
+  ADD COLUMN IF NOT EXISTS fecha_envio_cliente TIMESTAMPTZ NULL,
+  ADD COLUMN IF NOT EXISTS id_user_envio_cliente INTEGER NULL;
+
+-- Backfill de fecha_envio_cliente para EDPs históricos que ya tenían copia_cliente_enviada = true
+UPDATE tedp_estado_pago
+SET fecha_envio_cliente = COALESCE(fecha_envio_cliente, fecha_firma_1, fecha_emision)
+WHERE copia_cliente_enviada = true AND fecha_envio_cliente IS NULL;
+
+ALTER TABLE tpry_proyecto
+  ADD COLUMN IF NOT EXISTS archivado_biblioteca BOOLEAN NOT NULL DEFAULT false,
+  ADD COLUMN IF NOT EXISTS fecha_archivo_biblioteca TIMESTAMPTZ NULL,
+  ADD COLUMN IF NOT EXISTS id_user_archivo_biblioteca INTEGER NULL;
+```
+*(En `firmarPasoEdp` Paso 1 de `estadoPagoController.js`, cuando `copiaClienteValida === true`, actualizar también `fecha_envio_cliente = NOW(), id_user_envio_cliente = $1` para que todo envío nazca con timestamp desde el primer segundo).*
+
+#### Eslabón 4 — Visualización Interna en Consola Web (`MatrizSeguimientoComercial.vue`, `Torre.vue`, `Sidebar.vue`, `Documentos.vue`)
+1. **Nuevo Componente `ejecucion/frontend/src/components/Operaciones/MatrizSeguimientoComercial.vue`:**
+   - **Barra de Filtros Ejecutiva:** Buscador omnibox (OT, cliente, faena, folio EDP/OC/DTE), rango de fechas (`Desde` / `Hasta` + presets `Todas`, `Este Mes`, `Mes Anterior`), selector `Ejecutivo Comercial` (visible y habilitado para `ADMIN`, `ADM_COM`, `GSP_PROG`, `GSP_CONTA`; oculto/fijo para `COMERCIAL`), y toggle `[ 📚 Archivados en Biblioteca (N) ]`.
+   - **Cinta Superior de 6 KPIs Clicables (Task Buckets):**
+     1. `En Ejecución` (`$ Comprometido` + sub-dato `$ Devengado`, filtra `fase_operativa !== 'TERMINADA' && !facturado`).
+     2. `Terminados Sin EDP` (`$ Devengado sin EDP visado` + semáforo `dias_sin_edp`: `<=3d` verde, `4-7d` ámbar, `>7d` rojo).
+     3. `EDP NO Entregado a Cliente` (`$ Neto EDP visado` con `!edp_entregado_cliente && !facturado` + semáforo `dias_edp_sin_enviar`: `<=1d` verde, `2-3d` ámbar, `>3d` rojo).
+     4. `Retenidos por Falta OC` (`$ Saldo pendiente` donde `requiere_oc_hes && !tiene_oc && !facturado`).
+     5. `Listos para Facturar` (`$ Saldo exigible inmediato` donde `habilitado_facturar && saldo_pendiente_facturar > 0`).
+     6. `Facturado & Listos 4/4 Biblioteca` (`$ Facturado Neto` + píldora clicable `📚 X Listos 4/4` que filtra `pilares_biblioteca.listo_archivar && !archivado_biblioteca`).
+   - **Tabla Matricial de 9 Columnas Sticky:**
+     `1. OT / Cliente / Faena (+Vendedor)` | `2. Fechas & Aging SLA` | `3. Fase Operativa` | `4. Cotizado vs Real ($)` | `5. OC Mandante` | `6. Estado EDP & Entrega Cliente` | `7. Facturación DTE` | `8. 4 Pilares [R][I][E][F]` | `9. Acciones`.
+   - **Columna 9 (Acciones seguras por rol):**
+     - Botones PDF 1-clic en nueva pestaña: `[Cot]` (`/api/operaciones/edp/proyecto/:id/cotizacion-pdf?token=...`), `[EDP]` (`/api/operaciones/edp/:id_edp/pdf?token=...` solo si `visado_hito_1` o usuario autorizado a borradores), `[DTE]` (`archivo_url` de `facturas_dte`). *(Para `ADMIN` / `GSP_PROG` / `GSP_CONTA` mostrar también `[ITS]` `/api/operaciones/its/preview-pdf/:id?token=...`; ocultarlo para `COMERCIAL` / `ADM_COM` para resguardar costos internos).*
+     - Botón `[📎 Subir OC]` cuando `requiere_oc_hes && !tiene_oc` (o para agregar nueva OC).
+     - Botón `[📩 Enviar EDP]` cuando existe EDP con `visado_hito_1 === true` (destacado en ámbar cuando `!edp_entregado_cliente`).
+     - Botón `[📚 A Biblioteca]` visible **únicamente** para `Yiara Mendoza` (`GSP_PROG`) y `ADMIN` cuando `!archivado_biblioteca`, habilitado solo si `pilares_biblioteca.listo_archivar === true` (si `< 4`, botón deshabilitado con tooltip detallando qué pilar falta).
+2. **Integración en `Torre.vue`:**
+   - Agregar botón **`📈 Seguimiento Comercial`** (`activeView = 'comercial'`) en el selector superior de vistas.
+   - Ocultar con `v-if` los botones **`Matriz PMO`** y **`Contabilidad`** cuando el usuario sea `COMERCIAL` o `ADM_COM` sin roles `ADMIN`, `GSP_PROG`, `GSP_CONTA`, `COORD`.
+   - Sincronizar `activeView` con `route.query.view` (`'comercial' | 'kanban' | 'kardex' | 'pmo' | 'gantt' | 'contabilidad'`). Si no viene `route.query.view` y el usuario es `COMERCIAL` o `ADM_COM` (sin `COORD` ni `GSP_PROG`), iniciar `activeView.value = 'comercial'`.
+   - En `esFinalizadoOperacional(p)` (`Torre.vue:2404`), agregar al inicio: `if (Boolean(p.archivado_biblioteca) === true) return false` para que las OTs enviadas a Biblioteca salgan limpiamente de la Columna 6 del Kanban activo.
+   - En `pmoVistaSecundaria === 'matriz_hitos'` (`Torre.vue:1601`), reemplazar la tabla antigua por `<MatrizSeguimientoComercial :embedded-pmo="true" @archivado="cargarProyectos" />`.
+3. **Integración en `Sidebar.vue`:**
+   - Incorporar ítem de primer nivel **`Seguimiento Comercial`** (`path: '/torre?view=comercial'`, icono `TrendingUp` o `FileCheck2` de `lucide-vue-next`, `allowedRoles: ['ADMIN', 'ADM_COM', 'COMERCIAL', 'GSP_PROG', 'GSP_CONTA']`) justo debajo de `Torre de Control Vista 360`, ajustando la condición de ítem activo para distinguir `route.query.view === 'comercial'` vs el resto de `/torre`.
+4. **Sello en `Documentos.vue` (Dimensión 4 — Procesos OTs):**
+   - Al renderizar nodos de proyectos en `dim-procesos`, si el proyecto tiene `archivado_biblioteca === true`, mostrar badge esmeralda **`📚 Certificado 4/4 Biblioteca`**.
+
+#### Eslabón 5 — Salida en Documentos Oficiales PDF y Correo B2B (`estadoPagoController.js`)
+- `despacharEdpCliente` reutiliza `notificacionService.despacharEmailSmtp` con la plantilla corporativa B2B de Grúas San Pablo (mismo estándar visual que el Paso 1 de `firmarPasoEdp` en `L3458-3480`), adjuntando el botón de descarga del PDF oficial firmado (`/api/operaciones/edp/${id_edp}/pdf`) y copiando en `cc` al ejecutivo comercial titular y a Control de Gestión (`controlflota@arriendosanpablo.cl`).
+
+---
+
+### 13.3. Guía de Ejecución Paso a Paso para Subagente Básico (`REQ-1216` — Zero Ambiguity)
+
+> **REGLAS INVIOLABLES PARA EL SUBAGENTE EJECUTOR (`LOW` / `FLASH`):**
+> 1. **PROHIBICIÓN DE EMOJI:** Nunca escribas el emoji de grúa de construcción en ningún archivo `.vue`, `.js`, `.md`, comentario ni mensaje de commit.
+> 2. **CERO ESQUEMAS HARDCODEADOS EN JS:** En ningún archivo `.js` escribas `sch_leangsp.` ni `sch_leangsp_prod.`. Usa siempre nombres de tabla limpios (`tpry_proyecto`, `tedp_estado_pago`, etc.).
+> 3. **CERO `tsec_roles.codi_rol` DIRECTO EN SQL:** La tabla `tsec_roles` usa `name_rol` (no asumas que existe columna `codi_rol`; usa `r.name_rol` o `COALESCE(to_jsonb(r)->>'codi_rol', r.name_rol)`).
+> 4. **CERO BASE64 EN BD NI PAYLOADS NUEVOS:** La subida de OC en `MatrizSeguimientoComercial.vue` debe usar `FormData` (`multipart/form-data`) contra `POST /operaciones/edp/parsear-oc-pdf`.
+> 5. **SOLO AMBIENTE `DEV`:** No modifiques `.env.production` ni despliegues a `PROD`. Todo trabajo y prueba es en `DEV` (`sch_leangsp` / `PM2 ID 10`).
+> 6. **PROHIBIDO LEVANTAR BACKEND LOCAL:** Jamás ejecutes `npm start` o `npm run dev` del backend en la máquina local Windows.
+
+| Paquete | Rol Ejecutor | Archivos Exclusivos Autorizados | Checklist Quirúrgico Paso a Paso y Verificación Determinista |
+| :--- | :--- | :--- | :--- |
+| **`WP-1`** | DB & Backend O2C Specialist | `ejecucion/backend_remoto/src/routes/estadoPagoRoutes.js`,<br>`ejecucion/backend_remoto/src/controllers/estadoPagoController.js`,<br>`ejecucion/backend_remoto/src/routes/proyectoRoutes.js`,<br>`ejecucion/backend_remoto/src/controllers/proyectosController.js`,<br>`ejecucion/backend_remoto/src/models/proyectoModel.js` +<br>Migración SQL en `DEV` (`sch_leangsp`) | **Paso 1.1 (SQL `DEV` `sch_leangsp`):** Ejecutar el bloque DDL idempotente del Eslabón 3 (`fecha_envio_cliente`, `id_user_envio_cliente` en `tedp_estado_pago`; `archivado_biblioteca`, `fecha_archivo_biblioteca`, `id_user_archivo_biblioteca` en `tpry_proyecto` + backfill).<br>**Paso 1.2 (`proyectoModel.js` & `proyectosController.js`):**<br>- En `proyectosController.js` (`getProyectos` L152 y `getProyectoById` L184), ampliar validación de cartera comercial para aceptar también `(prj.json_field->'crm_v1'->>'id_vendedor')::int = id_user` en `proyectoModel.getProyectos` y `getProyectoById`.<br>- En `proyectoRoutes.js` agregar `router.post('/:id/archivar-biblioteca', proyectoController.archivarProyectoBiblioteca);`.<br>- En `proyectosController.js` implementar `archivarProyectoBiblioteca`: autenticar usuario (vía `req.user` o desencriptando Bearer token igual que `authMiddleware`), verificar que sea `Yiara Mendoza` (`id_user === 65` / `controlflota@` / rol `GSP_PROG`) o `ADMIN` (`403` si no), ejecutar las 4 consultas SQL de validación de los **4 Pilares** (`reports_ok`, `its_ok`, `edp_ok`, `factura_ok`), devolver `422` con detalle si alguno falla, o actualizar `archivado_biblioteca = true, fecha_archivo_biblioteca = NOW(), id_user_archivo_biblioteca = $1` devolviendo `200`.<br>**Paso 1.3 (`estadoPagoRoutes.js` & `estadoPagoController.js`):**<br>- En `estadoPagoRoutes.js` registrar `router.post('/:id_edp/despachar-cliente', estadoPagoController.despacharEdpCliente);`.<br>- En `firmarPasoEdp` (`L3327` y `L3388`), cuando `copiaClienteValida === true`, guardar también `fecha_envio_cliente = NOW(), id_user_envio_cliente = $1`.<br>- En `edpsBdRes` dentro de `getPerspectivaContabilidad` (`L5054`), seleccionar `e.fecha_envio_cliente, e.id_user_envio_cliente`, y en `proyRes` (`L4761`) traer `u_crea.email AS creador_email` (`LEFT JOIN tsec_users u_crea ON p.id_usuario_creacion = u_crea.id_user`) y `clt.email_empresa` / contacto email de `crm_v1`.<br>- En `getPerspectivaContabilidad`, resolver solicitante con `resolverUsuarioSolicitantePdf(req, db)`: aplicar filtro RBAC de cartera si es `COMERCIAL` restringido; enmascarar `monto_its_costos = null` y `margen_its_pct = null` si es `COMERCIAL` o `ADM_COM` puro; y calcular en cada ítem de `procesos[]`: `id_vendedor`, `vendedor_email`, `cliente_email`, `equipo_principal_patente`, `fase_operativa`, `edp_entregado_cliente`, `fecha_envio_cliente`, `dias_sin_edp`, `dias_edp_sin_enviar`, `dias_esperando_oc`, `archivado_biblioteca`, `fecha_archivo_biblioteca` y `pilares_biblioteca`.<br>- Implementar `exports.despacharEdpCliente` validando candado `visado_hito_1` (`403` si borrador), RBAC (`ADMIN`, `GSP_PROG`, `ADM_COM` o `COMERCIAL` titular de esa OT), enviando correo con `notificacionService.despacharEmailSmtp` y actualizando `copia_cliente_enviada = true, email_cliente_copia, fecha_envio_cliente = NOW(), id_user_envio_cliente`.<br>**Verificación dura `WP-1`:** `node --check` en los 5 archivos JS = `exit 0`, y `0` ocurrencias de `sch_leangsp` en `ejecucion/backend_remoto/src/`. |
+| **`WP-2`** | Frontend Matriz O2C & RBAC Specialist | `ejecucion/frontend/src/components/Operaciones/MatrizSeguimientoComercial.vue` *(nuevo componente Vue)*,<br>`ejecucion/frontend/src/views/Torre.vue`,<br>`ejecucion/frontend/src/components/Sidebar.vue`,<br>`ejecucion/frontend/src/views/Documentos.vue` | **Paso 2.1 (`MatrizSeguimientoComercial.vue`):** Construir componente autónomo dark-theme GSP consumiendo `GET /operaciones/edp/perspectiva-contabilidad` (filtrando `id_empresa` desde `navStore.activeEmpresa`), con los 6 KPIs clicables de excepción, buscador, filtro de fechas, selector de Ejecutivo (solo para perfiles globales), toggle `Archivados en Biblioteca`, tabla sticky de 9 columnas con checklist `[R][I][E][F]`, modal `Subir OC` con `FormData` (`POST /operaciones/edp/parsear-oc-pdf` + `POST /operaciones/edp/proyecto/:id/soporte-documental`), modal `Enviar EDP a Cliente` (`POST /operaciones/edp/:id_edp/despachar-cliente`) y botón `📚 A Biblioteca` exclusivo para Yiara (`id_user === 65` / `controlflota@` / rol `GSP_PROG`) y `ADMIN` (`POST /proyectos/:id/archivar-biblioteca`).<br>**Paso 2.2 (`Torre.vue`):**<br>- Importar `MatrizSeguimientoComercial.vue`.<br>- Agregar pestaña `📈 Seguimiento Comercial` (`activeView = 'comercial'`), ocultar `Matriz PMO` y `Contabilidad` para `COMERCIAL` / `ADM_COM` puros, inicializar `activeView` desde `route.query.view` (o `'comercial'` por defecto para `COMERCIAL` / `ADM_COM`), excluir `Boolean(p.archivado_biblioteca) === true` en `esFinalizadoOperacional(p)` (`L2404`), y reemplazar la tabla de `pmoVistaSecundaria === 'matriz_hitos'` (`L1601-1753`) por `<MatrizSeguimientoComercial :embedded-pmo="true" @archivado="cargarProyectos" />`.<br>**Paso 2.3 (`Sidebar.vue`):** Agregar enlace `Seguimiento Comercial` (`path: '/torre?view=comercial'`) con activo exacto por query param.<br>**Paso 2.4 (`Documentos.vue`):** Mostrar badge `📚 Certificado 4/4` en procesos con `archivado_biblioteca === true`.<br>**Verificación dura `WP-2`:** `npm run build:dev` en `ejecucion/frontend` = `exit 0` sin errores de compilación. |
+| **`WP-3`** | Release Governance & Deploy DEV | `Gestión/tareas.md` (`REQ-1216`),<br>`ejecucion/frontend/package.json` (bump patch `v2.0.18`),<br>`RELEASE_LOG.md` | Registrar `REQ-1216` en `Gestión/tareas.md`, incrementar versión en `package.json`, documentar release en `RELEASE_LOG.md`, compilar frontend DEV, sincronizar backend en `/home/nodeadmin/proyectos/lean-services-gsp`, ejecutar `pm2 restart 10`, desplegar frontend DEV con `deploy_web_now.js` y sincronizar `sch_leangsp.tcfg_backlog` / `tcfg_releases`. |
+| **`WP-4`** | QA E2E Business Specialist *(Independiente)* | `QA/REQ-1216_Matriz_Seguimiento_Comercial_y_Biblioteca_DEV/` | Certificación Cero Confianza en `DEV` por subagente independiente (`qa-business-specialist`):<br>- **`TC-01 (Scope RBAC Comercial & Ocultamiento Costos ITS):`** Autenticado como usuario `COMERCIAL`, `GET /api/operaciones/edp/perspectiva-contabilidad` retorna únicamente sus OTs adjudicadas (`>= 3`, incluyendo estado `6` y `7`), con `monto_its_costos === null`, y en `Torre.vue` abre por defecto `Seguimiento Comercial` sin mostrar `Matriz PMO` ni `Contabilidad`.<br>- **`TC-02 (Visibilidad Global + Filtro Ejecutivo para Gerencia/PMO):`** Autenticado como `ADMIN` o `Yiara Mendoza` (`id_user = 65`), visualiza todas las OTs adjudicadas, filtra por vendedor y clic en cada uno de los 6 KPIs filtra la tabla cuadrando montos 1:1.<br>- **`TC-03 (Despacho EDP Visado a Cliente vs Bloqueo Borrador):`** Intentar despachar un EDP en `BORRADOR` responde `HTTP 403`; despachar un EDP visado actualiza `tedp_estado_pago.copia_cliente_enviada = true` y `fecha_envio_cliente IS NOT NULL`, apagando la alerta `🟠 NO Entregado`.<br>- **`TC-04 (Subida OC Cliente Cero Base64):`** Subir PDF de OC desde la matriz vía `FormData` persiste `tiene_oc = true` sin cadenas `data:application/pdf` en BD.<br>- **`TC-05 (Candado Duro 4 Pilares y RBAC Biblioteca):`** Usuario `COMERCIAL` intentando `POST /api/proyectos/:id/archivar-biblioteca` recibe `HTTP 403`; Yiara intentando archivar una OT con `< 4` pilares recibe `HTTP 422 PILARES_INCOMPLETOS`; Yiara archivando una OT `4/4` persiste `archivado_biblioteca = true`, la retira de la Columna 6 del Kanban y la marca certificada en `Documentos.vue`. |

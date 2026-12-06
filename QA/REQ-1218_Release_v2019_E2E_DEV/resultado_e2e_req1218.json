@@ -1,0 +1,84 @@
+{
+  "executed_at": "2026-12-05T22:22:20.397Z",
+  "idProyecto": 214,
+  "codiProyecto": "GSP-2612-00118",
+  "obraTag": "[QA-REQ1218 - v2.0.19] Montaje Mixto 3991",
+  "idReporteAvance": 364,
+  "idEdp": "64",
+  "edpDb": {
+    "id_edp": "64",
+    "numero_edp": "EDP-214-01",
+    "correlativo_edp": 1,
+    "monto_neto": "0.00",
+    "monto_iva": "0.00",
+    "monto_total": "0.00",
+    "incluir_anexos_dossier": true,
+    "edp_flujo_estado": "BORRADOR",
+    "codigo_fes_1": "FES-EDP-P1-64-1-MXAZ9G50"
+  },
+  "repDb": {
+    "id_reporte_avance": "364",
+    "estado_reporte": "PENDIENTE_VALIDACION",
+    "horas_operadas": "9.00",
+    "horas_minimas": "8.00",
+    "horas_facturables": "9.00",
+    "horas_sobretiempo": "1.00",
+    "unidad_cobro": "HRS_DIA",
+    "horometro_inicio": "14500.50",
+    "horometro_termino": "14509.50"
+  },
+  "edpPdfDefaultPages": 3,
+  "edpPdfExclPages": 2,
+  "edpHasDraftLock": false,
+  "itsPdfValid": true,
+  "resultados": [
+    {
+      "id": "TC-01",
+      "eslabon": "1. Web DEV (Cotizacion Mixta)",
+      "caso": "Cotizacion GSP-2612-00118 con lineas mixtas (GRUA 8h + PERSONAL Valor Fijo + TRASLADOS Valor Fijo) aprobada a Operaciones",
+      "esperado": "id_proyecto_estado >= 4",
+      "obtenido": "id_proyecto=214, codi=GSP-2612-00118, estado=4",
+      "veredicto": "PASA"
+    },
+    {
+      "id": "TC-02",
+      "eslabon": "2. Web DEV (Asignacion Recursos)",
+      "caso": "Asignacion de Equipo CHGC.99-4 y Operador DANIEL SEPULVEDA con fechas relacionales SPEC-022",
+      "esperado": "id_proyecto_estado = 5, tpry_rel_equipo >= 1, tpry_rel_persona >= 1",
+      "obtenido": "estado=5, equipos=1, personas=2",
+      "veredicto": "PASA"
+    },
+    {
+      "id": "TC-03",
+      "eslabon": "3. PWA DEV + REQ-1217 (BD)",
+      "caso": "Report Diario enviado desde PWA DEV preserva unidad_cobro != VALOR_FIJO y horas_minimas = 8.00 pese a lineas en Valor Fijo",
+      "esperado": "estado_reporte != NULL, unidad_cobro != VALOR_FIJO, horas_minimas = 8.00, horas_operadas = 9.00",
+      "obtenido": "id_rep=364, estado=PENDIENTE_VALIDACION, unidad=HRS_DIA, h_min=8.00, h_op=9.00",
+      "veredicto": "PASA"
+    },
+    {
+      "id": "TC-04",
+      "eslabon": "4. Web DEV (PMO + Hoja Verde)",
+      "caso": "Hoja Verde Report_Diario_OT_GSP-2612-00118_D1.pdf subida por UI real, incluida en docs_incluidos_pdf y Report validado FES",
+      "esperado": "estado_reporte=VALIDADO*, codigo_validacion_fes != NULL, docs_incluidos_pdf.length >= 1",
+      "obtenido": "estado=VALIDADO_ANALISTA, fes=FES-REP-364-MXAZ8ZLT, docs_incluidos_pdf=[2733]",
+      "veredicto": "PASA"
+    },
+    {
+      "id": "TC-05",
+      "eslabon": "4. Web DEV (REQ-1218 EDP + pdf-lib)",
+      "caso": "Checkbox excluir anexos desmarcado por defecto; PDF EDP completo >= 3 paginas sin ANTI-DRAFT-LOCK; PDF ?excluir_anexos=true = 2 paginas",
+      "esperado": "checkbox_desmarcado=true, default_pages>=3, excl_pages=2, anti_draft_lock=false",
+      "obtenido": "checkbox_desmarcado=true, default_pages=3, excl_pages=2, anti_draft_lock=false",
+      "veredicto": "PASA"
+    },
+    {
+      "id": "TC-06",
+      "eslabon": "5. Web DEV (ITS + PDF)",
+      "caso": "Guardar ITS en Web DEV y descargar PDF oficial valido (%PDF)",
+      "esperado": "HTTP 200 y cabecera %PDF",
+      "obtenido": "HTTP 200, valid_pdf=true, bytes=138168",
+      "veredicto": "PASA"
+    }
+  ]
+}

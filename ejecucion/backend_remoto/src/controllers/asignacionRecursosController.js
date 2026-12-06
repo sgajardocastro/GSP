@@ -764,6 +764,51 @@ const guardarAsignacionOperativa = async (req, res) => {
             WHERE id_proyecto = $1;
         `, [idPry]);
 
+        // 8. Sincronizar cabecera tpry_proyecto.fecha_plan_ini/fin desde asignaciones activas (SSOT Relacional)
+        const rangoEqRes = await client.query(`
+            SELECT MIN(fecha_plan_ini) AS min_ini,
+                   MAX(COALESCE(fecha_plan_fin, fecha_plan_ini)) AS max_fin
+            FROM tpry_rel_equipo
+            WHERE id_proyecto = $1
+              AND COALESCE(estado_real, 'PROGRAMADO') NOT IN ('CANCELADO', 'REEMPLAZADO')
+              AND fecha_plan_ini IS NOT NULL
+        `, [idPry]);
+        let propIni = rangoEqRes.rows[0]?.min_ini || null;
+        let propFin = rangoEqRes.rows[0]?.max_fin || null;
+
+        if (!propIni) {
+            const rangoPerRes = await client.query(`
+                SELECT MIN(fecha_plan_ini) AS min_ini,
+                       MAX(COALESCE(fecha_plan_fin, fecha_plan_ini)) AS max_fin
+                FROM tpry_rel_persona
+                WHERE id_proyecto = $1
+                  AND COALESCE(estado_real, 'PROGRAMADO') NOT IN ('CANCELADO', 'REEMPLAZADO')
+                  AND fecha_plan_ini IS NOT NULL
+            `, [idPry]);
+            propIni = rangoPerRes.rows[0]?.min_ini || fIniDefecto;
+            propFin = rangoPerRes.rows[0]?.max_fin || fFinDefecto;
+        }
+
+        if (propIni) {
+            const toYmd = (v) => {
+                if (!v) return null;
+                if (v instanceof Date) return v.toISOString().slice(0, 10);
+                const m = String(v).trim().match(/^(\d{4}-\d{2}-\d{2})/);
+                return m ? m[1] : null;
+            };
+            const iniYmd = toYmd(propIni);
+            const finYmd = toYmd(propFin) || iniYmd;
+            if (iniYmd) {
+                await client.query(`
+                    UPDATE tpry_proyecto
+                    SET fecha_plan_ini = $2::date,
+                        fecha_plan_fin = $3::date,
+                        fecha_modificacion = NOW()
+                    WHERE id_proyecto = $1;
+                `, [idPry, iniYmd, finYmd]);
+            }
+        }
+
         await client.query('COMMIT');
 
         // Retornar resumen completo actualizado

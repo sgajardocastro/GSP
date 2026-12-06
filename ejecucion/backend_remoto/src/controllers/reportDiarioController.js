@@ -81,31 +81,48 @@ function obtenerLineasOperativasVigentes(jsonField = {}) {
   return Array.isArray(jf.lineas_servicio) ? jf.lineas_servicio : (Array.isArray(jf.lineas) ? jf.lineas : []);
 }
 
+function esLineaEquipoReport(l) {
+  if (!l || typeof l !== 'object') return false;
+  const cat = String(l.tipo || l.categoria || '').toUpperCase();
+  const sub = String(l.subcategoria || l.descripcion || l.glosa || '').toUpperCase();
+  if (cat.includes('PERSONAL') || sub.includes('RIGGER')) return false;
+  if (cat.includes('TRASLADO') || cat.includes('FLETE') || sub.includes('TRASLADO') || sub.includes('FLETE')) return false;
+  return true;
+}
+
+function esUnidadFijaReport(l) {
+  if (!l || typeof l !== 'object') return false;
+  const u = String(l.unidad || l.unidad_medida || l.um || '').toUpperCase();
+  if (u.includes('HORA') || u.includes('MINIMA') || u.includes('DIARI') || u === 'DIA' || u === 'DÍA' || u.includes('MES') || u.includes('SEMAN')) {
+    return false;
+  }
+  const d = String(l.descripcion || l.glosa || l.detalle || '').toUpperCase();
+  return u.includes('FIJO') || u.includes('GLOBAL') || u.includes('SUMA ALZADA') || u.includes('ALZADA') || d.includes('VALOR FIJO') || d.includes('SUMA ALZADA');
+}
+
 function esModalidadValorFijoOT(jsonField = {}, targetIdEquipo = null) {
   try {
     const jf = typeof jsonField === 'string' ? JSON.parse(jsonField || '{}') : (jsonField || {});
     const lineas = obtenerLineasOperativasVigentes(jf);
     const eqIdNum = Number(targetIdEquipo || 0);
 
-    let lineaEquipo = eqIdNum > 0
-      ? lineas.find(l => l && (Number(l.equipo_asignado_id) === eqIdNum || Number(l.id_equipo) === eqIdNum))
+    const lineaEquipo = eqIdNum > 0
+      ? lineas.find(l => l && esLineaEquipoReport(l) && (Number(l.equipo_asignado_id) === eqIdNum || Number(l.id_equipo) === eqIdNum))
       : null;
 
     if (lineaEquipo) {
-      const u = String(lineaEquipo.unidad || lineaEquipo.unidad_medida || lineaEquipo.um || '').toUpperCase();
-      const d = String(lineaEquipo.descripcion || lineaEquipo.glosa || lineaEquipo.detalle || '').toUpperCase();
-      if (u.includes('FIJO') || u.includes('GLOBAL') || u.includes('SUMA ALZADA') || d.includes('VALOR FIJO')) {
-        return true;
-      }
+      return esUnidadFijaReport(lineaEquipo);
     }
 
-    const tieneLineaValorFijo = lineas.some(l => {
-      if (!l) return false;
-      const u = String(l.unidad || l.unidad_medida || l.um || '').toUpperCase();
-      const d = String(l.descripcion || l.glosa || l.detalle || '').toUpperCase();
-      return u.includes('FIJO') || u.includes('GLOBAL') || u.includes('SUMA ALZADA') || d.includes('VALOR FIJO');
-    });
-    if (tieneLineaValorFijo) return true;
+    const lineasEquipo = lineas.filter(esLineaEquipoReport);
+    if (lineasEquipo.length > 0) {
+      const tieneEquipoPorHora = lineasEquipo.some(l => {
+        const u = String(l.unidad || l.unidad_medida || l.um || '').toUpperCase();
+        return u.includes('HORA') || u.includes('MINIMA') || u.includes('MES');
+      });
+      if (tieneEquipoPorHora) return false;
+      if (lineasEquipo.some(esUnidadFijaReport)) return true;
+    }
 
     const crm = jf.crm_v1 || {};
     const cotiz = crm.cotizacion || {};
@@ -4909,7 +4926,7 @@ const reportDiarioController = {
           COALESCE(e.es_pago_anticipado, false) AS es_pago_anticipado,
           e.cerrar_ot_al_facturar, e.excepcion_piso_minimo, e.motivo_excepcion,
           e.incluir_traslado,
-          ${conColAnexos ? 'COALESCE(e.incluir_anexos_dossier, false) AS incluir_anexos_dossier,' : 'false AS incluir_anexos_dossier,'}
+          ${conColAnexos ? 'COALESCE(e.incluir_anexos_dossier, true) AS incluir_anexos_dossier,' : 'true AS incluir_anexos_dossier,'}
           e.observaciones,
           COALESCE(e.edicion_manual_lineas, false) AS edicion_manual_lineas,
           e.dias_respaldados_override,
@@ -5240,7 +5257,7 @@ const reportDiarioController = {
           aprobado_contabilidad: aprobadoContabilidadActivo,
           subestado_contabilidad: subestadoContabilidadActivo,
           es_facturado: Boolean(edpActivo?.estado_edp === 'FACTURADO_CONFORME' && aprobadoContabilidadActivo),
-          incluir_anexos_dossier: Boolean(edpActivo?.incluir_anexos_dossier),
+          incluir_anexos_dossier: edpActivo ? edpActivo.incluir_anexos_dossier !== false : true,
           edicion_manual_lineas: Boolean(edpActivo?.edicion_manual_lineas),
           observaciones: edpActivo?.observaciones || null,
           dias_respaldados_override: edpActivo?.dias_respaldados_override ?? null,
@@ -6144,7 +6161,7 @@ const reportDiarioController = {
 
       const repsRes = await db.query(`
         SELECT ra.*,
-               eq.codigo_interno, eq.patente, eq.marca, eq.modelo, eq.capacidad_ton,
+               eq.codigo_interno, eq.patente, eq.marca, eq.modelo, eq.capacidad_maxima AS capacidad_ton,
                u.name_frst as op_nombre, u.apellido_pat as op_apellido, u.email as op_email,
                ur.name_frst as rig_nombre, ur.apellido_pat as rig_apellido,
                val.name_frst as val_nombre, val.apellido_pat as val_apellido, val.email as val_email,

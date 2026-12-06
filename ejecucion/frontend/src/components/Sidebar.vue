@@ -32,7 +32,7 @@
           class="flex items-center rounded-xl transition-all duration-200 group relative border border-transparent"
           :class="[
             navStore.isCollapsed ? 'justify-center py-2.5 px-0' : 'gap-3 px-3 py-2.5 w-full',
-            ($route?.name === item.routeName || (item.path && $route?.path === item.path))
+            (($route?.name === item.routeName && (!item.queryView || $route?.query?.view === item.queryView) && !($route?.name === 'torre' && !item.queryView && $route?.query?.view === 'comercial')) || (item.path && !item.queryView && $route?.path === item.path))
               ? activeClass 
               : 'text-muted-foreground hover:text-white hover:bg-white/5'
           ]"
@@ -183,7 +183,8 @@ import {
   Package,
   ShoppingCart,
   ListTodo,
-  BookOpen
+  BookOpen,
+  TrendingUp
 } from 'lucide-vue-next'
 import { navStore } from '../stores/navStore'
 import apiAxios from '../services/api'
@@ -360,6 +361,14 @@ const menuItems = computed(() => {
       count: activeProjectsCount.value || null,
       countClass: `border-${c}-500/30 text-${c}-500`,
       allowedRoles: ['ADMIN', 'ADM_COM', 'COMERCIAL', 'COORD', 'GSP_APROB', 'GSP_PROG', 'SECRETARIA', 'GSP_CONTA', 'GSP_PREV']
+    },
+    { 
+      name: 'Seguimiento Comercial', 
+      routeName: 'torre',
+      queryView: 'comercial',
+      path: '/torre?view=comercial', 
+      icon: TrendingUp,
+      allowedRoles: ['ADMIN', 'ADM_COM', 'COMERCIAL', 'GSP_PROG', 'GSP_CONTA']
     },
     { 
       name: 'Clientes', 

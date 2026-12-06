@@ -97,10 +97,11 @@ class ProyectoModel {
       conditions.push(`p.id_empresa = $${values.length}`);
     }
 
-    // Restricción de Scope Comercial (RBAC): ejecutivos comerciales solo ven sus propios proyectos
+    // Restricción de Scope Comercial (RBAC): ejecutivos comerciales solo ven sus propios proyectos o asignados como id_vendedor
     if (scope && scope.solo_propios && scope.id_user) {
-      values.push(scope.id_user);
-      conditions.push(`p.id_usuario_creacion = $${values.length}`);
+      values.push(Number(scope.id_user));
+      const pIdx = values.length;
+      conditions.push(`(p.id_usuario_creacion = $${pIdx} OR (COALESCE(p.json_field->'crm_v1'->>'id_vendedor', '') ~ '^[0-9]+$' AND (p.json_field->'crm_v1'->>'id_vendedor')::int = $${pIdx}))`);
     }
 
     if (conditions.length > 0) {
@@ -351,8 +352,17 @@ class ProyectoModel {
 
     const final_user_creacion = (id_usuario_creacion !== undefined ? id_usuario_creacion : (id_user_creacion !== undefined ? id_user_creacion : null));
 
+    const normalizarFechaCabecera = (rawVal, defaultHour = '08:00:00') => {
+      if (!rawVal) return null;
+      const s = String(rawVal).trim();
+      const m = s.match(/^(20(?:2[4-9]|3[0-5])-\d{2}-\d{2})(?:[T ](\d{2}:\d{2}))?/);
+      if (!m) return null;
+      return m[2] ? `${m[1]} ${m[2]}:00` : `${m[1]} ${defaultHour}`;
+    };
+
     // Auto-guardado de contacto si aplica
     let json_field_processed = json_field;
+    let parsedJsonCreate = null;
     if (json_field_processed) {
       let isStr = typeof json_field_processed === 'string';
       let parsed = isStr ? null : json_field_processed;
@@ -361,9 +371,14 @@ class ProyectoModel {
       }
       if (parsed) {
         parsed = await this.autoGuardarContactoSiAplica(parsed, id_empresa_cliente);
+        parsedJsonCreate = parsed;
         json_field_processed = isStr ? JSON.stringify(parsed) : parsed;
       }
     }
+
+    const crmCreate = (parsedJsonCreate && parsedJsonCreate.crm_v1) || {};
+    const final_fecha_plan_ini = normalizarFechaCabecera(fecha_plan_ini || crmCreate.fecha_hora_inicio, '08:00:00');
+    const final_fecha_plan_fin = normalizarFechaCabecera(fecha_plan_fin || crmCreate.fecha_hora_termino || final_fecha_plan_ini, '18:00:00');
 
     const query = `
       INSERT INTO tpry_proyecto (
@@ -407,8 +422,8 @@ class ProyectoModel {
       id_usuario_jefe_proyecto,
       id_proyecto_tipo,
       id_proyecto_estado,
-      fecha_plan_ini,
-      fecha_plan_fin,
+      final_fecha_plan_ini,
+      final_fecha_plan_fin,
       duracion_plan,
       avance_plan_proyecto,
       objetivo_proyecto,
@@ -786,6 +801,23 @@ class ProyectoModel {
       }
     }
 
+    const normalizarFechaCabeceraUpd = (rawVal, defaultHour = '08:00:00') => {
+      if (!rawVal) return null;
+      const s = String(rawVal).trim();
+      const m = s.match(/^(20(?:2[4-9]|3[0-5])-\d{2}-\d{2})(?:[T ](\d{2}:\d{2}))?/);
+      if (!m) return null;
+      return m[2] ? `${m[1]} ${m[2]}:00` : `${m[1]} ${defaultHour}`;
+    };
+    let parsedJsonUpd = null;
+    if (json_field_processed) {
+      parsedJsonUpd = typeof json_field_processed === 'string'
+        ? (() => { try { return JSON.parse(json_field_processed); } catch (_) { return null; } })()
+        : json_field_processed;
+    }
+    const crmUpd = (parsedJsonUpd && parsedJsonUpd.crm_v1) || {};
+    const final_fecha_plan_ini_upd = normalizarFechaCabeceraUpd(fecha_plan_ini || (estadoDB < 5 ? crmUpd.fecha_hora_inicio : null), '08:00:00');
+    const final_fecha_plan_fin_upd = normalizarFechaCabeceraUpd(fecha_plan_fin || (estadoDB < 5 ? crmUpd.fecha_hora_termino : null), '18:00:00');
+
     const query = `
       UPDATE tpry_proyecto
       SET
@@ -816,8 +848,8 @@ class ProyectoModel {
       id_usuario_jefe_proyecto,
       final_id_proyecto_estado,
       id_proyecto_tipo,
-      fecha_plan_ini,
-      fecha_plan_fin,
+      final_fecha_plan_ini_upd,
+      final_fecha_plan_fin_upd,
       objetivo_proyecto,
       observacion_proyecto,
       json_field_processed,

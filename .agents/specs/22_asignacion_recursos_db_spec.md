@@ -291,3 +291,19 @@ Cuando Operaciones o Patio decide sustituir una máquina o trabajador por averí
    - **Eslabón 5 — Salida en Documentos Oficiales PDF / Correo:**
      - En actas de entrega/retiro y documentos operativos de OTs `RENTAL`, se lista el equipo entregado y, de corresponder, el transportista del traslado, omitiendo campos de operador cuando `sin_operador = true`.
 
+
+---
+
+## 8. Gobernanza de Fechas de Cabecera (`tpry_proyecto.fecha_plan_ini` / `fecha_plan_fin`) como SSOT Relacional
+
+1. **Regla de Negocio Única (Cero Fechas en `json_field`):**
+   - **En Fase Preventa / Cotización (`id_proyecto_estado < 5` y sin asignaciones activas en `tpry_rel_equipo`):** La única fuente válida es la fecha de servicio registrada en Preventa/Cotización, persistida directamente en las columnas relacionales `tpry_proyecto.fecha_plan_ini` y `tpry_proyecto.fecha_plan_fin`.
+   - **En Fase Operaciones / OT (`tpry_rel_equipo` / `tpry_rel_persona` activos):** Las fechas válidas corresponden a la asignación real de recursos en `tpry_rel_equipo.fecha_plan_ini` / `fecha_plan_fin` (y `tpry_rel_persona`). Al guardar la asignación operativa, el backend propaga atómicamente `MIN(fecha_plan_ini)` y `MAX(fecha_plan_fin)` hacia `tpry_proyecto`.
+   - **Prohibición de Lectura desde `json_field`:** El tablero Kanban (`Torre.vue`) y los módulos de PMO/Contabilidad tienen prohibido leer fechas de ejecución desde `json_field.ejecucion_v1.fecha_salida_plan` o `json_field.crm_v1.fecha_hora_inicio`.
+
+2. **Los 5 Eslabones E2E:**
+   - **Eslabón 1 — Captura en UI (`GestorOportunidades.vue`):** `buildPayload()` envía siempre `fecha_plan_ini` y `fecha_plan_fin` normalizados (validando año `2024..2035`) a partir de `siteVisit.fecha_hora_inicio` / `fecha_hora_termino` (con respaldo en `opportunity.fecha_tentativa`).
+   - **Eslabón 2 — Contrato API (`POST /api/proyectos`, `PUT /api/proyectos/:id`, `PUT /api/proyectos/:id/asignaciones/operativa`):** Recibe `fecha_plan_ini` y `fecha_plan_fin` en el root del payload y, en asignación operativa, recalcula automáticamente desde `tpry_rel_equipo` / `tpry_rel_persona`.
+   - **Eslabón 3 — Persistencia Relacional PostgreSQL (`tpry_proyecto`):** `fecha_plan_ini` y `fecha_plan_fin` nunca nacen en `NULL` cuando existe fecha de servicio y se mantienen sincronizadas con `tpry_rel_equipo` al pasar a Operaciones.
+   - **Eslabón 4 — Visualización Interna en Consola Web (`Torre.vue`, PMO, Contabilidad):** `getFichaOperativa(p)` en `Torre.vue` lee exclusivamente `p.fecha_plan_ini`, `p.fecha_plan_fin` y `p.fecha_creacion`.
+   - **Eslabón 5 — Salida en Documentos Oficiales PDF / Correo:** Las cotizaciones y OTs utilizan las fechas relacionales consistentes con la etapa comercial u operativa vigente.

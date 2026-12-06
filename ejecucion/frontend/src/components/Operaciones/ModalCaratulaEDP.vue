@@ -2050,7 +2050,7 @@ const otActivaEnFaena = computed(() => {
 // Previsualización de PDF en Grande (Paridad con ITS)
 const modalPrevisualizacionPdfEdpAbierto = ref(false)
 const pdfPreviewTimestampEdp = ref(Date.now())
-const excluirAnexosDossier = ref(true)
+const excluirAnexosDossier = ref(false)
 const guardandoConfigDossier = ref(false)
 
 const urlPdfPreviewEdpIframe = computed(() => {
@@ -2583,6 +2583,9 @@ const calcularSubtotalLinea = (linea) => {
   } else if (unidad.includes('DIARIO') || unidad.includes('DIA') || unidad.includes('JORNADA')) {
     const diasFaena = Number(linea.dias_aplicados ?? linea.dias_faena) || Math.max(1, props.edpData?.reports_validados?.length || 1)
     return Math.round(valUnit * diasFaena * cant)
+  } else if (unidad.includes('HORA') && !unidad.includes('MINIMA') && !unidad.includes('MÍNIMA') && !unidad.includes('DIARIA') && !unidad.includes('MES')) {
+    // SPEC-038 INV-EDP-22: Unidad de hora directa ('Horas' / 'Hora Efectiva') -> cantidad ya representa horas de la línea
+    return Math.round(valUnit * cant)
   } else if (unidad.includes('HORA') || tipo.includes('GRUA') || tipo.includes('CAMION') || tipo.includes('PLUMA')) {
     let hrs = Number(linea.horas_aplicadas) || 0
     if (hrs <= 0 && (linea.id_equipo || linea.patente) && Array.isArray(props.edpData?.reports_validados)) {
@@ -2785,8 +2788,8 @@ watch(() => props.edpData, (nuevo) => {
   // Sincronizar observaciones del Estado de Pago activo (100% relacional)
   observacionesEdpLocal.value = nuevo?.edp_activo?.observaciones || nuevo?.observaciones || ''
 
-  // Sincronizar configuración de Dossier Ejecutivo vs Extendido (REQ-1198)
-  const incAnexos = nuevo?.edp_activo?.incluir_anexos_dossier ?? nuevo?.incluir_anexos_dossier ?? false
+  // Sincronizar configuración de Dossier Completo con Hoja Verde vs Ejecutivo (REQ-1198 / REQ-1218)
+  const incAnexos = nuevo?.edp_activo?.incluir_anexos_dossier ?? nuevo?.incluir_anexos_dossier ?? true
   excluirAnexosDossier.value = !Boolean(incAnexos)
 }, { immediate: true })
 
@@ -3798,6 +3801,7 @@ const procesarFirmaComercial = async () => {
       monto_edp_neto: totalNetoCalculado.value || 0,
       enviar_copia_cliente: enviarCopiaCliente.value,
       email_cliente_copia: emailClienteCopia.value,
+      incluir_anexos_dossier: !excluirAnexosDossier.value,
       forzar_cierre_edp: Boolean(forzarCierreEdp.value)
     })
 

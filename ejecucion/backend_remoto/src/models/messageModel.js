@@ -239,6 +239,11 @@ class MessageModel {
   }
 
   async enviarYRegistrarCorreo({ para, cc, asunto, cuerpo, esHtml = false, attachments }) {
+    const { isQaSilentActive } = require('../utils/qaSilentContext');
+    if (isQaSilentActive()) {
+      console.log(`[QA-SILENT-EMAIL] Suprimido correo a ${para} | Asunto: "${asunto}"`);
+      return { messageId: `qa-silent-${Date.now()}`, accepted: [para], qa_silent: true };
+    }
     console.log(`[MAILER] Enviando correo a ${para}${cc ? ` (CC: ${cc})` : ''} con asunto: "${asunto}"...`);
     const mailOptions = {
         from: '"GSP Platform" <notificaciones.gsp@leanglobal.cl>',

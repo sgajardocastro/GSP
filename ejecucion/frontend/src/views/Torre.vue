@@ -86,6 +86,16 @@
       <!-- Selector de Vistas Principal -->
       <div class="flex flex-wrap items-center bg-[#070b14] p-1 rounded-xl border border-white/10 shrink-0 gap-0.5">
         <button 
+          @click="activeView = 'comercial'" 
+          class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer"
+          :class="activeView === 'comercial' ? 'bg-indigo-600 text-white shadow-md shadow-indigo-500/20' : 'text-indigo-300/90 hover:text-white'"
+          title="Seguimiento Comercial (Order-to-Cash): Matriz ejecutiva de cartera, EDPs y cobranza"
+        >
+          <span>📈</span>
+          <span>Seguimiento Comercial</span>
+        </button>
+
+        <button 
           @click="activeView = 'kanban'" 
           class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all cursor-pointer"
           :class="activeView === 'kanban' ? 'bg-cyan-600 text-white shadow-md shadow-cyan-500/20' : 'text-slate-400 hover:text-white'"
@@ -106,6 +116,7 @@
         </button>
 
         <button 
+          v-if="!esComercialSinPmo"
           @click="activeView = 'pmo'" 
           class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all relative cursor-pointer"
           :class="activeView === 'pmo' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:text-white'"
@@ -125,6 +136,7 @@
         </button>
 
         <button 
+          v-if="!esComercialSinPmo"
           @click="activeView = 'contabilidad'" 
           class="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-bold transition-all relative cursor-pointer"
           :class="activeView === 'contabilidad' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-400 hover:text-white'"
@@ -136,9 +148,16 @@
     </div>
 
     <!-- ========================================================================= -->
+    <!-- VISTA 0: SEGUIMIENTO COMERCIAL (ORDER-TO-CASH)                           -->
+    <!-- ========================================================================= -->
+    <div v-if="activeView === 'comercial'" class="mt-0.5 space-y-2 animate-fadeIn">
+      <MatrizSeguimientoComercial @archivado="cargarProyectos" />
+    </div>
+
+    <!-- ========================================================================= -->
     <!-- VISTA 1: KANBAN OPERATIVO CON FILTROS MULTICRITERIO Y FECHAS CON FICHAS   -->
     <!-- ========================================================================= -->
-    <div v-if="activeView === 'kanban'" class="mt-0.5 space-y-1 animate-fadeIn">
+    <div v-else-if="activeView === 'kanban'" class="mt-0.5 space-y-1 animate-fadeIn">
       <!-- Barra de Comando y Filtros Multicriterio (Compacta, Cero Espacio Perdido) -->
       <div class="bg-[#0b1120] border border-cyan-500/25 rounded-xl px-2.5 py-1 space-y-1 shadow-lg">
         <!-- Fila 1: Modo Fecha + Presets Rápidos + Rango Fecha + Resumen de Negocios + Densidad -->
@@ -1597,159 +1616,9 @@
         </div>
       </div>
 
-      <!-- Sub-vista 4: Matriz Global de 7 Hitos -->
-      <div v-else-if="pmoVistaSecundaria === 'matriz_hitos'" class="bg-[#0f1629] border border-white/5 rounded-xl overflow-hidden shadow-xl">
-        <div class="p-3 border-b border-white/5 flex flex-col md:flex-row items-center justify-between gap-3 bg-[#0a0f1e]/60">
-          <div class="flex items-center gap-2">
-            <span class="text-xs font-black uppercase text-white tracking-wider">Matriz de Hitos & Auditoría de Ocurrencias</span>
-            <span class="text-[10px] text-slate-400 bg-white/5 px-2 py-0.5 rounded border border-white/5 font-mono">Reloj en Tiempo Real</span>
-          </div>
-          <input 
-            v-model="filtroPMO" 
-            type="text" 
-            placeholder="Buscar por OT, cliente o faena..." 
-            class="bg-[#070b14] border border-white/10 rounded-lg px-3 py-1.5 text-xs text-white placeholder-slate-500 w-full md:w-80 focus:outline-none focus:border-blue-500 transition-colors"
-          />
-        </div>
-        <div class="overflow-x-auto max-h-[calc(100vh-320px)]">
-          <table class="w-full text-left text-xs border-collapse">
-            <thead class="bg-[#070b14] text-slate-400 uppercase text-[10px] tracking-wider font-bold border-b border-white/10 sticky top-0 z-10 select-none">
-              <tr>
-                <th class="py-2.5 px-3">OT / Negocio</th>
-                <th class="py-2.5 px-3">Programación</th>
-                <th class="py-2.5 px-3 text-center min-w-[130px]">Avance Global</th>
-                <th class="py-2.5 px-3 text-center">1. OC Mandante</th>
-                <th class="py-2.5 px-3 text-center">2. Validación Op.</th>
-                <th class="py-2.5 px-3 text-center">3. Asignación</th>
-                <th class="py-2.5 px-3 text-center">4. Acreditación</th>
-                <th class="py-2.5 px-3 text-center">5. Salida Patio</th>
-                <th class="py-2.5 px-3 text-center">6. Report PWA</th>
-                <th class="py-2.5 px-3 text-center">7. Facturación</th>
-                <th class="py-2.5 px-3 text-right">Acción</th>
-              </tr>
-            </thead>
-            <tbody class="divide-y divide-white/5 text-slate-300">
-              <tr v-for="p in proyectosFiltradosPMO" :key="p.id_proyecto" class="hover:bg-white/5 transition-colors">
-                <!-- OT / Negocio -->
-                <td class="py-2.5 px-3">
-                  <div class="font-mono font-bold text-blue-400 text-xs">{{ p.codi_proyecto || '—' }}</div>
-                  <div class="font-bold text-white text-xs truncate max-w-[190px]" :title="p.nombre_cliente">{{ p.nombre_cliente || '—' }}</div>
-                  <div class="text-[10px] text-slate-400 truncate max-w-[190px]">{{ p.nombre_proyecto }}</div>
-                </td>
-                <!-- Programación -->
-                <td class="py-2.5 px-3 whitespace-nowrap text-[11px]">
-                  <div class="text-white">{{ formatFecha(getFechaInicioProyecto(p)) }}</div>
-                  <div class="text-slate-400 text-[10px]">al {{ formatFecha(getFechaFinProyecto(p)) }}</div>
-                </td>
-                <!-- Avance Global -->
-                <td class="py-2.5 px-3 whitespace-nowrap">
-                  <div class="flex flex-col gap-1 w-28 mx-auto">
-                    <div class="flex items-center justify-between text-[10px] font-mono font-bold">
-                      <span :class="getAvanceNegocio(p).colorTexto">{{ getAvanceNegocio(p).porcentaje }}%</span>
-                      <span class="text-[9px] text-slate-400 truncate max-w-[68px]" :title="getAvanceNegocio(p).etapa">{{ getAvanceNegocio(p).etapa }}</span>
-                    </div>
-                    <div class="w-full bg-slate-800 rounded-full h-1.5 overflow-hidden border border-white/5">
-                      <div 
-                        class="h-full rounded-full transition-all duration-500"
-                        :class="getAvanceNegocio(p).colorBarra"
-                        :style="{ width: `${getAvanceNegocio(p).porcentaje}%` }"
-                      ></div>
-                    </div>
-                  </div>
-                </td>
-                <!-- 1. OC Mandante -->
-                <td class="py-2.5 px-3 text-center whitespace-nowrap">
-                  <span v-if="getHitoOC(p).status === 'OK'" class="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                    ✓ {{ getHitoOC(p).label }}
-                  </span>
-                  <span v-else-if="getHitoOC(p).status === 'ASUME_EDP'" class="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30" :title="getHitoOC(p).tooltip">
-                    ⚖️ {{ getHitoOC(p).label }}
-                  </span>
-                  <span v-else-if="getHitoOC(p).status === 'CRITICAL'" class="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded bg-red-500/15 text-red-400 border border-red-500/30 animate-pulse" :title="getHitoOC(p).tooltip">
-                    🔴 {{ getHitoOC(p).label }}
-                  </span>
-                  <span v-else class="text-[10px] text-slate-500">No Requerida</span>
-                </td>
-                <!-- 2. Validación Op. -->
-                <td class="py-2.5 px-3 text-center whitespace-nowrap">
-                  <span v-if="getHitoValidacion(p).status === 'OK'" class="inline-flex items-center text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                    ✓ Validado
-                  </span>
-                  <span v-else-if="getHitoValidacion(p).status === 'PENDING'" class="inline-flex items-center text-[10px] font-bold px-2 py-0.5 rounded bg-amber-500/10 text-amber-400 border border-amber-500/20">
-                    🟡 Pendiente
-                  </span>
-                  <span v-else class="text-[10px] text-slate-500">Preventa</span>
-                </td>
-                <!-- 3. Asignación -->
-                <td class="py-2.5 px-3 text-center">
-                  <div v-if="getHitoAsignacion(p).status === 'OK'">
-                    <span class="inline-flex items-center text-[10px] font-bold px-2 py-0.5 rounded bg-blue-500/10 text-blue-400 border border-blue-500/20 font-mono">
-                      {{ getHitoAsignacion(p).equipo }}
-                    </span>
-                    <div class="text-[9px] text-slate-400 mt-0.5 truncate max-w-[120px] mx-auto">{{ getHitoAsignacion(p).operador }}</div>
-                  </div>
-                  <span v-else class="inline-flex items-center text-[10px] font-bold px-2 py-0.5 rounded bg-amber-500/10 text-amber-400 border border-amber-500/20">
-                    Por Asignar
-                  </span>
-                </td>
-                <!-- 4. Acreditación -->
-                <td class="py-2.5 px-3 text-center whitespace-nowrap">
-                  <span 
-                    class="text-[10px] font-bold px-2 py-0.5 rounded"
-                    :class="getHitoAcreditacion(p).classes"
-                    :title="getHitoAcreditacion(p).tooltip"
-                  >
-                    {{ getHitoAcreditacion(p).label }}
-                  </span>
-                </td>
-                <!-- 5. Salida Patio -->
-                <td class="py-2.5 px-3 text-center whitespace-nowrap">
-                  <span 
-                    class="inline-flex items-center text-[10px] font-bold px-2 py-0.5 rounded"
-                    :class="getHitoSalidaPatio(p).classes"
-                    :title="getHitoSalidaPatio(p).tooltip"
-                  >
-                    {{ getHitoSalidaPatio(p).label }}
-                  </span>
-                </td>
-                <!-- 6. Report PWA -->
-                <td class="py-2.5 px-3 text-center whitespace-nowrap">
-                  <span 
-                    class="inline-flex items-center text-[10px] font-bold px-2 py-0.5 rounded"
-                    :class="getHitoReport(p).classes"
-                    :title="getHitoReport(p).tooltip"
-                  >
-                    {{ getHitoReport(p).label }}
-                  </span>
-                </td>
-                <!-- 7. Facturación -->
-                <td class="py-2.5 px-3 text-center whitespace-nowrap">
-                  <span 
-                    class="inline-flex items-center text-[10px] font-bold px-2 py-0.5 rounded"
-                    :class="getHitoFacturacion(p).classes"
-                  >
-                    {{ getHitoFacturacion(p).label }}
-                  </span>
-                </td>
-                <!-- Acción -->
-                <td class="py-2.5 px-3 text-right whitespace-nowrap">
-                  <button 
-                    @click="abrirProyecto(p.id_proyecto, getSubTabSugeridaPMO(p))"
-                    class="px-2.5 py-1 bg-blue-600/20 hover:bg-blue-600 text-blue-400 hover:text-white rounded border border-blue-500/30 text-[10px] font-bold transition-all flex items-center gap-1 ml-auto"
-                  >
-                    <span>Auditar OT</span>
-                    <span>➔</span>
-                  </button>
-                </td>
-              </tr>
-              <tr v-if="proyectosFiltradosPMO.length === 0">
-                <td colspan="11" class="text-center py-12 text-slate-500 italic">
-                  No se encontraron proyectos activos que coincidan con el filtro.
-                </td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
+      <!-- Sub-vista 4: Matriz Ejecutiva O2C & Cierre 4 Pilares (Reemplaza antigua Matriz de Hitos) -->
+      <div v-else-if="pmoVistaSecundaria === 'matriz_hitos'">
+        <MatrizSeguimientoComercial :embedded-pmo="true" @archivado="cargarProyectos" />
       </div>
     </div>
 
@@ -2230,6 +2099,7 @@ import ModalITS from '../components/Operaciones/ModalITS.vue'
 import ModalCaratulaEDP from '../components/Operaciones/ModalCaratulaEDP.vue'
 import ModalRequerimientoInterno from '../components/Operaciones/ModalRequerimientoInterno.vue'
 import PerspectivaContabilidad from '../components/Operaciones/PerspectivaContabilidad.vue'
+import MatrizSeguimientoComercial from '../components/Operaciones/MatrizSeguimientoComercial.vue'
 import apiAxios from '../services/api'
 import { navStore } from '../stores/navStore'
 
@@ -2321,6 +2191,12 @@ const isComercialRestringido = computed(() => {
   return !isAdminOrGlobal && roles.includes('COMERCIAL')
 })
 
+const esComercialSinPmo = computed(() => {
+  const roles = userRoles.value
+  const isOpOAdmin = roles.some(r => ['ADMIN', 'COORD', 'GSP_PROG', 'GSP_APROB', 'GSP_CONTA'].includes(r)) || [1, 19, 46, 55, 65].includes(Number(currentUser.value?.id_user))
+  return !isOpOAdmin && roles.some(r => r === 'COMERCIAL' || r === 'ADM_COM')
+})
+
 // REQ-1200: Candado RBAC Pre-Hito 1 FES para Perfil Comercial en Borradores EDP
 const esAutorizadoBorradorEdp = computed(() => {
   const u = currentUser.value || {}
@@ -2400,9 +2276,10 @@ const desplazamiento = ref([])
 const maniobra       = ref([])
 const completados    = ref([])
 
-// Helper unificado para determinar si un proyecto está operacionalmente finalizado o en contabilidad (REQ-1206)
+// Helper unificado para determinar si un proyecto está operacionalmente finalizado o en contabilidad (REQ-1206 / REQ-1216)
 const esFinalizadoOperacional = (p) => {
   if (!p) return false
+  if (Boolean(p.archivado_biblioteca) === true) return false
   const st = Number(p.id_proyecto_estado)
   if (st >= 99 || (st === 6 && p.motivo_desestimacion)) return false
   if (st === 6 || st === 7 || st === 8) return true
@@ -2420,10 +2297,13 @@ const cargarProyectos = async () => {
     const { data } = await apiAxios.get('/proyectos')
     let proyectos = data.proyectos || []
 
-    // Filtro determinista de Scope Comercial en Frontend
+    // Filtro determinista de Scope Comercial en Frontend (alineado con proyectoModel.js: creador o id_vendedor)
     if (isComercialRestringido.value) {
       const myUid = Number(currentUser.value?.id_user)
-      proyectos = proyectos.filter(p => Number(p.id_usuario_creacion) === myUid)
+      proyectos = proyectos.filter(p =>
+        Number(p.id_usuario_creacion) === myUid ||
+        Number(p.json_field?.crm_v1?.id_vendedor) === myUid
+      )
     }
 
     todosLosProyectos.value = proyectos
@@ -4636,11 +4516,10 @@ const getFichaOperativa = (p) => {
     }))
   )
 
-  // 2. Resolver Fecha de Venta y Ventana de Ejecución (Inicio -> Fin)
-  const histCot = Array.isArray(crm.cotizaciones_historicas) ? crm.cotizaciones_historicas : []
-  const rawVenta = histCot.at(-1)?.fecha || p.fecha_creacion || p.fecha_plan_ini
-  const rawEjecIni = ej.fecha_salida_plan || crm.fecha_hora_inicio || lineas[0]?.fecha_plan_ini || p.fecha_plan_ini || p.fecha_creacion
-  const rawEjecFin = ej.fecha_fin_plan || crm.fecha_hora_termino || lineas[0]?.fecha_plan_fin || p.fecha_plan_fin || rawEjecIni
+  // 2. Resolver Fecha de Venta y Ventana de Ejecución (SSOT Relacional: tpry_proyecto)
+  const rawVenta = p.fecha_creacion || p.fecha_plan_ini
+  const rawEjecIni = p.fecha_plan_ini || p.fecha_creacion
+  const rawEjecFin = p.fecha_plan_fin || rawEjecIni
 
   const fechaVentaIso = toLocalIsoDate(rawVenta)
   const fechaEjecIniIso = toLocalIsoDate(rawEjecIni)
@@ -5181,8 +5060,10 @@ const totalLevantadasKardex = computed(() => {
 
 const atenderDeepLinkQuery = async () => {
   const viewParam = String(route.query.view || '').trim().toLowerCase()
-  if (['kanban', 'kardex', 'pmo', 'gantt', 'contabilidad'].includes(viewParam)) {
+  if (['comercial', 'kanban', 'kardex', 'pmo', 'gantt', 'contabilidad'].includes(viewParam)) {
     activeView.value = viewParam
+  } else if (!viewParam && esComercialSinPmo.value) {
+    activeView.value = 'comercial'
   }
   if (route.query.id_proyecto) {
     const accionParam = String(route.query.accion || '').trim().toLowerCase()

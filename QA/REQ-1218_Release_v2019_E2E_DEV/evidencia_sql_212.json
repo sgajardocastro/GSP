@@ -1,0 +1,200 @@
+{
+  "proyecto": {
+    "id_proyecto": 214,
+    "codi_proyecto": "GSP-2612-00118",
+    "nombre_proyecto": "[QA-REQ1218 - v2.0.19] Montaje Mixto 3991",
+    "id_proyecto_estado": 5,
+    "regimen": "URBANO",
+    "distancia_km": "25",
+    "total_neto_crm": null,
+    "lineas_servicio": [
+      {
+        "tipo": "GRUAS TELESCOPICAS",
+        "unidad": "Horas Diarias Minimas",
+        "cantidad": 1,
+        "pisoMinimo": 8,
+        "descripcion": "Arriendo Grua Telescopica LTM-1400 8h Min",
+        "subcategoria": "GRUA 40 TON",
+        "cantidad_dias": 1,
+        "valorUnitario": 0,
+        "cantidad_horas": 8,
+        "cantidad_meses": null,
+        "fecha_plan_fin": "2026-12-05",
+        "fecha_plan_ini": "2026-12-05",
+        "valor_unitario": 0
+      },
+      {
+        "tipo": "TRASLADOS",
+        "unidad": "TRASLADO IDA/VUELTA",
+        "cantidad": 1,
+        "subtotal": 0,
+        "pisoMinimo": 0,
+        "descripcion": "Movilizacion y Desmovilizacion Grua",
+        "sin_operador": false,
+        "subcategoria": "GRUA 40 TON",
+        "cantidad_dias": null,
+        "valorUnitario": 0,
+        "cantidad_horas": null,
+        "cantidad_meses": null,
+        "fecha_plan_fin": "2026-12-05",
+        "fecha_plan_ini": "2026-12-05",
+        "valor_unitario": 0,
+        "subtotal_calculado": 0
+      }
+    ]
+  },
+  "rel_equipo": [
+    {
+      "id_rel_equipo": 159,
+      "id_equipo": 54,
+      "rol_equipo": "Arriendo Grua Telescopica LTM-1400 8h Min",
+      "fecha_plan_ini": "2026-12-05T11:00:00.000Z",
+      "fecha_plan_fin": "2026-12-05T21:00:00.000Z"
+    }
+  ],
+  "rel_persona": [
+    {
+      "id_rel_persona": 197,
+      "id_user": 8,
+      "rol_asignado": "Operador Grúa",
+      "fecha_plan_ini": "2026-12-05T11:00:00.000Z",
+      "fecha_plan_fin": "2026-12-05T21:00:00.000Z"
+    },
+    {
+      "id_rel_persona": 198,
+      "id_user": 8,
+      "rol_asignado": "Rigger",
+      "fecha_plan_ini": "2026-12-05T11:00:00.000Z",
+      "fecha_plan_fin": "2026-12-05T21:00:00.000Z"
+    }
+  ],
+  "reporte_avance": {
+    "id_reporte_avance": "364",
+    "id_proyecto": 214,
+    "id_edp": "64",
+    "id_user_operador": 8,
+    "id_user_rigger": 8,
+    "id_equipo": 54,
+    "unidad_cobro": "HRS_DIA",
+    "horas_minimas": "8.00",
+    "horas_operadas": "9.00",
+    "horas_facturables": "9.00",
+    "horas_sobretiempo": "1.00",
+    "horas_colacion": "1.00",
+    "horometro_inicio": "14500.50",
+    "horometro_termino": "14509.50",
+    "estado_reporte": "VALIDADO_ANALISTA",
+    "estado_jornada": "FINALIZADA",
+    "codigo_validacion_fes": "FES-REP-364-MXAZ8ZLT",
+    "id_doc_pdf": "2734",
+    "id_doc_foto_inicio": "2729",
+    "id_doc_foto_termino": "2730",
+    "id_doc_firma_cliente": "2731",
+    "ajustes_analista": {
+      "modificado": false,
+      "documentos_dia": [
+        {
+          "id_doc": 2733,
+          "titulo": "Report_Diario_OT_GSP-2612-00118_D1",
+          "categoria": "OPERACION_DIARIA",
+          "id_equipo": 54,
+          "mime_type": "application/pdf",
+          "url_vista": "/api/v1/storage/view/2733",
+          "subido_por": "Control de Gestión",
+          "descripcion": "",
+          "url_descarga": "/api/v1/storage/download/2733",
+          "fecha_adjunto": "2026-12-05T22:21:30.371Z",
+          "fecha_servicio": "2026-12-05",
+          "nombre_archivo": "Report_Diario_OT_GSP-2612-00118_D1.pdf",
+          "tipo_documento": "DOCUMENTO_JORNADA",
+          "dia_correlativo": 1,
+          "id_reporte_avance": 364
+        }
+      ],
+      "privacidad_pdf": {
+        "docs_incluidos_pdf": [
+          2733
+        ],
+        "incluir_foto_inicio": false,
+        "incluir_foto_termino": false
+      },
+      "observaciones_cliente": "",
+      "requiere_revision_pmo": false,
+      "evidencia_fisica_adjunta": true,
+      "liquidacion_personal_dia": {
+        "regimen": "URBANO",
+        "hora_inicio": "08:30",
+        "hora_salida": "08:30",
+        "distancia_km": 25,
+        "hora_llegada": "08:30",
+        "hora_retorno": "18:30",
+        "hora_termino": "18:30",
+        "tiene_rigger": true,
+        "condicion_dia": "IDA_Y_REGRESO",
+        "desde_viatico": "08:30",
+        "hasta_viatico": "18:30",
+        "rigger_nombre": "DANIEL SEPULVEDA",
+        "validado_rrhh": true,
+        "colacion_horas": 1,
+        "id_user_rigger": 8,
+        "modificado_por": null,
+        "condicion_label": "Ida y Regreso en el Día",
+        "glosa_comercial": "GRUA 40 TON",
+        "operador_nombre": "DANIEL SEPULVEDA",
+        "precio_unitario": 5000,
+        "tarifa_sugerida": 5000,
+        "id_user_operador": 8,
+        "viatico_sugerido": 8000,
+        "horas_faena_pagar": 9,
+        "horas_flete_pagar": 0,
+        "horas_modificadas": false,
+        "monto_faena_total": 45000,
+        "monto_flete_total": 0,
+        "tarifa_modificada": false,
+        "total_dia_operador": 53000,
+        "viatico_modificado": false,
+        "horas_totales_pagar": 9,
+        "toneladas_comercial": 40,
+        "horas_totales_rigger": 9,
+        "monto_viatico_rigger": 8000,
+        "fecha_validacion_rrhh": "2026-12-05T22:21:34.913Z",
+        "horas_faena_sugeridas": 9,
+        "horas_flete_sugeridas": 0,
+        "nombre_validador_rrhh": "Lg Prod",
+        "id_user_validador_rrhh": 1,
+        "monto_viatico_operador": 8000,
+        "horas_efectivas_viatico": 9,
+        "horas_totales_sugeridas": 9,
+        "horas_redondeadas_viatico": 9,
+        "monto_total_hora_operador": 45000,
+        "viatico_rigger_modificado": false,
+        "monto_viatico_sugerido_rigger": 8000,
+        "monto_viatico_sugerido_operador": 8000
+      },
+      "requiere_evidencia_fisica": false
+    }
+  },
+  "estado_pago": {
+    "id_edp": "64",
+    "id_proyecto": 214,
+    "numero_edp": "EDP-214-01",
+    "correlativo_edp": 1,
+    "incluir_anexos_dossier": true,
+    "monto_neto": "0.00",
+    "monto_iva": "0.00",
+    "monto_total": "0.00",
+    "edp_flujo_estado": "BORRADOR",
+    "codigo_fes_1": "FES-EDP-P1-64-1-MXAZ9G50",
+    "snapshot_conciliacion_json": null
+  },
+  "its": [
+    {
+      "error": "no existe la columna «id_proyecto»"
+    }
+  ],
+  "files": [
+    {
+      "error": "no existe la columna «modulo»"
+    }
+  ]
+}

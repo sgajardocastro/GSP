@@ -92,17 +92,26 @@ function extraerTextoLegiblePdf(pdfBuffer, diskPath = null) {
  * Bloquea cualquier PDF que corresponda a un Report Diario generado por el sistema
  * (borrador sin FES, folio/OT/fecha discordante o re-subida duplicada de la hoja digital).
  */
-function esBorradorReportObsoleto(fileRow = {}, pdfBuffer = null, reporte = null, proyecto = null, diskPath = null) {
+function esBorradorReportObsoleto(fileRow = {}, pdfBuffer = null, reporte = null, proyecto = null, diskPath = null, options = {}) {
   const tipoDoc = String(fileRow?.tipo_doc || '').toUpperCase();
   const nomOrig = String(fileRow?.name_doc_orig || '').trim();
   const nomInt = String(fileRow?.name_doc_interno || '').trim();
+  const autorizadoExplicito = Boolean(options?.autorizadoExplicito);
 
-  if (
+  if (reporte?.id_doc_pdf && fileRow?.id_doc && Number(fileRow.id_doc) === Number(reporte.id_doc_pdf)) {
+    console.warn('[ANTI-DRAFT-LOCK] Anexo bloqueado por bucle recursivo (id_doc_pdf activo):', {
+      id_doc: fileRow?.id_doc || null,
+      nombre: nomOrig || nomInt || 'sin_nombre',
+      motivo: 'MISMO_ID_DOC_PDF_ACTIVO'
+    });
+    return true;
+  }
+
+  if (!autorizadoExplicito && (
     tipoDoc === 'REPORT_DIARIO' ||
-    (reporte?.id_doc_pdf && fileRow?.id_doc && Number(fileRow.id_doc) === Number(reporte.id_doc_pdf)) ||
     /^Report_Diario_/i.test(nomOrig) ||
     /^Report_Diario_/i.test(nomInt)
-  ) {
+  )) {
     console.warn('[ANTI-DRAFT-LOCK] Anexo bloqueado por pureza documental:', {
       id_doc: fileRow?.id_doc || null,
       nombre: nomOrig || nomInt || 'sin_nombre',
@@ -131,16 +140,32 @@ function esBorradorReportObsoleto(fileRow = {}, pdfBuffer = null, reporte = null
     const diaCorr = reporte?.dia_correlativo ? `D${reporte.dia_correlativo}` : null;
     const diaDiscordante = Boolean(diaCorr && /FOLIO:\s*REP-/i.test(norm) && !new RegExp(`REP-[A-Z0-9-]+-${diaCorr}\\b`, 'i').test(norm));
 
-    const motivo = !tieneFesValido || dicePendiente
-      ? 'BORRADOR_REPORT_SISTEMA_SIN_FES'
-      : (otDiscordante || diaDiscordante ? 'REPORT_SISTEMA_OT_O_DIA_DISCORDANTE' : 'RE_SUBIDA_DUPLICADA_HOJA_DIGITAL_REPORT');
+    if (!tieneFesValido || dicePendiente) {
+      console.warn('[ANTI-DRAFT-LOCK] Anexo bloqueado por pureza documental:', {
+        id_doc: fileRow?.id_doc || null,
+        nombre: nomOrig || nomInt || 'sin_nombre',
+        motivo: 'BORRADOR_REPORT_SISTEMA_SIN_FES'
+      });
+      return true;
+    }
 
-    console.warn('[ANTI-DRAFT-LOCK] Anexo bloqueado por pureza documental:', {
-      id_doc: fileRow?.id_doc || null,
-      nombre: nomOrig || nomInt || 'sin_nombre',
-      motivo
-    });
-    return true;
+    if (otDiscordante || diaDiscordante) {
+      console.warn('[ANTI-DRAFT-LOCK] Anexo bloqueado por pureza documental:', {
+        id_doc: fileRow?.id_doc || null,
+        nombre: nomOrig || nomInt || 'sin_nombre',
+        motivo: 'REPORT_SISTEMA_OT_O_DIA_DISCORDANTE'
+      });
+      return true;
+    }
+
+    if (!autorizadoExplicito) {
+      console.warn('[ANTI-DRAFT-LOCK] Anexo bloqueado por pureza documental:', {
+        id_doc: fileRow?.id_doc || null,
+        nombre: nomOrig || nomInt || 'sin_nombre',
+        motivo: 'RE_SUBIDA_DUPLICADA_HOJA_DIGITAL_REPORT'
+      });
+      return true;
+    }
   }
 
   return false;
@@ -890,19 +915,29 @@ async function resolverAnexosDelReporte(data) {
 
   // 2. Documentos y fotografías autorizadas por el analista en docs_incluidos_pdf + respaldo firmado
   const idsAProcesar = new Set();
+  const idsAutorizadosExplicito = new Set();
   if (Array.isArray(privacidad.docs_incluidos_pdf)) {
     privacidad.docs_incluidos_pdf.forEach(id => {
       const num = Number(id);
-      if (num && !isNaN(num)) idsAProcesar.add(num);
+      if (num && !isNaN(num)) {
+        idsAProcesar.add(num);
+        idsAutorizadosExplicito.add(num);
+      }
     });
   }
   if (data.idDocEvidencia) {
     const num = Number(data.idDocEvidencia);
-    if (num && !isNaN(num)) idsAProcesar.add(num);
+    if (num && !isNaN(num)) {
+      idsAProcesar.add(num);
+      idsAutorizadosExplicito.add(num);
+    }
   }
   if (ajustes.id_doc_evidencia) {
     const num = Number(ajustes.id_doc_evidencia);
-    if (num && !isNaN(num)) idsAProcesar.add(num);
+    if (num && !isNaN(num)) {
+      idsAProcesar.add(num);
+      idsAutorizadosExplicito.add(num);
+    }
   }
   if (rep.id_file_respaldo_firmado) {
     const num = Number(rep.id_file_respaldo_firmado);
@@ -914,7 +949,16 @@ async function resolverAnexosDelReporte(data) {
       const fRes = await dbConn.query('SELECT id_doc, mimetype, name_doc_orig, name_doc_interno, path_doc, tipo_doc FROM tfmg_file WHERE id_doc = $1', [idDoc]);
       if (fRes.rows.length > 0) {
         const fRow = fRes.rows[0];
-        if (fRow.tipo_doc === 'REPORT_DIARIO' || Number(fRow.id_doc) === Number(rep.id_doc_pdf) || /^Report_Diario_/i.test(String(fRow.name_doc_orig || '')) || /^Report_Diario_/i.test(String(fRow.name_doc_interno || ''))) {
+        const esAutorizadoExp = idsAutorizadosExplicito.has(Number(idDoc));
+        if (rep.id_doc_pdf && Number(fRow.id_doc) === Number(rep.id_doc_pdf)) {
+          console.warn('[ANTI-DRAFT-LOCK] Anexo bloqueado por bucle recursivo (id_doc_pdf activo):', {
+            id_doc: fRow.id_doc,
+            nombre: fRow.name_doc_orig || fRow.name_doc_interno,
+            motivo: 'MISMO_ID_DOC_PDF_ACTIVO'
+          });
+          continue;
+        }
+        if (!esAutorizadoExp && (fRow.tipo_doc === 'REPORT_DIARIO' || /^Report_Diario_/i.test(String(fRow.name_doc_orig || '')) || /^Report_Diario_/i.test(String(fRow.name_doc_interno || '')))) {
           console.warn('[ANTI-DRAFT-LOCK] Anexo bloqueado por pureza documental:', {
             id_doc: fRow.id_doc,
             nombre: fRow.name_doc_orig || fRow.name_doc_interno,
@@ -929,7 +973,7 @@ async function resolverAnexosDelReporte(data) {
           const mime = String(fRow.mimetype || fRow.mime_type || '').toLowerCase();
           const ext = path.extname(fRow.name_doc_interno || fRow.name_doc_orig || '').toLowerCase();
           if (mime.includes('pdf') || ext === '.pdf') {
-            if (esBorradorReportObsoleto(fRow, buf, rep, data.proyecto, diskPath)) {
+            if (esBorradorReportObsoleto(fRow, buf, rep, data.proyecto, diskPath, { autorizadoExplicito: esAutorizadoExp })) {
               continue;
             }
             anexosPdfs.push(buf);

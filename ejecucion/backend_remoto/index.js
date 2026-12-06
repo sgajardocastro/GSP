@@ -2,6 +2,7 @@ const express = require('express');
 const bodyParser = require('body-parser');
 const cors = require('cors');
 const routerApi = require('./src/routes');
+const { qaSilentMiddleware } = require('./src/utils/qaSilentContext');
 
 const app = express();
 const fileUpload = require('express-fileupload');
@@ -15,6 +16,7 @@ app.use(fileUpload({
 app.use(cors(/*{
     origin: 'http://localhost:3000' 
 }*/));
+app.use(qaSilentMiddleware);
 
 routerApi(app);
 

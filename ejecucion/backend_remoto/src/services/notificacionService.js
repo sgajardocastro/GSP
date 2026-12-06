@@ -104,6 +104,11 @@ function _enviarSolicitudHttp(urlDestino, payloadObj, timeoutMs = 7000) {
 
 // 3. Despacho HTTP/HTTPS hacia Microservicio Baileys con Fallback Resiliente
 async function despacharWhatsAppHttp({ telefono, mensaje }) {
+  const { isQaSilentActive } = require('../utils/qaSilentContext');
+  if (isQaSilentActive()) {
+    console.log(`[QA-SILENT-WSP] Suprimido WhatsApp a ${telefono}`);
+    return { success: true, qa_silent: true, original_telefono: telefono };
+  }
   const isProd = esAmbienteProduccion();
   const telOriginal = telefono;
   let telefonoSanitizado = normalizarTelefono(telefono);

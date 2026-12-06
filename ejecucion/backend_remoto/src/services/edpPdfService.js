@@ -942,7 +942,7 @@ async function generarPdfEdpBuffer(data) {
   }
   const excluirAnexos = data?.excluirAnexos !== undefined
     ? Boolean(data.excluirAnexos)
-    : !Boolean(data?.edp?.incluir_anexos_dossier);
+    : (data?.edp?.incluir_anexos_dossier === false);
 
   let reportsResueltos = (Array.isArray(data?.reports) ? [...data.reports] : [])
     .filter(r => r?.es_reporte_interno !== true);

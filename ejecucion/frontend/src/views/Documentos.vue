@@ -336,6 +336,13 @@
                         <span>Subir Doc</span>
                       </button>
                       <template v-if="String(itemNode.id).startsWith('pry-')">
+                        <span
+                          v-if="itemNode.archivado_biblioteca"
+                          class="text-[10px] text-emerald-300 bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 rounded font-bold shrink-0"
+                          title="Proceso certificado 4/4 Pilares y archivado en Biblioteca"
+                        >
+                          📚 Certificado 4/4
+                        </span>
                         <span v-if="expedientesProyectosCache.has(Number(itemNode.id_proyecto))" class="text-[10px] text-slate-400 bg-white/5 px-2 py-0.5 rounded font-mono shrink-0">
                           {{ countTotalArchivos(itemNode) }} docs
                         </span>
@@ -1934,6 +1941,7 @@ const allTreeRoots = computed(() => {
         return {
           id: `pry-${pry.id_proyecto}`,
           id_proyecto: pry.id_proyecto,
+          archivado_biblioteca: Boolean(pry.archivado_biblioteca),
           label: `${cod}: ${pry.nombre_proyecto || 'Servicio de Izaje'}`,
           icon: '📋',
           files: filesProy

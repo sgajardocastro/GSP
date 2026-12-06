@@ -2358,6 +2358,12 @@ const subirDocumentoDiaDesdeVisor = async () => {
         reportLocal.value.documentos_dia = []
       }
       reportLocal.value.documentos_dia.push(nuevoDoc)
+      if (nuevoDoc.id_doc) {
+        const numDocId = Number(nuevoDoc.id_doc)
+        if (numDocId && !privacidadPdf.docs_incluidos_pdf.map(Number).includes(numDocId)) {
+          privacidadPdf.docs_incluidos_pdf.push(numDocId)
+        }
+      }
       if (!reportLocal.value.id_doc_pdf && nuevoDoc.id_doc) {
         reportLocal.value.id_doc_pdf = nuevoDoc.id_doc
       }
