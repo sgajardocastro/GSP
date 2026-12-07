@@ -9,6 +9,7 @@ const db = require('../config/postgresPool');
 const notificacionService = require('../services/notificacionService');
 const { isLineaCobroUnico, calcularSubtotalLinea } = require('../utils/lineaCobroUnico');
 const { conciliarEdpProyectoCanonica, calcularLiquidacionProyecto, esProyectoRental, calcularDiasCalendarioUtc, calcularSubtotalNodo, normalizarUnidad } = require('../services/motorValorizacionService');
+const { getModoClasificador, resolverPrincipalYModalidadOT } = require('../services/clasificadorLineasComercialesService');
 const { decryptToken } = require('../middleware/authMiddleware');
 
 function parseBoolStrict(val, def = false) {
@@ -1336,6 +1337,9 @@ exports.generarPdfEdp = async (req, res) => {
       if (r.horas_minimas !== undefined && r.horas_minimas !== null && String(r.horas_minimas).trim() !== '' && !Number.isNaN(Number(r.horas_minimas))) {
         return Number(r.horas_minimas);
       }
+      if (getModoClasificador() === 'ACTIVE') {
+        return resolverPrincipalYModalidadOT(jf, r.id_equipo).horasMinimas;
+      }
       const eqId = Number(r.id_equipo || 0);
       const linesArr = Array.isArray(snapLines) ? snapLines : [];
       const lineEq = (eqId > 0 ? linesArr.find(l => Number(l?.equipo_asignado_id || l?.id_equipo || 0) === eqId) : null) ||
@@ -2155,9 +2159,28 @@ exports.guardarAjustesTesoreria = async (req, res) => {
       for (const l of lineas_ajustadas) {
         const cant = Number(l.cantidad) || 1;
         const valU = Number(l.valorUnitario ?? l.valor_unitario ?? l.precio_unitario ?? 0);
-        const unidadStr = String(l.unidad || l.unidad_cobro || l.unidad_medida || 'GL').slice(0, 20);
+        const rawUnidad = String(l.unidad || l.unidad_cobro || l.unidad_medida || 'GL').trim();
+        const normalizarUnidadDb20 = (uRaw) => {
+          const s = String(uRaw || 'GL').trim();
+          if (s.length <= 20) return s;
+          const uUp = s.toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+          if (uUp.includes('HORAS DIARIAS MIN')) return 'Hrs Diarias Min.';
+          if (uUp.includes('HORAS MES MIN')) return 'Hrs Mes Min.';
+          if (uUp.includes('TRASLADO IDA/VUELTA') || uUp.includes('IDA Y VUELTA')) return 'Traslado Ida/Vuelta';
+          if (uUp.includes('TRASLADO RETORNO')) return 'Traslado Retorno';
+          if (uUp.includes('TRASLADO IDA')) return 'Traslado Ida';
+          if (uUp.includes('VALOR FIJO MENSUAL')) return 'Valor Fijo Mensual';
+          if (uUp.includes('VALOR FIJO DIARIO')) return 'Valor Fijo Diario';
+          return s.slice(0, 20).trim();
+        };
+        const unidadStr = normalizarUnidadDb20(rawUnidad);
+        const rawUnidadUp = rawUnidad.toUpperCase();
         const unidadUp = unidadStr.toUpperCase();
-        const esHoraDirecta = unidadUp.includes('HORA') &&
+        const esHoraDirecta = (rawUnidadUp.includes('HORA') || unidadUp.includes('HORA')) &&
+          !rawUnidadUp.includes('MINIMA') &&
+          !rawUnidadUp.includes('MÍNIMA') &&
+          !rawUnidadUp.includes('DIARIA') &&
+          !rawUnidadUp.includes('MES') &&
           !unidadUp.includes('MINIMA') &&
           !unidadUp.includes('MÍNIMA') &&
           !unidadUp.includes('DIARIA') &&

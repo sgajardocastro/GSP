@@ -732,3 +732,8 @@ Verificar que ningún registro con pensiones a cargo del mandante tenga inflado 
 2. **Paridad 1:1 API $\leftrightarrow$ Modal ITS $\leftrightarrow$ PDF ITS:**
    - La API expone explícitamente `valor_fijo_pactado` (equipo principal si es fijo, o suma de adicionales fijos para retrocompatibilidad de guardado), `valor_adicionales_fijos` y `lineas_adicionales_fijas[]` (respetando `calcularSubtotalNodo(l)` con `cantidad`).
    - El Modal ITS (`ModalITS.vue`) y el PDF oficial (`itsPdfService.js`) cuadran al peso los ingresos de: (1) Horas del principal, (2) Valor fijo del principal (si aplica), (3) Adicionales fijos y (4) Fletes/Traslados.
+3. **Invariante `INV-ITS-SSOT-02` (`REQ-1220` — Ortogonalidad en Caso I8 y Persistencia en Borrador):**
+   - `valor_fijo_principal` (solo nodo `RAIZ` en `VALOR_FIJO`) y `valor_adicionales_fijos` (nodos `PERSONAL`, `ACCESORIO`, `OTROS` en `VALOR_FIJO`) son **aditivos y ortogonales**.
+   - En Caso `I8` (`Grúa VALOR_FIJO` + `Rigger/Canastillo VALOR_FIJO`), `total_ingresos_facturables = valor_fijo_principal + valor_adicionales_fijos + total_ingresos_fletes`.
+   - Al guardar un ITS en `tits_informe_termino` (`guardarITS`), `categorias_sin_costo.snapshot_comercial_ssot` persiste `{ es_valor_fijo, valor_fijo_principal, valor_adicionales_fijos, valor_fijo_pactado, lineas_adicionales_fijas }` para que al reabrir (`obtenerITS` con `id_its != null`) ambos campos se rehidraten sin pérdida ni doble conteo.
+   - En `itsPdfService.js`, cuando `esValorFijo === true`, `ingresoHoras = 0` (si no hay `edicion_libre_v1` con horas explícitas) e `ingresoFijo = valor_fijo_principal + valor_adicionales_fijos`, garantizando `ingresoHoras + ingresoFijo + ingresoFletes === totalVenta` sin duplicar `valor_fijo_principal`.

@@ -316,6 +316,7 @@ function resumirParametrosComercialesOT(jsonField = {}) {
   let esMensualOT = false;
   let valorAdicionalesFijos = 0;
   const lineasAdicionalesFijas = [];
+  const lineasSecundariasVariables = [];
   let valorFlete = 0;
   let unidadFlete = '';
   let tieneTraslado = false;
@@ -370,10 +371,27 @@ function resumirParametrosComercialesOT(jsonField = {}) {
           monto_subtotal: montoLinea
         });
       }
+    } else if (['HRS_DIA_MIN', 'HRS_MES_MIN', 'HORA_EFECTIVA', 'VALOR_FIJO_DIARIO', 'VALOR_FIJO_MENSUAL'].includes(info.cod_unidad) && (precio > 0 || sub > 0)) {
+      const montoSub = sub > 0 ? sub : precio;
+      lineasSecundariasVariables.push({
+        descripcion: String(l.descripcion || l.concepto || l.subcategoria || l.tipo || 'Servicio Variable').trim(),
+        subtitulo: String(l.subcategoria || '').trim(),
+        tipo: String(l.tipo || l.categoria || info.rol_nodo).trim(),
+        rol_nodo: info.rol_nodo,
+        cod_unidad: info.cod_unidad,
+        unidad: l.unidad || info.unidad_canonica,
+        cantidad: Number(l.cantidad || l.cantidad_dias || l.cantidad_horas || 1) || 1,
+        valorUnitario: precio,
+        monto_subtotal: montoSub
+      });
     }
   }
 
-  const esSoloTraslado = tieneTraslado && principales.length === 0 && valorAdicionalesFijos === 0;
+  const esSoloTraslado = tieneTraslado && principales.length === 0 && valorAdicionalesFijos === 0 && lineasSecundariasVariables.length === 0;
+  if (principales.length === 0 && !esSoloTraslado) {
+    valorHoraPrincipal = 0;
+    horasMinimasPrincipal = 0;
+  }
   if (esValorFijoPrincipal || esSoloTraslado) {
     valorHoraPrincipal = 0;
     horasMinimasPrincipal = 0;
@@ -383,11 +401,13 @@ function resumirParametrosComercialesOT(jsonField = {}) {
     esValorFijoPrincipal,
     esMensualOT,
     esSoloTraslado,
+    sinMaquinaRaiz: principales.length === 0,
     valorHoraPrincipal,
     horasMinimasPrincipal,
     valorFijoPrincipal,
     valorAdicionalesFijos,
     lineasAdicionalesFijas,
+    lineasSecundariasVariables,
     valorFlete,
     unidadFlete,
     ventaNetaProyectada,

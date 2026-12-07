@@ -4230,6 +4230,15 @@ const reportDiarioController = {
       }
 
       const debeRestaurarModalidad = getModoClasificador() === 'ACTIVE' && String(rep.unidad_cobro || '').toUpperCase() === 'VALOR_FIJO' && modalidadCobroOT !== 'VALOR_FIJO';
+      if (debeRestaurarModalidad) {
+        const pisoRest = Number(pisoContractualOT || 0);
+        const opNum = Number(nuevoHorasOperadas || 0);
+        const factReqExplicito = req.body.horas_facturables !== undefined && req.body.horas_facturables !== null && Number(req.body.horas_facturables) !== Number(rep.horas_facturables || 0);
+        if (!factReqExplicito) {
+          nuevoHorasFacturables = pisoRest > 0 ? Math.max(pisoRest, opNum) : opNum;
+        }
+        nuevoSobretiempo = pisoRest > 0 ? Math.max(0, Number((opNum - pisoRest).toFixed(2))) : 0;
+      }
 
       // 4.5 Actualizar en BD el estado, fecha_reporte (INV-15) y firma FES
       const requiereReenum = Boolean(difFechaReporte || difEquipo);

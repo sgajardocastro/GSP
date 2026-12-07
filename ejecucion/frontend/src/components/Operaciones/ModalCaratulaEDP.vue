@@ -3077,10 +3077,41 @@ const sincronizarCobroDesdeIts = async () => {
         return noTraslados[0] || lineasComerciales.find(l => !String(l.tipo || '').toUpperCase().includes('TRASLADO')) || null
       }
 
-      // 1. Servicio fijo o valor fijo pactado (cruzando por monto y sin pisar traslados; REQ-1219: preservar múltiples adicionales fijos sin fusionar)
+      // 1. Servicio fijo o valor fijo pactado (cruzando por monto y sin pisar traslados; REQ-1219/1220: separar principal fijo + múltiples adicionales fijos en I8 y variables en I9)
       const adicionalesIts = Array.isArray(its.lineas_adicionales_fijas) ? its.lineas_adicionales_fijas : []
-      const vFijo = Number(edicionLibre.total_ingresos_fijo || its.valor_fijo_pactado || (its.es_valor_fijo ? its.total_ingresos_horas : 0)) || 0
-      if (!its.es_valor_fijo && adicionalesIts.length > 0 && !edicionLibre.total_ingresos_fijo) {
+      const sumaAdicionalesIts = adicionalesIts.reduce((acc, ad) => acc + (Number(ad.monto_subtotal ?? ad.valorUnitario ?? 0) || 0), 0)
+      const vFijoTotal = Number(edicionLibre.total_ingresos_fijo || its.valor_fijo_pactado || (its.es_valor_fijo ? its.total_ingresos_horas : 0)) || 0
+      const vFijoPrincipal = its.es_valor_fijo
+        ? Number(
+            its.valor_fijo_principal !== undefined && its.valor_fijo_principal !== null
+              ? its.valor_fijo_principal
+              : Math.max(0, vFijoTotal - sumaAdicionalesIts)
+          ) || 0
+        : 0
+
+      if (its.es_valor_fijo && vFijoPrincipal > 0) {
+        const lcFijoPrincipal = lineasComerciales.find(l => {
+          const u = String(l.unidad || '').toUpperCase()
+          const t = String(l.tipo || '').toUpperCase()
+          const rol = String(l.rol_nodo || '').toUpperCase()
+          const esSec = Boolean(l.id_linea_servicio_padre) || ['PERSONAL', 'ACCESORIO', 'OTROS', 'HIJO_COMERCIAL', 'TRASLADO'].includes(rol) || t.includes('PERSONAL') || t.includes('ACCESORIO') || t.includes('TRASLADO')
+          return !esSec && (u.includes('FIJO') || u.includes('ALZADA') || t.includes('FIJO'))
+        }) || lineasComerciales.find(l => Number(l.valorUnitario ?? l.valor_unitario ?? 0) === vFijoPrincipal && !String(l.tipo || '').toUpperCase().includes('TRASLADO'))
+        const txtFijo = construirTextosComerciales(lcFijoPrincipal, 'Servicio Valor Fijo / Suma Alzada')
+        nuevasLineas.push({
+          descripcion: txtFijo.descripcion,
+          subtitulo: txtFijo.subtitulo,
+          tipo: lcFijoPrincipal?.tipo || 'EQUIPO',
+          unidad: lcFijoPrincipal?.unidad || 'Valor Fijo',
+          cantidad: 1,
+          valorUnitario: vFijoPrincipal,
+          monto_subtotal: vFijoPrincipal,
+          subtotal_calculado: vFijoPrincipal,
+          _tarifaEditada: true
+        })
+      }
+
+      if (adicionalesIts.length > 0 && (!edicionLibre.total_ingresos_fijo || its.es_valor_fijo)) {
         adicionalesIts.forEach(ad => {
           const montoAd = Number(ad.monto_subtotal ?? ad.valorUnitario ?? 0) || 0
           if (montoAd <= 0) return
@@ -3096,12 +3127,12 @@ const sincronizarCobroDesdeIts = async () => {
             _tarifaEditada: true
           })
         })
-      } else if (vFijo > 0) {
+      } else if (!its.es_valor_fijo && vFijoTotal > 0) {
         const lcFijo = lineasComerciales.find(l => {
           const u = String(l.unidad || '').toUpperCase()
           const t = String(l.tipo || '').toUpperCase()
           return u.includes('FIJO') || u.includes('ALZADA') || (t.includes('FIJO') && !t.includes('TRASLADO'))
-        }) || lineasComerciales.find(l => Number(l.valorUnitario ?? l.valor_unitario ?? 0) === vFijo)
+        }) || lineasComerciales.find(l => Number(l.valorUnitario ?? l.valor_unitario ?? 0) === vFijoTotal)
         const txtFijo = construirTextosComerciales(lcFijo, 'Servicio Valor Fijo / Suma Alzada')
         nuevasLineas.push({
           descripcion: txtFijo.descripcion,
@@ -3109,9 +3140,9 @@ const sincronizarCobroDesdeIts = async () => {
           tipo: lcFijo?.tipo || 'EQUIPO',
           unidad: lcFijo?.unidad || 'Valor Fijo',
           cantidad: 1,
-          valorUnitario: vFijo,
-          monto_subtotal: vFijo,
-          subtotal_calculado: vFijo,
+          valorUnitario: vFijoTotal,
+          monto_subtotal: vFijoTotal,
+          subtotal_calculado: vFijoTotal,
           _tarifaEditada: true
         })
       }
@@ -3122,9 +3153,10 @@ const sincronizarCobroDesdeIts = async () => {
         const sub = Number(j.subtotal) || 0
         const esFlete = String(j.tipo_servicio || '').toLowerCase().includes('flete') || String(j.tipo_servicio || '').toLowerCase().includes('traslado')
         if (esFlete) return // se procesa con fletes abajo
-        if (vFijo > 0 && idx === 0 && sub === vFijo) return // ya agregado como valor fijo arriba
+        if (its.es_valor_fijo && vFijoPrincipal > 0 && idx === 0 && sub === vFijoPrincipal) return // principal fijo ya agregado arriba
         const hrs = Number(j.horas_report) || 0
         const tarifaJ = Number(j.tarifa_hora) || 0
+        if (its.es_valor_fijo && tarifaJ <= 0 && sub === 0) return
         const lc = buscarLineaComercialEquipo(j)
         const tarifaLc = Number(lc?.valorUnitario ?? lc?.valor_unitario ?? lc?.precio_unitario ?? lc?.tarifa ?? 0)
         const tarifaEfectiva = tarifaJ > 0 ? tarifaJ : tarifaLc
@@ -3149,6 +3181,31 @@ const sincronizarCobroDesdeIts = async () => {
           })
         }
       })
+
+      // 2b. Caso I9 / I11: líneas secundarias variables (ej. Rigger por Hora Efectiva o Valor Fijo Diario sobre principal fijo)
+      const secundariasVarsIts = Array.isArray(its.lineas_secundarias_variables) ? its.lineas_secundarias_variables : []
+      if (secundariasVarsIts.length > 0) {
+        secundariasVarsIts.forEach(sv => {
+          const subSv = Math.round(Number(sv.monto_subtotal ?? (Number(sv.cantidad || 1) * Number(sv.valorUnitario || 0))) || 0)
+          if (subSv <= 0) return
+          const yaEnNuevas = nuevasLineas.some(nl =>
+            String(nl.descripcion || '').trim().toUpperCase() === String(sv.descripcion || '').trim().toUpperCase() &&
+            Math.round(Number(nl.monto_subtotal || 0)) === subSv
+          )
+          if (yaEnNuevas) return
+          nuevasLineas.push({
+            descripcion: sv.descripcion || 'Servicio Variable',
+            subtitulo: sv.subtitulo || '',
+            tipo: sv.tipo || 'PERSONAL',
+            unidad: sv.unidad || 'Hora Efectiva',
+            cantidad: Number(sv.cantidad || 1) || 1,
+            valorUnitario: Number(sv.valorUnitario || subSv) || subSv,
+            monto_subtotal: subSv,
+            subtotal_calculado: subSv,
+            _tarifaEditada: true
+          })
+        })
+      }
 
       // 3. Fletes / Traslados
       const vFlete = Number(edicionLibre.total_ingresos_fletes || its.total_ingresos_fletes || its.valor_flete_pactado || 0) || 0

@@ -853,6 +853,10 @@ function esLineaOperativaNoComercialEdp(l) {
 
 function esLineaTrasladoEdp(l) {
   if (!l || typeof l !== 'object') return false;
+  const { clasificarLineaComercial, getModoClasificador } = require('./clasificadorLineasComercialesService');
+  if (getModoClasificador() === 'ACTIVE') {
+    return clasificarLineaComercial(l).es_traslado;
+  }
   const tipo = String(l.tipo || l.categoria || '').toUpperCase();
   const sub = String(l.subcategoria || '').toUpperCase();
   const desc = String(l.descripcion || l.concepto || '').toUpperCase();
@@ -872,6 +876,10 @@ function esLineaTrasladoEdp(l) {
 
 function esLineaEquipoEdp(l) {
   if (!l || typeof l !== 'object') return false;
+  const { clasificarLineaComercial, getModoClasificador } = require('./clasificadorLineasComercialesService');
+  if (getModoClasificador() === 'ACTIVE') {
+    return clasificarLineaComercial(l).es_principal_operativo;
+  }
   if (esLineaTrasladoEdp(l)) return false;
   const tipo = String(l.tipo || l.categoria || '').toUpperCase();
   const sub = String(l.subcategoria || '').toUpperCase();
@@ -1092,7 +1100,7 @@ function conciliarEdpProyectoCanonica({
     const horasHoroValidas = (diffHoro > 0 && diffHoro <= 24);
     const efectivas = horasHoroValidas ? diffHoro : Number(r.horas_operadas || 0);
 
-    const hFact = Number(r.horas_facturables !== undefined && r.horas_facturables !== null ? r.horas_facturables : (r.horas_operadas || efectivas || 8));
+    const hFact = Number(r.horas_facturables !== undefined && r.horas_facturables !== null ? r.horas_facturables : (r.horas_operadas || efectivas || 0));
     const hST = Number(r.horas_sobretiempo || 0);
 
     totalHorasOperadas += efectivas;
@@ -1424,7 +1432,7 @@ function conciliarEdpProyectoCanonica({
       } else if (esValorFijoPlano) {
         // Regla 1: Cobro único indivisible (Valor Fijo / Personal Secundario) -> cantidad = 1, subtotal = valUnit
         const esLineaOProyRental = Boolean(esProyectoRentalFlag || esLineaRental(l));
-        const hayEjecucion = reportsActivos.length > 0 || jornadasItsActivas.length > 0 || idaArribada || retornoConcluido || (esLineaOProyRental && Boolean(fechaCorteInicio && fechaCorteFin));
+        const hayEjecucion = reportsActivos.length > 0 || jornadasItsActivas.length > 0 || Boolean(itsRow) || idaArribada || retornoConcluido || (esLineaOProyRental && Boolean(fechaCorteInicio && fechaCorteFin));
         sub = hayEjecucion ? valUnit : 0;
         cantMostrar = 1;
         unidadMostrar = unidRaw || 'Valor Fijo';
@@ -1654,6 +1662,7 @@ function conciliarEdpProyectoCanonica({
     subtotalBase = Math.round(Number(itsRow.total_ingresos_facturables));
     const ingHoras = Number(itsRow.total_ingresos_horas || 0);
     const ingFlete = Number(itsRow.total_ingresos_fletes || itsRow.valor_flete_pactado || 0);
+    const ingAdicionales = Math.max(0, subtotalBase - Math.round(ingHoras) - Math.round(ingFlete));
 
     if (ingHoras > 0) {
       subtotalEquiposNeto = Math.round(ingHoras);
@@ -1664,6 +1673,17 @@ function conciliarEdpProyectoCanonica({
         cantidad: `${totalHorasFacturables.toFixed(1)} hrs`,
         precio_unitario: Number(itsRow.valor_hora_pactado || 0),
         monto_subtotal: Math.round(ingHoras)
+      });
+    }
+    if (ingAdicionales > 0) {
+      subtotalAdicionalesNeto += ingAdicionales;
+      detalles_pdf.push({
+        concepto: 'Servicios Adicionales / Valor Fijo Pactado',
+        subtitulo: `Conciliado según Informe de Término de Servicio ${itsRow.folio_its || ''}`,
+        unidad_cobro: 'Valor Fijo',
+        cantidad: 1,
+        precio_unitario: ingAdicionales,
+        monto_subtotal: ingAdicionales
       });
     }
     if (ingFlete > 0) {
@@ -1744,8 +1764,21 @@ function conciliarEdpProyectoCanonica({
   }
 
   // Detalle Jornadas de Izaje
+  const { clasificarLineaComercial } = require('./clasificadorLineasComercialesService');
   const tarifaPrincipal = lineasEqList[0] ? Number(lineasEqList[0].valor_unitario || lineasEqList[0].tarifa || lineasEqList[0].precio_unitario || 0) : 0;
-  const horasMinimasPrincipal = lineasEqList[0] ? Math.max(1, Number(lineasEqList[0].piso_minimo_horas || lineasEqList[0].pisoMinimo || lineasEqList[0].horas_minimas || 8)) : 8;
+  const horasMinimasPrincipal = (() => {
+    if (!lineasEqList[0]) return lineasFiltradas.length > 0 ? 0 : 8;
+    const l0 = lineasEqList[0];
+    const cls0 = clasificarLineaComercial(l0);
+    if (['HRS_MES_MIN', 'VALOR_FIJO', 'VALOR_FIJO_MENSUAL', 'VALOR_FIJO_DIARIO'].includes(cls0.cod_unidad)) {
+      return 0;
+    }
+    const rawPiso = l0.piso_minimo_horas ?? l0.pisoMinimo ?? l0.horas_minimas;
+    if (rawPiso !== undefined && rawPiso !== null && String(rawPiso).trim() !== '' && !Number.isNaN(Number(rawPiso))) {
+      return Math.max(0, Number(rawPiso));
+    }
+    return cls0.cod_unidad === 'HRS_DIA_MIN' ? 8 : 0;
+  })();
 
   const detalle_jornadas = reportsActivos.map((r, idx) => {
     const hIni = Number(r.horometro_inicio) || 0;
@@ -1755,7 +1788,9 @@ function conciliarEdpProyectoCanonica({
     const efectivas = horasHoroValidas ? diffHoro : Number(r.horas_operadas || 0);
 
     const fact = Number(r.horas_facturables !== undefined && r.horas_facturables !== null ? r.horas_facturables : (r.horas_operadas || efectivas || horasMinimasPrincipal));
-    const st = Number(r.horas_sobretiempo || Math.max(0, efectivas - horasMinimasPrincipal));
+    const st = horasMinimasPrincipal > 0
+      ? Number(r.horas_sobretiempo !== undefined && r.horas_sobretiempo !== null ? r.horas_sobretiempo : Math.max(0, efectivas - horasMinimasPrincipal))
+      : Number(r.horas_sobretiempo || 0);
 
     const eqId = Number(r.id_equipo || 0);
     const eqMatch = lineas_conciliadas.find(lc =>
@@ -2373,5 +2408,7 @@ module.exports = {
   clasificarFamiliaMaquina,
   esLineaRental,
   esProyectoRental,
+  esLineaEquipoEdp,
+  esLineaTrasladoEdp,
   calcularDiasCalendarioUtc
 };

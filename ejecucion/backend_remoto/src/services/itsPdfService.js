@@ -1064,19 +1064,36 @@ function buildItsHtml(data) {
     ingresoHoras = Number(edicionLibreMeta.total_ingresos_horas) || 0;
     ingresoFijo = Number(edicionLibreMeta.total_ingresos_fijo) || 0;
     ingresoFletes = Number(edicionLibreMeta.total_ingresos_fletes) || 0;
-  } else {
-    totalVenta = (its?.total_ingresos_facturables !== undefined && its?.total_ingresos_facturables !== null && Number(its.total_ingresos_facturables) > 0)
-      ? Number(its.total_ingresos_facturables)
-      : (esValorFijo ? (valorFijo + valorFlete) : ((totalIngresosHorasDirect > 0 ? totalIngresosHorasDirect : (totalHoras * valorHora)) + valorFijo + valorFlete));
-    ingresoHoras = (its?.total_ingresos_horas !== undefined && its?.total_ingresos_horas !== null)
-      ? Number(its.total_ingresos_horas)
-      : Math.max(0, totalVenta - valorFijo - valorFlete);
-    ingresoFijo = (its?.valor_fijo_pactado !== undefined && its?.valor_fijo_pactado !== null && (its.es_valor_fijo || Number(its?.valor_adicionales_fijos || 0) > 0 || getModoClasificador() === 'ACTIVE'))
-      ? Number(its.valor_fijo_pactado)
-      : valorFijo;
+  } else if (esValorFijo) {
+    const fijoPrincipalPdf = (its?.valor_fijo_principal !== undefined && its?.valor_fijo_principal !== null)
+      ? Number(its.valor_fijo_principal)
+      : Math.max(0, Number(valorFijo || 0) - Number(its?.valor_adicionales_fijos || 0));
+    const adicFijosPdf = Number(its?.valor_adicionales_fijos || 0);
+    ingresoHoras = 0;
+    ingresoFijo = (fijoPrincipalPdf + adicFijosPdf) > 0
+      ? (fijoPrincipalPdf + adicFijosPdf)
+      : Number(its?.valor_fijo_pactado ?? valorFijo ?? 0);
     ingresoFletes = (its?.total_ingresos_fletes !== undefined && its?.total_ingresos_fletes !== null)
       ? Number(its.total_ingresos_fletes)
       : valorFlete;
+    totalVenta = (its?.total_ingresos_facturables !== undefined && its?.total_ingresos_facturables !== null && Number(its.total_ingresos_facturables) > 0)
+      ? Number(its.total_ingresos_facturables)
+      : (ingresoFijo + ingresoFletes);
+  } else {
+    ingresoFletes = (its?.total_ingresos_fletes !== undefined && its?.total_ingresos_fletes !== null)
+      ? Number(its.total_ingresos_fletes)
+      : valorFlete;
+    ingresoFijo = (its?.valor_adicionales_fijos !== undefined && its?.valor_adicionales_fijos !== null)
+      ? Number(its.valor_adicionales_fijos)
+      : ((its?.valor_fijo_pactado !== undefined && its?.valor_fijo_pactado !== null && (Number(its?.valor_adicionales_fijos || 0) > 0 || getModoClasificador() === 'ACTIVE'))
+          ? Number(its.valor_fijo_pactado)
+          : valorFijo);
+    totalVenta = (its?.total_ingresos_facturables !== undefined && its?.total_ingresos_facturables !== null && Number(its.total_ingresos_facturables) > 0)
+      ? Number(its.total_ingresos_facturables)
+      : ((totalIngresosHorasDirect > 0 ? totalIngresosHorasDirect : (totalHoras * valorHora)) + ingresoFijo + ingresoFletes);
+    ingresoHoras = (its?.total_ingresos_horas !== undefined && its?.total_ingresos_horas !== null)
+      ? Number(its.total_ingresos_horas)
+      : Math.max(0, totalVenta - ingresoFijo - ingresoFletes);
   }
   const esRentalIts = Boolean(its?.es_rental) || (jornadas || []).some(
     j => j.es_arriendo_rental || String(j.tipo_servicio || '').toUpperCase().includes('RENTAL')

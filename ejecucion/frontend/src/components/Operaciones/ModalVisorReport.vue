@@ -2786,11 +2786,13 @@ const esValorFijo = computed(() => {
 // Base mínima contractual (REQ-1109 / SPEC-088 INV-9: preserva 0 cuando el contrato es mensual o valor fijo)
 const baseMinima = computed(() => {
   if (esValorFijo.value) return 0
-  const raw = reportLocal.value?.horas_minimas
+  const u = String(reportLocal.value?.unidad_cobro || '').toUpperCase()
+  if (u.includes('MES')) return 0
+  const raw = reportLocal.value?.horas_minimas ?? reportLocal.value?.horas_minimas_pactadas
   if (raw !== undefined && raw !== null && String(raw).trim() !== '' && !Number.isNaN(Number(raw))) {
     return Number(raw)
   }
-  return 4.0
+  return 8.0
 })
 
 const baseMinimaTexto = computed(() => {

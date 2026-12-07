@@ -2,6 +2,21 @@
 
 Este archivo contiene el historial detallado de versiones y mejoras liberadas en los ambientes del Ecosistema GSP (Web, PWA y Backend).
 
+## [Portal Web GSP y Backend API] - Versión 2.0.21 - WP-1: Cierre Quirúrgico de Brechas G1..G6 en Report Diario, ITS, Motor Único y EDP
+- **Ambiente:** `dev` (SOLO DEV — rama `feature/etapa1-lineas-negocio`, sin pase a PROD)
+- **Fecha de Despliegue:** 2026-12-07
+- **Ruta de Despliegue:** `/var/www/html/lg-gsp-dev`, `/home/nodeadmin/proyectos/lean-services-gsp` (PM2 ID 10) y esquema PostgreSQL `sch_leangsp`
+- **Requerimientos Asociados:** `REQ-1220` (`SPEC-088 §6.6`, `SPEC-046 §13 INV-ITS-SSOT-02`, `SPEC-038 §14 INV-EDP-24`)
+- **Especificación Técnica:**
+  - **[Servicio SSOT & Motor (`clasificadorLineasComercialesService.js`, `motorValorizacionService.js`, `clasificadorLineasComerciales.test.js`)]**:
+    - Exposición de `lineasSecundariasVariables` (Casos `I9`/`I11`) y `sinMaquinaRaiz` (Casos `P1 id=31` Solo Rigger y `OTROS id=81`).
+    - Delegación lazy (sin ciclos `require`) de `esLineaEquipoEdp` y `esLineaTrasladoEdp` al clasificador SSOT; erradicación de fallbacks `|| 8` y `Math.max(1, ...)` en contratos mensuales/fijos; soporte de `itsRow` en `esValorFijoPlano` y adicionales fijos en `detalles_pdf`.
+  - **[ITS Web/PDF & Report Diario (`itsController.js`, `itsPdfService.js`, `reportDiarioController.js`, `ModalVisorReport.vue`, `ModalITS.vue`)]**:
+    - Persistencia y rehidratación de `snapshot_comercial_ssot` en `tits_informe_termino.categorias_sin_costo` preservando ortogonalidad entre `valor_fijo_principal` y `valor_adicionales_fijos` en Caso `I8` y paridad PDF sin doble conteo.
+    - Recálculo de `horas_facturables` y `horas_sobretiempo` al restaurar modalidad en `validarReportDiario` y eliminación de `4.0` hardcoded en `ModalVisorReport.vue`.
+  - **[EDP & Contabilidad (`ModalCaratulaEDP.vue`, `estadoPagoController.js`)]**:
+    - Desglose individual en `sincronizarCobroDesdeIts` para Caso `I8` (principal fijo + adicionales fijos) y Caso `I9` (secundarias variables), delegación SSOT en `buscarHorasMinimasParaReporte` y mapeo de `unidad_cobro` a etiquetas `<= 20` caracteres en `tedp_estado_pago_detalle`.
+
 ## [Portal Web GSP y Backend API] - Versión 2.0.20 - Etapa 1: Clasificador Jerárquico SSOT de Líneas Comerciales (SPEC-129) en Report Diario, ITS y EDP
 - **Ambiente:** `dev` (SOLO DEV — rama `feature/etapa1-lineas-negocio` para revisión con Jorge, sin pase a PROD)
 - **Fecha de Despliegue:** 2026-12-06

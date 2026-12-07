@@ -1691,15 +1691,35 @@ const itsController = {
             }
           });
 
+          const snapSsotGuardado = its.categorias_sin_costo?.snapshot_comercial_ssot || null;
+          const valorFijoPrincEfectivo = esValorFijoComercial
+            ? (valorFijoPactado > 0 ? valorFijoPactado : Number(snapSsotGuardado?.valor_fijo_principal || 0))
+            : 0;
+          const valorAdicFijosEfectivo = valorAdicionalesFijosPactados > 0
+            ? valorAdicionalesFijosPactados
+            : Number(snapSsotGuardado?.valor_adicionales_fijos || 0);
+          const lineasAdicEfectivas = (Array.isArray(lineasAdicionalesFijas) && lineasAdicionalesFijas.length > 0)
+            ? lineasAdicionalesFijas
+            : (Array.isArray(snapSsotGuardado?.lineas_adicionales_fijas) ? snapSsotGuardado.lineas_adicionales_fijas : []);
+
+          its.valor_fijo_principal = valorFijoPrincEfectivo;
+          its.valor_adicionales_fijos = valorAdicFijosEfectivo;
+          its.lineas_adicionales_fijas = lineasAdicEfectivas;
+          its.lineas_secundarias_variables = ssotIts.lineasSecundariasVariables || [];
+
           if (tieneLineaPorHora) {
             its.es_valor_fijo = false;
-            if (valorAdicionalesFijosPactados > 0) {
-              its.valor_fijo_pactado = valorAdicionalesFijosPactados;
+            if (valorAdicFijosEfectivo > 0) {
+              its.valor_fijo_pactado = valorAdicFijosEfectivo;
             }
-          } else if (esValorFijoComercial || its.es_valor_fijo || valorFijoPactado > 0) {
+          } else if (esValorFijoComercial || its.es_valor_fijo || valorFijoPrincEfectivo > 0 || snapSsotGuardado?.es_valor_fijo) {
             its.es_valor_fijo = true;
-            its.valor_fijo_pactado = valorFijoPactado > 0 ? valorFijoPactado : parseFloat(its.valor_fijo_pactado || its.valor_fijo || 0);
-            if (parseFloat(its.horas_minimas_pactadas || 0) === 1 && Math.abs(parseFloat(its.valor_hora_pactado || 0) - its.valor_fijo_pactado) < 1) {
+            const fijoBasePrinc = valorFijoPrincEfectivo > 0
+              ? valorFijoPrincEfectivo
+              : Math.max(0, parseFloat(its.valor_fijo_pactado || its.valor_fijo || 0) - valorAdicFijosEfectivo);
+            its.valor_fijo_principal = fijoBasePrinc;
+            its.valor_fijo_pactado = fijoBasePrinc + valorAdicFijosEfectivo;
+            if (parseFloat(its.horas_minimas_pactadas || 0) === 1 && Math.abs(parseFloat(its.valor_hora_pactado || 0) - fijoBasePrinc) < 1) {
               its.horas_minimas_pactadas = 0;
               its.valor_hora_pactado = 0;
             }
@@ -1715,7 +1735,7 @@ const itsController = {
                   const hReal = parseFloat(j.horas_reales || 0);
                   if (hReal > 0) j.horas_report = hReal;
                   if (!fijadoPrimero) {
-                    j.subtotal = its.valor_fijo_pactado;
+                    j.subtotal = fijoBasePrinc;
                     fijadoPrimero = true;
                   } else {
                     j.subtotal = 0;
@@ -1955,29 +1975,37 @@ const itsController = {
             its.total_ingresos_fletes = Number(edicionLibreMeta.total_ingresos_fletes) || 0;
             its.valor_fijo_pactado = Number(edicionLibreMeta.total_ingresos_fijo) || 0;
             its.total_ingresos_facturables = Number(edicionLibreMeta.total_ingresos_facturables) || (its.total_ingresos_horas + its.valor_fijo_pactado + its.total_ingresos_fletes);
+            its.unidad_flete_pactado = unidadFletePactado;
+            its.venta_neta_proyectada_comercial = ventaNetaProyectadaComercial;
           } else {
             its.total_horas_report = sumHrsGrua;
-            its.total_ingresos_horas = sumIngresosHoras;
+            const baseFijoPrincipal = its.es_valor_fijo ? Number(its.valor_fijo_principal || valorFijoPrincEfectivo || 0) : 0;
+            const horasOFijoPrincipal = its.es_valor_fijo
+              ? (sumIngresosHoras > 0 ? Math.min(sumIngresosHoras, baseFijoPrincipal || sumIngresosHoras) : baseFijoPrincipal)
+              : sumIngresosHoras;
+            its.total_ingresos_horas = horasOFijoPrincipal;
             its.total_ingresos_fletes = sumIngresosFletes > 0 ? sumIngresosFletes : parseFloat(its.valor_flete_pactado || valorFletePactado || 0);
             its.valor_flete_pactado = (its.valor_flete_pactado !== null && its.valor_flete_pactado !== undefined && !isNaN(parseFloat(its.valor_flete_pactado)) && parseFloat(its.valor_flete_pactado) > 0)
               ? parseFloat(its.valor_flete_pactado)
               : (valorFletePactado > 0 ? valorFletePactado : 0);
             its.unidad_flete_pactado = unidadFletePactado;
             its.venta_neta_proyectada_comercial = ventaNetaProyectadaComercial;
-            its.valor_adicionales_fijos = valorAdicionalesFijosPactados;
-            its.lineas_adicionales_fijas = lineasAdicionalesFijas;
+            its.es_valor_fijo = Boolean(its.es_valor_fijo);
+            its.valor_fijo_principal = baseFijoPrincipal;
+            its.valor_adicionales_fijos = valorAdicFijosEfectivo;
+            its.valor_fijo_pactado = baseFijoPrincipal + valorAdicFijosEfectivo;
+            its.lineas_adicionales_fijas = lineasAdicEfectivas;
+            its.lineas_secundarias_variables = ssotIts.lineasSecundariasVariables || [];
             const adicionalesYaEnJornadas = jornadas
               .filter(j => !j.es_oculta && !esJornadaTraslado(j) && j.tipo_servicio !== 'Registro de Viaje' && (
                 String(j.patente || '').toUpperCase() === 'PERSONAL' ||
-                String(j.tipo_servicio || '').toUpperCase().includes('FIJO') ||
+                (!its.es_valor_fijo && String(j.tipo_servicio || '').toUpperCase().includes('FIJO')) ||
                 String(j.tipo_servicio || '').toUpperCase().includes('PERSONAL') ||
                 String(j.tipo_servicio || '').toUpperCase().includes('RIGGER') ||
                 String(j.equipo_modelo || '').toUpperCase().includes('RIGGER')
               ))
               .reduce((acc, j) => acc + (parseFloat(j.subtotal) || 0), 0);
-            const adicionalesFijosIts = its.es_valor_fijo
-              ? 0
-              : Math.max(0, Number(its.valor_fijo_pactado || valorAdicionalesFijosPactados || 0) - adicionalesYaEnJornadas);
+            const adicionalesFijosIts = Math.max(0, Number(valorAdicFijosEfectivo || 0) - adicionalesYaEnJornadas);
             its.total_ingresos_facturables = its.total_ingresos_horas + adicionalesFijosIts + its.total_ingresos_fletes;
           }
 
@@ -1993,6 +2021,33 @@ const itsController = {
           if (its.total_ingresos_facturables > 0) {
             its.margen_porcentaje = (its.utilidad_bruta / its.total_ingresos_facturables) * 100;
           }
+        } else {
+          // ITS sellado / en revisión / aprobado / concluido: hidratar metadatos SSOT sin alterar montos persistidos
+          const snapSsotSellado = its.categorias_sin_costo?.snapshot_comercial_ssot || null;
+          const esFijoSellado = (snapSsotSellado && snapSsotSellado.es_valor_fijo !== undefined)
+            ? Boolean(snapSsotSellado.es_valor_fijo)
+            : Boolean(esValorFijoComercial);
+          const fijoPrincipalSellado = (snapSsotSellado && snapSsotSellado.valor_fijo_principal !== undefined)
+            ? Number(snapSsotSellado.valor_fijo_principal || 0)
+            : (esFijoSellado ? Number(valorFijoPactado || 0) : 0);
+          const adicFijosSellado = (snapSsotSellado && snapSsotSellado.valor_adicionales_fijos !== undefined)
+            ? Number(snapSsotSellado.valor_adicionales_fijos || 0)
+            : Number(valorAdicionalesFijosPactados || 0);
+          const fijoPactadoSellado = (snapSsotSellado && snapSsotSellado.valor_fijo_pactado !== undefined)
+            ? Number(snapSsotSellado.valor_fijo_pactado || 0)
+            : (fijoPrincipalSellado + adicFijosSellado);
+          const lineasAdicSellado = (Array.isArray(snapSsotSellado?.lineas_adicionales_fijas) && snapSsotSellado.lineas_adicionales_fijas.length > 0)
+            ? snapSsotSellado.lineas_adicionales_fijas
+            : lineasAdicionalesFijas;
+
+          its.es_valor_fijo = esFijoSellado;
+          its.valor_fijo_principal = fijoPrincipalSellado;
+          its.valor_adicionales_fijos = adicFijosSellado;
+          its.valor_fijo_pactado = fijoPactadoSellado;
+          its.lineas_adicionales_fijas = lineasAdicSellado;
+          its.lineas_secundarias_variables = ssotIts.lineasSecundariasVariables || [];
+          its.unidad_flete_pactado = its.unidad_flete_pactado || unidadFletePactado;
+          its.venta_neta_proyectada_comercial = its.venta_neta_proyectada_comercial || ventaNetaProyectadaComercial;
         }
       } else {
         // AUTO-INICIALIZAR ITS CANDIDATO (Borrador inicial relacional)
@@ -2006,9 +2061,11 @@ const itsController = {
           tipo_contexto: tipoContexto,
           horas_minimas_pactadas: (esValorFijoComercial || esSoloTraslado) ? 0 : horasMinimas,
           valor_hora_pactado: (esValorFijoComercial || esSoloTraslado) ? 0 : valorHoraPactado,
-          valor_fijo_pactado: esValorFijoComercial ? valorFijoPactado : valorAdicionalesFijosPactados,
+          valor_fijo_principal: esValorFijoComercial ? valorFijoPactado : 0,
+          valor_fijo_pactado: (esValorFijoComercial ? valorFijoPactado : 0) + valorAdicionalesFijosPactados,
           valor_adicionales_fijos: valorAdicionalesFijosPactados,
           lineas_adicionales_fijas: lineasAdicionalesFijas,
+          lineas_secundarias_variables: ssotIts.lineasSecundariasVariables || [],
           es_valor_fijo: esValorFijoComercial,
           valor_flete_pactado: valorFletePactado,
           unidad_flete_pactado: unidadFletePactado,
@@ -2016,10 +2073,10 @@ const itsController = {
           total_horas_report: 0,
           total_ingresos_horas: esValorFijoComercial ? valorFijoPactado : 0,
           total_ingresos_fletes: valorFletePactado,
-          total_ingresos_facturables: (esValorFijoComercial ? valorFijoPactado : valorAdicionalesFijosPactados) + valorFletePactado,
+          total_ingresos_facturables: (esValorFijoComercial ? valorFijoPactado : 0) + valorAdicionalesFijosPactados + valorFletePactado,
           total_costos_operacionales: 0,
-          utilidad_bruta: (esValorFijoComercial ? valorFijoPactado : valorAdicionalesFijosPactados) + valorFletePactado,
-          margen_porcentaje: ((esValorFijoComercial ? valorFijoPactado : valorAdicionalesFijosPactados) + valorFletePactado) > 0 ? 100 : 0,
+          utilidad_bruta: (esValorFijoComercial ? valorFijoPactado : 0) + valorAdicionalesFijosPactados + valorFletePactado,
+          margen_porcentaje: ((esValorFijoComercial ? valorFijoPactado : 0) + valorAdicionalesFijosPactados + valorFletePactado) > 0 ? 100 : 0,
           plantilla_tipo: tipoContexto,
           observaciones: '',
           categorias_sin_costo: {},
@@ -2258,20 +2315,18 @@ const itsController = {
           .filter(j => !j.es_oculta && esJornadaTraslado(j))
           .reduce((acc, j) => acc + (parseFloat(j.subtotal) || 0), 0);
         its.total_horas_report = sumHrs;
-        its.total_ingresos_horas = sumIngresos;
+        its.total_ingresos_horas = esValorFijoComercial ? valorFijoPactado : sumIngresos;
         its.total_ingresos_fletes = sumFletesJor > 0 ? sumFletesJor : valorFletePactado;
         const adicionalesYaEnJornadasInit = jornadas
           .filter(j => !j.es_oculta && !esJornadaTraslado(j) && j.tipo_servicio !== 'Registro de Viaje' && (
             String(j.patente || '').toUpperCase() === 'PERSONAL' ||
-            String(j.tipo_servicio || '').toUpperCase().includes('FIJO') ||
+            (!esValorFijoComercial && String(j.tipo_servicio || '').toUpperCase().includes('FIJO')) ||
             String(j.tipo_servicio || '').toUpperCase().includes('PERSONAL') ||
             String(j.tipo_servicio || '').toUpperCase().includes('RIGGER') ||
             String(j.equipo_modelo || '').toUpperCase().includes('RIGGER')
           ))
           .reduce((acc, j) => acc + (parseFloat(j.subtotal) || 0), 0);
-        const adicionalesFijosInit = its.es_valor_fijo
-          ? 0
-          : Math.max(0, Number(its.valor_fijo_pactado || valorAdicionalesFijosPactados || 0) - adicionalesYaEnJornadasInit);
+        const adicionalesFijosInit = Math.max(0, Number(valorAdicionalesFijosPactados || 0) - adicionalesYaEnJornadasInit);
         its.total_ingresos_facturables = its.total_ingresos_horas + adicionalesFijosInit + its.total_ingresos_fletes;
         its.total_costos_operacionales = sumCostoOp + sumCostoAlim;
         its.utilidad_bruta = its.total_ingresos_facturables - its.total_costos_operacionales;
@@ -2694,7 +2749,8 @@ const itsController = {
           const jornadasComercialesExistentes = (jornadas || []).filter(
             j => !j.es_oculta && !esJornadaTraslado(j) && j.tipo_servicio !== 'Registro de Viaje'
           );
-          const esItsGuardadoEnBD = Boolean(its.fecha_actualizacion || (Array.isArray(jornadas) && jornadas.length > 0));
+          const esItsSellado = Boolean(its.id_its && !['BORRADOR', 'BORRADOR_INCREMENTAL'].includes(String(its.estado_its || '').toUpperCase()));
+          const esItsGuardadoEnBD = Boolean(esItsSellado || its.fecha_actualizacion || (Array.isArray(jornadas) && jornadas.length > 0));
           if (its.es_rental && jornadasComercialesExistentes.length === 0) {
             const edpsComerciales = (liquidacion.edps_existentes || []).filter(
               e => String(e.naturaleza_edp || 'DE_COBRO').toUpperCase() !== 'INFORMATIVO' && String(e.estado_edp || '').toUpperCase() !== 'ANULADO'
@@ -2928,7 +2984,14 @@ const itsController = {
       }
       const categoriasSinCostoObj = {
         ...(cabecera.categorias_sin_costo || {}),
-        costos_guardados_usuario: true
+        costos_guardados_usuario: true,
+        snapshot_comercial_ssot: {
+          es_valor_fijo: Boolean(cabecera.es_valor_fijo),
+          valor_fijo_principal: Number(cabecera.valor_fijo_principal || 0),
+          valor_adicionales_fijos: Number(cabecera.valor_adicionales_fijos || 0),
+          valor_fijo_pactado: Number(cabecera.valor_fijo_pactado || 0),
+          lineas_adicionales_fijas: Array.isArray(cabecera.lineas_adicionales_fijas) ? cabecera.lineas_adicionales_fijas : []
+        }
       };
       // REQ-1202: Persistir payload de edición libre v1 (glosas, conductores y buckets)
       if (!categoriasSinCostoObj.edicion_libre_v1) categoriasSinCostoObj.edicion_libre_v1 = {};

@@ -1239,7 +1239,12 @@ ALTER TABLE tpry_proyecto
 
 ## 14. Desglose Multi-Fijo en Sincronización ITS $\to$ EDP — Etapa 1 (`REQ-1219`)
 
-### `INV-EDP-24`: Preservación de Líneas Fijas Individuales desde ITS (`ModalCaratulaEDP.vue`)
-1. Al ejecutar `sincronizarCobroDesdeIts` en `ModalCaratulaEDP.vue`, cuando `GET /operaciones/its/:id` entrega `lineas_adicionales_fijas[]` (ej. Rigger fijo + Canastillo fijo + otros adicionales fijos), el EDP genera **una línea individual por cada ítem** con su `descripcion`, `tipo`, `unidad`, `cantidad` y `monto_subtotal`, **prohibiéndose colapsar múltiples cobros fijos** en una única fila de `its.valor_fijo_pactado`.
+### `INV-EDP-24`: Preservación de Líneas Fijas Individuales desde ITS (`ModalCaratulaEDP.vue`) y Delegación SSOT en Motor (`REQ-1219` / `REQ-1220`)
+1. Al ejecutar `sincronizarCobroDesdeIts` en `ModalCaratulaEDP.vue`, cuando `GET /operaciones/its/:id` entrega `lineas_adicionales_fijas[]` (ej. Rigger fijo + Canastillo fijo + otros adicionales fijos), el EDP genera **una línea individual por cada ítem** con su `descripcion`, `tipo`, `unidad`, `cantidad` y `monto_subtotal`, **prohibiéndose colapsar múltiples cobros fijos** en una única fila de `its.valor_fijo_pactado`. En Caso `I8` (`its.es_valor_fijo === true` + `lineas_adicionales_fijas[]`), emite `1` fila por `valor_fijo_principal` + `N` filas individuales por `lineas_adicionales_fijas[]` (y en Caso `I9`, preserva cualquier jornada secundaria con `tarifa_hora > 0` o `lineas_secundarias_variables`).
 2. Solo si `lineas_adicionales_fijas` viene vacío (legacy) y existe `valor_fijo_pactado > 0`, se mantiene el fallback compatible de una fila fija.
+3. En `motorValorizacionService.conciliarEdpProyectoCanonica`:
+   - Delega `esLineaEquipoEdp` y `esLineaTrasladoEdp` a `clasificadorLineasComercialesService` (con `require` lazy para evitar ciclos), impidiendo que líneas de `ACCESORIO` (Canastillo), `PERSONAL` (Rigger) o `OTROS` ingresen como equipo principal aunque tengan `id_equipo`.
+   - Queda prohibido aplicar `Math.max(1, ...)` o fallbacks `|| 8` sobre pisos `0` en contratos `HRS_MES` o `VALOR_FIJO` tanto en `horas_facturables` como en `detalle_jornadas`.
+   - En `esValorFijoPlano` se reconoce `Boolean(itsRow)` como ejecución válida para servicios sin máquina raíz (`id=31` Solo Rigger, `id=81` Neumático) y el fallback `itsRow` en `detalles_pdf` preserva los adicionales fijos (`subtotalBase - ingHoras - ingFlete`).
+   - En `estadoPagoController.js` (`tedp_estado_pago_detalle.unidad_cobro`, `VARCHAR(20)`), las unidades largas se mapean a etiquetas canónicas `<= 20` caracteres sin truncar palabras a la mitad.
 

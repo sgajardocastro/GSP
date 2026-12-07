@@ -1,0 +1,796 @@
+{
+  "timestamp": "2026-12-07T00:55:06.224Z",
+  "environment": "DEV ONLY (sch_leangsp / https://servidor.leanglobal.cl/lg-gsp-dev)",
+  "req": "REQ-1220",
+  "version": "2.0.21",
+  "checks": {
+    "unit_and_require_orders": {
+      "unit_test_output": "✅ clasificadorLineasComerciales.test.js: ALL ASSERTIONS PASSED",
+      "order_clasificador_then_motor": "function function function function",
+      "order_motor_then_clasificador": "function function function function",
+      "pass": true
+    },
+    "hard_gate_and_dev_web": {
+      "dev_web_url": "https://servidor.leanglobal.cl/lg-gsp-dev/",
+      "dev_web_status": 200,
+      "dev_web_bundle_matches_dist_dev": true,
+      "tcfg_backlog": {
+        "id": 3421,
+        "codigo_req": "REQ-1220",
+        "nombre_requerimiento": "WP-1: Cierre Quirúrgico de Brechas G1..G6 en Report Diario, ITS, Motor Único y EDP",
+        "descripcion": "Consolidación SSOT (clasificadorLineasComercialesService, motorValorizacionService), persistencia snapshot_comercial_ssot en ITS, paridad PDF sin doble conteo, desglose I8/I9 en sincronizarCobroDesdeIts, recálculo horas_facturables/sobretiempo al revalidar reports y mapeo unidad_cobro <= 20 chars.",
+        "prioridad": "CRITICA",
+        "fecha_registro": "2026-12-06T03:00:00.000Z",
+        "fecha_implementacion": "2026-12-06T03:00:00.000Z",
+        "solicitado_por": null,
+        "estado": "Implementado",
+        "creado_por": null,
+        "creado_at": "2026-12-07T00:40:43.820Z",
+        "updated_at": "2026-12-07T00:40:43.820Z",
+        "adjuntos": []
+      },
+      "tcfg_releases": {
+        "id": 2168,
+        "version": "2.0.21",
+        "fecha_release": "2026-12-06T03:00:00.000Z",
+        "titulo": "WP-1: Cierre Brechas G1..G6 en Report, ITS, Motor y EDP (DEV ONLY)",
+        "tipo_release": "MINOR",
+        "descripcion_impacto": "v2.0.21 DEV ONLY: Cierre de brechas G1..G6 (snapshot_comercial_ssot, Caso I8/I9/I11/P1, eliminación fallbacks || 8 y Math.max(1,...), recálculo restauración reports y unidad_cobro <= 20 chars).",
+        "requerimientos_asociados": [
+          "REQ-1220"
+        ],
+        "publicado_por": "Sergio Gajardo",
+        "creado_at": "2026-12-07T00:40:43.820Z"
+      },
+      "pass": true
+    },
+    "brecha_g1_roundtrip": {
+      "ot_214_as_is_en_revision": {
+        "id_its": "52",
+        "estado_its": "EN_REVISION_OPERACIONES",
+        "es_valor_fijo": false,
+        "valor_fijo_principal": 0,
+        "valor_adicionales_fijos": 80000,
+        "valor_fijo_pactado": 80000,
+        "lineas_adicionales_fijas_len": 1,
+        "lineas_secundarias_variables_len": 0,
+        "total_ingresos_facturables": 1180000,
+        "snapshot_comercial_ssot_present": false,
+        "post_root_without_guardar_status": 404,
+        "finding_non_borrador_omits_ssot_fields": false,
+        "pass_non_borrador_ssot_fields": true
+      },
+      "ot_214_borrador_roundtrip": {
+        "before_save_es_valor_fijo": false,
+        "before_save_valor_adicionales_fijos": 80000,
+        "post_guardar_status": 200,
+        "post_guardar_success": true,
+        "reopen_id_its": "52",
+        "reopen_es_valor_fijo": false,
+        "reopen_valor_adicionales_fijos": 80000,
+        "reopen_valor_fijo_pactado": 80000,
+        "reopen_total_ingresos_facturables": 1180000,
+        "db_snapshot_comercial_ssot": {
+          "es_valor_fijo": false,
+          "valor_fijo_pactado": 80000,
+          "valor_fijo_principal": 0,
+          "valor_adicionales_fijos": 80000,
+          "lineas_adicionales_fijas": [
+            {
+              "tipo": "PERSONAL CERTIFICADO",
+              "unidad": "Valor Fijo",
+              "cantidad": 1,
+              "rol_nodo": "PERSONAL",
+              "subtitulo": "RIGGER",
+              "descripcion": "RIGGER CERTIFICADO",
+              "valorUnitario": 80000,
+              "monto_subtotal": 80000
+            }
+          ]
+        },
+        "pass": true
+      },
+      "ot_214_restored_identical": true,
+      "ot_232_fresh_draft_roundtrip": {
+        "pre_test_had_its": false,
+        "before_save_id_its": null,
+        "post_guardar_status": 200,
+        "created_id_its": "65",
+        "reopen_id_its": "65",
+        "reopen_es_valor_fijo": false,
+        "reopen_valor_adicionales_fijos": 60000,
+        "reopen_valor_fijo_pactado": 60000,
+        "reopen_total_ingresos_facturables": 1860000,
+        "db_snapshot_comercial_ssot": {
+          "es_valor_fijo": false,
+          "valor_fijo_pactado": 60000,
+          "valor_fijo_principal": 0,
+          "valor_adicionales_fijos": 60000,
+          "lineas_adicionales_fijas": [
+            {
+              "tipo": "PERSONAL CERTIFICADO",
+              "unidad": "Valor Fijo",
+              "cantidad": 1,
+              "rol_nodo": "PERSONAL",
+              "subtitulo": "RIGGER",
+              "descripcion": "SERVICIO DIARIO DE RIGGER CERTIFICADO",
+              "valorUnitario": 60000,
+              "monto_subtotal": 60000
+            }
+          ]
+        },
+        "pass": true
+      }
+    },
+    "brecha_g2_g3_caso_i8": {
+      "resumirParametrosComercialesOT": {
+        "esValorFijoPrincipal": true,
+        "valorFijoPrincipal": 600000,
+        "valorAdicionalesFijos": 130000,
+        "lineasAdicionalesFijas_count": 2,
+        "lineasAdicionalesFijas": [
+          {
+            "descripcion": "Rigger Fijo",
+            "subtitulo": "RIGGER",
+            "tipo": "PERSONAL CERTIFICADO",
+            "rol_nodo": "PERSONAL",
+            "unidad": "Valor Fijo",
+            "cantidad": 1,
+            "valorUnitario": 80000,
+            "monto_subtotal": 80000
+          },
+          {
+            "descripcion": "Canastillo Fijo",
+            "subtitulo": "CANASTILLO",
+            "tipo": "ACCESORIOS",
+            "rol_nodo": "ACCESORIO",
+            "unidad": "Valor Fijo",
+            "cantidad": 1,
+            "valorUnitario": 50000,
+            "monto_subtotal": 50000
+          }
+        ],
+        "valorFlete": 200000,
+        "ventaNetaProyectada": 930000
+      },
+      "conciliarEdpProyectoCanonica": {
+        "modalidad": "VALOR_FIJO",
+        "subtotal_equipos_neto": 600000,
+        "subtotal_adicionales_neto": 130000,
+        "subtotal_fletes_neto": 200000,
+        "subtotal_base": 930000,
+        "detalles_pdf": [
+          {
+            "concepto": "GRUAS TELESCOPICAS — GRUA 70 TON",
+            "subtitulo": "Grúa 70T Fijo",
+            "unidad_cobro": "Valor Fijo",
+            "cantidad": 1,
+            "cantidad_numerica": 1,
+            "precio_unitario": 600000,
+            "monto_subtotal": 600000
+          },
+          {
+            "concepto": "PERSONAL CERTIFICADO — RIGGER",
+            "subtitulo": "Rigger Fijo",
+            "unidad_cobro": "Valor Fijo",
+            "cantidad": 1,
+            "cantidad_numerica": 1,
+            "precio_unitario": 80000,
+            "monto_subtotal": 80000
+          },
+          {
+            "concepto": "ACCESORIOS — CANASTILLO",
+            "subtitulo": "Canastillo Fijo",
+            "unidad_cobro": "Valor Fijo",
+            "cantidad": 1,
+            "cantidad_numerica": 1,
+            "precio_unitario": 50000,
+            "monto_subtotal": 50000
+          },
+          {
+            "concepto": "TRASLADOS — CAMA BAJA",
+            "subtitulo": "Traslado",
+            "unidad_cobro": "TRASLADO IDA/VUELTA",
+            "cantidad": "1",
+            "cantidad_numerica": 1,
+            "precio_unitario": 200000,
+            "monto_subtotal": 200000
+          }
+        ]
+      },
+      "itsPdfService_html_extracted": {
+        "servicio_valor_fijo": "730.000",
+        "ingreso_fletes": "200.000",
+        "total_ingresos_facturables": "930.000"
+      },
+      "pass": true
+    },
+    "brechas_g4_g5_g6_witness_ots": [
+      {
+        "id_proyecto": 214,
+        "codigo": "GSP-2612-00124",
+        "descripcion": "Mixta Grua 9h $100k + Flete $200k + Rigger Fijo $80k = $1.180.000",
+        "ssot_clasificador": {
+          "modalidadCobro": "HRS_DIA",
+          "esValorFijo": false,
+          "esMensual": false,
+          "horasMinimas": 9,
+          "horasMinimasMes": null,
+          "sinMaquinaRaiz": false,
+          "horasMinimasPrincipal": 9,
+          "valorFijoPrincipal": 0,
+          "valorAdicionalesFijos": 80000,
+          "valorFlete": 200000,
+          "ventaNetaProyectada": 1180000
+        },
+        "calcularLiquidacionProyecto": {
+          "modalidad": "POR_HORA",
+          "resumen_financiero": {
+            "total_horas_facturables": 9,
+            "subtotal_equipos_neto": 900000,
+            "subtotal_fletes_neto": 200000,
+            "subtotal_adicionales_neto": 80000,
+            "subtotal_base": 1180000,
+            "total_neto": 0
+          },
+          "detalle_jornadas_count": 1,
+          "detalle_jornadas_horas_minimas_values": [
+            9
+          ],
+          "detalle_jornadas_all_horas_minimas_zero": false,
+          "detalle_jornadas_sobretiempo_matches_db_without_8h_fallback": true,
+          "db_reports_with_nonzero_sobretiempo": [],
+          "detalles_pdf": [
+            {
+              "concepto": "GRUAS TELESCOPICAS — GRUA 70 TON",
+              "subtitulo": "HORAS MINIMAS DIARIAS GRUA 70 TON",
+              "unidad_cobro": "Horas",
+              "cantidad": "9.0 hrs",
+              "cantidad_numerica": 9,
+              "precio_unitario": 100000,
+              "monto_subtotal": 900000
+            },
+            {
+              "concepto": "TRASLADOS — GRUA 70 TON",
+              "subtitulo": "TRASLADO GRUA",
+              "unidad_cobro": "TRASLADO IDA/VUELTA",
+              "cantidad": "1",
+              "cantidad_numerica": 1,
+              "precio_unitario": 200000,
+              "monto_subtotal": 200000
+            },
+            {
+              "concepto": "PERSONAL CERTIFICADO — RIGGER",
+              "subtitulo": "RIGGER CERTIFICADO",
+              "unidad_cobro": "Valor Fijo",
+              "cantidad": 1,
+              "cantidad_numerica": 1,
+              "precio_unitario": 80000,
+              "monto_subtotal": 80000
+            }
+          ]
+        },
+        "live_api": {
+          "report_contexto_status": 200,
+          "report_contexto_horas_minimas": 9,
+          "its_status": 200,
+          "its_id_its": "52",
+          "its_estado_its": "EN_REVISION_OPERACIONES",
+          "its_es_valor_fijo": false,
+          "its_valor_fijo_principal": 0,
+          "its_valor_adicionales_fijos": 80000,
+          "its_valor_fijo_pactado": 80000,
+          "its_lineas_adicionales_fijas_len": 1,
+          "its_lineas_secundarias_variables_len": 0,
+          "its_total_ingresos_facturables": "1180000.00",
+          "edp_resumen_status": 200,
+          "edp_resumen_subtotal_base": 1180000,
+          "edp_resumen_total_neto": 1180000
+        }
+      },
+      {
+        "id_proyecto": 186,
+        "codigo": "GSP-2612-00105",
+        "descripcion": "Mixta Grua 10h $295k + Flete $4.49M + Rigger Fijo $200k",
+        "ssot_clasificador": {
+          "modalidadCobro": "HRS_DIA",
+          "esValorFijo": false,
+          "esMensual": false,
+          "horasMinimas": 10,
+          "horasMinimasMes": null,
+          "sinMaquinaRaiz": false,
+          "horasMinimasPrincipal": 10,
+          "valorFijoPrincipal": 0,
+          "valorAdicionalesFijos": 200000,
+          "valorFlete": 4490000,
+          "ventaNetaProyectada": 10590000
+        },
+        "calcularLiquidacionProyecto": {
+          "modalidad": "POR_HORA",
+          "resumen_financiero": {
+            "total_horas_facturables": 27.5,
+            "subtotal_equipos_neto": 8112500,
+            "subtotal_fletes_neto": 4490000,
+            "subtotal_adicionales_neto": 200000,
+            "subtotal_base": 12802500,
+            "total_neto": 2950000
+          },
+          "detalle_jornadas_count": 3,
+          "detalle_jornadas_horas_minimas_values": [
+            10
+          ],
+          "detalle_jornadas_all_horas_minimas_zero": false,
+          "detalle_jornadas_sobretiempo_matches_db_without_8h_fallback": true,
+          "db_reports_with_nonzero_sobretiempo": [],
+          "detalles_pdf": [
+            {
+              "concepto": "GRUAS TELESCOPICAS — GRUA 250 TON",
+              "subtitulo": "HORAS MINIMAS DIARIAS GRUA 250 TON",
+              "unidad_cobro": "Horas",
+              "cantidad": "27.5 hrs",
+              "cantidad_numerica": 27.5,
+              "precio_unitario": 295000,
+              "monto_subtotal": 8112500
+            },
+            {
+              "concepto": "TRASLADOS — GRUA 250 TON",
+              "subtitulo": "TRASLADO DE GRUA ",
+              "unidad_cobro": "TRASLADO IDA/VUELTA",
+              "cantidad": "1",
+              "cantidad_numerica": 1,
+              "precio_unitario": 4490000,
+              "monto_subtotal": 4490000
+            },
+            {
+              "concepto": "PERSONAL CERTIFICADO — RIGGER",
+              "subtitulo": "Servicio de Rigger Certificado",
+              "unidad_cobro": "Valor Fijo",
+              "cantidad": 1,
+              "cantidad_numerica": 1,
+              "precio_unitario": 200000,
+              "monto_subtotal": 200000
+            }
+          ]
+        },
+        "live_api": {
+          "report_contexto_status": 200,
+          "report_contexto_horas_minimas": 10,
+          "its_status": 200,
+          "its_id_its": "60",
+          "its_estado_its": "EN_REVISION_OPERACIONES",
+          "its_es_valor_fijo": false,
+          "its_valor_fijo_principal": 0,
+          "its_valor_adicionales_fijos": 200000,
+          "its_valor_fijo_pactado": 200000,
+          "its_lineas_adicionales_fijas_len": 1,
+          "its_lineas_secundarias_variables_len": 0,
+          "its_total_ingresos_facturables": "9852500.00",
+          "edp_resumen_status": 200,
+          "edp_resumen_subtotal_base": 9852500,
+          "edp_resumen_total_neto": 9852500
+        }
+      },
+      {
+        "id_proyecto": 132,
+        "codigo": "GSP-2611-00070",
+        "descripcion": "Mixta Grua 9h $110k + Flete $1.1M + Rigger Fijo $60k = $2.150.000",
+        "ssot_clasificador": {
+          "modalidadCobro": "HRS_DIA",
+          "esValorFijo": false,
+          "esMensual": false,
+          "horasMinimas": 9,
+          "horasMinimasMes": null,
+          "sinMaquinaRaiz": false,
+          "horasMinimasPrincipal": 9,
+          "valorFijoPrincipal": 0,
+          "valorAdicionalesFijos": 60000,
+          "valorFlete": 1100000,
+          "ventaNetaProyectada": 2150000
+        },
+        "calcularLiquidacionProyecto": {
+          "modalidad": "POR_HORA",
+          "resumen_financiero": {
+            "total_horas_facturables": 9,
+            "subtotal_equipos_neto": 990000,
+            "subtotal_fletes_neto": 1100000,
+            "subtotal_adicionales_neto": 60000,
+            "subtotal_base": 2150000,
+            "total_neto": 0
+          },
+          "detalle_jornadas_count": 1,
+          "detalle_jornadas_horas_minimas_values": [
+            9
+          ],
+          "detalle_jornadas_all_horas_minimas_zero": false,
+          "detalle_jornadas_sobretiempo_matches_db_without_8h_fallback": true,
+          "db_reports_with_nonzero_sobretiempo": [],
+          "detalles_pdf": [
+            {
+              "concepto": "GRUAS TELESCOPICAS — GRUA 70 TON",
+              "subtitulo": "HORAS MINIMAS DIARIAS GRUA 70 TON CON OPERADOR Y COMBUSTIBLE",
+              "unidad_cobro": "Horas",
+              "cantidad": "9.0 hrs",
+              "cantidad_numerica": 9,
+              "precio_unitario": 110000,
+              "monto_subtotal": 990000
+            },
+            {
+              "concepto": "TRASLADOS — GRUA 70 TON",
+              "subtitulo": "TRASLADO IDA Y VUELTA GRUA 70 TON A VILLARRICA",
+              "unidad_cobro": "TRASLADO IDA/VUELTA",
+              "cantidad": "1",
+              "cantidad_numerica": 1,
+              "precio_unitario": 1100000,
+              "monto_subtotal": 1100000
+            },
+            {
+              "concepto": "PERSONAL CERTIFICADO — RIGGER",
+              "subtitulo": "Servicio de Rigger Certificado",
+              "unidad_cobro": "Valor Fijo",
+              "cantidad": 1,
+              "cantidad_numerica": 1,
+              "precio_unitario": 60000,
+              "monto_subtotal": 60000
+            }
+          ]
+        },
+        "live_api": {
+          "report_contexto_status": 200,
+          "report_contexto_horas_minimas": 9,
+          "its_status": 200,
+          "its_id_its": "33",
+          "its_estado_its": "EN_CORRECCION",
+          "its_es_valor_fijo": false,
+          "its_valor_fijo_principal": 0,
+          "its_valor_adicionales_fijos": 60000,
+          "its_valor_fijo_pactado": 60000,
+          "its_lineas_adicionales_fijas_len": 1,
+          "its_lineas_secundarias_variables_len": 0,
+          "its_total_ingresos_facturables": "2200000.00",
+          "edp_resumen_status": 200,
+          "edp_resumen_subtotal_base": 2150000,
+          "edp_resumen_total_neto": 2150000
+        }
+      },
+      {
+        "id_proyecto": 35,
+        "codigo": "GSP-2611-00006",
+        "descripcion": "Mensual 170h $70k + Rigger Fijo $1.2M + Flete $1.5M (orden invertido)",
+        "ssot_clasificador": {
+          "modalidadCobro": "HRS_MES",
+          "esValorFijo": false,
+          "esMensual": true,
+          "horasMinimas": 0,
+          "horasMinimasMes": 170,
+          "sinMaquinaRaiz": false,
+          "horasMinimasPrincipal": 170,
+          "valorFijoPrincipal": 0,
+          "valorAdicionalesFijos": 1200000,
+          "valorFlete": 1500000,
+          "ventaNetaProyectada": 14600000
+        },
+        "calcularLiquidacionProyecto": {
+          "modalidad": "POR_HORA",
+          "resumen_financiero": {
+            "total_horas_facturables": 232,
+            "subtotal_equipos_neto": 16240000,
+            "subtotal_fletes_neto": 1500000,
+            "subtotal_adicionales_neto": 1200000,
+            "subtotal_base": 18940000,
+            "total_neto": 2170000
+          },
+          "detalle_jornadas_count": 26,
+          "detalle_jornadas_horas_minimas_values": [
+            0
+          ],
+          "detalle_jornadas_all_horas_minimas_zero": true,
+          "detalle_jornadas_sobretiempo_matches_db_without_8h_fallback": true,
+          "db_reports_with_nonzero_sobretiempo": [
+            {
+              "id_reporte_avance": "56",
+              "horas_sobretiempo_db": 1
+            },
+            {
+              "id_reporte_avance": "60",
+              "horas_sobretiempo_db": 1
+            },
+            {
+              "id_reporte_avance": "67",
+              "horas_sobretiempo_db": 1
+            },
+            {
+              "id_reporte_avance": "134",
+              "horas_sobretiempo_db": 3
+            }
+          ],
+          "detalles_pdf": [
+            {
+              "concepto": "PERSONAL CERTIFICADO — RIGGER",
+              "subtitulo": "Servicio de Rigger Certificado",
+              "unidad_cobro": "Valor Fijo",
+              "cantidad": 1,
+              "cantidad_numerica": 1,
+              "precio_unitario": 1200000,
+              "monto_subtotal": 1200000
+            },
+            {
+              "concepto": "GRUAS TELESCOPICAS — GRUA 70 TON",
+              "subtitulo": "SERVICIO GRUA CERTIFICADA",
+              "unidad_cobro": "Horas",
+              "cantidad": "232.0 hrs",
+              "cantidad_numerica": 232,
+              "precio_unitario": 70000,
+              "monto_subtotal": 16240000
+            },
+            {
+              "concepto": "TRASLADOS — GRUA 70 TON",
+              "subtitulo": "TRASLADO GRUA TEMUCO A SANTIAGO Y RETORNO",
+              "unidad_cobro": "TRASLADO IDA/VUELTA",
+              "cantidad": "1",
+              "cantidad_numerica": 1,
+              "precio_unitario": 1500000,
+              "monto_subtotal": 1500000
+            }
+          ]
+        },
+        "live_api": {
+          "report_contexto_status": 200,
+          "report_contexto_horas_minimas": 0,
+          "its_status": 200,
+          "its_id_its": "37",
+          "its_estado_its": "EN_REVISION_CONTABILIDAD",
+          "its_es_valor_fijo": false,
+          "its_valor_fijo_principal": 0,
+          "its_valor_adicionales_fijos": 1200000,
+          "its_valor_fijo_pactado": 1200000,
+          "its_lineas_adicionales_fijas_len": 1,
+          "its_lineas_secundarias_variables_len": 0,
+          "its_total_ingresos_facturables": "16770000.00",
+          "edp_resumen_status": 200,
+          "edp_resumen_subtotal_base": 16770000,
+          "edp_resumen_total_neto": 16770000
+        }
+      },
+      {
+        "id_proyecto": 200,
+        "codigo": "GSP-2612-00113",
+        "descripcion": "Valor Fijo $600.000",
+        "ssot_clasificador": {
+          "modalidadCobro": "VALOR_FIJO",
+          "esValorFijo": true,
+          "esMensual": false,
+          "horasMinimas": 0,
+          "horasMinimasMes": null,
+          "sinMaquinaRaiz": false,
+          "horasMinimasPrincipal": 0,
+          "valorFijoPrincipal": 600000,
+          "valorAdicionalesFijos": 0,
+          "valorFlete": 0,
+          "ventaNetaProyectada": 600000
+        },
+        "calcularLiquidacionProyecto": {
+          "modalidad": "VALOR_FIJO",
+          "resumen_financiero": {
+            "total_horas_facturables": 1,
+            "subtotal_equipos_neto": 600000,
+            "subtotal_fletes_neto": 0,
+            "subtotal_adicionales_neto": 0,
+            "subtotal_base": 600000,
+            "total_neto": 0
+          },
+          "detalle_jornadas_count": 1,
+          "detalle_jornadas_horas_minimas_values": [
+            0
+          ],
+          "detalle_jornadas_all_horas_minimas_zero": true,
+          "detalle_jornadas_sobretiempo_matches_db_without_8h_fallback": true,
+          "db_reports_with_nonzero_sobretiempo": [],
+          "detalles_pdf": [
+            {
+              "concepto": "GRUAS TELESCOPICAS — GRUA 50 TON",
+              "subtitulo": "SERVICIO DE GRUA PARA IZAJE DE RETROEXCAVADORA EN SUCURSAL FINNING PADRE LAS CASA",
+              "unidad_cobro": "Valor Fijo",
+              "cantidad": 1,
+              "cantidad_numerica": 1,
+              "precio_unitario": 600000,
+              "monto_subtotal": 600000
+            }
+          ]
+        },
+        "live_api": {
+          "report_contexto_status": 200,
+          "report_contexto_horas_minimas": 0,
+          "its_status": 200,
+          "its_id_its": "46",
+          "its_estado_its": "EN_REVISION_OPERACIONES",
+          "its_es_valor_fijo": true,
+          "its_valor_fijo_principal": 600000,
+          "its_valor_adicionales_fijos": 0,
+          "its_valor_fijo_pactado": 600000,
+          "its_lineas_adicionales_fijas_len": 0,
+          "its_lineas_secundarias_variables_len": 0,
+          "its_total_ingresos_facturables": "600000.00",
+          "edp_resumen_status": 200,
+          "edp_resumen_subtotal_base": 600000,
+          "edp_resumen_total_neto": 600000
+        }
+      },
+      {
+        "id_proyecto": 31,
+        "codigo": "GSP-2611-00002",
+        "descripcion": "Solo Rigger Valor Fijo $300.000 (sinMaquinaRaiz)",
+        "ssot_clasificador": {
+          "modalidadCobro": "VALOR_FIJO",
+          "esValorFijo": true,
+          "esMensual": false,
+          "horasMinimas": 0,
+          "horasMinimasMes": null,
+          "sinMaquinaRaiz": true,
+          "horasMinimasPrincipal": 0,
+          "valorFijoPrincipal": 0,
+          "valorAdicionalesFijos": 300000,
+          "valorFlete": 0,
+          "ventaNetaProyectada": 300000
+        },
+        "calcularLiquidacionProyecto": {
+          "modalidad": "POR_HORA",
+          "resumen_financiero": {
+            "total_horas_facturables": 0,
+            "subtotal_equipos_neto": 0,
+            "subtotal_fletes_neto": 0,
+            "subtotal_adicionales_neto": 300000,
+            "subtotal_base": 300000,
+            "total_neto": 150000
+          },
+          "detalle_jornadas_count": 2,
+          "detalle_jornadas_horas_minimas_values": [
+            0
+          ],
+          "detalle_jornadas_all_horas_minimas_zero": true,
+          "detalle_jornadas_sobretiempo_matches_db_without_8h_fallback": true,
+          "db_reports_with_nonzero_sobretiempo": [],
+          "detalles_pdf": [
+            {
+              "concepto": "OTROS — OTROS",
+              "subtitulo": "PERSONAL CERTIFICADO (RIGGER)",
+              "unidad_cobro": "Valor Fijo",
+              "cantidad": 1,
+              "cantidad_numerica": 1,
+              "precio_unitario": 300000,
+              "monto_subtotal": 300000
+            }
+          ]
+        },
+        "live_api": {
+          "report_contexto_status": 200,
+          "report_contexto_horas_minimas": 0,
+          "its_status": 200,
+          "its_id_its": null,
+          "its_estado_its": "BORRADOR",
+          "its_es_valor_fijo": false,
+          "its_valor_fijo_principal": 0,
+          "its_valor_adicionales_fijos": 300000,
+          "its_valor_fijo_pactado": 300000,
+          "its_lineas_adicionales_fijas_len": 1,
+          "its_lineas_secundarias_variables_len": 0,
+          "its_total_ingresos_facturables": 150000,
+          "edp_resumen_status": 200,
+          "edp_resumen_subtotal_base": 300000,
+          "edp_resumen_total_neto": 300000
+        }
+      },
+      {
+        "id_proyecto": 81,
+        "codigo": "GSP-2611-00034",
+        "descripcion": "Solo OTROS Valor Fijo $200.000 (sinMaquinaRaiz)",
+        "ssot_clasificador": {
+          "modalidadCobro": "VALOR_FIJO",
+          "esValorFijo": true,
+          "esMensual": false,
+          "horasMinimas": 0,
+          "horasMinimasMes": null,
+          "sinMaquinaRaiz": true,
+          "horasMinimasPrincipal": 0,
+          "valorFijoPrincipal": 0,
+          "valorAdicionalesFijos": 200000,
+          "valorFlete": 0,
+          "ventaNetaProyectada": 200000
+        },
+        "calcularLiquidacionProyecto": {
+          "modalidad": "POR_HORA",
+          "resumen_financiero": {
+            "total_horas_facturables": 0,
+            "subtotal_equipos_neto": 0,
+            "subtotal_fletes_neto": 0,
+            "subtotal_adicionales_neto": 0,
+            "subtotal_base": 0,
+            "total_neto": 0
+          },
+          "detalle_jornadas_count": 0,
+          "detalle_jornadas_horas_minimas_values": [],
+          "detalle_jornadas_all_horas_minimas_zero": true,
+          "detalle_jornadas_sobretiempo_matches_db_without_8h_fallback": true,
+          "db_reports_with_nonzero_sobretiempo": [],
+          "detalles_pdf": [
+            {
+              "concepto": "OTROS — OTROS",
+              "subtitulo": "reparacion de neumatico grua 50 toneladas (pinchazos)",
+              "unidad_cobro": "Valor Fijo",
+              "cantidad": 1,
+              "cantidad_numerica": 1,
+              "precio_unitario": 200000,
+              "monto_subtotal": 0
+            }
+          ]
+        },
+        "live_api": {
+          "report_contexto_status": 200,
+          "report_contexto_horas_minimas": 0,
+          "its_status": 200,
+          "its_id_its": null,
+          "its_estado_its": "BORRADOR",
+          "its_es_valor_fijo": false,
+          "its_valor_fijo_principal": 0,
+          "its_valor_adicionales_fijos": 200000,
+          "its_valor_fijo_pactado": 200000,
+          "its_lineas_adicionales_fijas_len": 1,
+          "its_lineas_secundarias_variables_len": 0,
+          "its_total_ingresos_facturables": 0,
+          "edp_resumen_status": 200,
+          "edp_resumen_subtotal_base": 0,
+          "edp_resumen_total_neto": 0
+        }
+      }
+    ],
+    "g6_unidad_cobro_max20": {
+      "samples": [
+        {
+          "input": "Horas Diarias Minimas",
+          "mapped": "Hrs Diarias Min.",
+          "len": 16
+        },
+        {
+          "input": "Horas Mes Minimas",
+          "mapped": "Horas Mes Minimas",
+          "len": 17
+        },
+        {
+          "input": "Hora Efectiva",
+          "mapped": "Hora Efectiva",
+          "len": 13
+        },
+        {
+          "input": "Valor Fijo",
+          "mapped": "Valor Fijo",
+          "len": 10
+        },
+        {
+          "input": "Valor Fijo Diario",
+          "mapped": "Valor Fijo Diario",
+          "len": 17
+        },
+        {
+          "input": "Valor Fijo Mensual",
+          "mapped": "Valor Fijo Mensual",
+          "len": 18
+        },
+        {
+          "input": "TRASLADO IDA/VUELTA",
+          "mapped": "TRASLADO IDA/VUELTA",
+          "len": 19
+        },
+        {
+          "input": "Traslado Retorno",
+          "mapped": "Traslado Retorno",
+          "len": 16
+        },
+        {
+          "input": "Traslado Ida",
+          "mapped": "Traslado Ida",
+          "len": 12
+        }
+      ],
+      "all_le_20": true
+    }
+  }
+}

@@ -2691,7 +2691,11 @@ const cargarITS = async () => {
         }
         const esJornadaFijaGlobal = !esViajeOTraslado && !esFlete && esFijoDetectado;
         const esFilaFijaSecundaria = !esViajeOTraslado && !esFlete && !esFijoDetectado && String(tipoServicioNorm || '').toUpperCase().includes('FIJO');
-        const vFijo = Number(its.value.valor_fijo_pactado || its.value.valor_hora_pactado || 0);
+        const vFijoPrincipal = Number(
+          its.value.valor_fijo_principal !== undefined && its.value.valor_fijo_principal !== null
+            ? its.value.valor_fijo_principal
+            : Math.max(0, Number(its.value.valor_fijo_pactado || its.value.valor_hora_pactado || 0) - Number(its.value.valor_adicionales_fijos || 0))
+        );
         let subtotalCalc = 0;
         let tarifaCalc = tarifa;
 
@@ -2702,9 +2706,9 @@ const cargarITS = async () => {
           tarifaCalc = (j.tarifa_hora !== undefined && j.tarifa_hora !== null) ? parseFloat(j.tarifa_hora) : tarifa;
           subtotalCalc = (j.subtotal !== undefined && j.subtotal !== null) ? parseFloat(j.subtotal) : tarifaCalc;
         } else if (esJornadaFijaGlobal) {
-          tarifaCalc = vFijo > 0 ? vFijo : tarifa;
+          tarifaCalc = vFijoPrincipal > 0 ? vFijoPrincipal : tarifa;
           if (!valorFijoAsignadoLoad) {
-            subtotalCalc = vFijo > 0 ? vFijo : (parseFloat(j.subtotal) || tarifa);
+            subtotalCalc = vFijoPrincipal > 0 ? vFijoPrincipal : (parseFloat(j.subtotal) || tarifa);
             valorFijoAsignadoLoad = true;
           } else {
             subtotalCalc = 0;
@@ -3298,21 +3302,32 @@ const recalcularTotales = () => {
     if (resumenFinancieroCanonica.value.subtotal_fletes_neto !== undefined) {
       totalIngFletes = Number(resumenFinancieroCanonica.value.subtotal_fletes_neto);
     }
-    if (resumenFinancieroCanonica.value.subtotal_adicionales_neto !== undefined && Number(resumenFinancieroCanonica.value.subtotal_adicionales_neto) > 0 && !esFijo) {
-      its.value.valor_fijo_pactado = Number(resumenFinancieroCanonica.value.subtotal_adicionales_neto);
+    if (resumenFinancieroCanonica.value.subtotal_adicionales_neto !== undefined && Number(resumenFinancieroCanonica.value.subtotal_adicionales_neto) > 0) {
+      const adNeto = Number(resumenFinancieroCanonica.value.subtotal_adicionales_neto);
+      its.value.valor_adicionales_fijos = adNeto;
+      if (!esFijo) {
+        its.value.valor_fijo_pactado = adNeto;
+      }
     }
     its.value.total_horas_report = totalHrs;
     its.value.total_ingresos_horas = totalIngHoras;
     its.value.total_ingresos_fletes = totalIngFletes;
-    its.value.total_ingresos_facturables = Number(resumenFinancieroCanonica.value.total_neto || (totalIngHoras + (Number(its.value.valor_fijo_pactado) || 0) + totalIngFletes));
+    const vAdicNew = Number(its.value.valor_adicionales_fijos !== undefined ? its.value.valor_adicionales_fijos : (!esFijo ? its.value.valor_fijo_pactado : 0)) || 0;
+    its.value.total_ingresos_facturables = Number(resumenFinancieroCanonica.value.total_neto || (totalIngHoras + vAdicNew + totalIngFletes));
   } else {
     its.value.total_horas_report = totalHrs;
     if (modoAjusteIngresos.value) {
-      its.value.total_ingresos_facturables = (Number(its.value.total_ingresos_horas) || 0) + (Number(its.value.valor_fijo_pactado) || 0) + (Number(its.value.total_ingresos_fletes) || 0);
+      const vAdicManual = esFijo ? Number(its.value.valor_adicionales_fijos || 0) : Number(its.value.valor_fijo_pactado || 0);
+      its.value.total_ingresos_facturables = (Number(its.value.total_ingresos_horas) || 0) + (esFijo ? vAdicManual : (Number(its.value.valor_fijo_pactado) || 0)) + (Number(its.value.total_ingresos_fletes) || 0);
     } else {
-      // SPEC-128: En servicio de Valor Fijo, si no hay jornadas cargadas o subtotal acumuló 0, el ingreso facturable de horas es el valor_fijo_pactado
-      if (esFijo && totalIngHoras === 0 && Number(its.value.valor_fijo_pactado || 0) > 0) {
-        totalIngHoras = Number(its.value.valor_fijo_pactado);
+      // SPEC-128 / REQ-1220: En servicio de Valor Fijo, usar valor_fijo_principal para horas y sumar valor_adicionales_fijos ortogonalmente (Caso I8)
+      const fijoPrincipal = Number(
+        its.value.valor_fijo_principal !== undefined && its.value.valor_fijo_principal !== null
+          ? its.value.valor_fijo_principal
+          : (esFijo ? Math.max(0, Number(its.value.valor_fijo_pactado || 0) - Number(its.value.valor_adicionales_fijos || 0)) : 0)
+      );
+      if (esFijo && totalIngHoras === 0 && fijoPrincipal > 0) {
+        totalIngHoras = fijoPrincipal;
       }
       its.value.total_ingresos_horas = totalIngHoras;
 
@@ -3322,9 +3337,8 @@ const recalcularTotales = () => {
       } else {
         its.value.total_ingresos_fletes = parseFloat(its.value.valor_flete_pactado || 0);
       }
-      // REQ-1202: Total facturable es la suma de los 3 buckets si hay valor fijo pactado separado
-      const vFijoExtra = (!esFijo && Number(its.value.valor_fijo_pactado || 0) > 0) ? Number(its.value.valor_fijo_pactado) : 0;
-      its.value.total_ingresos_facturables = its.value.total_ingresos_horas + vFijoExtra + its.value.total_ingresos_fletes;
+      const vAdicionales = Number(its.value.valor_adicionales_fijos !== undefined ? its.value.valor_adicionales_fijos : (!esFijo ? its.value.valor_fijo_pactado : 0)) || 0;
+      its.value.total_ingresos_facturables = its.value.total_ingresos_horas + vAdicionales + its.value.total_ingresos_fletes;
     }
   }
 
