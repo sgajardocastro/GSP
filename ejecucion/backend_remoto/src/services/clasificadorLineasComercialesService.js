@@ -13,7 +13,8 @@
 const {
   normalizarUnidad,
   calcularSubtotalNodo,
-  clasificarLineaNegocio
+  clasificarLineaNegocio,
+  esCompatibleFamiliaEquipo
 } = require('./motorValorizacionService');
 
 const UNIDAD_A_CODIGO = Object.freeze({
@@ -232,17 +233,44 @@ function clasificarLineaComercial(l = {}) {
 /**
  * Resuelve el elemento principal (RAIZ) y su modalidad de cobro para Report Diario / Control en Vivo.
  */
-function resolverPrincipalYModalidadOT(jsonField = {}, targetIdEquipo = null) {
+function resolverPrincipalYModalidadOT(jsonField = {}, targetIdEquipo = null, equiposRelacionales = []) {
   const jf = typeof jsonField === 'string' ? (() => { try { return JSON.parse(jsonField || '{}'); } catch (_) { return {}; } })() : (jsonField || {});
   const lineas = obtenerLineasVigentesOT(jf);
   const clasificadas = lineas.map(l => ({ linea: l, info: clasificarLineaComercial(l) }));
   const principales = clasificadas.filter(x => x.info.es_principal_operativo);
 
   const eqIdNum = Number(targetIdEquipo || 0);
-  let elegida = eqIdNum > 0
-    ? principales.find(x => Number(x.linea.equipo_asignado_id || x.linea.id_equipo || 0) === eqIdNum)
-    : null;
+  let elegida = null;
 
+  // Prioridad 1 (SSOT Relacional): Match determinista por uid_linea_comercial en tpry_rel_equipo
+  if (eqIdNum > 0 && Array.isArray(equiposRelacionales) && equiposRelacionales.length > 0) {
+    const relMatches = equiposRelacionales.filter(r => Number((r && r.id_equipo) || 0) === eqIdNum && r && r.uid_linea_comercial);
+    const relSorted = [
+      ...relMatches.filter(r => String(r.estado_real || 'PROGRAMADO').toUpperCase() !== 'REEMPLAZADO'),
+      ...relMatches.filter(r => String(r.estado_real || 'PROGRAMADO').toUpperCase() === 'REEMPLAZADO')
+    ];
+    if (relSorted.length > 0) {
+      const uidTarget = String(relSorted[0].uid_linea_comercial).trim();
+      elegida = principales.find(x => String(x.linea._uid || x.linea.uid_linea_comercial || '').trim() === uidTarget)
+        || clasificadas.find(x => x.info.rol_nodo !== 'APOYO_OPERATIVO' && String(x.linea._uid || x.linea.uid_linea_comercial || '').trim() === uidTarget)
+        || null;
+    }
+  }
+
+  // Prioridad 2: Match por equipo_asignado_id en línea comercial
+  if (!elegida && eqIdNum > 0) {
+    elegida = principales.find(x => Number(x.linea.equipo_asignado_id || x.linea.id_equipo || 0) === eqIdNum) || null;
+  }
+
+  // Prioridad 3: Compatibilidad por familia/tonelaje desde equiposRelacionales
+  if (!elegida && eqIdNum > 0 && Array.isArray(equiposRelacionales) && typeof esCompatibleFamiliaEquipo === 'function') {
+    const eqRow = equiposRelacionales.find(r => Number((r && r.id_equipo) || 0) === eqIdNum);
+    if (eqRow && (eqRow.tipo_equipo || eqRow.modelo)) {
+      elegida = principales.find(x => esCompatibleFamiliaEquipo(x.linea, eqRow)) || null;
+    }
+  }
+
+  // Prioridad 4: Primer elemento principal operativo (fallback legacy)
   if (!elegida && principales.length > 0) {
     elegida = principales[0];
   }

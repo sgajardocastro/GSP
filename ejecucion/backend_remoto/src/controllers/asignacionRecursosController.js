@@ -279,7 +279,9 @@ const getAsignacionesEquipo = async (req, res) => {
                 re.genera_report_diario,
                 re.fecha_plan_ini,
                 re.fecha_plan_fin,
-                re.estado_real
+                re.estado_real,
+                re.uid_linea_comercial,
+                re.rol_nodo
             FROM 
                 tpry_rel_equipo re
             INNER JOIN tequ_equipo e ON re.id_equipo = e.id_equipo
@@ -301,7 +303,7 @@ const getAsignacionesEquipo = async (req, res) => {
 const crearAsignacionEquipo = async (req, res) => {
     try {
         const { id } = req.params;
-        const { id_equipo, rol_equipo, seccion_asignacion, genera_report_diario, fecha_plan_ini, fecha_plan_fin, turnos_plan, horas_plan, estado_real, id_user_creacion, json_field, observaciones } = req.body;
+        const { id_equipo, rol_equipo, seccion_asignacion, genera_report_diario, fecha_plan_ini, fecha_plan_fin, turnos_plan, horas_plan, estado_real, id_user_creacion, json_field, observaciones, uid_linea_comercial = null, rol_nodo = 'RAIZ' } = req.body;
 
         const existente = await pool.query(
             `SELECT id_rel_equipo FROM tpry_rel_equipo 
@@ -316,18 +318,20 @@ const crearAsignacionEquipo = async (req, res) => {
                  SET rol_equipo = $1, seccion_asignacion = $2, genera_report_diario = $3,
                      fecha_plan_ini = $4, fecha_plan_fin = $5, 
                      turnos_plan = $6, horas_plan = $7, observaciones = $8,
+                     uid_linea_comercial = COALESCE($10, uid_linea_comercial),
+                     rol_nodo = COALESCE($11, rol_nodo),
                      fecha_actualizacion = NOW()
                  WHERE id_rel_equipo = $9
                  RETURNING *`,
-                [rol_equipo, seccion_asignacion || 'PRINCIPAL', genera_report_diario !== undefined ? genera_report_diario : true, fecha_plan_ini, fecha_plan_fin, turnos_plan, horas_plan, observaciones, existente.rows[0].id_rel_equipo]
+                [rol_equipo, seccion_asignacion || 'PRINCIPAL', genera_report_diario !== undefined ? genera_report_diario : true, fecha_plan_ini, fecha_plan_fin, turnos_plan, horas_plan, observaciones, existente.rows[0].id_rel_equipo, uid_linea_comercial, rol_nodo]
             );
         } else {
             result = await pool.query(
                 `INSERT INTO tpry_rel_equipo 
-                (id_proyecto, id_equipo, rol_equipo, seccion_asignacion, genera_report_diario, fecha_plan_ini, fecha_plan_fin, turnos_plan, horas_plan, estado_real, id_user_creacion, json_field, observaciones)
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+                (id_proyecto, id_equipo, rol_equipo, seccion_asignacion, genera_report_diario, fecha_plan_ini, fecha_plan_fin, turnos_plan, horas_plan, estado_real, id_user_creacion, json_field, observaciones, uid_linea_comercial, rol_nodo)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
                 RETURNING *`,
-                [id, id_equipo, rol_equipo, seccion_asignacion || 'PRINCIPAL', genera_report_diario !== undefined ? genera_report_diario : true, fecha_plan_ini, fecha_plan_fin, turnos_plan, horas_plan, estado_real || 'PROGRAMADO', id_user_creacion, json_field || '{}', observaciones]
+                [id, id_equipo, rol_equipo, seccion_asignacion || 'PRINCIPAL', genera_report_diario !== undefined ? genera_report_diario : true, fecha_plan_ini, fecha_plan_fin, turnos_plan, horas_plan, estado_real || 'PROGRAMADO', id_user_creacion, json_field || '{}', observaciones, uid_linea_comercial, rol_nodo || 'RAIZ']
             );
         }
         res.status(201).json(result.rows[0]);
@@ -417,7 +421,7 @@ const guardarAsignacionOperativa = async (req, res) => {
         }
 
         // 1. Obtener asignaciones previas para respetar candado de hechos consumados
-        const prevEquiposRes = await client.query(`SELECT id_rel_equipo, id_equipo, fecha_plan_ini, fecha_plan_fin FROM tpry_rel_equipo WHERE id_proyecto = $1 AND COALESCE(estado_real, 'PROGRAMADO') = 'PROGRAMADO'`, [idPry]);
+        const prevEquiposRes = await client.query(`SELECT id_rel_equipo, id_equipo, uid_linea_comercial, rol_nodo, fecha_plan_ini, fecha_plan_fin FROM tpry_rel_equipo WHERE id_proyecto = $1 AND COALESCE(estado_real, 'PROGRAMADO') = 'PROGRAMADO'`, [idPry]);
         const prevPersonasRes = await client.query(`SELECT id_rel_persona, id_user, id_equipo, orden_turno, fecha_plan_ini, fecha_plan_fin FROM tpry_rel_persona WHERE id_proyecto = $1 AND COALESCE(estado_real, 'PROGRAMADO') = 'PROGRAMADO'`, [idPry]);
 
         // Conjunto de IDs entrantes válidos
@@ -519,6 +523,7 @@ const guardarAsignacionOperativa = async (req, res) => {
 
         // 2. Gestionar eliminación o cierre temporal de asignaciones reemplazadas respetando Hechos Consumados
         let maxFechaCorteRelevoYMD = null;
+        const corteRelevoPorUidLinea = new Map();
         for (const pEq of prevEquiposRes.rows) {
             if (!incomingEqIds.has(pEq.id_equipo)) {
                 const hasTrip = await client.query(`SELECT 1 FROM tequ_log_desplazamiento WHERE id_proyecto = $1 AND id_equipo = $2 LIMIT 1`, [idPry, pEq.id_equipo]);
@@ -532,9 +537,15 @@ const guardarAsignacionOperativa = async (req, res) => {
                 if (hasTrip.rows.length > 0 || maxRepYMD) {
                     const prevIniYMD = formatFechaYMD(pEq.fecha_plan_ini);
                     const prevFinYMD = formatFechaYMD(pEq.fecha_plan_fin);
-                    // Buscar si el equipo entrante trae una fecha_plan_ini posterior explícita
+                    // Buscar si el equipo entrante trae una fecha_plan_ini posterior explícita (aislado por uid_linea_comercial en multimáquina)
                     const nuevosPrincipales = equiposPrincipalesResueltos.filter(ep => !prevEquiposRes.rows.some(r => r.id_equipo === ep.id_equipo));
-                    const nuevoIniExplicito = nuevosPrincipales
+                    const nuevosCandidatos = nuevosPrincipales.filter(ep =>
+                        (ep.uid_linea_comercial && pEq.uid_linea_comercial)
+                            ? String(ep.uid_linea_comercial).trim() === String(pEq.uid_linea_comercial).trim()
+                            : true
+                    );
+                    const poolFechaNuevo = nuevosCandidatos.length > 0 ? nuevosCandidatos : nuevosPrincipales;
+                    const nuevoIniExplicito = poolFechaNuevo
                         .map(ep => formatFechaYMD(ep.fecha_plan_ini))
                         .filter(d => d && (!prevIniYMD || d > prevIniYMD))
                         .sort()[0] || null;
@@ -550,8 +561,15 @@ const guardarAsignacionOperativa = async (req, res) => {
                     if (prevFinYMD && corteFinYMD && corteFinYMD > prevFinYMD) {
                         corteFinYMD = prevFinYMD;
                     }
-                    if (corteFinYMD && (!maxFechaCorteRelevoYMD || corteFinYMD > maxFechaCorteRelevoYMD)) {
-                        maxFechaCorteRelevoYMD = corteFinYMD;
+                    if (corteFinYMD) {
+                        const keyCorteUid = (pEq.uid_linea_comercial && String(pEq.uid_linea_comercial).trim()) || '__LEGACY__';
+                        const prevCorteUid = corteRelevoPorUidLinea.get(keyCorteUid);
+                        if (!prevCorteUid || corteFinYMD > prevCorteUid) {
+                            corteRelevoPorUidLinea.set(keyCorteUid, corteFinYMD);
+                        }
+                        if (!maxFechaCorteRelevoYMD || corteFinYMD > maxFechaCorteRelevoYMD) {
+                            maxFechaCorteRelevoYMD = corteFinYMD;
+                        }
                     }
 
                     if (corteFinYMD) {
@@ -573,20 +591,23 @@ const guardarAsignacionOperativa = async (req, res) => {
             }
         }
 
-        // Si hubo relevo de máquina y el nuevo equipo principal traía por defecto la fecha inicial vieja de la OT, ajustar su inicio al día siguiente del corte
-        if (maxFechaCorteRelevoYMD) {
-            const diaSiguienteRelevo = shiftDateIso(maxFechaCorteRelevoYMD, 1);
-            if (diaSiguienteRelevo) {
-                for (const eqP of equiposPrincipalesResueltos) {
-                    const eraExistente = prevEquiposRes.rows.some(r => r.id_equipo === eqP.id_equipo);
+        // Si hubo relevo de máquina y el nuevo equipo principal traía por defecto la fecha inicial vieja de la OT, ajustar su inicio al día siguiente del corte (aislado por uid_linea_comercial)
+        if (corteRelevoPorUidLinea.size > 0) {
+            for (const eqP of equiposPrincipalesResueltos) {
+                const eraExistente = prevEquiposRes.rows.some(r => r.id_equipo === eqP.id_equipo);
+                const keyEqUid = (eqP.uid_linea_comercial && String(eqP.uid_linea_comercial).trim()) || '__LEGACY__';
+                const corteEspecificoYMD = corteRelevoPorUidLinea.get(keyEqUid)
+                    || (!eqP.uid_linea_comercial ? maxFechaCorteRelevoYMD : null);
+                if (!eraExistente && corteEspecificoYMD) {
+                    const diaSiguienteRelevo = shiftDateIso(corteEspecificoYMD, 1);
                     const iniEqYMD = formatFechaYMD(eqP.fecha_plan_ini || fIniDefecto);
                     const finEqYMD = formatFechaYMD(eqP.fecha_plan_fin || fFinDefecto);
-                    if (!eraExistente && iniEqYMD && iniEqYMD <= maxFechaCorteRelevoYMD && (!finEqYMD || diaSiguienteRelevo <= finEqYMD)) {
+                    if (diaSiguienteRelevo && iniEqYMD && iniEqYMD <= corteEspecificoYMD && (!finEqYMD || diaSiguienteRelevo <= finEqYMD)) {
                         eqP.fecha_plan_ini = `${diaSiguienteRelevo} 00:00:00`;
                         for (const perVal of incomingPersonasMap.values()) {
                             const iniPerYMD = formatFechaYMD(perVal.fecha_plan_ini);
                             const finPerYMD = formatFechaYMD(perVal.fecha_plan_fin);
-                            if (Number(perVal.id_equipo) === Number(eqP.id_equipo) && iniPerYMD && iniPerYMD <= maxFechaCorteRelevoYMD && (!finPerYMD || diaSiguienteRelevo <= finPerYMD)) {
+                            if (Number(perVal.id_equipo) === Number(eqP.id_equipo) && iniPerYMD && iniPerYMD <= corteEspecificoYMD && (!finPerYMD || diaSiguienteRelevo <= finPerYMD)) {
                                 perVal.fecha_plan_ini = `${diaSiguienteRelevo} 08:00:00`;
                             }
                         }
@@ -644,6 +665,8 @@ const guardarAsignacionOperativa = async (req, res) => {
             const esRolTransporteAux = /(CAMA\s*BAJA|TRACTO|CAMIONETA|FLETE|TRASLADO|ESCOLTA)/i.test(String(rol || ''));
             const seccionFinal = esRolTransporteAux ? 'TRASLADO_AUXILIAR' : 'PRINCIPAL';
             const generaRepFinal = !esRolTransporteAux;
+            const uidLinea = eqP.uid_linea_comercial ? String(eqP.uid_linea_comercial).trim().slice(0, 80) : null;
+            const rolNodo = eqP.rol_nodo ? String(eqP.rol_nodo).trim().slice(0, 30) : (esRolTransporteAux ? 'APOYO_OPERATIVO' : 'RAIZ');
 
             if (relId && prevEquiposRes.rows.some(r => r.id_rel_equipo === relId)) {
                 usedRelEquipoIds.add(relId);
@@ -651,15 +674,16 @@ const guardarAsignacionOperativa = async (req, res) => {
                     UPDATE tpry_rel_equipo 
                     SET rol_equipo = $1, seccion_asignacion = $5, genera_report_diario = $6,
                         fecha_plan_ini = $2, fecha_plan_fin = $3,
+                        uid_linea_comercial = COALESCE($7, uid_linea_comercial), rol_nodo = $8,
                         estado_real = 'PROGRAMADO', fecha_actualizacion = NOW()
                     WHERE id_rel_equipo = $4;
-                `, [rol, fIni, fFin, relId, seccionFinal, generaRepFinal]);
+                `, [rol, fIni, fFin, relId, seccionFinal, generaRepFinal, uidLinea, rolNodo]);
             } else {
                 const ins = await client.query(`
-                    INSERT INTO tpry_rel_equipo (id_proyecto, id_equipo, rol_equipo, seccion_asignacion, genera_report_diario, fecha_plan_ini, fecha_plan_fin, estado_real, id_user_creacion)
-                    VALUES ($1, $2, $3, $7, $8, $4, $5, 'PROGRAMADO', $6)
+                    INSERT INTO tpry_rel_equipo (id_proyecto, id_equipo, rol_equipo, seccion_asignacion, genera_report_diario, fecha_plan_ini, fecha_plan_fin, estado_real, id_user_creacion, uid_linea_comercial, rol_nodo)
+                    VALUES ($1, $2, $3, $7, $8, $4, $5, 'PROGRAMADO', $6, $9, $10)
                     RETURNING id_rel_equipo;
-                `, [idPry, eqId, rol, fIni, fFin, userId, seccionFinal, generaRepFinal]);
+                `, [idPry, eqId, rol, fIni, fFin, userId, seccionFinal, generaRepFinal, uidLinea, rolNodo]);
                 if (ins.rows[0]) usedRelEquipoIds.add(ins.rows[0].id_rel_equipo);
             }
         }
@@ -683,14 +707,15 @@ const guardarAsignacionOperativa = async (req, res) => {
                 await client.query(`
                     UPDATE tpry_rel_equipo 
                     SET rol_equipo = $1, seccion_asignacion = 'TRASLADO_AUXILIAR', genera_report_diario = false,
+                        rol_nodo = 'APOYO_OPERATIVO',
                         fecha_plan_ini = $2, fecha_plan_fin = $3,
                         estado_real = 'PROGRAMADO', fecha_actualizacion = NOW()
                     WHERE id_rel_equipo = $4;
                 `, [rol, fIni, fFin, relId]);
             } else {
                 const ins = await client.query(`
-                    INSERT INTO tpry_rel_equipo (id_proyecto, id_equipo, rol_equipo, seccion_asignacion, genera_report_diario, fecha_plan_ini, fecha_plan_fin, estado_real, id_user_creacion)
-                    VALUES ($1, $2, $3, 'TRASLADO_AUXILIAR', false, $4, $5, 'PROGRAMADO', $6)
+                    INSERT INTO tpry_rel_equipo (id_proyecto, id_equipo, rol_equipo, seccion_asignacion, genera_report_diario, fecha_plan_ini, fecha_plan_fin, estado_real, id_user_creacion, rol_nodo)
+                    VALUES ($1, $2, $3, 'TRASLADO_AUXILIAR', false, $4, $5, 'PROGRAMADO', $6, 'APOYO_OPERATIVO')
                     RETURNING id_rel_equipo;
                 `, [idPry, eqId, rol, fIni, fFin, userId]);
                 if (ins.rows[0]) usedRelEquipoIds.add(ins.rows[0].id_rel_equipo);
@@ -956,6 +981,8 @@ async function _obtenerResumenAsignacionesInterno(idPry, dbClient) {
             id_rel_equipo: eq.id_rel_equipo,
             id_equipo: eq.id_equipo,
             equipo_asignado_id: eq.id_equipo,
+            uid_linea_comercial: eq.uid_linea_comercial || null,
+            rol_nodo: eq.rol_nodo || 'RAIZ',
             patente: eq.patente,
             modelo: eq.modelo,
             tipo_equipo: eq.tipo_equipo,
@@ -985,6 +1012,8 @@ async function _obtenerResumenAsignacionesInterno(idPry, dbClient) {
         return {
             id_rel_equipo: eq.id_rel_equipo,
             id_equipo: eq.id_equipo,
+            uid_linea_comercial: eq.uid_linea_comercial || null,
+            rol_nodo: eq.rol_nodo || 'APOYO_OPERATIVO',
             patente: eq.patente,
             modelo: eq.modelo,
             rol_equipo: eq.rol_equipo,

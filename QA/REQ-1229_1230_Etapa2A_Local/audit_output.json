@@ -1,0 +1,134 @@
+{
+  "timestamp": "2026-12-09T01:13:23.247Z",
+  "branch": "feature/etapa2a-vinculo-cotizador",
+  "syntax_checks": [
+    {
+      "file": "ejecucion/backend_remoto/src/models/proyectoModel.js",
+      "status": "PASS"
+    },
+    {
+      "file": "ejecucion/backend_remoto/src/controllers/asignacionRecursosController.js",
+      "status": "PASS"
+    },
+    {
+      "file": "ejecucion/backend_remoto/src/services/clasificadorLineasComercialesService.js",
+      "status": "PASS"
+    },
+    {
+      "file": "ejecucion/backend_remoto/src/controllers/reportDiarioController.js",
+      "status": "PASS"
+    },
+    {
+      "file": "ejecucion/backend_remoto/src/services/reportDiarioPdfService.js",
+      "status": "PASS"
+    },
+    {
+      "file": "ejecucion/backend_remoto/src/controllers/controlVivoController.js",
+      "status": "PASS"
+    },
+    {
+      "file": "ejecucion/backend_remoto/src/controllers/itsController.js",
+      "status": "PASS"
+    },
+    {
+      "file": "ejecucion/backend_remoto/src/services/motorValorizacionService.js",
+      "status": "PASS"
+    },
+    {
+      "file": "ejecucion/backend_remoto/src/controllers/estadoPagoController.js",
+      "status": "PASS"
+    },
+    {
+      "file": "scripts/deploy_etapa2a_v2026_dev.cjs",
+      "status": "PASS"
+    }
+  ],
+  "circular_require_checks": {
+    "order_clasificador_then_motor": "PASS",
+    "order_motor_then_clasificador": "PASS"
+  },
+  "existing_test_suites": [
+    {
+      "suite": "ejecucion/backend_remoto/src/utils/__tests__/clasificadorLineasComerciales.test.js",
+      "status": "PASS",
+      "output": "✅ clasificadorLineasComerciales.test.js: ALL ASSERTIONS PASSED"
+    },
+    {
+      "suite": "ejecucion/backend_remoto/src/utils/__tests__/etapa2aVinculoCotizador.test.js",
+      "status": "PASS",
+      "output": "✅ etapa2aVinculoCotizador.test.js: ALL ASSERTIONS PASSED"
+    }
+  ],
+  "independent_qa_cases": {
+    "case_2A1_roundtrip_and_merge": {
+      "status": "PASS",
+      "diario_subtotal": 500000,
+      "mensual_subtotal": 3000000,
+      "hora_efectiva_subtotal": 480000,
+      "hrs_dia_min_subtotal": 3960000,
+      "hrs_mes_min_subtotal": 15300000,
+      "traslado_retorno_cod": "TRASLADO_RETORNO",
+      "valor_fijo_qty2_flat": 75000,
+      "merge_uid_reordered": "PASS"
+    },
+    "case_2A2_I15_same_family_inverted": {
+      "status": "PASS",
+      "craneA_subtotal": 1620000,
+      "craneB_subtotal": 900000,
+      "total_neto": 2520000,
+      "total_horas_facturables": 19
+    },
+    "case_2A2_I15_hybrid": {
+      "status": "PASS",
+      "craneA_subtotal": 900000,
+      "craneB_subtotal": 700000,
+      "total_neto": 1600000,
+      "total_horas_facturables": 9,
+      "total_horas_operadas": 14.5
+    },
+    "case_2A2_I14_relay_and_antistealing": {
+      "status": "PASS",
+      "relay_horas": 27,
+      "relay_subtotal": 3240000,
+      "relay_ids": [
+        701,
+        702
+      ],
+      "antisteal_line1_subtotal": 1080000,
+      "antisteal_line2_horas": 0,
+      "antisteal_line2_subtotal": 0
+    },
+    "case_pre_migration_resilience": {
+      "status": "PASS",
+      "modPre1": "HRS_DIA",
+      "modPre2": "VALOR_FIJO",
+      "total_neto": 1850000
+    }
+  },
+  "whitebox_inspections": {
+    "gestor_oportunidades_blocks": {
+      "block_2A1_A_formatResumenCantidadLinea": true,
+      "block_2A1_B_calcularSubtotalLinea": true,
+      "block_2A1_C_onUnidadChange": true,
+      "block_2A1_D_roundtrip_y_uid": true,
+      "block_2A2_A_linesEquiposPrincipales": true,
+      "block_2A2_B_cargarDatosCotizacion_uid_match": true,
+      "block_2A2_C_payloads_uid_y_id_rel": true,
+      "req1228_esOtValorFijoReports": true
+    },
+    "backend_hardcoded_schema_prefixes": 0,
+    "deploy_script_dev_only": {
+      "pm2_10": true,
+      "frontend_dev_path": true,
+      "schema_sch_leangsp": true,
+      "zero_prod_targets_in_code": true
+    },
+    "dist_dev_index": {
+      "exists": true,
+      "points_to_lg_gsp_dev": true,
+      "js_bundle": "index-WaGlxiP-.js",
+      "css_bundle": "index-P9Dj1Ihs.css"
+    }
+  },
+  "all_passed": true
+}

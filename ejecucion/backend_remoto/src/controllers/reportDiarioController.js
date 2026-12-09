@@ -105,7 +105,7 @@ function esUnidadFijaReport(l) {
   return u.includes('FIJO') || u.includes('GLOBAL') || u.includes('SUMA ALZADA') || u.includes('ALZADA') || d.includes('VALOR FIJO') || d.includes('SUMA ALZADA');
 }
 
-function esModalidadValorFijoOT(jsonField = {}, targetIdEquipo = null) {
+function esModalidadValorFijoOT(jsonField = {}, targetIdEquipo = null, equiposRel = []) {
   let legacyVal = false;
   try {
     const jf = typeof jsonField === 'string' ? JSON.parse(jsonField || '{}') : (jsonField || {});
@@ -142,7 +142,7 @@ function esModalidadValorFijoOT(jsonField = {}, targetIdEquipo = null) {
     }
 
     const modo = getModoClasificador();
-    const ssot = resolverPrincipalYModalidadOT(jf, targetIdEquipo);
+    const ssot = resolverPrincipalYModalidadOT(jf, targetIdEquipo, equiposRel);
     if (modo === 'SHADOW') {
       registrarShadowDiff('reportDiario.esModalidadValorFijoOT', targetIdEquipo || 'OT', { legacyVal }, { ssotVal: ssot.esValorFijo });
       return legacyVal;
@@ -154,15 +154,15 @@ function esModalidadValorFijoOT(jsonField = {}, targetIdEquipo = null) {
   return legacyVal;
 }
 
-function resolverModalidadCobroOT(jsonField = {}, targetIdEquipo = null) {
+function resolverModalidadCobroOT(jsonField = {}, targetIdEquipo = null, equiposRel = []) {
   let legacyMod = 'HRS_DIA';
   try {
     const jf = typeof jsonField === 'string' ? JSON.parse(jsonField || '{}') : (jsonField || {});
     const modo = getModoClasificador();
-    const ssot = resolverPrincipalYModalidadOT(jf, targetIdEquipo);
+    const ssot = resolverPrincipalYModalidadOT(jf, targetIdEquipo, equiposRel);
     if (modo === 'ACTIVE') return ssot.modalidadCobro;
 
-    if (esModalidadValorFijoOT(jf, targetIdEquipo)) {
+    if (esModalidadValorFijoOT(jf, targetIdEquipo, equiposRel)) {
       legacyMod = 'VALOR_FIJO';
     } else {
       const lineas = obtenerLineasOperativasVigentes(jf);
@@ -184,15 +184,15 @@ function resolverModalidadCobroOT(jsonField = {}, targetIdEquipo = null) {
   return legacyMod;
 }
 
-function resolverPisoMinimoContractualOT(jsonField = {}, targetIdEquipo = null) {
+function resolverPisoMinimoContractualOT(jsonField = {}, targetIdEquipo = null, equiposRel = []) {
   let legacyPiso = 8.0;
   try {
     const jf = typeof jsonField === 'string' ? JSON.parse(jsonField || '{}') : (jsonField || {});
     const modo = getModoClasificador();
-    const ssot = resolverPrincipalYModalidadOT(jf, targetIdEquipo);
+    const ssot = resolverPrincipalYModalidadOT(jf, targetIdEquipo, equiposRel);
     if (modo === 'ACTIVE') return ssot.horasMinimas;
 
-    if (esModalidadValorFijoOT(jf, targetIdEquipo)) {
+    if (esModalidadValorFijoOT(jf, targetIdEquipo, equiposRel)) {
       legacyPiso = 0.0;
     } else {
       const lineas = obtenerLineasOperativasVigentes(jf);
@@ -232,6 +232,23 @@ function resolverPisoMinimoContractualOT(jsonField = {}, targetIdEquipo = null) 
     console.warn('[REQ-1100] Error en resolverPisoMinimoContractualOT:', e.message);
   }
   return legacyPiso;
+}
+
+async function cargarEquiposRelacionalesOT(dbConn, idProyecto) {
+  if (!dbConn || !idProyecto) return [];
+  try {
+    const res = await dbConn.query(
+      `SELECT re.*, e.tipo_equipo, e.modelo
+       FROM tpry_rel_equipo re
+       LEFT JOIN tequ_equipo e ON re.id_equipo = e.id_equipo
+       WHERE re.id_proyecto = $1 AND COALESCE(re.estado_real, 'PROGRAMADO') != 'CANCELADO'
+       ORDER BY CASE WHEN COALESCE(re.estado_real, 'PROGRAMADO') = 'REEMPLAZADO' THEN 1 ELSE 0 END, re.id_rel_equipo DESC`,
+      [idProyecto]
+    );
+    return res.rows || [];
+  } catch (_) {
+    return [];
+  }
 }
 
 // --- SPEC-106 / REQ-1081: LIQUIDACIÓN DIARIA DE PERSONAL Y VIÁTICOS EN EL REPORT DIARIO ---
@@ -921,11 +938,12 @@ async function ejecutarRolloverJornadasProyecto(dbClient, id_proyecto) {
     [id_proyecto]
   );
 
+  const eqRelRollover = await cargarEquiposRelacionalesOT(dbClient, id_proyecto);
   for (const r of expiradasRes.rows) {
     try {
       const jf = typeof r.proyecto_json === 'string' ? JSON.parse(r.proyecto_json || '{}') : (r.proyecto_json || {});
-      const modCobro = resolverModalidadCobroOT(jf, r.id_equipo);
-      const horasMinRaw = resolverPisoMinimoContractualOT(jf, r.id_equipo);
+      const modCobro = resolverModalidadCobroOT(jf, r.id_equipo, eqRelRollover);
+      const horasMinRaw = resolverPisoMinimoContractualOT(jf, r.id_equipo, eqRelRollover);
       const horasMin = modCobro === 'VALOR_FIJO' ? 0 : horasMinRaw;
       const colacion = (r.horas_colacion !== null && r.horas_colacion !== undefined && !isNaN(Number(r.horas_colacion)))
         ? Number(r.horas_colacion)
@@ -1131,8 +1149,8 @@ async function ejecutarRolloverJornadasProyecto(dbClient, id_proyecto) {
     if (!idOp) continue;
 
     let maxDiaEq = repsEq.reduce((m, r) => Math.max(m, Number(r.dia_correlativo || 0)), 0);
-    const modCobro = resolverModalidadCobroOT(jf, idEq);
-    const horasMin = modCobro === 'VALOR_FIJO' ? 0 : resolverPisoMinimoContractualOT(jf, idEq);
+    const modCobro = resolverModalidadCobroOT(jf, idEq, eqRelRollover);
+    const horasMin = modCobro === 'VALOR_FIJO' ? 0 : resolverPisoMinimoContractualOT(jf, idEq, eqRelRollover);
 
     for (const fDia of fechasFaltantes) {
       maxDiaEq++;
@@ -1730,8 +1748,9 @@ const reportDiarioController = {
       }
 
       // Horas mínimas contractuales configuradas en la propuesta / OT (REQ-1100: cotización enviada vigente)
-      const modalidadCobro = resolverModalidadCobroOT(proyecto.json_field || {}, targetIdEquipo);
-      let horasMinimas = modalidadCobro === 'VALOR_FIJO' ? 0 : resolverPisoMinimoContractualOT(proyecto.json_field || {}, targetIdEquipo);
+      const eqRelCtx = await cargarEquiposRelacionalesOT(db, id_proyecto);
+      const modalidadCobro = resolverModalidadCobroOT(proyecto.json_field || {}, targetIdEquipo, eqRelCtx);
+      let horasMinimas = modalidadCobro === 'VALOR_FIJO' ? 0 : resolverPisoMinimoContractualOT(proyecto.json_field || {}, targetIdEquipo, eqRelCtx);
 
       // Sincronizar jornada en curso si tenía un piso antiguo o unidad incorrecta
       if (jornadaActiva && (Number(jornadaActiva.horas_minimas) !== Number(horasMinimas) || (modalidadCobro === 'VALOR_FIJO' && (jornadaActiva.unidad_cobro !== 'VALOR_FIJO' || Number(jornadaActiva.horas_facturables || 0) !== 0 || Number(jornadaActiva.horas_sobretiempo || 0) !== 0)))) {
@@ -1858,8 +1877,9 @@ const reportDiarioController = {
       try {
         const pryRes = await db.query('SELECT json_field FROM tpry_proyecto WHERE id_proyecto = $1', [id_proyecto]);
         if (pryRes.rows.length > 0) {
-          modalidadCobroOT = resolverModalidadCobroOT(pryRes.rows[0].json_field || {}, id_equipo);
-          horasMinimasOT = modalidadCobroOT === 'VALOR_FIJO' ? 0.0 : resolverPisoMinimoContractualOT(pryRes.rows[0].json_field || {}, id_equipo);
+          const eqRelIni = await cargarEquiposRelacionalesOT(db, id_proyecto);
+          modalidadCobroOT = resolverModalidadCobroOT(pryRes.rows[0].json_field || {}, id_equipo, eqRelIni);
+          horasMinimasOT = modalidadCobroOT === 'VALOR_FIJO' ? 0.0 : resolverPisoMinimoContractualOT(pryRes.rows[0].json_field || {}, id_equipo, eqRelIni);
         }
       } catch (e) {
         console.warn('Error resolviendo pisoMinimo en guardarInicioJornada:', e.message);
@@ -3094,7 +3114,9 @@ const reportDiarioController = {
 
       // Garantizar coherencia contractual del piso mínimo (lineas_servicio de la OT según Estructurador)
       let regimenOperacionalOT = 'URBANO';
+      let eqRelGuardar = [];
       try {
+        eqRelGuardar = await cargarEquiposRelacionalesOT(db, id_proyecto);
         const pryRes = await db.query('SELECT json_field FROM tpry_proyecto WHERE id_proyecto = $1', [id_proyecto]);
         if (pryRes.rows.length > 0) {
           const jfProy = pryRes.rows[0].json_field || {};
@@ -3109,7 +3131,7 @@ const reportDiarioController = {
             ? regExpOT
             : (distKmOT > 30 ? 'RURAL' : 'URBANO');
 
-          horas_minimas = resolverPisoMinimoContractualOT(jfProy, id_equipo);
+          horas_minimas = resolverPisoMinimoContractualOT(jfProy, id_equipo, eqRelGuardar);
         }
       } catch (e) {
         console.warn('Error resolviendo pisoMinimo en guardarReportDiario:', e.message);
@@ -3119,7 +3141,7 @@ const reportDiarioController = {
       try {
         const pryResMod = await db.query('SELECT json_field FROM tpry_proyecto WHERE id_proyecto = $1', [id_proyecto]);
         if (pryResMod.rows.length > 0) {
-          modalidadCobroOT = resolverModalidadCobroOT(pryResMod.rows[0].json_field || {}, id_equipo);
+          modalidadCobroOT = resolverModalidadCobroOT(pryResMod.rows[0].json_field || {}, id_equipo, eqRelGuardar);
         }
       } catch (e) {
         console.warn('Error resolviendo modalidadCobro en guardarReportDiario:', e.message);
@@ -4241,8 +4263,9 @@ const reportDiarioController = {
         const pryResMod = await db.query('SELECT json_field FROM tpry_proyecto WHERE id_proyecto = $1', [rep.id_proyecto]);
         if (pryResMod.rows.length > 0) {
           const jfMod = pryResMod.rows[0].json_field || {};
-          modalidadCobroOT = resolverModalidadCobroOT(jfMod, nuevoIdEquipo || rep.id_equipo);
-          pisoContractualOT = resolverPisoMinimoContractualOT(jfMod, nuevoIdEquipo || rep.id_equipo);
+          const eqRelVal = await cargarEquiposRelacionalesOT(db, rep.id_proyecto);
+          modalidadCobroOT = resolverModalidadCobroOT(jfMod, nuevoIdEquipo || rep.id_equipo, eqRelVal);
+          pisoContractualOT = resolverPisoMinimoContractualOT(jfMod, nuevoIdEquipo || rep.id_equipo, eqRelVal);
         }
       } catch (e) {
         console.warn('Error resolviendo modalidadCobro en validarReportDiario:', e.message);
@@ -5928,8 +5951,9 @@ const reportDiarioController = {
             : 0.0)
         : 0;
       const operadas = tieneTerminoReal ? Math.max(0, parseFloat(((diffMin - colac * 60) / 60).toFixed(2))) : 0;
-      const modalidadCobroAdmin = resolverModalidadCobroOT(proyecto?.json_field || {}, finalEqId);
-      const pisoContractualOT = resolverPisoMinimoContractualOT(proyecto?.json_field || {}, finalEqId);
+      const eqRelReg = await cargarEquiposRelacionalesOT(db, id_proyecto);
+      const modalidadCobroAdmin = resolverModalidadCobroOT(proyecto?.json_field || {}, finalEqId, eqRelReg);
+      const pisoContractualOT = resolverPisoMinimoContractualOT(proyecto?.json_field || {}, finalEqId, eqRelReg);
       const minimas = modalidadCobroAdmin === 'VALOR_FIJO'
         ? 0.0
         : ((horas_minimas !== undefined && horas_minimas !== null && String(horas_minimas).trim() !== '' && !isNaN(Number(horas_minimas)))

@@ -349,7 +349,8 @@ function buildReportDiarioHtml(data) {
 
   const legacyEsContratoMensual = !legacyEsValorFijo && (Boolean(lineaMensual) || String(report.unidad_cobro || '').toUpperCase().includes('MES'));
   const modoClsPdf = getModoClasificador();
-  const ssotPdf = resolverPrincipalYModalidadOT(jfProy, report.id_equipo);
+  const equiposRelPdf = Array.isArray(data?.equiposRelacionales) ? data.equiposRelacionales : (Array.isArray(report?.equiposRelacionales) ? report.equiposRelacionales : []);
+  const ssotPdf = resolverPrincipalYModalidadOT(jfProy, report.id_equipo, equiposRelPdf);
   if (modoClsPdf === 'SHADOW') {
     registrarShadowDiff('reportDiarioPdfService', report.id_proyecto, { legacyEsValorFijo, legacyEsContratoMensual }, { esValorFijo: ssotPdf.esValorFijo, esMensual: ssotPdf.esMensual });
   }
@@ -1018,7 +1019,23 @@ async function generarPdfReportDiario(params = {}) {
       reportResuelto = { ...reportResuelto, cliente_firma_canvas_base64: firmaDataUri };
     }
   }
-  const dataConFirma = { ...params, report: reportResuelto, reporte: reportResuelto, excluirAnexos };
+  let equiposRelacionales = Array.isArray(params.equiposRelacionales) ? params.equiposRelacionales : null;
+  if (!equiposRelacionales && reportResuelto?.id_proyecto && reportResuelto?.id_equipo && dbConn?.query) {
+    try {
+      const relRes = await dbConn.query(
+        `SELECT re.*, e.tipo_equipo, e.modelo
+         FROM tpry_rel_equipo re
+         LEFT JOIN tequ_equipo e ON re.id_equipo = e.id_equipo
+         WHERE re.id_proyecto = $1 AND COALESCE(re.estado_real, 'PROGRAMADO') != 'CANCELADO'
+         ORDER BY CASE WHEN COALESCE(re.estado_real, 'PROGRAMADO') = 'REEMPLAZADO' THEN 1 ELSE 0 END, re.id_rel_equipo DESC`,
+        [reportResuelto.id_proyecto]
+      );
+      equiposRelacionales = relRes.rows || [];
+    } catch (_) {
+      equiposRelacionales = [];
+    }
+  }
+  const dataConFirma = { ...params, report: reportResuelto, reporte: reportResuelto, equiposRelacionales: equiposRelacionales || [], excluirAnexos };
   const { anexosImagenes, anexosPdfs } = excluirAnexos
     ? { anexosImagenes: [], anexosPdfs: [] }
     : await resolverAnexosDelReporte(dataConFirma);

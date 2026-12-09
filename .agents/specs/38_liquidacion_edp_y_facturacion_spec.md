@@ -1248,3 +1248,9 @@ ALTER TABLE tpry_proyecto
    - En `esValorFijoPlano` se reconoce `Boolean(itsRow)` como ejecución válida para servicios sin máquina raíz (`id=31` Solo Rigger, `id=81` Neumático) y el fallback `itsRow` en `detalles_pdf` preserva los adicionales fijos (`subtotalBase - ingHoras - ingFlete`).
    - En `estadoPagoController.js` (`tedp_estado_pago_detalle.unidad_cobro`, `VARCHAR(20)`), las unidades largas se mapean a etiquetas canónicas `<= 20` caracteres sin truncar palabras a la mitad.
 
+
+### 14.3. Conciliación Determinista Relevo (`I14`) vs. Multimáquina (`I15`) por `uid_linea_comercial` (`REQ-1230`)
+1. **Prioridad 0 en `conciliarEdpProyectoCanonica` (`motorValorizacionService.js`) y `estadoPagoController.js`:**
+   - Al consultar `tpry_rel_equipo` (incluyendo filas `PROGRAMADO`, `FINALIZADO` y `REEMPLAZADO`), se construye `equiposIdsPorUidLinea` (`uid_linea_comercial -> Array<id_equipo>`).
+   - **Caso `I15` (Multimáquina):** Cada línea comercial vinculada por `_uid` resuelve su propio `id_equipo` en Prioridad 0 sin depender del orden en BD ni mezclar tarifas entre equipos de la misma familia o modalidades híbridas (`Horas Diarias Minimas` + `Valor Fijo`). Además, toda línea no vinculada por `uid_linea_comercial` tiene prohibido reclamar un equipo cuyo `uid_linea_comercial` apunte a otra línea presente en `lineasEquipo`.
+   - **Caso `I14` (Relevo por Falla):** Si una misma línea comercial (`uid_linea_comercial`) acumula más de un `id_equipo` (ej. `E1` `REEMPLAZADO` + `E2` `PROGRAMADO`), `obtenerDatosConsolidadosPorUidLinea(lUid)` consolida sus `horas_fact`, `horas_op`, `st` y fechas únicas bajo **1 sola línea conciliada** exponiendo `equipos_relevo_ids: eqIds`, incluso cuando ocurra dentro de una OT multimáquina.

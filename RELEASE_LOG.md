@@ -2,6 +2,22 @@
 
 Este archivo contiene el historial detallado de versiones y mejoras liberadas en los ambientes del Ecosistema GSP (Web, PWA y Backend).
 
+## [Portal Web GSP y Backend API] - Versión 2.0.26 (PREPARADA EN RAMA `feature/etapa2a-vinculo-cotizador` PARA DEPLOY DEV) - Etapa 2A: Roundtrip Idempotente Cotizador CRM (`2A.1`) + Vínculo Relacional `uid_linea_comercial` <-> Patente (`2A.2`)
+- **Ambiente:** `dev` (SOLO DEV — preparada localmente en rama `feature/etapa2a-vinculo-cotizador` para despliegue tras validación de Etapa 1; sin pase a PROD)
+- **Fecha de Preparación:** 2026-12-09
+- **Ruta de Despliegue Objetivo:** `/var/www/html/lg-gsp-dev`, `/home/nodeadmin/proyectos/lean-services-gsp` (PM2 ID 10) y esquema PostgreSQL `sch_leangsp` (`scripts/deploy_etapa2a_v2026_dev.cjs`)
+- **Requerimientos Asociados:** `REQ-1229` (`2A.1` / `SPEC-016 §29.5`), `REQ-1230` (`2A.2` / `SPEC-022 §10`, `SPEC-088 §6.8`, `SPEC-046 §13.3`, `SPEC-038 §14.3`)
+- **Especificación Técnica:**
+  - **[Paquete `2A.1` (`REQ-1229` — Roundtrip Idempotente CRM + `_uid` Estable)]**:
+    - `GestorOportunidades.vue` (`2A.1-A..D`) y `proyectoModel.js`: generación e hidratación estable de `_uid` en `crm_v1.lineas_servicio` y `lineas_operativas_vigentes`; preservación idempotente de `Valor Fijo Diario`, `Valor Fijo Mensual`, `Hora Efectiva`, `Horas Diarias Minimas`, `Horas Mes Minimas` y `TRASLADO*` sin degradación a `Valor Fijo` cantidad `1`; resumen legible sin `× 8 hrs/día` / `× 180 hrs/mes` en tarifas fijas periódicas; Prioridad 0 por `_uid` en `_mergeAsignacionesOperativas`.
+  - **[Paquete `2A.2` (`REQ-1230` — Vínculo Relacional `uid_linea_comercial` <-> Patente: Multimáquina `I15` y Relevo `I14`)]**:
+    - `scripts/deploy_etapa2a_v2026_dev.cjs`: DDL aditivo (`tpry_rel_equipo.uid_linea_comercial`, `rol_nodo`, índice por `(id_proyecto, uid_linea_comercial)`) + backfill determinista sin cruces ambiguos para `sch_leangsp`.
+    - `GestorOportunidades.vue` (`2A.2-A..C`) y `asignacionRecursosController.js`: exclusión de ítems sin patente (`OTROS`/`ACCESORIOS`) en `linesEquiposPrincipales`, envío y rehidratación por `uid_linea_comercial` y `id_rel_equipo`, y aislamiento por `uid_linea_comercial` del corte de fecha en relevos de OTs multimáquina.
+    - `clasificadorLineasComercialesService.js`, `reportDiarioController.js`, `reportDiarioPdfService.js`, `controlVivoController.js`: Prioridad 1 por `uid_linea_comercial` en `resolverPrincipalYModalidadOT` con respaldo `SELECT re.*` seguro pre-migración.
+    - `itsController.js`: Prioridad 1 por `uid_linea_comercial` en `resolverLineaEquipoComercial` y soporte de auto-inicialización para OTs multimáquina híbridas (`Horas Diarias Minimas` + `Valor Fijo`).
+    - `motorValorizacionService.js` y `estadoPagoController.js`: Prioridad 0 por `uid_linea_comercial` en `conciliarEdpProyectoCanonica`, bloqueo anti-robo de patentes vinculadas y consolidación determinista de relevos `I14` (`equipos_relevo_ids`) incluso dentro de OTs multimáquina `I15`.
+    - Pruebas offline (`ejecucion/backend_remoto/src/utils/__tests__/etapa2aVinculoCotizador.test.js` y `clasificadorLineasComerciales.test.js`): 100% PASS.
+
 ## [Portal Web GSP y Backend API] - Versión 2.0.25 (DEV ONLY) - Desacople Visual y Relacional E2E en Reports de Servicios a `Valor Fijo` (`SPEC-088 INV-10`)
 - **Ambiente:** `dev` (SOLO DEV — sin pase a PROD)
 - **Fecha de Despliegue:** 2026-12-09

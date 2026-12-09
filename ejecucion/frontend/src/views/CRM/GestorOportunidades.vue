@@ -9495,6 +9495,9 @@ const guardarCambiosAsignacion = async () => {
     try {
       const payloadOperativa = {
         equipos_principales: (linesEquiposPrincipales.value || []).map(l => ({
+          id_rel_equipo: l.id_rel_equipo || null,
+          uid_linea_comercial: (l._uid && !String(l._uid).startsWith('rel-eq-')) ? l._uid : (l.uid_linea_comercial || null),
+          rol_nodo: l.is_linea_base === false ? 'APOYO_OPERATIVO' : 'RAIZ',
           id_equipo: l.equipo_asignado_id,
           equipo_asignado_id: l.equipo_asignado_id,
           operador_asignado_id: l.operador_asignado_id,
@@ -9870,9 +9873,19 @@ const isTrasladoLine = (l) => {
          unidad === 'VIAJE'
 }
 
-// Líneas de equipo principal (excluyendo traslados que se manejan en el grupo logístico)
+const esLineaAccesorioOCobroSinPatente = (l) => {
+  if (!l || l.is_linea_base === false || l.equipo_asignado_id) return false
+  const tipo = String(l.tipo || l.categoria || '').toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim()
+  const sub = String(l.subcategoria || '').toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim()
+  const desc = String(l.descripcion || '').toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim()
+  if (tipo === 'OTROS' || tipo === 'OTRO' || tipo === 'ACCESORIOS' || tipo === 'ACCESORIO') return true
+  if (tipo === '' && (sub.includes('CANASTILLO') || sub.includes('BALANCIN') || desc.includes('ESTUDIO') || desc.includes('PERMISO'))) return true
+  return false
+}
+
+// Líneas de equipo principal (excluyendo traslados y cobros sin patente)
 const linesEquiposPrincipales = computed(() => {
-  return (linesValidas.value || []).filter(l => !isTrasladoLine(l))
+  return (linesValidas.value || []).filter(l => !isTrasladoLine(l) && !esLineaAccesorioOCobroSinPatente(l))
 })
 
 const tieneLineaTrasladoOExtra = computed(() => {
@@ -11477,6 +11490,18 @@ const agregarEquipoPrincipal = () => {
 const formatResumenCantidadLinea = (line) => {
   if (!line) return '';
   const u = String(line.unidad || '').toUpperCase().trim();
+  if (u.includes('FIJO MENSUAL')) {
+    const meses = Number(line.cantidad_meses ?? line.cantidad ?? 1) || 1;
+    return `${meses} ${meses === 1 ? 'Mes' : 'Meses'} (${line.unidad})`;
+  }
+  if (u.includes('FIJO DIARIO')) {
+    const dias = Number(line.cantidad_dias ?? line.cantidad ?? 1) || 1;
+    return `${dias} ${dias === 1 ? 'Día' : 'Días'} (${line.unidad})`;
+  }
+  if (u === 'HORA EFECTIVA' || u === 'HORAS EFECTIVAS') {
+    const hrs = Number(line.cantidad_horas ?? line.cantidad ?? 1) || 1;
+    return `${hrs} hrs (${line.unidad})`;
+  }
   if (u.includes('MES')) {
     const meses = Number(line.cantidad_meses ?? line.cantidad ?? 1) || 1;
     const hrs = Number(line.cantidad_horas ?? line.pisoMinimo ?? 180) || 180;
@@ -13960,6 +13985,10 @@ const calcularSubtotalLinea = (line) => {
     const horas = Number(line.cantidad_horas !== undefined ? line.cantidad_horas : line.pisoMinimo) || 180
     return meses * horas * val
   }
+  if (unidad === 'HORA EFECTIVA' || unidad === 'HORAS EFECTIVAS') {
+    const horas = Number(line.cantidad_horas !== undefined && line.cantidad_horas !== null ? line.cantidad_horas : line.cantidad) || 1
+    return horas * val
+  }
   const cant = Number(line.cantidad) || 1
   return cant * val
 }
@@ -13983,6 +14012,12 @@ const onUnidadChange = (line) => {
     line.cantidad_dias = null
     line.cantidad_meses = null
     line.cantidad_horas = null
+    line.pisoMinimo = 0
+  } else if (line.unidad === 'Hora Efectiva') {
+    if (!line.cantidad_horas || line.cantidad_horas < 1) line.cantidad_horas = Number(line.cantidad) || 1
+    line.cantidad = line.cantidad_horas
+    line.cantidad_dias = null
+    line.cantidad_meses = null
     line.pisoMinimo = 0
   } else if (line.unidad === 'Horas Diarias Minimas') {
     if (!line.cantidad_dias || line.cantidad_dias < 1) line.cantidad_dias = 1
@@ -14127,9 +14162,12 @@ const enviarCotizacionPorCorreo = async () => {
   }
 }
 
+const generarUidLineaComercial = () => `lin-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`
+
 const agregarLinea = () => {
   if (isBloqueadoComercial.value) return
   lines.value.push({ 
+    _uid: generarUidLineaComercial(),
     tipo: '', 
     subcategoria: '', 
     descripcion: '', 
@@ -14251,6 +14289,7 @@ const esEstructuraValidaParaCaso = computed(() => {
 const asegurarLineaGruaBase = () => {
   if (!tieneLineaGrua.value) {
     lines.value.unshift({
+      _uid: generarUidLineaComercial(),
       tipo: 'GRUAS TELESCOPICAS',
       subcategoria: 'GRUA 75 TON',
       descripcion: '',
@@ -14312,6 +14351,7 @@ const aplicarConfiguracionCaso = (casoParam = null) => {
     // Caso 2: Grúa + Traslado Grúa (subcategoría de la grúa seleccionada, ej: GRUA 75 TON)
     lines.value = lines.value.filter(l => l.tipo !== 'TRASLADOS')
     lines.value.push({
+      _uid: generarUidLineaComercial(),
       tipo: 'TRASLADOS',
       subcategoria: subcategoriaGrua,
       descripcion: `Traslado Grúa ${subcategoriaGrua} (Tarifa plana urbana)`,
@@ -14326,6 +14366,7 @@ const aplicarConfiguracionCaso = (casoParam = null) => {
     // Caso 3: Grúa + Flete Grúa (subcategoría de la grúa seleccionada, ej: GRUA 75 TON)
     lines.value = lines.value.filter(l => l.tipo !== 'TRASLADOS')
     lines.value.push({
+      _uid: generarUidLineaComercial(),
       tipo: 'TRASLADOS',
       subcategoria: subcategoriaGrua,
       descripcion: `Flete / Traslado Grúa ${subcategoriaGrua} (${km} km ida)`,
@@ -14341,6 +14382,7 @@ const aplicarConfiguracionCaso = (casoParam = null) => {
     lines.value = lines.value.filter(l => l.tipo !== 'TRASLADOS')
     // 1er Traslado: Grúa asociada
     lines.value.push({
+      _uid: generarUidLineaComercial(),
       tipo: 'TRASLADOS',
       subcategoria: subcategoriaGrua,
       descripcion: `Flete / Traslado Grúa ${subcategoriaGrua} (${km} km ida)`,
@@ -14353,6 +14395,7 @@ const aplicarConfiguracionCaso = (casoParam = null) => {
     })
     // 2do Traslado: Contrapesos (forma actual, libre para seleccionar cama baja, tracto, etc.)
     lines.value.push({
+      _uid: generarUidLineaComercial(),
       tipo: 'TRASLADOS',
       subcategoria: 'CAMA BAJA',
       descripcion: `Traslado Contrapesos Cama Baja (${km} km ida)`,
@@ -14368,6 +14411,7 @@ const aplicarConfiguracionCaso = (casoParam = null) => {
     // Si la canasta está vacía, propone una línea de flete base; si ya tiene líneas, las respeta
     if (!lines.value || lines.value.length === 0) {
       lines.value.push({
+        _uid: generarUidLineaComercial(),
         tipo: 'TRASLADOS',
         subcategoria: 'CAMA BAJA',
         descripcion: `Flete / Traslado Especial (${km > 0 ? km + ' km' : 'Tarifa convenida'})`,
@@ -14442,6 +14486,7 @@ watch(() => opportunity.value.requiere_prevencionista, (newVal) => {
     const hasPrev = lines.value.some(l => isPersonalLine(l) && String(l.subcategoria || '').toUpperCase().includes('PREVENCIONISTA'))
     if (!hasPrev) {
       lines.value.push({ 
+        _uid: generarUidLineaComercial(),
         tipo: 'PERSONAL CERTIFICADO', subcategoria: 'PREVENCIONISTA', descripcion: 'Servicio de Prevencionista Certificado', 
         cantidad: 1, unidad: 'Diario', valorUnitario: 0 
       })
@@ -14665,7 +14710,7 @@ const cargarDatosCotizacion = async () => {
               }
               return true
             })
-            lines.value = lineasLimpias.map(l => {
+            lines.value = lineasLimpias.map((l, lineIdx) => {
               const {
                 equipo_asignado_id: _discardEq,
                 operador_asignado_id: _discardOp,
@@ -14673,11 +14718,15 @@ const cargarDatosCotizacion = async () => {
                 rigger_asignado_id: _discardRig,
                 ...cleanL
               } = l
+              const rawExistingUid = String(cleanL._uid || cleanL.uid_linea_comercial || '').trim()
+              const stableUid = (rawExistingUid && !rawExistingUid.startsWith('rel-eq-'))
+                ? rawExistingUid
+                : `lin-${targetId || 'new'}-${lineIdx}`
               let mappedUnidad = cleanL.unidad
-              let pisoMin = Number(cleanL.pisoMinimo) || 0
+              const uNorm = String(mappedUnidad || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase()
               let mappedTipo = cleanL.tipo || ''
               const norm = String(mappedTipo).normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toUpperCase()
-              if (norm === 'EQUIPO (GRUA)' || norm === 'GRUA' || norm === 'GRUAS TELESCOPICAS' || norm === 'GRUA TELESCOPICA' || norm === 'GRÚAS TELESCÓPICAS' || norm === 'GRÚA TELESCÓPICA') {
+              if (norm === 'EQUIPO (GRUA)' || norm === 'GRUA' || norm === 'GRUAS TELESCOPICAS' || norm === 'GRUA TELESCOPICA') {
                 mappedTipo = 'GRUAS TELESCOPICAS'
               } else if (norm === 'CAMION PLUMA' || norm === 'CAMIONES PLUMA' || norm === 'CAMION' || norm === 'CAMIONES') {
                 mappedTipo = 'CAMIONES'
@@ -14699,87 +14748,102 @@ const cargarDatosCotizacion = async () => {
                 mappedTipo = 'OTROS'
               }
 
-              if (mappedUnidad === 'Horas' || mappedUnidad === 'Diario' || mappedUnidad === 'Jornada' || mappedUnidad === 'Horas Diarias Minimas') {
-                mappedUnidad = 'Horas Diarias Minimas'
-                let dias = Number(cleanL.cantidad_dias || cleanL.cantidad) || 1
-                let horas = Number(cleanL.cantidad_horas || cleanL.pisoMinimo) || 8
+              const valUnitNorm = Number(cleanL.valor_unitario !== undefined ? cleanL.valor_unitario : cleanL.valorUnitario) || 0
+              const baseFields = {
+                ...cleanL,
+                _uid: stableUid,
+                equipo_asignado_id: '',
+                operador_asignado_id: '',
+                rigger_asignado_id: '',
+                turnos_operadores: [],
+                tipo: mappedTipo,
+                valorUnitario: valUnitNorm,
+                valor_unitario: valUnitNorm
+              }
+
+              if (uNorm === 'VALOR FIJO DIARIO' || uNorm.includes('FIJO DIARIO') || uNorm.includes('DIAS CORRIDOS')) {
+                const dias = Math.max(1, Number(cleanL.cantidad_dias ?? cleanL.cantidad) || 1)
                 return {
-                  ...cleanL,
-                  equipo_asignado_id: '',
-                  operador_asignado_id: '',
-                  rigger_asignado_id: '',
-                  turnos_operadores: [],
-                  tipo: mappedTipo,
-                  unidad: mappedUnidad,
+                  ...baseFields,
+                  unidad: 'Valor Fijo Diario',
+                  cantidad_dias: dias,
+                  cantidad_meses: null,
+                  cantidad_horas: null,
+                  cantidad: dias,
+                  pisoMinimo: 0
+                }
+              } else if (uNorm === 'VALOR FIJO MENSUAL' || uNorm.includes('FIJO MENSUAL') || uNorm.includes('BASE 30')) {
+                const meses = Math.max(1, Number(cleanL.cantidad_meses ?? cleanL.cantidad) || 1)
+                return {
+                  ...baseFields,
+                  unidad: 'Valor Fijo Mensual',
+                  cantidad_dias: null,
+                  cantidad_meses: meses,
+                  cantidad_horas: null,
+                  cantidad: meses,
+                  pisoMinimo: 0
+                }
+              } else if (uNorm === 'HORA EFECTIVA' || uNorm === 'HORAS EFECTIVAS') {
+                const horas = Math.max(1, Number(cleanL.cantidad_horas ?? cleanL.cantidad) || 1)
+                return {
+                  ...baseFields,
+                  unidad: 'Hora Efectiva',
+                  cantidad_dias: null,
+                  cantidad_meses: null,
+                  cantidad_horas: horas,
+                  cantidad: horas,
+                  pisoMinimo: 0
+                }
+              } else if (mappedUnidad === 'Horas' || mappedUnidad === 'Diario' || mappedUnidad === 'Jornada' || mappedUnidad === 'Horas Diarias Minimas' || uNorm === 'HORAS DIARIAS MINIMAS') {
+                const dias = Number(cleanL.cantidad_dias || cleanL.cantidad) || 1
+                const horas = Number(cleanL.cantidad_horas || cleanL.pisoMinimo) || 8
+                return {
+                  ...baseFields,
+                  unidad: 'Horas Diarias Minimas',
                   cantidad_dias: dias,
                   cantidad_horas: horas,
                   cantidad: dias,
-                  pisoMinimo: horas,
-                  valorUnitario: Number(cleanL.valor_unitario !== undefined ? cleanL.valor_unitario : cleanL.valorUnitario) || 0,
-                  valor_unitario: Number(cleanL.valor_unitario !== undefined ? cleanL.valor_unitario : cleanL.valorUnitario) || 0
+                  pisoMinimo: horas
                 }
-              } else if (mappedUnidad === 'Mensual' || mappedUnidad === 'Horas Mensuales Minimas' || mappedUnidad === 'Horas Mes Minimas') {
-                mappedUnidad = 'Horas Mes Minimas'
-                let meses = Number(cleanL.cantidad_meses || cleanL.cantidad) || 1
-                let horas = Number(cleanL.cantidad_horas || cleanL.pisoMinimo) || 180
+              } else if (mappedUnidad === 'Mensual' || mappedUnidad === 'Horas Mensuales Minimas' || mappedUnidad === 'Horas Mes Minimas' || uNorm === 'HORAS MES MINIMAS') {
+                const meses = Number(cleanL.cantidad_meses || cleanL.cantidad) || 1
+                const horas = Number(cleanL.cantidad_horas || cleanL.pisoMinimo) || 180
                 return {
-                  ...cleanL,
-                  equipo_asignado_id: '',
-                  operador_asignado_id: '',
-                  rigger_asignado_id: '',
-                  turnos_operadores: [],
-                  tipo: mappedTipo,
-                  unidad: mappedUnidad,
+                  ...baseFields,
+                  unidad: 'Horas Mes Minimas',
                   cantidad_meses: meses,
                   cantidad_horas: horas,
                   cantidad: meses,
-                  pisoMinimo: horas,
-                  valorUnitario: Number(cleanL.valor_unitario !== undefined ? cleanL.valor_unitario : cleanL.valorUnitario) || 0,
-                  valor_unitario: Number(cleanL.valor_unitario !== undefined ? cleanL.valor_unitario : cleanL.valorUnitario) || 0
+                  pisoMinimo: horas
                 }
-              } else if (mappedUnidad === 'Flete' || mappedUnidad === 'Viaje' || mappedUnidad === 'Traslados' || mappedUnidad === 'Traslado' || (typeof mappedUnidad === 'string' && mappedUnidad.toUpperCase().includes('TRASLADO'))) {
-                if (typeof mappedUnidad === 'string' && mappedUnidad.toUpperCase().includes('IDA/VUELTA')) {
+              } else if (mappedUnidad === 'Flete' || mappedUnidad === 'Viaje' || mappedUnidad === 'Traslados' || mappedUnidad === 'Traslado' || uNorm.includes('TRASLADO')) {
+                if (uNorm.includes('IDA/VUELTA') || uNorm.includes('IDA Y VUELTA')) {
                   mappedUnidad = 'TRASLADO IDA/VUELTA'
-                } else if (typeof mappedUnidad === 'string' && mappedUnidad.toUpperCase().includes('RETORNO')) {
+                } else if (uNorm.includes('RETORNO') || uNorm.includes('VUELTA')) {
                   mappedUnidad = 'TRASLADO RETORNO'
-                } else if (typeof mappedUnidad === 'string' && mappedUnidad.toUpperCase().includes('IDA')) {
+                } else if (uNorm.includes('IDA')) {
                   mappedUnidad = 'TRASLADO IDA'
                 } else {
                   mappedUnidad = 'TRASLADO IDA/VUELTA'
                 }
                 return {
-                  ...cleanL,
-                  equipo_asignado_id: '',
-                  operador_asignado_id: '',
-                  rigger_asignado_id: '',
-                  turnos_operadores: [],
-                  tipo: mappedTipo,
+                  ...baseFields,
                   unidad: mappedUnidad,
-                  cantidad: 1,
+                  cantidad: Math.max(1, Number(cleanL.cantidad) || 1),
                   cantidad_dias: null,
                   cantidad_meses: null,
                   cantidad_horas: null,
-                  pisoMinimo: 0,
-                  valorUnitario: Number(cleanL.valor_unitario !== undefined ? cleanL.valor_unitario : cleanL.valorUnitario) || 0,
-                  valor_unitario: Number(cleanL.valor_unitario !== undefined ? cleanL.valor_unitario : cleanL.valorUnitario) || 0
+                  pisoMinimo: 0
                 }
               } else {
-                mappedUnidad = 'Valor Fijo'
                 return {
-                  ...cleanL,
-                  equipo_asignado_id: '',
-                  operador_asignado_id: '',
-                  rigger_asignado_id: '',
-                  turnos_operadores: [],
-                  tipo: mappedTipo,
-                  unidad: mappedUnidad,
-                  cantidad: 1,
+                  ...baseFields,
+                  unidad: 'Valor Fijo',
+                  cantidad: Math.max(1, Number(cleanL.cantidad) || 1),
                   cantidad_dias: null,
                   cantidad_meses: null,
                   cantidad_horas: null,
-                  pisoMinimo: 0,
-                  valorUnitario: Number(cleanL.valor_unitario !== undefined ? cleanL.valor_unitario : cleanL.valorUnitario) || 0,
-                  valor_unitario: Number(cleanL.valor_unitario !== undefined ? cleanL.valor_unitario : cleanL.valorUnitario) || 0
+                  pisoMinimo: 0
                 }
               }
             })
@@ -15242,6 +15306,7 @@ const cargarDatosCotizacion = async () => {
             const resumen = resResumen.data
             // A. Equipos Principales y Tripulaciones Directas (Operador Titular, Rigger y Turnos)
             if (Array.isArray(resumen.equipos_principales) && resumen.equipos_principales.length > 0) {
+              const claimedLineRefs = new Set()
               resumen.equipos_principales.forEach((eqRel, idx) => {
                 const idEq = eqRel.id_equipo || eqRel.equipo_asignado_id
                 if (idx === 0) {
@@ -15252,11 +15317,25 @@ const cargarDatosCotizacion = async () => {
                     opportunity.value.requiere_rigger = true
                   }
                 }
-                let targetLine = (linesEquiposPrincipales.value || [])[idx]
+                const principalesUI = linesEquiposPrincipales.value || []
+                let targetLine = null
+                if (eqRel.uid_linea_comercial) {
+                  targetLine = principalesUI.find(l => !claimedLineRefs.has(l) && String(l._uid || l.uid_linea_comercial || '') === String(eqRel.uid_linea_comercial)) || null
+                }
+                if (!targetLine && idEq) {
+                  targetLine = principalesUI.find(l => !claimedLineRefs.has(l) && Number(l.equipo_asignado_id || 0) === Number(idEq)) || null
+                }
+                if (!targetLine && !eqRel.uid_linea_comercial) {
+                  const candIdx = principalesUI[idx]
+                  if (candIdx && !claimedLineRefs.has(candIdx)) targetLine = candIdx
+                  if (!targetLine) targetLine = principalesUI.find(l => !claimedLineRefs.has(l) && !l.equipo_asignado_id) || null
+                }
+                if (targetLine) claimedLineRefs.add(targetLine)
                 if (!targetLine) {
                   const currentLines = Array.isArray(lines.value) ? lines.value : []
                   targetLine = {
-                    _uid: `rel-eq-${eqRel.id_equipo || idx}`,
+                    id_rel_equipo: eqRel.id_rel_equipo || null,
+                    _uid: eqRel.uid_linea_comercial || `rel-eq-${eqRel.id_equipo || idx}`,
                     tipo: eqRel.tipo_equipo || 'GRUAS TELESCOPICAS',
                     subcategoria: eqRel.modelo || 'Grúa Principal',
                     descripcion: eqRel.rol_equipo || `${eqRel.tipo_equipo || 'Grúa'} ${eqRel.modelo || ''}`.trim(),
@@ -15284,7 +15363,12 @@ const cargarDatosCotizacion = async () => {
                   }
                   currentLines.push(targetLine)
                   lines.value = currentLines
+                  claimedLineRefs.add(targetLine)
                 } else {
+                  if (eqRel.id_rel_equipo) targetLine.id_rel_equipo = eqRel.id_rel_equipo
+                  if (eqRel.uid_linea_comercial && (!targetLine._uid || String(targetLine._uid).startsWith('rel-eq-'))) {
+                    targetLine._uid = eqRel.uid_linea_comercial
+                  }
                   if (idEq) targetLine.equipo_asignado_id = idEq
                   if (eqRel.operador_asignado_id) targetLine.operador_asignado_id = eqRel.operador_asignado_id
                   if (eqRel.rigger_asignado_id) targetLine.rigger_asignado_id = eqRel.rigger_asignado_id
@@ -17793,6 +17877,9 @@ const confirmarAsignacionOT = async () => {
     // Construcción del Payload Relacional Atómico Único (SSOT PostgreSQL)
     const payloadOperativa = {
       equipos_principales: (linesEquiposPrincipales.value || []).map(l => ({
+        id_rel_equipo: l.id_rel_equipo || null,
+        uid_linea_comercial: (l._uid && !String(l._uid).startsWith('rel-eq-')) ? l._uid : (l.uid_linea_comercial || null),
+        rol_nodo: l.is_linea_base === false ? 'APOYO_OPERATIVO' : 'RAIZ',
         id_equipo: l.equipo_asignado_id,
         equipo_asignado_id: l.equipo_asignado_id,
         operador_asignado_id: l.operador_asignado_id,
@@ -18734,6 +18821,9 @@ const generarPDFOT = async () => {
     // Sincronización relacional estricta previa a la compilación del PDF oficial
     const payloadOperativa = {
       equipos_principales: (linesEquiposPrincipales.value || []).map(l => ({
+        id_rel_equipo: l.id_rel_equipo || null,
+        uid_linea_comercial: (l._uid && !String(l._uid).startsWith('rel-eq-')) ? l._uid : (l.uid_linea_comercial || null),
+        rol_nodo: l.is_linea_base === false ? 'APOYO_OPERATIVO' : 'RAIZ',
         id_equipo: l.equipo_asignado_id,
         equipo_asignado_id: l.equipo_asignado_id,
         operador_asignado_id: l.operador_asignado_id,

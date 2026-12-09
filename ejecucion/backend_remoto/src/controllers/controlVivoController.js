@@ -317,14 +317,14 @@ const controlVivoController = {
         pool.query(`SELECT id_equipo, patente, modelo, marca, tipo_equipo FROM ${SCHEMA}.tequ_equipo`),
         pIds.length > 0
           ? pool.query(`
-              SELECT id_proyecto, id_equipo, rol_equipo, estado_real, activo, seccion_asignacion, genera_report_diario,
-                     to_char(fecha_plan_ini AT TIME ZONE 'America/Santiago', 'YYYY-MM-DD') AS fecha_ini_cl,
-                     to_char(fecha_plan_fin AT TIME ZONE 'America/Santiago', 'YYYY-MM-DD') AS fecha_fin_cl
-              FROM ${SCHEMA}.tpry_rel_equipo
-              WHERE id_proyecto = ANY($1)
-                AND COALESCE(activo, true) = true
-                AND COALESCE(estado_real, 'PROGRAMADO') != 'CANCELADO'
-              ORDER BY fecha_plan_ini ASC NULLS LAST, id_rel_equipo ASC
+              SELECT re.*,
+                     to_char(re.fecha_plan_ini AT TIME ZONE 'America/Santiago', 'YYYY-MM-DD') AS fecha_ini_cl,
+                     to_char(re.fecha_plan_fin AT TIME ZONE 'America/Santiago', 'YYYY-MM-DD') AS fecha_fin_cl
+              FROM ${SCHEMA}.tpry_rel_equipo re
+              WHERE re.id_proyecto = ANY($1)
+                AND COALESCE(re.activo, true) = true
+                AND COALESCE(re.estado_real, 'PROGRAMADO') != 'CANCELADO'
+              ORDER BY re.fecha_plan_ini ASC NULLS LAST, re.id_rel_equipo ASC
             `, [pIds])
           : { rows: [] },
         pIds.length > 0
@@ -2205,10 +2205,19 @@ const controlVivoController = {
         }
       } else if (clave_actividad === 'REPORT_INICIO' || clave_actividad === 'REPORT_TERMINO') {
         const diaCorr = calcularDiaCorrelativoCalendario();
+        const eqRelCvRes = await pool.query(
+          `SELECT re.*, e.tipo_equipo, e.modelo
+           FROM ${SCHEMA}.tpry_rel_equipo re
+           LEFT JOIN ${SCHEMA}.tequ_equipo e ON re.id_equipo = e.id_equipo
+           WHERE re.id_proyecto = $1 AND COALESCE(re.estado_real, 'PROGRAMADO') != 'CANCELADO'
+           ORDER BY CASE WHEN COALESCE(re.estado_real, 'PROGRAMADO') = 'REEMPLAZADO' THEN 1 ELSE 0 END, re.id_rel_equipo DESC`,
+          [id_proyecto]
+        ).catch(() => ({ rows: [] }));
+        const equiposRelCv = eqRelCvRes.rows || [];
         // REQ-1100: Resolver piso mínimo contractual desde la cotización enviada vigente o estructura operativa vigente
         const resolverPisoMinimoContractual = (targetEqId) => {
           const modoCls = getModoClasificador();
-          const ssotRes = resolverPrincipalYModalidadOT(jsonField, targetEqId);
+          const ssotRes = resolverPrincipalYModalidadOT(jsonField, targetEqId, equiposRelCv);
           if (modoCls === 'ACTIVE') {
             return ssotRes.horasMinimas;
           }

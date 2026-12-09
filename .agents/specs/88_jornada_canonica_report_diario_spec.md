@@ -253,3 +253,9 @@ Gate: **100% PASA** en DEV antes de desplegar a PROD. Además: build de la PWA c
 1. **Regla de Gobernanza Operativa:**
    - El worker automático `WORKER-SLA` (`index.js` + `slaAuditorService.ejecutarAlertasSLA`) que despachaba correos y mensajes WhatsApp individuales por OT a las `13:00 hrs` queda **desactivado por defecto en todos los ambientes (incluido Producción)** salvo habilitación explícita mediante la variable de entorno `ENABLE_SLA_WORKER=true`.
    - Se mantiene intacto el endpoint de auditoría de lectura (`auditarIncumplimientosSLA`) para consulta bajo demanda y permanecen operativos los demás workers (`WORKER-ROLLOVER` y `WORKER-MNT`).
+
+### 6.8. Resolución Determinista por `uid_linea_comercial` — Prioridad 1 (`REQ-1230`)
+1. **Prioridad #1 en `resolverPrincipalYModalidadOT(jsonField, targetIdEquipo, equiposRelacionales)` (`clasificadorLineasComercialesService.js`):**
+   - Cuando existe `targetIdEquipo` y `equiposRelacionales` contiene registros de `tpry_rel_equipo` para ese `id_equipo` con `uid_linea_comercial IS NOT NULL` (prefiriendo filas activas y aceptando `REEMPLAZADO` para reports históricos de relevo), el motor busca la línea comercial exacta cuyo `_uid === uid_linea_comercial`.
+   - Este vínculo determina de forma unívoca `unidad_cobro` y `horas_minimas` en `reportDiarioController.js` (`getReportContexto`, `guardarReportDiario`, `validarReportDiario`, `regularizarReporteManual`), `controlVivoController.js` y `reportDiarioPdfService.js`, incluso cuando coexisten dos máquinas de la misma familia (ej. dos Grúas Telescópicas de distinto tonelaje y piso mínimo) o modalidades híbridas (`Horas Diarias Minimas` + `Valor Fijo`).
+   - Únicamente para registros históricos donde `uid_linea_comercial IS NULL`, se mantiene el fallback por `equipo_asignado_id`, compatibilidad de familia de equipo (`esCompatibleFamiliaEquipo`) y primera línea principal (`principales[0]`).

@@ -332,3 +332,19 @@ Cuando Operaciones o Patio decide sustituir una máquina o trabajador por averí
      - El módulo de Acreditación Personal y Asignación de Recursos muestra la nómina consolidada sin duplicados ni ocultamiento de trabajadores activos.
    - **Eslabón 5 — Salida Pública en Credencial QR (`/trabajador/:rut`):**
      - Al escanear el QR impreso, la ficha pública carga nombre completo, RUT, cargo, estado y el listado íntegro de certificados desde `tsec_certificados_persona` con enlace de descarga a `/api/archivo/ver/:id_doc`.
+
+---
+
+## 10. Vínculo Relacional Línea Comercial $\leftrightarrow$ Equipo (`uid_linea_comercial` y `rol_nodo`, `REQ-1230`)
+
+1. **Extensión Aditiva en `tpry_rel_equipo`:**
+   - Columnas: `uid_linea_comercial VARCHAR(80)` y `rol_nodo VARCHAR(30) DEFAULT 'RAIZ'`, más índice `idx_tpry_rel_equipo_proy_uid_linea (id_proyecto, uid_linea_comercial)`.
+2. **Reglas de Negocio Multimáquina (`I15`) vs. Relevo (`I14`):**
+   - **Multimáquina (`I15`):** Cada línea comercial principal (`RAIZ`) distinta (`_uid` único) vincula su patente asignada mediante `uid_linea_comercial = l._uid` (`rol_nodo = 'RAIZ'`). Al reemplazar un equipo en una OT multimáquina, el recorte de fecha de corte de relevo en `guardarAsignacionOperativa` se aísla estrictamente por `uid_linea_comercial` sin alterar la fecha de inicio de otras máquinas paralelas.
+   - **Relevo (`I14`):** Cuando una máquina principal falla y es sustituida por otra sobre la misma línea comercial, el equipo saliente queda en `estado_real = 'REEMPLAZADO'` y el entrante en `'PROGRAMADO'`, **ambos compartiendo exactamente el mismo `uid_linea_comercial`**.
+   - **Exclusión en Sub-tab 2 (`linesEquiposPrincipales`):** Los ítems sin patente (`OTROS`, `ACCESORIOS`, cobros documentales sin equipo) quedan excluidos de la grilla de asignación de patentes principales, y `GestorOportunidades.vue` rehidrata `equipos_principales` por `uid_linea_comercial` (no por índice ciego `[idx]`).
+3. **Los 5 Eslabones E2E (`REQ-1230`):**
+   - **Captura UI (`GestorOportunidades.vue`):** Envía `id_rel_equipo`, `uid_linea_comercial` y `rol_nodo` en los 3 llamados a `PUT /api/proyectos/:id/asignaciones/operativa` y rehidrata por `uid_linea_comercial`.
+   - **API (`asignacionRecursosController.js`):** Acepta, persiste y retorna `uid_linea_comercial` y `rol_nodo` en `getAsignacionesEquipo`, `crearAsignacionEquipo`, `guardarAsignacionOperativa` y `_obtenerResumenAsignacionesInterno`.
+   - **Persistencia (`tpry_rel_equipo`):** Columnas `uid_linea_comercial`, `rol_nodo` e índice compuesto por proyecto y línea comercial.
+   - **Consola Web & PDF:** Reports, Control en Vivo, ITS y EDP resuelven tarifa y piso mínimo por `uid_linea_comercial` sin cruzar máquinas ni tarifas.

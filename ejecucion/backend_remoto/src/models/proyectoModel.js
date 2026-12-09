@@ -463,7 +463,11 @@ class ProyectoModel {
       const copia = { ...ln };
       let matchPrev = null;
 
-      if (lineasOperativasPrevias[idx] && (
+      const uidActual = String(copia._uid || copia.uid_linea_comercial || '').trim();
+      if (uidActual) {
+        matchPrev = lineasOperativasPrevias.find(p => p && String(p._uid || p.uid_linea_comercial || '').trim() === uidActual) || null;
+      }
+      if (!matchPrev && lineasOperativasPrevias[idx] && (
         String(lineasOperativasPrevias[idx].tipo || '').toUpperCase() === String(copia.tipo || '').toUpperCase() ||
         (esLineaMaquinaria(lineasOperativasPrevias[idx]) && esLineaMaquinaria(copia))
       )) {
@@ -481,6 +485,7 @@ class ProyectoModel {
       }
 
       if (matchPrev) {
+        if (!copia._uid && matchPrev._uid) copia._uid = matchPrev._uid;
         if (!copia.equipo_asignado_id && matchPrev.equipo_asignado_id) copia.equipo_asignado_id = matchPrev.equipo_asignado_id;
         if (!copia.operador_asignado_id && matchPrev.operador_asignado_id) copia.operador_asignado_id = matchPrev.operador_asignado_id;
         if (!copia.rigger_asignado_id && matchPrev.rigger_asignado_id) copia.rigger_asignado_id = matchPrev.rigger_asignado_id;
@@ -545,18 +550,22 @@ class ProyectoModel {
 
         // Sanitización estricta SSOT: crm_v1 jamás debe almacenar residuos operacionales de terreno
         if (parsed.crm_v1 && Array.isArray(parsed.crm_v1.lineas_servicio)) {
-          parsed.crm_v1.lineas_servicio = parsed.crm_v1.lineas_servicio.map(l => {
+          parsed.crm_v1.lineas_servicio = parsed.crm_v1.lineas_servicio.map((l, idx) => {
             if (l && typeof l === 'object') {
               const { equipo_asignado_id, operador_asignado_id, turnos_operadores, rigger_asignado_id, ...cleanLine } = l;
+              const rawUid = String(cleanLine._uid || cleanLine.uid_linea_comercial || '').trim();
+              cleanLine._uid = (rawUid && !rawUid.startsWith('rel-eq-')) ? rawUid : `lin-${id_proyecto}-${idx}`;
               return cleanLine;
             }
             return l;
           });
         }
         if (parsed.crm_v1 && Array.isArray(parsed.crm_v1.lineas_operativas_vigentes)) {
-          parsed.crm_v1.lineas_operativas_vigentes = parsed.crm_v1.lineas_operativas_vigentes.map(l => {
+          parsed.crm_v1.lineas_operativas_vigentes = parsed.crm_v1.lineas_operativas_vigentes.map((l, idx) => {
             if (l && typeof l === 'object') {
               const { equipo_asignado_id, operador_asignado_id, turnos_operadores, rigger_asignado_id, ...cleanLine } = l;
+              const rawUid = String(cleanLine._uid || cleanLine.uid_linea_comercial || '').trim();
+              cleanLine._uid = (rawUid && !rawUid.startsWith('rel-eq-')) ? rawUid : `lin-${id_proyecto}-${idx}`;
               return cleanLine;
             }
             return l;

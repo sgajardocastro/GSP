@@ -1183,6 +1183,89 @@ function conciliarEdpProyectoCanonica({
   const esMultiEquipo = lineasEquipo.length > 1 || horasPorEquipoMap.size > 1 || horasPorPatenteItsMap.size > 1 || activosRel.length > 1;
   const eqIdsReclamados = new Set();
 
+  // Mapa determinista SSOT por uid_linea_comercial (incluyendo REEMPLAZADO para relevo I14)
+  const equiposIdsPorUidLinea = new Map();
+  const uidLineaPorEquipoId = new Map();
+  noCanceladosRel.forEach(e => {
+    const eid = Number(e.id_equipo || 0);
+    const uid = e.uid_linea_comercial ? String(e.uid_linea_comercial).trim() : '';
+    if (eid > 0 && uid) {
+      if (!equiposIdsPorUidLinea.has(uid)) equiposIdsPorUidLinea.set(uid, []);
+      const arr = equiposIdsPorUidLinea.get(uid);
+      if (!arr.includes(eid)) arr.push(eid);
+      if (!uidLineaPorEquipoId.has(eid) || !reemplazadosIds.has(eid)) {
+        uidLineaPorEquipoId.set(eid, uid);
+      }
+    }
+  });
+  const uidsPresentesEnLineas = new Set(
+    lineasEquipo.map(le => String(le._uid || le.uid_linea_comercial || '').trim()).filter(Boolean)
+  );
+
+  const obtenerDatosConsolidadosPorUidLinea = (lUid) => {
+    if (!lUid || !equiposIdsPorUidLinea.has(lUid)) return null;
+    const eqIds = equiposIdsPorUidLinea.get(lUid) || [];
+    if (eqIds.length === 0) return null;
+    eqIds.forEach(id => eqIdsReclamados.add(id));
+    if (eqIds.length === 1) {
+      const eid = eqIds[0];
+      return {
+        eqIdPrincipal: eid,
+        equiposRelevoIds: [],
+        datosEq: horasPorEquipoMap.get(eid) || null,
+        datosIts: horasPorEquipoItsMap.get(eid) || null
+      };
+    }
+    const eqIdPrincipal = eqIds.find(id => !reemplazadosIds.has(id)) || eqIds[eqIds.length - 1];
+    const setIds = new Set(eqIds);
+    let sumH = 0;
+    let sumOp = 0;
+    let sumSt = 0;
+    let sumDias = 0;
+    const fechasContadas = new Set();
+    for (const r of reportsActivos) {
+      const eid = Number(r.id_equipo || 0);
+      if (setIds.has(eid)) {
+        const esRepValorFijoRel = modalidad === 'VALOR_FIJO' || String(r.unidad_cobro || '').toUpperCase() === 'VALOR_FIJO';
+        const hFact = esRepValorFijoRel ? 0 : (Number(r.horas_facturables !== undefined && r.horas_facturables !== null ? r.horas_facturables : (r.horas_operadas || 0)) || 0);
+        const hOp = Number(r.horas_operadas || 0) || 0;
+        const hST = esRepValorFijoRel ? 0 : (Number(r.horas_sobretiempo || 0) || 0);
+        sumH += hFact;
+        sumOp += hOp;
+        sumSt += hST;
+        const fIso = r.fecha_reporte instanceof Date
+          ? r.fecha_reporte.toISOString().slice(0, 10)
+          : String(r.fecha_reporte || '').slice(0, 10);
+        if (fIso) fechasContadas.add(fIso);
+        else sumDias += 1;
+      }
+    }
+    const totalDiasUid = fechasContadas.size > 0 ? fechasContadas.size + sumDias : sumDias;
+    const datosEq = (sumH > 0 || sumOp > 0 || totalDiasUid > 0)
+      ? { horas_fact: sumH, horas_op: sumOp, st: sumSt, dias: totalDiasUid }
+      : null;
+
+    let sumItsH = 0;
+    let sumItsDias = 0;
+    for (const j of jornadasItsActivas) {
+      const jeid = Number(j.id_equipo || 0);
+      if (jeid > 0 && setIds.has(jeid)) {
+        sumItsH += Number(j.horas_report || 0) || 0;
+        sumItsDias += 1;
+      }
+    }
+    const datosIts = (sumItsH > 0 || sumItsDias > 0)
+      ? { horas_fact: sumItsH, dias: sumItsDias }
+      : null;
+
+    return {
+      eqIdPrincipal,
+      equiposRelevoIds: eqIds,
+      datosEq,
+      datosIts
+    };
+  };
+
   // Detectar relevo secuencial de máquina por vigencia de fechas dentro de una única línea comercial de equipo
   let esRelevoSecuencialUnicaLinea = false;
   let datosRelevoConsolidado = null;
@@ -1275,8 +1358,24 @@ function conciliarEdpProyectoCanonica({
   }
 
   const resolverEquipoParaLinea = (l) => {
+    const lUid = String(l._uid || l.uid_linea_comercial || '').trim();
+    // Prioridad 0 (Determinista SSOT): Match directo por uid_linea_comercial
+    if (lUid && equiposIdsPorUidLinea.has(lUid)) {
+      const idsUid = equiposIdsPorUidLinea.get(lUid);
+      const activoUid = idsUid.find(id => !reemplazadosIds.has(id)) || idsUid[0];
+      if (activoUid > 0) {
+        idsUid.forEach(id => eqIdsReclamados.add(id));
+        return activoUid;
+      }
+    }
+
+    const esReclamadoPorOtraLinea = (eid, uidProp) => {
+      const uidBound = String(uidProp || uidLineaPorEquipoId.get(Number(eid || 0)) || '').trim();
+      return Boolean(uidBound && uidBound !== lUid && uidsPresentesEnLineas.has(uidBound));
+    };
+
     const rawId = Number(l.equipo_asignado_id || l.id_equipo || l.id_equipo_sugerido || 0);
-    if (rawId > 0 && !reemplazadosIds.has(rawId) && (horasPorEquipoMap.has(rawId) || horasPorEquipoItsMap.has(rawId) || activosIds.size === 0 || activosIds.has(rawId))) {
+    if (rawId > 0 && !reemplazadosIds.has(rawId) && !esReclamadoPorOtraLinea(rawId) && (horasPorEquipoMap.has(rawId) || horasPorEquipoItsMap.has(rawId) || activosIds.size === 0 || activosIds.has(rawId))) {
       const eqInfoRaw = eqCatalogoById.get(rawId);
       if (!eqInfoRaw || esCompatibleFamiliaEquipo(l, eqInfoRaw)) {
         eqIdsReclamados.add(rawId);
@@ -1284,8 +1383,8 @@ function conciliarEdpProyectoCanonica({
       }
     }
 
-    // Buscar entre equipos relacionales activos no reclamados aún, validando compatibilidad semántica de familia
-    const candidatos = activosRel.filter(e => !eqIdsReclamados.has(Number(e.id_equipo)));
+    // Buscar entre equipos relacionales activos no reclamados aún ni vinculados a otra línea comercial, validando compatibilidad semántica de familia
+    const candidatos = activosRel.filter(e => !eqIdsReclamados.has(Number(e.id_equipo)) && !esReclamadoPorOtraLinea(e.id_equipo, e.uid_linea_comercial));
     if (candidatos.length > 0) {
       let match =
         candidatos.find(e => esCompatibleFamiliaEquipo(l, e) && (horasPorEquipoMap.has(Number(e.id_equipo)) || horasPorEquipoItsMap.has(Number(e.id_equipo)))) ||
@@ -1301,7 +1400,7 @@ function conciliarEdpProyectoCanonica({
 
     // Buscar en catálogo de reportes / jornadas ITS por compatibilidad semántica
     for (const [eid, info] of eqCatalogoById.entries()) {
-      if (!eqIdsReclamados.has(eid) && !reemplazadosIds.has(eid) && esCompatibleFamiliaEquipo(l, info)) {
+      if (!eqIdsReclamados.has(eid) && !reemplazadosIds.has(eid) && !esReclamadoPorOtraLinea(eid) && esCompatibleFamiliaEquipo(l, info)) {
         eqIdsReclamados.add(eid);
         return eid;
       }
@@ -1309,12 +1408,12 @@ function conciliarEdpProyectoCanonica({
 
     // Último recurso: claves no reclamadas en horasPorEquipoMap o horasPorEquipoItsMap
     for (const k of [...horasPorEquipoMap.keys(), ...horasPorEquipoItsMap.keys()]) {
-      if (!eqIdsReclamados.has(k) && !reemplazadosIds.has(k)) {
+      if (!eqIdsReclamados.has(k) && !reemplazadosIds.has(k) && !esReclamadoPorOtraLinea(k)) {
         eqIdsReclamados.add(k);
         return k;
       }
     }
-    return rawId > 0 && !reemplazadosIds.has(rawId) ? rawId : 0;
+    return rawId > 0 && !reemplazadosIds.has(rawId) && !esReclamadoPorOtraLinea(rawId) ? rawId : 0;
   };
 
   const buscarDatosItsParaEquipo = (l, eqIdResuelto) => {
@@ -1387,6 +1486,8 @@ function conciliarEdpProyectoCanonica({
       let unidadMostrar = unidRaw || 'GL';
       let horasAplicadas = 0;
       let eqIdResuelto = null;
+      let infoUidLinea = null;
+      const lUidLinea = String(l._uid || l.uid_linea_comercial || '').trim();
 
       if (esTraslado) {
         // INV-EDP-11: Fletes y Traslados -> 100% Comercial Pactado (sin corte 50/50 ni dependencia de marcas GPS)
@@ -1435,6 +1536,8 @@ function conciliarEdpProyectoCanonica({
         });
       } else if (esValorFijoPlano) {
         // Regla 1: Cobro único indivisible (Valor Fijo / Personal Secundario) -> cantidad = 1, subtotal = valUnit
+        eqIdResuelto = esLineaEq ? resolverEquipoParaLinea(l) : null;
+        infoUidLinea = esLineaEq ? obtenerDatosConsolidadosPorUidLinea(lUidLinea) : null;
         const esLineaOProyRental = Boolean(esProyectoRentalFlag || esLineaRental(l));
         const hayEjecucion = reportsActivos.length > 0 || jornadasItsActivas.length > 0 || Boolean(itsRow) || idaArribada || retornoConcluido || (esLineaOProyRental && Boolean(fechaCorteInicio && fechaCorteFin));
         sub = hayEjecucion ? valUnit : 0;
@@ -1488,11 +1591,16 @@ function conciliarEdpProyectoCanonica({
         } else {
           const meses = Number(l.cantidad_meses || cant || 1) || 1;
           eqIdResuelto = esLineaEq ? resolverEquipoParaLinea(l) : null;
-          const datosEq = (esLineaEq && esRelevoSecuencialUnicaLinea && datosRelevoConsolidado)
-            ? datosRelevoConsolidado
-            : (eqIdResuelto ? horasPorEquipoMap.get(eqIdResuelto) : null);
+          infoUidLinea = esLineaEq ? obtenerDatosConsolidadosPorUidLinea(lUidLinea) : null;
+          const datosEq = (esLineaEq && infoUidLinea && infoUidLinea.equiposRelevoIds.length > 1)
+            ? infoUidLinea.datosEq
+            : ((esLineaEq && esRelevoSecuencialUnicaLinea && datosRelevoConsolidado)
+                ? datosRelevoConsolidado
+                : (eqIdResuelto ? horasPorEquipoMap.get(eqIdResuelto) : null));
           const datosIts = esLineaEq
-            ? ((esRelevoSecuencialUnicaLinea && datosItsRelevoConsolidado) ? datosItsRelevoConsolidado : buscarDatosItsParaEquipo(l, eqIdResuelto))
+            ? ((infoUidLinea && infoUidLinea.equiposRelevoIds.length > 1)
+                ? infoUidLinea.datosIts
+                : ((esRelevoSecuencialUnicaLinea && datosItsRelevoConsolidado) ? datosItsRelevoConsolidado : buscarDatosItsParaEquipo(l, eqIdResuelto)))
             : null;
           const horasEq = datosEq
             ? datosEq.horas_fact
@@ -1546,11 +1654,16 @@ function conciliarEdpProyectoCanonica({
           }
         } else {
           eqIdResuelto = esLineaEq ? resolverEquipoParaLinea(l) : null;
-          const datosEq = (esLineaEq && esRelevoSecuencialUnicaLinea && datosRelevoConsolidado)
-            ? datosRelevoConsolidado
-            : (eqIdResuelto ? horasPorEquipoMap.get(eqIdResuelto) : null);
+          infoUidLinea = esLineaEq ? obtenerDatosConsolidadosPorUidLinea(lUidLinea) : null;
+          const datosEq = (esLineaEq && infoUidLinea && infoUidLinea.equiposRelevoIds.length > 1)
+            ? infoUidLinea.datosEq
+            : ((esLineaEq && esRelevoSecuencialUnicaLinea && datosRelevoConsolidado)
+                ? datosRelevoConsolidado
+                : (eqIdResuelto ? horasPorEquipoMap.get(eqIdResuelto) : null));
           const datosIts = esLineaEq
-            ? ((esRelevoSecuencialUnicaLinea && datosItsRelevoConsolidado) ? datosItsRelevoConsolidado : buscarDatosItsParaEquipo(l, eqIdResuelto))
+            ? ((infoUidLinea && infoUidLinea.equiposRelevoIds.length > 1)
+                ? infoUidLinea.datosIts
+                : ((esRelevoSecuencialUnicaLinea && datosItsRelevoConsolidado) ? datosItsRelevoConsolidado : buscarDatosItsParaEquipo(l, eqIdResuelto)))
             : null;
           let diasEquipo = 0;
           if (datosEq && datosEq.dias > 0) {
@@ -1574,11 +1687,16 @@ function conciliarEdpProyectoCanonica({
         }
       } else if (esLineaEq || unidU.includes('HORA') || unidU.includes('MINIMA')) {
         eqIdResuelto = esLineaEq ? resolverEquipoParaLinea(l) : null;
-        const datosEq = (esLineaEq && esRelevoSecuencialUnicaLinea && datosRelevoConsolidado)
-          ? datosRelevoConsolidado
-          : (eqIdResuelto ? horasPorEquipoMap.get(eqIdResuelto) : null);
+        infoUidLinea = esLineaEq ? obtenerDatosConsolidadosPorUidLinea(lUidLinea) : null;
+        const datosEq = (esLineaEq && infoUidLinea && infoUidLinea.equiposRelevoIds.length > 1)
+          ? infoUidLinea.datosEq
+          : ((esLineaEq && esRelevoSecuencialUnicaLinea && datosRelevoConsolidado)
+              ? datosRelevoConsolidado
+              : (eqIdResuelto ? horasPorEquipoMap.get(eqIdResuelto) : null));
         const datosIts = esLineaEq
-          ? ((esRelevoSecuencialUnicaLinea && datosItsRelevoConsolidado) ? datosItsRelevoConsolidado : buscarDatosItsParaEquipo(l, eqIdResuelto))
+          ? ((infoUidLinea && infoUidLinea.equiposRelevoIds.length > 1)
+              ? infoUidLinea.datosIts
+              : ((esRelevoSecuencialUnicaLinea && datosItsRelevoConsolidado) ? datosItsRelevoConsolidado : buscarDatosItsParaEquipo(l, eqIdResuelto)))
           : null;
 
         const esSegmentado = Boolean(esCorteSegmentado || modoEdp === 'PARCIAL_AVANCE');
@@ -1592,6 +1710,8 @@ function conciliarEdpProyectoCanonica({
         } else if (reportsActivos.length === 0 && jornadasItsActivas.length === 0) {
           if (!esSegmentado && Number(itsRow?.total_horas_report) > 0 && !esMultiEquipo) {
             hrsAplicar = Number(itsRow.total_horas_report);
+          } else if (unidU === 'HORA EFECTIVA' || unidU === 'HORAS EFECTIVAS') {
+            hrsAplicar = Number(l.cantidad_horas !== undefined && l.cantidad_horas !== null ? l.cantidad_horas : (cant || 1));
           } else {
             const pisoCot = Number(l.pisoMinimo || l.piso_minimo || l.horas_minimas || l.cantidad_horas || 8);
             const diasCot = Number(l.cantidad_dias || cant || 1);
@@ -1621,10 +1741,14 @@ function conciliarEdpProyectoCanonica({
       const subRedondeado = Math.round(sub);
       subtotalBase += subRedondeado;
 
+      const relevoIdsLinea = (esLineaEq && infoUidLinea && infoUidLinea.equiposRelevoIds.length > 1)
+        ? infoUidLinea.equiposRelevoIds
+        : (esLineaEq && esRelevoSecuencialUnicaLinea && equiposRelevoIds.length > 1 ? equiposRelevoIds : []);
+
       lineas_conciliadas.push({
         ...l,
         equipo_asignado_id: eqIdResuelto || l.equipo_asignado_id || null,
-        ...(esLineaEq && esRelevoSecuencialUnicaLinea && equiposRelevoIds.length > 1 ? { equipos_relevo_ids: equiposRelevoIds } : {}),
+        ...(relevoIdsLinea.length > 1 ? { equipos_relevo_ids: relevoIdsLinea } : {}),
         cantidad: esValorFijoPlano ? 1 : (esMensual ? Number(l.cantidad_meses || cant || 1) : cant),
         cantidad_mostrar: cantMostrar,
         unidad_mostrar: unidadMostrar,
@@ -1997,7 +2121,7 @@ async function calcularLiquidacionProyecto(idProyecto, dbPool, options = {}) {
   let equiposRelacionales = [];
   try {
     const eqRelRes = await dbPool.query(`
-      SELECT re.id_equipo, re.rol_equipo, re.estado_real, re.seccion_asignacion,
+      SELECT re.*,
              to_char(re.fecha_plan_ini AT TIME ZONE 'America/Santiago', 'YYYY-MM-DD') AS fecha_ini_cl,
              to_char(re.fecha_plan_fin AT TIME ZONE 'America/Santiago', 'YYYY-MM-DD') AS fecha_fin_cl,
              e.patente, e.tipo_equipo, e.modelo

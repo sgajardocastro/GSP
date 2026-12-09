@@ -5,7 +5,8 @@ const { esCompatibleFamiliaEquipo, calcularLiquidacionProyecto, esProyectoRental
 const {
   getModoClasificador,
   resumirParametrosComercialesOT,
-  registrarShadowDiff
+  registrarShadowDiff,
+  normalizarCodUnidad
 } = require('../services/clasificadorLineasComercialesService');
 const {
   resolverTarifaOperador,
@@ -838,8 +839,29 @@ const itsController = {
         const esPer = t.includes('PERSONAL') || s.includes('RIGGER') || d.includes('RIGGER');
         return !esTr && !esPer;
       });
+      const relTodosEquiposRes = await pool.query(`
+        SELECT re.*
+        FROM tpry_rel_equipo re
+        WHERE re.id_proyecto = $1 AND COALESCE(re.estado_real, 'PROGRAMADO') != 'CANCELADO'
+        ORDER BY CASE WHEN COALESCE(re.estado_real, 'PROGRAMADO') = 'REEMPLAZADO' THEN 1 ELSE 0 END, re.id_rel_equipo DESC
+      `, [id_proyecto]).catch(() => ({ rows: [] }));
+      const uidPorEquipoItsMap = new Map();
+      (relTodosEquiposRes.rows || []).forEach(relRow => {
+        const eid = Number(relRow.id_equipo || 0);
+        const uid = relRow.uid_linea_comercial ? String(relRow.uid_linea_comercial).trim() : '';
+        if (eid > 0 && uid && !uidPorEquipoItsMap.has(eid)) {
+          uidPorEquipoItsMap.set(eid, uid);
+        }
+      });
+
       const resolverLineaEquipoComercial = (idEquipo, tipoEquipo = '', modeloEquipo = '') => {
         const eqIdNum = Number(idEquipo || 0);
+        // Prioridad 1 (SSOT Relacional): Match determinista por uid_linea_comercial
+        if (eqIdNum > 0 && uidPorEquipoItsMap.has(eqIdNum)) {
+          const uidBuscado = uidPorEquipoItsMap.get(eqIdNum);
+          const porUid = lineasEquiposComerciales.find(l => String(l._uid || l.uid_linea_comercial || '').trim() === uidBuscado);
+          if (porUid) return porUid;
+        }
         const eqInfo = { id_equipo: eqIdNum, tipo_equipo: tipoEquipo, modelo: modeloEquipo };
         if (eqIdNum > 0) {
           const porId = lineasEquiposComerciales.find(l =>
@@ -958,6 +980,7 @@ const itsController = {
       // Consultar personal y equipos asignados al proyecto
       const eqAsigRes = await pool.query(`
         SELECT 
+          re.*,
           re.id_equipo,
           e.patente,
           e.modelo,
@@ -1642,6 +1665,14 @@ const itsController = {
                 tarifa = 0;
                 subtotalJornada = (jornadas.length === 0 ? valorFijoPactado : 0);
                 hrsFact = (parseFloat(r.horas_operadas || 0) > 0 ? parseFloat(r.horas_operadas) : 1.0);
+              } else if (lEqNew && normalizarCodUnidad(lEqNew.unidad || lEqNew.unidad_cobro || '') === 'VALOR_FIJO') {
+                const uidLineaNew = String(lEqNew._uid || lEqNew.uid_linea_comercial || `eq-${r.id_equipo}`).trim();
+                const yaExisteEnJornadas = jornadas.some(jn => jn._uid_linea === uidLineaNew);
+                const precioFijoNew = Number(lEqNew.subtotal ?? lEqNew.valorUnitario ?? lEqNew.valor_unitario ?? lEqNew.precio_unitario ?? 0);
+                tipoServicioFila = 'Valor Fijo';
+                tarifa = 0;
+                subtotalJornada = yaExisteEnJornadas ? 0 : precioFijoNew;
+                hrsFact = (parseFloat(r.horas_operadas || 0) > 0 ? parseFloat(r.horas_operadas) : 1.0);
               } else if (esMensualOT) {
                 hrsFact = parseFloat(r.horas_operadas || 0);
                 subtotalJornada = hrsFact * tarifa;
@@ -2086,11 +2117,14 @@ const itsController = {
         let ordenIdx = 1;
         let sumHrs = 0;
         let sumIngresos = 0;
+        const fijosPorLineaAplicadosSet = new Set();
         reportsRows.forEach((r, idx) => {
           const movMatch = movimientosDiarios.find(m => m.id_reporte_avance && Number(m.id_reporte_avance) === Number(r.id_reporte_avance)) || movimientosDiarios[idx];
           const hReal = movMatch && movMatch.horas_reales_report > 0 ? movMatch.horas_reales_report : parseFloat(r.horas_operadas || 0);
           const lEqInit = resolverLineaEquipoComercial(r.id_equipo, r.tipo_equipo, r.equipo_modelo);
           const tarEqInit = Number(lEqInit?.valorUnitario || lEqInit?.precio_unitario || lEqInit?.valor_unitario || 0);
+          const codUnidadEqInit = lEqInit ? normalizarCodUnidad(lEqInit.unidad || lEqInit.unidad_cobro || '') : '';
+          const esLineaFijaIndividual = !esValorFijoComercial && !esSoloTraslado && codUnidadEqInit === 'VALOR_FIJO';
           let tipoServicioJor = 'Hora';
           let tarifaJor = tarEqInit > 0 ? tarEqInit : valorHoraPactado;
           let subtotalFila = 0;
@@ -2107,12 +2141,26 @@ const itsController = {
             tarifaJor = 0;
             subtotalFila = (idx === 0 ? valorFijoPactado : 0);
             hrsFact = (hReal > 0 ? hReal : 1.0);
+          } else if (esLineaFijaIndividual) {
+            const uidLineaEq = String(lEqInit._uid || lEqInit.uid_linea_comercial || `eq-${r.id_equipo || idx}`).trim();
+            const precioFijoLineaEq = Number(lEqInit.subtotal ?? lEqInit.valorUnitario ?? lEqInit.valor_unitario ?? lEqInit.precio_unitario ?? 0);
+            tipoServicioJor = 'Valor Fijo';
+            tarifaJor = 0;
+            hrsFact = (hReal > 0 ? hReal : 1.0);
+            if (!fijosPorLineaAplicadosSet.has(uidLineaEq)) {
+              subtotalFila = precioFijoLineaEq;
+              fijosPorLineaAplicadosSet.add(uidLineaEq);
+            } else {
+              subtotalFila = 0;
+            }
           } else {
             subtotalFila = hrsFact * tarifaJor;
           }
 
-          if (!esValorFijoComercial && !esSoloTraslado) sumHrs += hrsFact;
-          if (!esValorFijoComercial && !esSoloTraslado) sumIngresos += subtotalFila;
+          if (!esValorFijoComercial && !esSoloTraslado) {
+            if (!esLineaFijaIndividual) sumHrs += hrsFact;
+            sumIngresos += subtotalFila;
+          }
 
           const tieneDoc = Boolean(r.id_doc_pdf || r.ajustes_analista?.evidencia_fisica_adjunta);
           const esReg = r.estado_reporte === 'REGULARIZADO_MANUAL' || r.ajustes_analista?.regularizado_manual;

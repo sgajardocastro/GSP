@@ -1225,7 +1225,7 @@ exports.generarPdfEdp = async (req, res) => {
     let equiposRelacionales = [];
     try {
       const eqRelRes = await db.query(`
-        SELECT re.id_equipo, re.rol_equipo, re.estado_real, re.seccion_asignacion,
+        SELECT re.*,
                to_char(re.fecha_plan_ini AT TIME ZONE 'America/Santiago', 'YYYY-MM-DD') AS fecha_ini_cl,
                to_char(re.fecha_plan_fin AT TIME ZONE 'America/Santiago', 'YYYY-MM-DD') AS fecha_fin_cl,
                e.patente, e.tipo_equipo, e.modelo
@@ -5027,7 +5027,7 @@ exports.getPerspectivaContabilidad = async (req, res) => {
     const equiposRelPorProyecto = new Map();
     try {
       const eqRelAllRes = await db.query(`
-        SELECT re.id_proyecto, re.id_equipo, re.rol_equipo, re.estado_real, re.seccion_asignacion,
+        SELECT re.*,
                to_char(re.fecha_plan_ini AT TIME ZONE 'America/Santiago', 'YYYY-MM-DD') AS fecha_ini_cl,
                to_char(re.fecha_plan_fin AT TIME ZONE 'America/Santiago', 'YYYY-MM-DD') AS fecha_fin_cl,
                e.patente, e.tipo_equipo, e.modelo
