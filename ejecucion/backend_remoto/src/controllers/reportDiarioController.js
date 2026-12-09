@@ -925,7 +925,8 @@ async function ejecutarRolloverJornadasProyecto(dbClient, id_proyecto) {
     try {
       const jf = typeof r.proyecto_json === 'string' ? JSON.parse(r.proyecto_json || '{}') : (r.proyecto_json || {});
       const modCobro = resolverModalidadCobroOT(jf, r.id_equipo);
-      const horasMin = resolverPisoMinimoContractualOT(jf, r.id_equipo);
+      const horasMinRaw = resolverPisoMinimoContractualOT(jf, r.id_equipo);
+      const horasMin = modCobro === 'VALOR_FIJO' ? 0 : horasMinRaw;
       const colacion = (r.horas_colacion !== null && r.horas_colacion !== undefined && !isNaN(Number(r.horas_colacion)))
         ? Number(r.horas_colacion)
         : 1.0;
@@ -942,9 +943,9 @@ async function ejecutarRolloverJornadasProyecto(dbClient, id_proyecto) {
         }
       }
 
-      const horasFact = (modCobro === 'VALOR_FIJO' || horasMin <= 0)
-        ? horasOp
-        : Math.max(horasOp, horasMin);
+      const horasFact = modCobro === 'VALOR_FIJO'
+        ? 0
+        : (horasMin <= 0 ? horasOp : Math.max(horasOp, horasMin));
       const horasSobretiempo = (modCobro === 'VALOR_FIJO' || horasMin <= 0)
         ? 0
         : Math.max(0, Number((horasFact - horasMin).toFixed(2)));
@@ -1131,7 +1132,7 @@ async function ejecutarRolloverJornadasProyecto(dbClient, id_proyecto) {
 
     let maxDiaEq = repsEq.reduce((m, r) => Math.max(m, Number(r.dia_correlativo || 0)), 0);
     const modCobro = resolverModalidadCobroOT(jf, idEq);
-    const horasMin = resolverPisoMinimoContractualOT(jf, idEq);
+    const horasMin = modCobro === 'VALOR_FIJO' ? 0 : resolverPisoMinimoContractualOT(jf, idEq);
 
     for (const fDia of fechasFaltantes) {
       maxDiaEq++;
@@ -1233,6 +1234,9 @@ async function _despacharCopiaMandante({
   const envPrefix = (process.env.APP_ENV === 'prod') ? '/lg-gsp-prod' : '/lg-gsp-dev';
   const linkPdfCompleto = idDocPdf ? `${baseUrlApp}${envPrefix}/api/archivo/ver/${idDocPdf}` : (urlPdfView ? `${baseUrlApp}${envPrefix}${urlPdfView}` : '');
 
+  const esValorFijoDespacho = String(rep.unidad_cobro || '').toUpperCase() === 'VALOR_FIJO';
+  const horasOperadasFmt = Number(rep.horas_operadas || 0).toFixed(1);
+
   const resultado = {
     enviado_cliente: false,
     email: null,
@@ -1262,7 +1266,7 @@ async function _despacharCopiaMandante({
                 <li style="margin-bottom: 4px;">🏢 <strong>Obra / Faena:</strong> ${rep.obra_nombre || 'Faena'}</li>
                 <li style="margin-bottom: 4px;">🚚 <strong>Equipo:</strong> ${rep.equipo_patente || 'S/P'} (${rep.equipo_modelo || ''})</li>
                 <li style="margin-bottom: 4px;">📅 <strong>Fecha Faena:</strong> ${fechaFormat} (Día ${diaNum})</li>
-                <li style="margin-bottom: 4px;">⏱️ <strong>Horas Facturables Validadas:</strong> <strong style="color: #10b981;">${horasFacturables} hrs</strong></li>
+                <li style="margin-bottom: 4px;">${esValorFijoDespacho ? `📋 <strong>Modalidad Cobro:</strong> <strong style="color: #10b981;">Valor Fijo (Suma Alzada · ${horasOperadasFmt} hrs operadas)</strong>` : `⏱️ <strong>Horas Facturables Validadas:</strong> <strong style="color: #10b981;">${horasFacturables} hrs</strong>`}</li>
                 <li style="margin-bottom: 4px;">🔒 <strong>Certificación FES:</strong> <span style="font-family: monospace; color: #166534;">${codigoFes || folioCanonico}</span></li>
               </ul>
               <p style="font-size: 12px; color: #64748b; margin-top: 16px;">
@@ -1305,7 +1309,7 @@ async function _despacharCopiaMandante({
   if (enviarWhatsapp && telClienteRaw) {
     const telE164 = notificacionService.normalizarTelefono(telClienteRaw);
     if (telE164) {
-      const mensajeWsp = `Estimado(a) Cliente:\nGrúas San Pablo le informa que ha sido validado el Report Diario Oficial de su servicio:\n\n📋 Folio: ${folioCanonico}\n🏢 Obra: ${rep.obra_nombre || 'Faena'}\n🚚 Equipo: ${rep.equipo_patente || 'S/P'} (${rep.equipo_modelo || ''})\n📅 Fecha: ${fechaFormat} (Día ${diaNum})\n⏱️ Horas Facturables: ${horasFacturables} hrs\n\nPuede descargar su copia oficial certificada en el siguiente enlace:\n${linkPdfCompleto}\n\nAtentamente,\nControl de Gestión — Grúas San Pablo S.A.`;
+      const mensajeWsp = `Estimado(a) Cliente:\nGrúas San Pablo le informa que ha sido validado el Report Diario Oficial de su servicio:\n\n📋 Folio: ${folioCanonico}\n🏢 Obra: ${rep.obra_nombre || 'Faena'}\n🚚 Equipo: ${rep.equipo_patente || 'S/P'} (${rep.equipo_modelo || ''})\n📅 Fecha: ${fechaFormat} (Día ${diaNum})\n${esValorFijoDespacho ? `📋 Modalidad Cobro: Valor Fijo (Suma Alzada · ${horasOperadasFmt} hrs operadas)` : `⏱️ Horas Facturables: ${horasFacturables} hrs`}\n\nPuede descargar su copia oficial certificada en el siguiente enlace:\n${linkPdfCompleto}\n\nAtentamente,\nControl de Gestión — Grúas San Pablo S.A.`;
       try {
         const resWsp = await notificacionService.despacharWhatsAppHttp({
           telefono: telE164,
@@ -1727,13 +1731,19 @@ const reportDiarioController = {
 
       // Horas mínimas contractuales configuradas en la propuesta / OT (REQ-1100: cotización enviada vigente)
       const modalidadCobro = resolverModalidadCobroOT(proyecto.json_field || {}, targetIdEquipo);
-      let horasMinimas = resolverPisoMinimoContractualOT(proyecto.json_field || {}, targetIdEquipo);
+      let horasMinimas = modalidadCobro === 'VALOR_FIJO' ? 0 : resolverPisoMinimoContractualOT(proyecto.json_field || {}, targetIdEquipo);
 
       // Sincronizar jornada en curso si tenía un piso antiguo o unidad incorrecta
-      if (jornadaActiva && (Number(jornadaActiva.horas_minimas) !== Number(horasMinimas) || (modalidadCobro === 'VALOR_FIJO' && jornadaActiva.unidad_cobro !== 'VALOR_FIJO'))) {
+      if (jornadaActiva && (Number(jornadaActiva.horas_minimas) !== Number(horasMinimas) || (modalidadCobro === 'VALOR_FIJO' && (jornadaActiva.unidad_cobro !== 'VALOR_FIJO' || Number(jornadaActiva.horas_facturables || 0) !== 0 || Number(jornadaActiva.horas_sobretiempo || 0) !== 0)))) {
         jornadaActiva.horas_minimas = horasMinimas;
         jornadaActiva.unidad_cobro = modalidadCobro;
-        await db.query('UPDATE tedp_reporte_avance SET horas_minimas = $1, unidad_cobro = $2 WHERE id_reporte_avance = $3', [horasMinimas, modalidadCobro, jornadaActiva.id_reporte_avance]);
+        if (modalidadCobro === 'VALOR_FIJO') {
+          jornadaActiva.horas_facturables = 0;
+          jornadaActiva.horas_sobretiempo = 0;
+          await db.query('UPDATE tedp_reporte_avance SET horas_minimas = 0, unidad_cobro = $1, horas_facturables = 0, horas_sobretiempo = 0 WHERE id_reporte_avance = $2', [modalidadCobro, jornadaActiva.id_reporte_avance]);
+        } else {
+          await db.query('UPDATE tedp_reporte_avance SET horas_minimas = $1, unidad_cobro = $2 WHERE id_reporte_avance = $3', [horasMinimas, modalidadCobro, jornadaActiva.id_reporte_avance]);
+        }
       }
 
       // Calcular total de días autorizados de la OT (Spec 63 / REQ-042)
@@ -1849,7 +1859,7 @@ const reportDiarioController = {
         const pryRes = await db.query('SELECT json_field FROM tpry_proyecto WHERE id_proyecto = $1', [id_proyecto]);
         if (pryRes.rows.length > 0) {
           modalidadCobroOT = resolverModalidadCobroOT(pryRes.rows[0].json_field || {}, id_equipo);
-          horasMinimasOT = resolverPisoMinimoContractualOT(pryRes.rows[0].json_field || {}, id_equipo);
+          horasMinimasOT = modalidadCobroOT === 'VALOR_FIJO' ? 0.0 : resolverPisoMinimoContractualOT(pryRes.rows[0].json_field || {}, id_equipo);
         }
       } catch (e) {
         console.warn('Error resolviendo pisoMinimo en guardarInicioJornada:', e.message);
@@ -1916,9 +1926,13 @@ const reportDiarioController = {
              SET estado_reporte = 'CERRADO_POR_DEFECTO',
                  estado_jornada = 'CONCLUIDO',
                  fecha_termino_servicio = COALESCE(fecha_termino_servicio, CURRENT_TIMESTAMP),
+                 horas_facturables = CASE WHEN $3 = 'VALOR_FIJO' THEN 0 ELSE horas_facturables END,
+                 horas_sobretiempo = CASE WHEN $3 = 'VALOR_FIJO' THEN 0 ELSE horas_sobretiempo END,
+                 horas_minimas = CASE WHEN $3 = 'VALOR_FIJO' THEN 0 ELSE horas_minimas END,
+                 unidad_cobro = CASE WHEN $3 = 'VALOR_FIJO' THEN 'VALOR_FIJO' ELSE unidad_cobro END,
                  ajustes_analista = $1::jsonb
              WHERE id_reporte_avance = $2`,
-            [JSON.stringify(ajCierreVol), jornadaExistente.id_reporte_avance]
+            [JSON.stringify(ajCierreVol), jornadaExistente.id_reporte_avance, modalidadCobroOT]
           );
         } else {
           existRes.rows.push({ id_reporte_avance: jornadaExistente.id_reporte_avance });
@@ -1939,6 +1953,8 @@ const reportDiarioController = {
             foto_odometro_inicio = COALESCE($8, foto_odometro_inicio),
             horas_minimas = $9,
             unidad_cobro = $10,
+            horas_facturables = CASE WHEN $10 = 'VALOR_FIJO' THEN 0 ELSE horas_facturables END,
+            horas_sobretiempo = CASE WHEN $10 = 'VALOR_FIJO' THEN 0 ELSE horas_sobretiempo END,
             device_timestamp = COALESCE($11, device_timestamp),
             id_doc_foto_inicio = COALESCE($12, id_doc_foto_inicio),
             id_doc_foto_odometro_inicio = COALESCE($13, id_doc_foto_odometro_inicio),
@@ -2010,12 +2026,14 @@ const reportDiarioController = {
             id_doc_foto_odometro_inicio,
             token_report,
             horas_minimas,
+            horas_facturables,
+            horas_sobretiempo,
             device_timestamp,
             estado_reporte,
             estado_jornada,
             fecha_registro
           ) VALUES (
-            $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, 'JORNADA_EN_CURSO', 'JORNADA_EN_CURSO', CURRENT_TIMESTAMP
+            $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, 0, 0, $17, 'JORNADA_EN_CURSO', 'JORNADA_EN_CURSO', CURRENT_TIMESTAMP
           ) RETURNING *;
         `;
         const inRes = await db.query(insertSql, [
@@ -3191,7 +3209,11 @@ const reportDiarioController = {
       }
 
       // Recalcular sobretiempo y facturables con base contractual fidedigna (incluyendo Standby Cliente)
-      if (horas_operadas !== undefined && Number(horas_operadas) >= 0) {
+      if (modalidadCobroOT === 'VALOR_FIJO') {
+        horas_minimas = 0.0;
+        horas_sobretiempo = 0;
+        horas_facturables = 0;
+      } else if (horas_operadas !== undefined && Number(horas_operadas) >= 0) {
         const totalComputable = Math.max(Number(horas_operadas), horasCobroClienteBase) + horas_standby_cliente;
         if (horas_minimas <= 0) {
           horas_sobretiempo = 0;
@@ -4226,7 +4248,11 @@ const reportDiarioController = {
         console.warn('Error resolviendo modalidadCobro en validarReportDiario:', e.message);
       }
       if (modalidadCobroOT === 'VALOR_FIJO') {
+        nuevoHorasFacturables = 0;
         nuevoSobretiempo = 0;
+        if (payloadAjustes?.valores_ajustados && typeof payloadAjustes.valores_ajustados === 'object') {
+          payloadAjustes.valores_ajustados.horas_facturables = 0;
+        }
       }
 
       const debeRestaurarModalidad = getModoClasificador() === 'ACTIVE' && String(rep.unidad_cobro || '').toUpperCase() === 'VALOR_FIJO' && modalidadCobroOT !== 'VALOR_FIJO';
@@ -4252,7 +4278,7 @@ const reportDiarioController = {
           codigo_validacion_fes = $2,
           obs_validador = $3,
           horas_operadas = $4,
-          horas_facturables = $5,
+          horas_facturables = CASE WHEN $18 = 'VALOR_FIJO' THEN 0.00 ELSE $5 END,
           horas_colacion = $6,
           horometro_inicio = $7,
           horometro_termino = $8,
@@ -4260,7 +4286,7 @@ const reportDiarioController = {
           odometro_termino = $10,
           fecha_inicio_servicio = $11,
           fecha_termino_servicio = $12,
-          horas_sobretiempo = $13,
+          horas_sobretiempo = CASE WHEN $18 = 'VALOR_FIJO' THEN 0.00 ELSE $13 END,
           ajustes_analista = $14,
           id_user_operador = $15,
           id_user_rigger = $16,
@@ -4524,9 +4550,9 @@ const reportDiarioController = {
                 </thead>
                 <tbody>
                   <tr style="border-bottom: 1px solid #1e293b;">
-                    <td style="padding: 8px 12px;">Horas Facturables</td>
-                    <td style="padding: 8px 12px; text-align: center;"><span style="color: #ef4444; text-decoration: line-through; font-family: monospace;">${orig.horas_facturables} hrs</span></td>
-                    <td style="padding: 8px 12px; text-align: center;"><strong style="color: #10b981; font-family: monospace; font-size: 14px;">${ajus.horas_facturables} hrs</strong></td>
+                    <td style="padding: 8px 12px;">${modalidadCobroOT === 'VALOR_FIJO' ? 'Modalidad de Cobro' : 'Horas Facturables'}</td>
+                    <td style="padding: 8px 12px; text-align: center;"><span style="color: #ef4444; text-decoration: line-through; font-family: monospace;">${modalidadCobroOT === 'VALOR_FIJO' ? 'Valor Fijo' : `${orig.horas_facturables} hrs`}</span></td>
+                    <td style="padding: 8px 12px; text-align: center;"><strong style="color: #10b981; font-family: monospace; font-size: 14px;">${modalidadCobroOT === 'VALOR_FIJO' ? 'Valor Fijo (Suma Alzada)' : `${ajus.horas_facturables} hrs`}</strong></td>
                   </tr>
                   <tr style="border-bottom: 1px solid #1e293b;">
                     <td style="padding: 8px 12px;">Horas Efectivas Operadas</td>
@@ -4550,7 +4576,7 @@ const reportDiarioController = {
         } else {
           tablaHtml = `
             <div style="margin: 16px 0; background: #064e3b15; border: 1px solid #05966940; border-radius: 8px; padding: 12px 16px; color: #a7f3d0; font-size: 13px;">
-              ✅ <strong>Validación Conforme:</strong> Las horas reportadas (<strong>${nuevoHorasFacturables} hrs</strong>) y horómetros corresponden exactamente a lo registrado en terreno sin discrepancias.
+              ✅ <strong>Validación Conforme:</strong> ${modalidadCobroOT === 'VALOR_FIJO' ? `Modalidad Valor Fijo (Suma Alzada · <strong>${nuevoHorasOperadas} hrs operadas</strong> para respaldo técnico y RRHH)` : `Las horas reportadas (<strong>${nuevoHorasFacturables} hrs</strong>)`} y horómetros corresponden exactamente a lo registrado en terreno sin discrepancias.
             </div>
           `;
         }
@@ -5904,11 +5930,13 @@ const reportDiarioController = {
       const operadas = tieneTerminoReal ? Math.max(0, parseFloat(((diffMin - colac * 60) / 60).toFixed(2))) : 0;
       const modalidadCobroAdmin = resolverModalidadCobroOT(proyecto?.json_field || {}, finalEqId);
       const pisoContractualOT = resolverPisoMinimoContractualOT(proyecto?.json_field || {}, finalEqId);
-      const minimas = (horas_minimas !== undefined && horas_minimas !== null && String(horas_minimas).trim() !== '' && !isNaN(Number(horas_minimas)))
-        ? (modalidadCobroAdmin === 'VALOR_FIJO' ? 0.0 : parseFloat(horas_minimas))
-        : (pisoContractualOT !== undefined && pisoContractualOT !== null ? parseFloat(pisoContractualOT) : (modalidadCobroAdmin === 'VALOR_FIJO' ? 0.0 : 8.0));
+      const minimas = modalidadCobroAdmin === 'VALOR_FIJO'
+        ? 0.0
+        : ((horas_minimas !== undefined && horas_minimas !== null && String(horas_minimas).trim() !== '' && !isNaN(Number(horas_minimas)))
+            ? parseFloat(horas_minimas)
+            : (pisoContractualOT !== undefined && pisoContractualOT !== null ? parseFloat(pisoContractualOT) : 8.0));
       const unidadRegularizacion = modalidadCobroAdmin === 'VALOR_FIJO' ? 'VALOR_FIJO' : ((minimas === 0 || pisoContractualOT === 0) ? 'HRS_MES' : 'HRS_DIA');
-      const facturables = tieneTerminoReal ? (minimas > 0 ? Math.max(operadas, minimas) : operadas) : 0;
+      const facturables = (modalidadCobroAdmin === 'VALOR_FIJO' || !tieneTerminoReal) ? 0 : (minimas > 0 ? Math.max(operadas, minimas) : operadas);
       const sobretiempo = tieneTerminoReal ? ((modalidadCobroAdmin === 'VALOR_FIJO' || minimas === 0) ? 0 : Math.max(0, parseFloat((operadas - minimas).toFixed(2)))) : 0;
 
       const estadoReporte = !tieneTerminoReal
@@ -5990,8 +6018,8 @@ const reportDiarioController = {
             id_user_operador = COALESCE($2, id_user_operador),
             id_user_rigger = COALESCE($3, id_user_rigger),
             horas_operadas = CASE WHEN $4 > 0 THEN $4 ELSE horas_operadas END,
-            horas_facturables = CASE WHEN $5 > 0 THEN $5 ELSE horas_facturables END,
-            horas_sobretiempo = CASE WHEN $6 >= 0 THEN $6 ELSE horas_sobretiempo END,
+            horas_facturables = CASE WHEN $20 = 'VALOR_FIJO' THEN 0 WHEN $5 > 0 THEN $5 ELSE horas_facturables END,
+            horas_sobretiempo = CASE WHEN $20 = 'VALOR_FIJO' THEN 0 WHEN $6 >= 0 THEN $6 ELSE horas_sobretiempo END,
             horas_colacion = COALESCE($7, horas_colacion),
             horometro_inicio = COALESCE($8, horometro_inicio),
             horometro_termino = COALESCE($9, horometro_termino),

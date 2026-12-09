@@ -583,24 +583,29 @@
                 </div>
               </div>
 
-              <!-- 5. Horas a Facturar (Calculadas con Piso Mínimo) -->
+              <!-- 5. Horas a Facturar (Calculadas con Piso Mínimo) / Modalidad de Cobro en Valor Fijo -->
               <div 
                 class="bg-[#050810] border rounded-xl p-3 flex flex-col justify-between" 
-                :class="esHorasFacturablesModificadas ? 'border-amber-400 bg-amber-950/20' : 'border-amber-500/30 bg-amber-950/10'"
+                :class="esValorFijo ? 'border-emerald-500/30 bg-emerald-950/10' : (esHorasFacturablesModificadas ? 'border-amber-400 bg-amber-950/20' : 'border-amber-500/30 bg-amber-950/10')"
               >
                 <div>
                   <div class="flex items-center justify-between">
-                    <span class="text-[10px] text-amber-400 font-bold uppercase block">💰 A Facturar</span>
-                    <span v-if="esHorasFacturablesModificadas" class="text-[8px] bg-emerald-500/20 text-emerald-300 font-mono font-bold px-1 rounded border border-emerald-500/30">
+                    <span class="text-[10px] font-bold uppercase block" :class="esValorFijo ? 'text-emerald-400' : 'text-amber-400'">
+                      {{ esValorFijo ? '📋 Modalidad de Cobro' : '💰 A Facturar' }}
+                    </span>
+                    <span v-if="!esValorFijo && esHorasFacturablesModificadas" class="text-[8px] bg-emerald-500/20 text-emerald-300 font-mono font-bold px-1 rounded border border-emerald-500/30">
                       Ajustado
                     </span>
                   </div>
 
                   <div class="mt-1">
-                    <div v-if="esHorasFacturablesModificadas" class="text-[10px] line-through text-rose-400 font-mono">
+                    <div v-if="!esValorFijo && esHorasFacturablesModificadas" class="text-[10px] line-through text-rose-400 font-mono">
                       Terreno: {{ formatHorasHHMM(reportLocal?.ajustes_analista?.valores_originales?.horas_facturables ?? reportLocal?.horas_operadas ?? reportLocal?.horas_facturables ?? 0) }}h
                     </div>
-                    <div v-if="modoAjuste" class="flex items-center gap-2 mt-1">
+                    <div v-if="esValorFijo" class="text-2xl font-black font-mono text-emerald-400">
+                      Valor Fijo
+                    </div>
+                    <div v-else-if="modoAjuste" class="flex items-center gap-2 mt-1">
                       <input
                         type="number"
                         step="0.5"
@@ -628,7 +633,10 @@
                 </div>
 
                 <div class="pt-2 border-t border-white/5 mt-2">
-                  <span class="text-[10px] text-amber-500/80 block font-mono truncate">
+                  <span v-if="esValorFijo" class="text-[10px] text-emerald-400/80 block font-mono truncate">
+                    Suma Alzada OT · Operadas {{ formatHorasHHMM(horasOperacionReal) }}h (RRHH)
+                  </span>
+                  <span v-else class="text-[10px] text-amber-500/80 block font-mono truncate">
                     {{ baseMinima > 0 ? `Base ${formatHorasHHMM(baseMinima)}h` : 'Sin mín. diario (Mensual)' }} · Imputables {{ formatHorasHHMM(horasComputablesCliente) }}h
                   </span>
                 </div>
@@ -644,7 +652,7 @@
                 </div>
                 <div class="pt-2 border-t border-white/5 mt-2">
                   <span class="text-[10px] text-slate-400 block font-mono truncate">
-                    {{ baseMinima > 0 ? `Base ${baseMinima}h` : 'Sin mín. diario (Mensual)' }}
+                    {{ esValorFijo ? 'Suma Alzada OT (Sin sobretiempo)' : (baseMinima > 0 ? `Base ${baseMinima}h` : 'Sin mín. diario (Mensual)') }}
                   </span>
                 </div>
               </div>
@@ -1578,8 +1586,8 @@
                   <strong class="text-amber-400">{{ reportLocal?.codi_proyecto || 'GSP-OT' }} (Día {{ reportLocal?.dia_correlativo || 1 }})</strong>
                 </div>
                 <div class="flex justify-between items-center text-slate-300">
-                  <span class="text-[11px] text-slate-400">Horas a Facturar:</span>
-                  <strong class="text-emerald-400">{{ horasFacturablesCalculadas }} hrs</strong>
+                  <span class="text-[11px] text-slate-400">{{ esValorFijo ? 'Modalidad Cobro:' : 'Horas a Facturar:' }}</span>
+                  <strong class="text-emerald-400">{{ esValorFijo ? 'Valor Fijo (Suma Alzada)' : `${horasFacturablesCalculadas} hrs` }}</strong>
                 </div>
                 <div class="flex justify-between items-center text-slate-300 border-t border-white/10 pt-1.5 mt-1">
                   <span class="text-[11px] text-slate-400">Hrs Pagar Operador (RRHH):</span>
@@ -1779,8 +1787,8 @@
               <strong class="text-white">{{ reportLocal?.fecha_reporte_iso || reportLocal?.fecha_reporte || '-' }}</strong>
             </div>
             <div class="flex justify-between">
-              <span class="text-slate-400">Horas Facturables:</span>
-              <strong class="text-cyan-300">{{ reportLocal?.horas_facturables || 0 }} hrs</strong>
+              <span class="text-slate-400">{{ esValorFijo ? 'Modalidad Cobro:' : 'Horas Facturables:' }}</span>
+              <strong class="text-cyan-300">{{ esValorFijo ? `Valor Fijo (Operadas: ${reportLocal?.horas_operadas || 0} hrs)` : `${reportLocal?.horas_facturables || 0} hrs` }}</strong>
             </div>
           </div>
 
@@ -2808,6 +2816,7 @@ const subtextoBaseMinima = computed(() => {
 
 // Horas a facturar: Permite override manual en modoAjuste (acuerdo Yara Mendoza / contabilidad) o cálculo automático Math.max(Base Mínima, Horas Computables al Mandante)
 const horasFacturablesCalculadas = computed(() => {
+  if (esValorFijo.value) return 0
   if (modoAjuste.value && formAjustes.value.horas_facturables !== null && formAjustes.value.horas_facturables !== undefined && String(formAjustes.value.horas_facturables).trim() !== '') {
     const manual = parseFloat(formAjustes.value.horas_facturables)
     if (!isNaN(manual) && manual >= 0) return manual
@@ -2919,7 +2928,7 @@ const esHorasOperadasModificadas = computed(() => {
 })
 
 const esHorasFacturablesModificadas = computed(() => {
-  if (!reportLocal.value) return false
+  if (!reportLocal.value || esValorFijo.value) return false
   const orig = Number(
     reportLocal.value.ajustes_analista?.valores_originales?.horas_facturables ??
     reportLocal.value.horas_operadas ??

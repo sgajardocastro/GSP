@@ -2,6 +2,23 @@
 
 Este archivo contiene el historial detallado de versiones y mejoras liberadas en los ambientes del Ecosistema GSP (Web, PWA y Backend).
 
+## [Portal Web GSP y Backend API] - Versión 2.0.25 (DEV ONLY) - Desacople Visual y Relacional E2E en Reports de Servicios a `Valor Fijo` (`SPEC-088 INV-10`)
+- **Ambiente:** `dev` (SOLO DEV — sin pase a PROD)
+- **Fecha de Despliegue:** 2026-12-09
+- **Ruta de Despliegue:** `/var/www/html/lg-gsp-dev`, `/home/nodeadmin/proyectos/lean-services-gsp` (PM2 ID 10) y esquema PostgreSQL `sch_leangsp`
+- **Requerimientos Asociados:** `REQ-1228` (`SPEC-088 INV-10`)
+- **Especificación Técnica:**
+  - **[Spec Maestra (`.agents/specs/88_jornada_canonica_report_diario_spec.md`)]**:
+    - Completitud de los 5 Eslabones E2E en `INV-10` para servicios a `Valor Fijo`: `horas_facturables = 0.00`, `horas_sobretiempo = 0.00`, `horas_minimas = 0.00`, `unidad_cobro = 'VALOR_FIJO'` preservando `horas_operadas` intactas para RRHH/viáticos.
+  - **[Backend (`reportDiarioController.js`, `motorValorizacionService.js`, `clasificadorLineasComerciales.test.js`)]**:
+    - Blindaje de todas las escrituras a `tedp_reporte_avance` (`guardarInicioJornada`, `ejecutarRolloverJornadasProyecto`, `guardarReportDiario`, `validarReportDiario`, `regularizarReporteManual`, `getReportContexto`) para forzar `horas_facturables = 0`, `horas_sobretiempo = 0`, `horas_minimas = 0` y `unidad_cobro = 'VALOR_FIJO'` cuando la modalidad es `'VALOR_FIJO'`, preservando `horas_operadas` para `construirLiquidacionPersonalDiaReport` e `itsController.js`.
+    - En `conciliarEdpProyectoCanonica`: fuerza `hFact = 0` y `hST = 0` cuando `modalidad === 'VALOR_FIJO'` o `unidad_cobro === 'VALOR_FIJO'`, garantizando `total_horas_facturables === 0` y renderizado de `VALOR FIJO / SUMA ALZADA` en `edpPdfService.js`, con test unitario de regresión en `clasificadorLineasComerciales.test.js`.
+  - **[Frontend (`ModalVisorReport.vue`, `GestorOportunidades.vue`)]**:
+    - `ModalVisorReport.vue`: tarjeta #5 rotulada `📋 Modalidad de Cobro` con texto `Valor Fijo` (sin input manual en `modoAjuste`) y pie `Suma Alzada OT · Operadas Xh (RRHH)`; tarjeta #6 con `Suma Alzada OT (Sin sobretiempo)`; modal PIN FES con `Modalidad Cobro: Valor Fijo (Suma Alzada)`; `horasFacturablesCalculadas = 0`.
+    - `GestorOportunidades.vue` (Sub-tab 6): `esOtValorFijoReports` y KPI `📋 Horas Operadas (RRHH)` + badge `Valor Fijo` en celda `FACTURABLES`.
+  - **[Datafix `sch_leangsp`]**:
+    - Saneamiento de reports activos `VALOR_FIJO` con `horas_facturables > 0` (excluyendo EDPs `FACTURADO_CONFORME`), con respaldo JSON y preservación íntegra de `horas_operadas`.
+
 ## [Backend API — Acreditación y Credenciales QR] - Versión 2.0.24 (DEV) / Patch `2.0.19-p3` (PROD) - Resolución de Credenciales QR Públicas `/trabajador/:rut` (`SPEC-022 §9`)
 - **Ambiente:** `prod` & `dev`
 - **Fecha de Despliegue:** 2026-12-08

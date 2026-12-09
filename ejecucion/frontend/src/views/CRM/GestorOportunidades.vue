@@ -2985,14 +2985,18 @@
             <span class="text-xs text-slate-500 font-mono block">Jornadas emitidas PWA</span>
           </div>
 
-          <!-- Horas Facturables Acumuladas -->
-          <div class="bg-[#050810] border border-amber-500/40 rounded-xl p-4 space-y-1.5 bg-amber-950/20 shadow-md">
-            <span class="text-xs text-amber-400 font-bold uppercase tracking-wider block">💰 Horas a Facturar</span>
-            <div class="text-3xl font-black text-amber-400 font-mono flex items-baseline gap-1.5">
-              <span>{{ resumenKpiReports.totalFacturables }}</span>
-              <span class="text-sm text-amber-300 font-normal">HRS</span>
+          <!-- Horas Facturables Acumuladas / Horas Operadas RRHH en Valor Fijo -->
+          <div class="bg-[#050810] border rounded-xl p-4 space-y-1.5 shadow-md" :class="esOtValorFijoReports ? 'border-emerald-500/40 bg-emerald-950/20' : 'border-amber-500/40 bg-amber-950/20'">
+            <span class="text-xs font-bold uppercase tracking-wider block" :class="esOtValorFijoReports ? 'text-emerald-400' : 'text-amber-400'">
+              {{ esOtValorFijoReports ? '📋 Horas Operadas (RRHH)' : '💰 Horas a Facturar' }}
+            </span>
+            <div class="text-3xl font-black font-mono flex items-baseline gap-1.5" :class="esOtValorFijoReports ? 'text-emerald-400' : 'text-amber-400'">
+              <span>{{ esOtValorFijoReports ? resumenKpiReports.totalOperadas : resumenKpiReports.totalFacturables }}</span>
+              <span class="text-sm font-normal" :class="esOtValorFijoReports ? 'text-emerald-300' : 'text-amber-300'">HRS</span>
             </div>
-            <span class="text-xs text-amber-500/80 font-mono block">Σ Facturables Acum.</span>
+            <span class="text-xs font-mono block" :class="esOtValorFijoReports ? 'text-emerald-500/80' : 'text-amber-500/80'">
+              {{ esOtValorFijoReports ? 'Σ Operadas Faena (Suma Alzada OT)' : 'Σ Facturables Acum.' }}
+            </span>
           </div>
 
           <!-- Sobretiempo Acumulado -->
@@ -3423,8 +3427,16 @@
                   </td>
 
                   <!-- Horas Facturables -->
-                  <td class="py-3.5 px-3.5 text-right text-amber-400 font-black font-mono text-base">
-                    {{ rep.horas_facturables }}h
+                  <td class="py-3.5 px-3.5 text-right font-mono">
+                    <span
+                      v-if="String(rep.unidad_cobro || '').toUpperCase().includes('FIJO')"
+                      class="inline-block text-xs font-bold px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 whitespace-nowrap"
+                    >
+                      Valor Fijo
+                    </span>
+                    <span v-else class="text-amber-400 font-black text-base">
+                      {{ rep.horas_facturables }}h
+                    </span>
                   </td>
 
                   <!-- Sobretiempo -->
@@ -16939,6 +16951,7 @@ const resumenKpiReports = computed(() => {
   const list = reportsFiltrados.value || []
   const dias = list.length
   const totalFacturables = list.reduce((sum, r) => sum + (Number(r.horas_facturables) || 0), 0)
+  const totalOperadas = list.reduce((sum, r) => sum + (Number(r.horas_operadas) || 0), 0)
   const totalSobretiempo = list.reduce((sum, r) => sum + (Number(r.horas_sobretiempo) || 0), 0)
   const validados = list.filter(r => r.estado_reporte === 'VALIDADO_ANALISTA').length
   const pendientes = list.filter(r => r.estado_reporte !== 'VALIDADO_ANALISTA').length
@@ -16953,11 +16966,38 @@ const resumenKpiReports = computed(() => {
   return {
     dias,
     totalFacturables: totalFacturables.toFixed(1),
+    totalOperadas: totalOperadas.toFixed(1),
     totalSobretiempo: totalSobretiempo.toFixed(1),
     validados,
     pendientes,
     horometroRange
   }
+})
+
+const esOtValorFijoReports = computed(() => {
+  const activos = (reportsProyecto.value || []).filter(r => String(r?.estado_reporte || '').toUpperCase() !== 'ANULADO')
+  if (activos.some(r => String(r?.unidad_cobro || '').toUpperCase().includes('FIJO'))) {
+    return true
+  }
+  if (activos.some(r => {
+    const u = String(r?.unidad_cobro || '').toUpperCase()
+    return u.includes('HRS') || u.includes('HORA') || u.includes('MINIMA')
+  })) {
+    return false
+  }
+  const lineasCom = (Array.isArray(lines.value) && lines.value.length > 0)
+    ? lines.value
+    : (opportunity.value?.json_field?.crm_v1?.lineas_operativas_vigentes || opportunity.value?.json_field?.crm_v1?.lineas_servicio || [])
+  const lineasEq = (lineasCom || []).filter(l => {
+    const t = String(l?.tipo || '').toUpperCase()
+    const sub = String(l?.subcategoria || '').toUpperCase()
+    if (t.includes('PERSONAL') || sub.includes('RIGGER') || t.includes('TRASLADO') || t.includes('FLETE') || t.includes('ACCESORIO') || sub.includes('CANASTILL')) return false
+    return true
+  })
+  if (lineasEq.length === 0) return false
+  const principal = lineasEq[0]
+  const uPrin = String(principal?.unidad || principal?.unidad_cobro || '').toUpperCase()
+  return !uPrin.includes('DIARI') && !uPrin.includes('MES') && !uPrin.includes('HORA') && !uPrin.includes('MINIMA') && (uPrin.includes('FIJO') || uPrin.includes('ALZADA') || uPrin.includes('GLOBAL'))
 })
 
 // === NORMALIZACIÓN DE EVIDENCIAS FÍSICAS Y REGULARIZACIÓN MANUAL (REQ-1000) ===

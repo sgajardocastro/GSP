@@ -188,10 +188,28 @@ function run() {
     ]
   });
   assert.strictEqual(concI8.modalidad, 'VALOR_FIJO');
+  assert.strictEqual(concI8.resumen_financiero.total_horas_facturables, 0);
+  assert.strictEqual(concI8.resumen_financiero.total_horas_operadas, 5);
   assert.strictEqual(concI8.resumen_financiero.subtotal_equipos_neto, 600000);
   assert.strictEqual(concI8.resumen_financiero.subtotal_adicionales_neto, 130000);
   assert.strictEqual(concI8.resumen_financiero.subtotal_fletes_neto, 200000);
   assert.strictEqual(concI8.resumen_financiero.total_neto, 930000);
+
+  // REQ-1228 / SPEC-088 INV-10: Incluso con report legado que traiga horas_facturables: 8.5, VALOR_FIJO fuerza total_horas_facturables === 0 preservando total_horas_operadas > 0
+  const concLegacyValorFijo = conciliarEdpProyectoCanonica({
+    lineasRaw: otI8.crm_v1.lineas_operativas_vigentes,
+    reports: [
+      { id_reporte_avance: 389, id_equipo: 50, fecha_reporte: '2026-12-07', unidad_cobro: 'VALOR_FIJO', horas_operadas: 7.5, horas_facturables: 8.5, horas_sobretiempo: 0.5, estado_reporte: 'VALIDADO_ANALISTA' }
+    ]
+  });
+  assert.strictEqual(concLegacyValorFijo.modalidad, 'VALOR_FIJO');
+  assert.strictEqual(concLegacyValorFijo.resumen_financiero.total_horas_facturables, 0);
+  assert.strictEqual(concLegacyValorFijo.resumen_financiero.total_horas_sobretiempo, 0);
+  assert.ok(concLegacyValorFijo.resumen_financiero.total_horas_operadas > 0);
+  assert.strictEqual(concLegacyValorFijo.resumen_financiero.total_horas_operadas, 7.5);
+  assert.strictEqual(concLegacyValorFijo.detalle_jornadas[0].horas_facturables, 0);
+  assert.strictEqual(concLegacyValorFijo.detalle_jornadas[0].horas_sobretiempo, 0);
+  assert.strictEqual(concLegacyValorFijo.detalle_jornadas[0].horas_operadas, 7.5);
 
   // Caso P1 con ITS creado (sin reports): valor fijo se devenga
   const concP1ConIts = conciliarEdpProyectoCanonica({

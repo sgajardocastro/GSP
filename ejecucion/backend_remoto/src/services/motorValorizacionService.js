@@ -1100,8 +1100,11 @@ function conciliarEdpProyectoCanonica({
     const horasHoroValidas = (diffHoro > 0 && diffHoro <= 24);
     const efectivas = horasHoroValidas ? diffHoro : Number(r.horas_operadas || 0);
 
-    const hFact = Number(r.horas_facturables !== undefined && r.horas_facturables !== null ? r.horas_facturables : (r.horas_operadas || efectivas || 0));
-    const hST = Number(r.horas_sobretiempo || 0);
+    const esRepValorFijo = modalidad === 'VALOR_FIJO' || String(r.unidad_cobro || '').toUpperCase() === 'VALOR_FIJO';
+    const hFact = esRepValorFijo
+      ? 0
+      : Number(r.horas_facturables !== undefined && r.horas_facturables !== null ? r.horas_facturables : (r.horas_operadas || efectivas || 0));
+    const hST = esRepValorFijo ? 0 : Number(r.horas_sobretiempo || 0);
 
     totalHorasOperadas += efectivas;
     totalHorasFacturables += hFact;
@@ -1155,7 +1158,7 @@ function conciliarEdpProyectoCanonica({
     }
   }
 
-  if (totalHorasFacturables === 0 && Number(itsRow?.total_horas_report) > 0) {
+  if (modalidad !== 'VALOR_FIJO' && totalHorasFacturables === 0 && Number(itsRow?.total_horas_report) > 0) {
     totalHorasFacturables = Number(itsRow.total_horas_report);
   }
 
@@ -1236,9 +1239,10 @@ function conciliarEdpProyectoCanonica({
       for (const r of reportsActivos) {
         const eid = Number(r.id_equipo || 0);
         if (eid === 0 || setRelevo.has(eid)) {
-          const hFact = Number(r.horas_facturables !== undefined && r.horas_facturables !== null ? r.horas_facturables : (r.horas_operadas || 0)) || 0;
+          const esRepValorFijoRel = modalidad === 'VALOR_FIJO' || String(r.unidad_cobro || '').toUpperCase() === 'VALOR_FIJO';
+          const hFact = esRepValorFijoRel ? 0 : (Number(r.horas_facturables !== undefined && r.horas_facturables !== null ? r.horas_facturables : (r.horas_operadas || 0)) || 0);
           const hOp = Number(r.horas_operadas || 0) || 0;
-          const hST = Number(r.horas_sobretiempo || 0) || 0;
+          const hST = esRepValorFijoRel ? 0 : (Number(r.horas_sobretiempo || 0) || 0);
           sumH += hFact;
           sumOp += hOp;
           sumSt += hST;
@@ -1787,10 +1791,15 @@ function conciliarEdpProyectoCanonica({
     const horasHoroValidas = (diffHoro > 0 && diffHoro <= 24);
     const efectivas = horasHoroValidas ? diffHoro : Number(r.horas_operadas || 0);
 
-    const fact = Number(r.horas_facturables !== undefined && r.horas_facturables !== null ? r.horas_facturables : (r.horas_operadas || efectivas || horasMinimasPrincipal));
-    const st = horasMinimasPrincipal > 0
-      ? Number(r.horas_sobretiempo !== undefined && r.horas_sobretiempo !== null ? r.horas_sobretiempo : Math.max(0, efectivas - horasMinimasPrincipal))
-      : Number(r.horas_sobretiempo || 0);
+    const esRepValorFijoDet = modalidad === 'VALOR_FIJO' || String(r.unidad_cobro || '').toUpperCase() === 'VALOR_FIJO';
+    const fact = esRepValorFijoDet
+      ? 0
+      : Number(r.horas_facturables !== undefined && r.horas_facturables !== null ? r.horas_facturables : (r.horas_operadas || efectivas || horasMinimasPrincipal));
+    const st = esRepValorFijoDet
+      ? 0
+      : (horasMinimasPrincipal > 0
+          ? Number(r.horas_sobretiempo !== undefined && r.horas_sobretiempo !== null ? r.horas_sobretiempo : Math.max(0, efectivas - horasMinimasPrincipal))
+          : Number(r.horas_sobretiempo || 0));
 
     const eqId = Number(r.id_equipo || 0);
     const eqMatch = lineas_conciliadas.find(lc =>
@@ -1849,7 +1858,7 @@ function conciliarEdpProyectoCanonica({
 
   const horasFactConsolidado = horasAjustadasOverride !== null
     ? horasAjustadasOverride
-    : Math.max(totalHorasFacturables, sumaHorasEquiposConciliadas);
+    : (modalidad === 'VALOR_FIJO' ? 0 : Math.max(totalHorasFacturables, sumaHorasEquiposConciliadas));
 
   const cuadroAcumulativo = {
     modo_edp: modoEdp,

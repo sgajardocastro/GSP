@@ -1,0 +1,2188 @@
+{
+  "timestamp": "2026-12-09T00:52:44.559Z",
+  "environment": "DEV ONLY (sch_leangsp / https://servidor.leanglobal.cl/lg-gsp-dev)",
+  "req": "REQ-1228",
+  "version": "2.0.25",
+  "spec": "SPEC-088 INV-10",
+  "checks": {
+    "unit_tests": {
+      "script": "ejecucion/backend_remoto/src/utils/__tests__/clasificadorLineasComerciales.test.js",
+      "output": "✅ clasificadorLineasComerciales.test.js: ALL ASSERTIONS PASSED",
+      "pass": true
+    },
+    "hard_gate_and_dev_web": {
+      "dev_web_url": "https://servidor.leanglobal.cl/lg-gsp-dev/",
+      "dev_web_status": 200,
+      "dev_web_matches_dist_dev": true,
+      "tcfg_backlog": {
+        "id": 3425,
+        "codigo_req": "REQ-1228",
+        "nombre_requerimiento": "Desacople Visual y Relacional E2E en Reports de Servicios a Valor Fijo (SPEC-088 INV-10)",
+        "descripcion": "Completitud de Eslabones 1..4 de SPEC-088 INV-10: horas_facturables=0, horas_sobretiempo=0, horas_minimas=0 y unidad_cobro=VALOR_FIJO preservando horas_operadas para RRHH/viaticos, blindaje motorValorizacionService, UI ModalVisorReport y Sub-tab 6 GestorOportunidades, mas datafix sch_leangsp.",
+        "prioridad": "Alta",
+        "fecha_registro": "2026-12-08T03:00:00.000Z",
+        "fecha_implementacion": "2026-12-08T03:00:00.000Z",
+        "solicitado_por": "Sergio Gajardo",
+        "estado": "Implementado",
+        "creado_por": "Sergio Gajardo",
+        "creado_at": "2026-12-09T00:44:17.142Z",
+        "updated_at": "2026-12-09T00:44:17.142Z",
+        "adjuntos": []
+      },
+      "tcfg_releases": {
+        "id": 2172,
+        "version": "2.0.25",
+        "fecha_release": "2026-12-08T03:00:00.000Z",
+        "titulo": "Desacople Visual y Relacional E2E en Reports de Servicios a Valor Fijo (DEV ONLY)",
+        "tipo_release": "Patch",
+        "descripcion_impacto": "v2.0.25 DEV ONLY: SPEC-088 INV-10 Eslabones 1..4 en reportDiarioController, motorValorizacionService, ModalVisorReport, GestorOportunidades Sub-tab 6 y datafix sch_leangsp.",
+        "requerimientos_asociados": [
+          "REQ-1228"
+        ],
+        "publicado_por": "Sergio Gajardo",
+        "creado_at": "2026-12-09T00:44:17.142Z"
+      },
+      "pass": true
+    },
+    "valor_fijo_db_and_api": {
+      "total_valor_fijo_ots_in_db": 72,
+      "total_active_unlocked_reports": 64,
+      "total_active_unlocked_compliant": 58,
+      "active_unlocked_failures_count": 6,
+      "active_unlocked_failures": [
+        {
+          "id_proyecto": 32,
+          "codi_proyecto": "GSP-2611-00003",
+          "id_reporte_avance": "24",
+          "id_edp": "37",
+          "estado_reporte": "VALIDADO_ANALISTA",
+          "unidad_cobro": "HRS_DIA",
+          "horas_minimas": 8,
+          "horas_operadas": 1.7,
+          "horas_facturables": 0,
+          "horas_sobretiempo": 0,
+          "edps_ot": [
+            "EDP-032-01:CERRADO_INTERNO"
+          ]
+        },
+        {
+          "id_proyecto": 43,
+          "codi_proyecto": "INT-2611-00004",
+          "id_reporte_avance": "22",
+          "id_edp": null,
+          "estado_reporte": "VALIDADO_ANALISTA",
+          "unidad_cobro": "HRS_DIA",
+          "horas_minimas": 8,
+          "horas_operadas": 0,
+          "horas_facturables": 8,
+          "horas_sobretiempo": 0,
+          "edps_ot": []
+        },
+        {
+          "id_proyecto": 48,
+          "codi_proyecto": "RYL-2611-00001",
+          "id_reporte_avance": "35",
+          "id_edp": null,
+          "estado_reporte": "PENDIENTE_VALIDACION",
+          "unidad_cobro": "HRS_DIA",
+          "horas_minimas": 8,
+          "horas_operadas": 9,
+          "horas_facturables": 9,
+          "horas_sobretiempo": 1,
+          "edps_ot": []
+        },
+        {
+          "id_proyecto": 62,
+          "codi_proyecto": "GSP-2611-00020",
+          "id_reporte_avance": "46",
+          "id_edp": "21",
+          "estado_reporte": "VALIDADO_ANALISTA",
+          "unidad_cobro": "HRS_DIA",
+          "horas_minimas": 8,
+          "horas_operadas": 10,
+          "horas_facturables": 8,
+          "horas_sobretiempo": 0,
+          "edps_ot": [
+            "EDP-GSP-2611-00020-1:EN_CONTABILIDAD"
+          ]
+        },
+        {
+          "id_proyecto": 62,
+          "codi_proyecto": "GSP-2611-00020",
+          "id_reporte_avance": "87",
+          "id_edp": "21",
+          "estado_reporte": "REGULARIZADO_MANUAL",
+          "unidad_cobro": "HRS_DIA",
+          "horas_minimas": 8,
+          "horas_operadas": 8,
+          "horas_facturables": 8,
+          "horas_sobretiempo": 0,
+          "edps_ot": [
+            "EDP-GSP-2611-00020-1:EN_CONTABILIDAD"
+          ]
+        },
+        {
+          "id_proyecto": 103,
+          "codi_proyecto": "GSP-2611-00051",
+          "id_reporte_avance": "103",
+          "id_edp": "15",
+          "estado_reporte": "VALIDADO_ANALISTA",
+          "unidad_cobro": "HRS_DIA",
+          "horas_minimas": 8,
+          "horas_operadas": 1,
+          "horas_facturables": 0,
+          "horas_sobretiempo": 0,
+          "edps_ot": [
+            "EDP-GSP-2611-00051-1:EN_CONTABILIDAD"
+          ]
+        }
+      ],
+      "spot_checks_pass": true,
+      "spot_checks": {
+        "rep_19": {
+          "id_reporte_avance": "19",
+          "id_proyecto": 28,
+          "codi_proyecto": "INT-2611-001",
+          "modalidad_ot": "VALOR_FIJO",
+          "estado_reporte": "CERRADO_POR_DEFECTO",
+          "es_reporte_interno": false,
+          "unidad_cobro": "VALOR_FIJO",
+          "horas_minimas": 0,
+          "horas_operadas": 9,
+          "horas_facturables": 0,
+          "horas_sobretiempo": 0,
+          "edps_proyecto": []
+        },
+        "rep_259": {
+          "id_reporte_avance": "259",
+          "id_proyecto": 168,
+          "codi_proyecto": "GSP-2611-00093",
+          "modalidad_ot": "VALOR_FIJO",
+          "estado_reporte": "VALIDADO_ANALISTA",
+          "es_reporte_interno": false,
+          "unidad_cobro": "VALOR_FIJO",
+          "horas_minimas": 0,
+          "horas_operadas": 1.1,
+          "horas_facturables": 0,
+          "horas_sobretiempo": 0,
+          "edps_proyecto": [
+            {
+              "id_edp": "38",
+              "numero_edp": "EDP-168-01",
+              "estado_edp": "EN_CONTABILIDAD"
+            }
+          ]
+        },
+        "rep_315": {
+          "id_reporte_avance": "315",
+          "id_proyecto": 200,
+          "codi_proyecto": "GSP-2612-00113",
+          "modalidad_ot": "VALOR_FIJO",
+          "estado_reporte": "ANULADO",
+          "es_reporte_interno": false,
+          "unidad_cobro": "VALOR_FIJO",
+          "horas_minimas": 0,
+          "horas_operadas": 10.2,
+          "horas_facturables": 1,
+          "horas_sobretiempo": 0,
+          "edps_proyecto": [
+            {
+              "id_edp": "61",
+              "numero_edp": "EDP-200-01",
+              "estado_edp": "EN_CONTABILIDAD"
+            }
+          ]
+        },
+        "rep_317": {
+          "id_reporte_avance": "317",
+          "id_proyecto": 200,
+          "codi_proyecto": "GSP-2612-00113",
+          "modalidad_ot": "VALOR_FIJO",
+          "estado_reporte": "VALIDADO_ANALISTA",
+          "es_reporte_interno": false,
+          "unidad_cobro": "VALOR_FIJO",
+          "horas_minimas": 0,
+          "horas_operadas": 1.7,
+          "horas_facturables": 0,
+          "horas_sobretiempo": 0,
+          "edps_proyecto": [
+            {
+              "id_edp": "61",
+              "numero_edp": "EDP-200-01",
+              "estado_edp": "EN_CONTABILIDAD"
+            }
+          ]
+        },
+        "rep_368": {
+          "id_reporte_avance": "368",
+          "id_proyecto": 231,
+          "codi_proyecto": "LDS-2612-00006",
+          "modalidad_ot": "VALOR_FIJO",
+          "estado_reporte": "VALIDADO_ANALISTA",
+          "es_reporte_interno": false,
+          "unidad_cobro": "VALOR_FIJO",
+          "horas_minimas": 0,
+          "horas_operadas": 1,
+          "horas_facturables": 0,
+          "horas_sobretiempo": 0,
+          "edps_proyecto": []
+        }
+      },
+      "live_api_ot200": {
+        "contexto_status": 200,
+        "contexto_horas_minimas": 0,
+        "reports_status": 200,
+        "reports_317_from_api": {
+          "unidad_cobro": "VALOR_FIJO",
+          "horas_minimas": 0,
+          "horas_operadas": 1.7,
+          "horas_facturables": 0,
+          "horas_sobretiempo": 0
+        },
+        "edp_resumen_status": 200,
+        "edp_resumen_modalidad": "VALOR_FIJO",
+        "edp_resumen_total_horas_facturables": 0,
+        "edp_resumen_total_neto": 600000
+      },
+      "live_api_ot224": {
+        "contexto_status": 200,
+        "contexto_horas_minimas": 0,
+        "reports_status": 200,
+        "edp_resumen_status": 200,
+        "edp_resumen_modalidad": "VALOR_FIJO",
+        "edp_resumen_total_horas_facturables": 0,
+        "edp_resumen_total_neto": 0
+      },
+      "live_api_ot62_motor_shield": {
+        "edp_resumen_status": 200,
+        "edp_resumen_modalidad": "VALOR_FIJO",
+        "edp_resumen_total_horas_facturables": 0,
+        "edp_resumen_total_horas_operadas": 18,
+        "edp_resumen_total_neto": 650000
+      },
+      "valor_fijo_ots_with_reports_or_witness": [
+        {
+          "id_proyecto": 28,
+          "codi_proyecto": "INT-2611-001",
+          "nombre_proyecto": "Sucursal TEMUCO",
+          "id_proyecto_estado": 6,
+          "modalidad_ssot": "VALOR_FIJO",
+          "valor_fijo_principal": 0,
+          "valor_adicionales_fijos": 0,
+          "valor_flete": 0,
+          "venta_neta_proyectada": 0,
+          "edps": [],
+          "has_locked_edp": false,
+          "reports": [
+            {
+              "id_reporte_avance": "19",
+              "dia_correlativo": 1,
+              "fecha_reporte": "2026-11-04",
+              "estado_reporte": "CERRADO_POR_DEFECTO",
+              "es_reporte_interno": false,
+              "unidad_cobro": "VALOR_FIJO",
+              "horas_minimas": 0,
+              "horas_operadas": 9,
+              "horas_facturables": 0,
+              "horas_sobretiempo": 0,
+              "has_locked_edp": false,
+              "active_unlocked_compliant": true
+            }
+          ]
+        },
+        {
+          "id_proyecto": 31,
+          "codi_proyecto": "GSP-2611-00002",
+          "nombre_proyecto": "OPERA -PT014-2 OPERA",
+          "id_proyecto_estado": 7,
+          "modalidad_ssot": "VALOR_FIJO",
+          "valor_fijo_principal": 0,
+          "valor_adicionales_fijos": 300000,
+          "valor_flete": 0,
+          "venta_neta_proyectada": 300000,
+          "edps": [
+            {
+              "id_edp": "2",
+              "numero_edp": "EDP-GSP-2611-00002-1",
+              "estado_edp": "FACTURADO_CONFORME",
+              "monto_neto": "150000.00",
+              "naturaleza_edp": "DE_COBRO",
+              "tipo_emision": "CIERRE_MENSUAL"
+            }
+          ],
+          "has_locked_edp": true,
+          "reports": [
+            {
+              "id_reporte_avance": "73",
+              "dia_correlativo": 1,
+              "fecha_reporte": "2026-11-02",
+              "estado_reporte": "VALIDADO_ANALISTA",
+              "es_reporte_interno": false,
+              "unidad_cobro": "HRS_DIA",
+              "horas_minimas": 8,
+              "horas_operadas": 0,
+              "horas_facturables": 0,
+              "horas_sobretiempo": 0,
+              "has_locked_edp": true,
+              "active_unlocked_compliant": null
+            },
+            {
+              "id_reporte_avance": "74",
+              "dia_correlativo": 2,
+              "fecha_reporte": "2026-11-03",
+              "estado_reporte": "VALIDADO_ANALISTA",
+              "es_reporte_interno": false,
+              "unidad_cobro": "HRS_DIA",
+              "horas_minimas": 8,
+              "horas_operadas": 0,
+              "horas_facturables": 0,
+              "horas_sobretiempo": 0,
+              "has_locked_edp": true,
+              "active_unlocked_compliant": null
+            }
+          ]
+        },
+        {
+          "id_proyecto": 32,
+          "codi_proyecto": "GSP-2611-00003",
+          "nombre_proyecto": "GRARDO BARTHOU SERVICIO PERSONAL",
+          "id_proyecto_estado": 7,
+          "modalidad_ssot": "VALOR_FIJO",
+          "valor_fijo_principal": 1000000,
+          "valor_adicionales_fijos": 0,
+          "valor_flete": 0,
+          "venta_neta_proyectada": 1000000,
+          "edps": [
+            {
+              "id_edp": "37",
+              "numero_edp": "EDP-032-01",
+              "estado_edp": "CERRADO_INTERNO",
+              "monto_neto": "1000000.00",
+              "naturaleza_edp": "DE_COBRO",
+              "tipo_emision": "CIERRE_MENSUAL"
+            }
+          ],
+          "has_locked_edp": false,
+          "reports": [
+            {
+              "id_reporte_avance": "24",
+              "dia_correlativo": 1,
+              "fecha_reporte": "2026-11-04",
+              "estado_reporte": "VALIDADO_ANALISTA",
+              "es_reporte_interno": false,
+              "unidad_cobro": "HRS_DIA",
+              "horas_minimas": 8,
+              "horas_operadas": 1.7,
+              "horas_facturables": 0,
+              "horas_sobretiempo": 0,
+              "has_locked_edp": false,
+              "active_unlocked_compliant": false
+            }
+          ]
+        },
+        {
+          "id_proyecto": 43,
+          "codi_proyecto": "INT-2611-00004",
+          "nombre_proyecto": "Sucursal TEMUCO",
+          "id_proyecto_estado": 5,
+          "modalidad_ssot": "VALOR_FIJO",
+          "valor_fijo_principal": 0,
+          "valor_adicionales_fijos": 0,
+          "valor_flete": 0,
+          "venta_neta_proyectada": 0,
+          "edps": [],
+          "has_locked_edp": false,
+          "reports": [
+            {
+              "id_reporte_avance": "22",
+              "dia_correlativo": 1,
+              "fecha_reporte": "2026-11-03",
+              "estado_reporte": "VALIDADO_ANALISTA",
+              "es_reporte_interno": false,
+              "unidad_cobro": "HRS_DIA",
+              "horas_minimas": 8,
+              "horas_operadas": 0,
+              "horas_facturables": 8,
+              "horas_sobretiempo": 0,
+              "has_locked_edp": false,
+              "active_unlocked_compliant": false
+            }
+          ]
+        },
+        {
+          "id_proyecto": 48,
+          "codi_proyecto": "RYL-2611-00001",
+          "nombre_proyecto": "obra salfa recabarren",
+          "id_proyecto_estado": 5,
+          "modalidad_ssot": "VALOR_FIJO",
+          "valor_fijo_principal": 1600000,
+          "valor_adicionales_fijos": 0,
+          "valor_flete": 180000,
+          "venta_neta_proyectada": 1780000,
+          "edps": [],
+          "has_locked_edp": false,
+          "reports": [
+            {
+              "id_reporte_avance": "35",
+              "dia_correlativo": 1,
+              "fecha_reporte": "2026-11-05",
+              "estado_reporte": "PENDIENTE_VALIDACION",
+              "es_reporte_interno": false,
+              "unidad_cobro": "HRS_DIA",
+              "horas_minimas": 8,
+              "horas_operadas": 9,
+              "horas_facturables": 9,
+              "horas_sobretiempo": 1,
+              "has_locked_edp": false,
+              "active_unlocked_compliant": false
+            },
+            {
+              "id_reporte_avance": "214",
+              "dia_correlativo": 2,
+              "fecha_reporte": "2026-11-16",
+              "estado_reporte": "CERRADO_POR_DEFECTO",
+              "es_reporte_interno": false,
+              "unidad_cobro": "VALOR_FIJO",
+              "horas_minimas": 0,
+              "horas_operadas": 0,
+              "horas_facturables": 0,
+              "horas_sobretiempo": 0,
+              "has_locked_edp": false,
+              "active_unlocked_compliant": true
+            },
+            {
+              "id_reporte_avance": "215",
+              "dia_correlativo": 3,
+              "fecha_reporte": "2026-11-17",
+              "estado_reporte": "CERRADO_POR_DEFECTO",
+              "es_reporte_interno": false,
+              "unidad_cobro": "VALOR_FIJO",
+              "horas_minimas": 0,
+              "horas_operadas": 0,
+              "horas_facturables": 0,
+              "horas_sobretiempo": 0,
+              "has_locked_edp": false,
+              "active_unlocked_compliant": true
+            },
+            {
+              "id_reporte_avance": "216",
+              "dia_correlativo": 4,
+              "fecha_reporte": "2026-11-18",
+              "estado_reporte": "CERRADO_POR_DEFECTO",
+              "es_reporte_interno": false,
+              "unidad_cobro": "VALOR_FIJO",
+              "horas_minimas": 0,
+              "horas_operadas": 0,
+              "horas_facturables": 0,
+              "horas_sobretiempo": 0,
+              "has_locked_edp": false,
+              "active_unlocked_compliant": true
+            },
+            {
+              "id_reporte_avance": "217",
+              "dia_correlativo": 5,
+              "fecha_reporte": "2026-11-19",
+              "estado_reporte": "CERRADO_POR_DEFECTO",
+              "es_reporte_interno": false,
+              "unidad_cobro": "VALOR_FIJO",
+              "horas_minimas": 0,
+              "horas_operadas": 0,
+              "horas_facturables": 0,
+              "horas_sobretiempo": 0,
+              "has_locked_edp": false,
+              "active_unlocked_compliant": true
+            },
+            {
+              "id_reporte_avance": "218",
+              "dia_correlativo": 6,
+              "fecha_reporte": "2026-11-20",
+              "estado_reporte": "CERRADO_POR_DEFECTO",
+              "es_reporte_interno": false,
+              "unidad_cobro": "VALOR_FIJO",
+              "horas_minimas": 0,
+              "horas_operadas": 0,
+              "horas_facturables": 0,
+              "horas_sobretiempo": 0,
+              "has_locked_edp": false,
+              "active_unlocked_compliant": true
+            },
+            {
+              "id_reporte_avance": "219",
+              "dia_correlativo": 7,
+              "fecha_reporte": "2026-11-23",
+              "estado_reporte": "CERRADO_POR_DEFECTO",
+              "es_reporte_interno": false,
+              "unidad_cobro": "VALOR_FIJO",
+              "horas_minimas": 0,
+              "horas_operadas": 0,
+              "horas_facturables": 0,
+              "horas_sobretiempo": 0,
+              "has_locked_edp": false,
+              "active_unlocked_compliant": true
+            },
+            {
+              "id_reporte_avance": "220",
+              "dia_correlativo": 8,
+              "fecha_reporte": "2026-11-24",
+              "estado_reporte": "CERRADO_POR_DEFECTO",
+              "es_reporte_interno": false,
+              "unidad_cobro": "VALOR_FIJO",
+              "horas_minimas": 0,
+              "horas_operadas": 0,
+              "horas_facturables": 0,
+              "horas_sobretiempo": 0,
+              "has_locked_edp": false,
+              "active_unlocked_compliant": true
+            },
+            {
+              "id_reporte_avance": "221",
+              "dia_correlativo": 9,
+              "fecha_reporte": "2026-11-25",
+              "estado_reporte": "CERRADO_POR_DEFECTO",
+              "es_reporte_interno": false,
+              "unidad_cobro": "VALOR_FIJO",
+              "horas_minimas": 0,
+              "horas_operadas": 0,
+              "horas_facturables": 0,
+              "horas_sobretiempo": 0,
+              "has_locked_edp": false,
+              "active_unlocked_compliant": true
+            },
+            {
+              "id_reporte_avance": "222",
+              "dia_correlativo": 10,
+              "fecha_reporte": "2026-11-26",
+              "estado_reporte": "CERRADO_POR_DEFECTO",
+              "es_reporte_interno": false,
+              "unidad_cobro": "VALOR_FIJO",
+              "horas_minimas": 0,
+              "horas_operadas": 0,
+              "horas_facturables": 0,
+              "horas_sobretiempo": 0,
+              "has_locked_edp": false,
+              "active_unlocked_compliant": true
+            },
+            {
+              "id_reporte_avance": "223",
+              "dia_correlativo": 11,
+              "fecha_reporte": "2026-11-27",
+              "estado_reporte": "CERRADO_POR_DEFECTO",
+              "es_reporte_interno": false,
+              "unidad_cobro": "VALOR_FIJO",
+              "horas_minimas": 0,
+              "horas_operadas": 0,
+              "horas_facturables": 0,
+              "horas_sobretiempo": 0,
+              "has_locked_edp": false,
+              "active_unlocked_compliant": true
+            },
+            {
+              "id_reporte_avance": "224",
+              "dia_correlativo": 1,
+              "fecha_reporte": "2026-11-16",
+              "estado_reporte": "CERRADO_POR_DEFECTO",
+              "es_reporte_interno": false,
+              "unidad_cobro": "VALOR_FIJO",
+              "horas_minimas": 0,
+              "horas_operadas": 0,
+              "horas_facturables": 0,
+              "horas_sobretiempo": 0,
+              "has_locked_edp": false,
+              "active_unlocked_compliant": true
+            },
+            {
+              "id_reporte_avance": "225",
+              "dia_correlativo": 2,
+              "fecha_reporte": "2026-11-17",
+              "estado_reporte": "CERRADO_POR_DEFECTO",
+              "es_reporte_interno": false,
+              "unidad_cobro": "VALOR_FIJO",
+              "horas_minimas": 0,
+              "horas_operadas": 0,
+              "horas_facturables": 0,
+              "horas_sobretiempo": 0,
+              "has_locked_edp": false,
+              "active_unlocked_compliant": true
+            },
+            {
+              "id_reporte_avance": "226",
+              "dia_correlativo": 3,
+              "fecha_reporte": "2026-11-18",
+              "estado_reporte": "CERRADO_POR_DEFECTO",
+              "es_reporte_interno": false,
+              "unidad_cobro": "VALOR_FIJO",
+              "horas_minimas": 0,
+              "horas_operadas": 0,
+              "horas_facturables": 0,
+              "horas_sobretiempo": 0,
+              "has_locked_edp": false,
+              "active_unlocked_compliant": true
+            },
+            {
+              "id_reporte_avance": "227",
+              "dia_correlativo": 4,
+              "fecha_reporte": "2026-11-19",
+              "estado_reporte": "CERRADO_POR_DEFECTO",
+              "es_reporte_interno": false,
+              "unidad_cobro": "VALOR_FIJO",
+              "horas_minimas": 0,
+              "horas_operadas": 0,
+              "horas_facturables": 0,
+              "horas_sobretiempo": 0,
+              "has_locked_edp": false,
+              "active_unlocked_compliant": true
+            },
+            {
+              "id_reporte_avance": "228",
+              "dia_correlativo": 5,
+              "fecha_reporte": "2026-11-20",
+              "estado_reporte": "CERRADO_POR_DEFECTO",
+              "es_reporte_interno": false,
+              "unidad_cobro": "VALOR_FIJO",
+              "horas_minimas": 0,
+              "horas_operadas": 0,
+              "horas_facturables": 0,
+              "horas_sobretiempo": 0,
+              "has_locked_edp": false,
+              "active_unlocked_compliant": true
+            },
+            {
+              "id_reporte_avance": "229",
+              "dia_correlativo": 6,
+              "fecha_reporte": "2026-11-23",
+              "estado_reporte": "CERRADO_POR_DEFECTO",
+              "es_reporte_interno": false,
+              "unidad_cobro": "VALOR_FIJO",
+              "horas_minimas": 0,
+              "horas_operadas": 0,
+              "horas_facturables": 0,
+              "horas_sobretiempo": 0,
+              "has_locked_edp": false,
+              "active_unlocked_compliant": true
+            },
+            {
+              "id_reporte_avance": "230",
+              "dia_correlativo": 7,
+              "fecha_reporte": "2026-11-24",
+              "estado_reporte": "CERRADO_POR_DEFECTO",
+              "es_reporte_interno": false,
+              "unidad_cobro": "VALOR_FIJO",
+              "horas_minimas": 0,
+              "horas_operadas": 0,
+              "horas_facturables": 0,
+              "horas_sobretiempo": 0,
+              "has_locked_edp": false,
+              "active_unlocked_compliant": true
+            },
+            {
+              "id_reporte_avance": "231",
+              "dia_correlativo": 8,
+              "fecha_reporte": "2026-11-25",
+              "estado_reporte": "CERRADO_POR_DEFECTO",
+              "es_reporte_interno": false,
+              "unidad_cobro": "VALOR_FIJO",
+              "horas_minimas": 0,
+              "horas_operadas": 0,
+              "horas_facturables": 0,
+              "horas_sobretiempo": 0,
+              "has_locked_edp": false,
+              "active_unlocked_compliant": true
+            },
+            {
+              "id_reporte_avance": "232",
+              "dia_correlativo": 9,
+              "fecha_reporte": "2026-11-26",
+              "estado_reporte": "CERRADO_POR_DEFECTO",
+              "es_reporte_interno": false,
+              "unidad_cobro": "VALOR_FIJO",
+              "horas_minimas": 0,
+              "horas_operadas": 0,
+              "horas_facturables": 0,
+              "horas_sobretiempo": 0,
+              "has_locked_edp": false,
+              "active_unlocked_compliant": true
+            },
+            {
+              "id_reporte_avance": "233",
+              "dia_correlativo": 10,
+              "fecha_reporte": "2026-11-27",
+              "estado_reporte": "CERRADO_POR_DEFECTO",
+              "es_reporte_interno": false,
+              "unidad_cobro": "VALOR_FIJO",
+              "horas_minimas": 0,
+              "horas_operadas": 0,
+              "horas_facturables": 0,
+              "horas_sobretiempo": 0,
+              "has_locked_edp": false,
+              "active_unlocked_compliant": true
+            },
+            {
+              "id_reporte_avance": "279",
+              "dia_correlativo": 12,
+              "fecha_reporte": "2026-11-30",
+              "estado_reporte": "CERRADO_POR_DEFECTO",
+              "es_reporte_interno": false,
+              "unidad_cobro": "VALOR_FIJO",
+              "horas_minimas": 0,
+              "horas_operadas": 0,
+              "horas_facturables": 0,
+              "horas_sobretiempo": 0,
+              "has_locked_edp": false,
+              "active_unlocked_compliant": true
+            },
+            {
+              "id_reporte_avance": "280",
+              "dia_correlativo": 11,
+              "fecha_reporte": "2026-11-30",
+              "estado_reporte": "CERRADO_POR_DEFECTO",
+              "es_reporte_interno": false,
+              "unidad_cobro": "VALOR_FIJO",
+              "horas_minimas": 0,
+              "horas_operadas": 0,
+              "horas_facturables": 0,
+              "horas_sobretiempo": 0,
+              "has_locked_edp": false,
+              "active_unlocked_compliant": true
+            },
+            {
+              "id_reporte_avance": "307",
+              "dia_correlativo": 13,
+              "fecha_reporte": "2026-12-01",
+              "estado_reporte": "CERRADO_POR_DEFECTO",
+              "es_reporte_interno": false,
+              "unidad_cobro": "VALOR_FIJO",
+              "horas_minimas": 0,
+              "horas_operadas": 0,
+              "horas_facturables": 0,
+              "horas_sobretiempo": 0,
+              "has_locked_edp": false,
+              "active_unlocked_compliant": true
+            },
+            {
+              "id_reporte_avance": "308",
+              "dia_correlativo": 12,
+              "fecha_reporte": "2026-12-01",
+              "estado_reporte": "CERRADO_POR_DEFECTO",
+              "es_reporte_interno": false,
+              "unidad_cobro": "VALOR_FIJO",
+              "horas_minimas": 0,
+              "horas_operadas": 0,
+              "horas_facturables": 0,
+              "horas_sobretiempo": 0,
+              "has_locked_edp": false,
+              "active_unlocked_compliant": true
+            },
+            {
+              "id_reporte_avance": "324",
+              "dia_correlativo": 14,
+              "fecha_reporte": "2026-12-02",
+              "estado_reporte": "CERRADO_POR_DEFECTO",
+              "es_reporte_interno": false,
+              "unidad_cobro": "VALOR_FIJO",
+              "horas_minimas": 0,
+              "horas_operadas": 0,
+              "horas_facturables": 0,
+              "horas_sobretiempo": 0,
+              "has_locked_edp": false,
+              "active_unlocked_compliant": true
+            },
+            {
+              "id_reporte_avance": "343",
+              "dia_correlativo": 15,
+              "fecha_reporte": "2026-12-03",
+              "estado_reporte": "CERRADO_POR_DEFECTO",
+              "es_reporte_interno": false,
+              "unidad_cobro": "VALOR_FIJO",
+              "horas_minimas": 0,
+              "horas_operadas": 0,
+              "horas_facturables": 0,
+              "horas_sobretiempo": 0,
+              "has_locked_edp": false,
+              "active_unlocked_compliant": true
+            },
+            {
+              "id_reporte_avance": "365",
+              "dia_correlativo": 16,
+              "fecha_reporte": "2026-12-04",
+              "estado_reporte": "CERRADO_POR_DEFECTO",
+              "es_reporte_interno": false,
+              "unidad_cobro": "VALOR_FIJO",
+              "horas_minimas": 0,
+              "horas_operadas": 0,
+              "horas_facturables": 0,
+              "horas_sobretiempo": 0,
+              "has_locked_edp": false,
+              "active_unlocked_compliant": true
+            }
+          ]
+        },
+        {
+          "id_proyecto": 62,
+          "codi_proyecto": "GSP-2611-00020",
+          "nombre_proyecto": "VISTA DEL CARMEN",
+          "id_proyecto_estado": 6,
+          "modalidad_ssot": "VALOR_FIJO",
+          "valor_fijo_principal": 650000,
+          "valor_adicionales_fijos": 0,
+          "valor_flete": 0,
+          "venta_neta_proyectada": 650000,
+          "edps": [
+            {
+              "id_edp": "21",
+              "numero_edp": "EDP-GSP-2611-00020-1",
+              "estado_edp": "EN_CONTABILIDAD",
+              "monto_neto": "650000.00",
+              "naturaleza_edp": "DE_COBRO",
+              "tipo_emision": "CIERRE_MENSUAL"
+            }
+          ],
+          "has_locked_edp": false,
+          "reports": [
+            {
+              "id_reporte_avance": "46",
+              "dia_correlativo": 1,
+              "fecha_reporte": "2026-11-09",
+              "estado_reporte": "VALIDADO_ANALISTA",
+              "es_reporte_interno": false,
+              "unidad_cobro": "HRS_DIA",
+              "horas_minimas": 8,
+              "horas_operadas": 10,
+              "horas_facturables": 8,
+              "horas_sobretiempo": 0,
+              "has_locked_edp": false,
+              "active_unlocked_compliant": false
+            },
+            {
+              "id_reporte_avance": "87",
+              "dia_correlativo": 1,
+              "fecha_reporte": "2026-11-09",
+              "estado_reporte": "REGULARIZADO_MANUAL",
+              "es_reporte_interno": false,
+              "unidad_cobro": "HRS_DIA",
+              "horas_minimas": 8,
+              "horas_operadas": 8,
+              "horas_facturables": 8,
+              "horas_sobretiempo": 0,
+              "has_locked_edp": false,
+              "active_unlocked_compliant": false
+            }
+          ]
+        },
+        {
+          "id_proyecto": 90,
+          "codi_proyecto": "RYL-2611-00003",
+          "nombre_proyecto": "COLEGIO PUMAHUE",
+          "id_proyecto_estado": 7,
+          "modalidad_ssot": "VALOR_FIJO",
+          "valor_fijo_principal": 70000,
+          "valor_adicionales_fijos": 0,
+          "valor_flete": 140000,
+          "venta_neta_proyectada": 210000,
+          "edps": [
+            {
+              "id_edp": "10",
+              "numero_edp": "EDP-RYL-2611-00003-1",
+              "estado_edp": "FACTURADO_CONFORME",
+              "monto_neto": "210000.00",
+              "naturaleza_edp": "DE_COBRO",
+              "tipo_emision": "CIERRE_MENSUAL"
+            }
+          ],
+          "has_locked_edp": true,
+          "reports": [
+            {
+              "id_reporte_avance": "120",
+              "dia_correlativo": 1,
+              "fecha_reporte": "2026-11-16",
+              "estado_reporte": "VALIDADO_ANALISTA",
+              "es_reporte_interno": false,
+              "unidad_cobro": "HRS_DIA",
+              "horas_minimas": 8,
+              "horas_operadas": 0,
+              "horas_facturables": 9,
+              "horas_sobretiempo": 0,
+              "has_locked_edp": true,
+              "active_unlocked_compliant": null
+            }
+          ]
+        },
+        {
+          "id_proyecto": 96,
+          "codi_proyecto": "INT-2611-00019",
+          "nombre_proyecto": "Sucursal SUCURSAL VALDIVIA",
+          "id_proyecto_estado": 5,
+          "modalidad_ssot": "VALOR_FIJO",
+          "valor_fijo_principal": 0,
+          "valor_adicionales_fijos": 0,
+          "valor_flete": 0,
+          "venta_neta_proyectada": 0,
+          "edps": [],
+          "has_locked_edp": false,
+          "reports": [
+            {
+              "id_reporte_avance": "234",
+              "dia_correlativo": 1,
+              "fecha_reporte": "2026-11-14",
+              "estado_reporte": "CERRADO_POR_DEFECTO",
+              "es_reporte_interno": false,
+              "unidad_cobro": "VALOR_FIJO",
+              "horas_minimas": 0,
+              "horas_operadas": 0,
+              "horas_facturables": 0,
+              "horas_sobretiempo": 0,
+              "has_locked_edp": false,
+              "active_unlocked_compliant": true
+            }
+          ]
+        },
+        {
+          "id_proyecto": 103,
+          "codi_proyecto": "GSP-2611-00051",
+          "nombre_proyecto": "OFICINA CENTRAL",
+          "id_proyecto_estado": 6,
+          "modalidad_ssot": "VALOR_FIJO",
+          "valor_fijo_principal": 300000,
+          "valor_adicionales_fijos": 0,
+          "valor_flete": 0,
+          "venta_neta_proyectada": 300000,
+          "edps": [
+            {
+              "id_edp": "15",
+              "numero_edp": "EDP-GSP-2611-00051-1",
+              "estado_edp": "EN_CONTABILIDAD",
+              "monto_neto": "0.00",
+              "naturaleza_edp": "DE_COBRO",
+              "tipo_emision": "CIERRE_MENSUAL"
+            }
+          ],
+          "has_locked_edp": false,
+          "reports": [
+            {
+              "id_reporte_avance": "103",
+              "dia_correlativo": 1,
+              "fecha_reporte": "2026-11-16",
+              "estado_reporte": "VALIDADO_ANALISTA",
+              "es_reporte_interno": false,
+              "unidad_cobro": "HRS_DIA",
+              "horas_minimas": 8,
+              "horas_operadas": 1,
+              "horas_facturables": 0,
+              "horas_sobretiempo": 0,
+              "has_locked_edp": false,
+              "active_unlocked_compliant": false
+            }
+          ]
+        },
+        {
+          "id_proyecto": 106,
+          "codi_proyecto": "INT-2611-00022",
+          "nombre_proyecto": "Sucursal FUNDO CARACAS",
+          "id_proyecto_estado": 5,
+          "modalidad_ssot": "VALOR_FIJO",
+          "valor_fijo_principal": 0,
+          "valor_adicionales_fijos": 0,
+          "valor_flete": 0,
+          "venta_neta_proyectada": 0,
+          "edps": [],
+          "has_locked_edp": false,
+          "reports": [
+            {
+              "id_reporte_avance": "236",
+              "dia_correlativo": 1,
+              "fecha_reporte": "2026-11-17",
+              "estado_reporte": "CERRADO_POR_DEFECTO",
+              "es_reporte_interno": false,
+              "unidad_cobro": "VALOR_FIJO",
+              "horas_minimas": 0,
+              "horas_operadas": 0,
+              "horas_facturables": 0,
+              "horas_sobretiempo": 0,
+              "has_locked_edp": false,
+              "active_unlocked_compliant": true
+            }
+          ]
+        },
+        {
+          "id_proyecto": 111,
+          "codi_proyecto": "INT-2611-00024",
+          "nombre_proyecto": "Sucursal SUCURSAL VALDIVIA",
+          "id_proyecto_estado": 5,
+          "modalidad_ssot": "VALOR_FIJO",
+          "valor_fijo_principal": 0,
+          "valor_adicionales_fijos": 0,
+          "valor_flete": 0,
+          "venta_neta_proyectada": 0,
+          "edps": [],
+          "has_locked_edp": false,
+          "reports": [
+            {
+              "id_reporte_avance": "237",
+              "dia_correlativo": 1,
+              "fecha_reporte": "2026-11-18",
+              "estado_reporte": "CERRADO_POR_DEFECTO",
+              "es_reporte_interno": false,
+              "unidad_cobro": "VALOR_FIJO",
+              "horas_minimas": 0,
+              "horas_operadas": 0,
+              "horas_facturables": 0,
+              "horas_sobretiempo": 0,
+              "has_locked_edp": false,
+              "active_unlocked_compliant": true
+            }
+          ]
+        },
+        {
+          "id_proyecto": 114,
+          "codi_proyecto": "INT-2611-00025",
+          "nombre_proyecto": "Sucursal curacautin",
+          "id_proyecto_estado": 5,
+          "modalidad_ssot": "VALOR_FIJO",
+          "valor_fijo_principal": 0,
+          "valor_adicionales_fijos": 0,
+          "valor_flete": 0,
+          "venta_neta_proyectada": 0,
+          "edps": [],
+          "has_locked_edp": false,
+          "reports": [
+            {
+              "id_reporte_avance": "238",
+              "dia_correlativo": 1,
+              "fecha_reporte": "2026-11-19",
+              "estado_reporte": "CERRADO_POR_DEFECTO",
+              "es_reporte_interno": false,
+              "unidad_cobro": "VALOR_FIJO",
+              "horas_minimas": 0,
+              "horas_operadas": 0,
+              "horas_facturables": 0,
+              "horas_sobretiempo": 0,
+              "has_locked_edp": false,
+              "active_unlocked_compliant": true
+            }
+          ]
+        },
+        {
+          "id_proyecto": 117,
+          "codi_proyecto": "GSP-2611-00060",
+          "nombre_proyecto": "MONTAJE DE ANTEBNA ",
+          "id_proyecto_estado": 7,
+          "modalidad_ssot": "VALOR_FIJO",
+          "valor_fijo_principal": 1400000,
+          "valor_adicionales_fijos": 0,
+          "valor_flete": 0,
+          "venta_neta_proyectada": 1400000,
+          "edps": [
+            {
+              "id_edp": "22",
+              "numero_edp": "EDP-GSP-2611-00060-1",
+              "estado_edp": "FACTURADO_CONFORME",
+              "monto_neto": "1400000.00",
+              "naturaleza_edp": "DE_COBRO",
+              "tipo_emision": "CIERRE_MENSUAL"
+            }
+          ],
+          "has_locked_edp": true,
+          "reports": [
+            {
+              "id_reporte_avance": "157",
+              "dia_correlativo": 1,
+              "fecha_reporte": "2026-11-21",
+              "estado_reporte": "VALIDADO_ANALISTA",
+              "es_reporte_interno": false,
+              "unidad_cobro": "VALOR_FIJO",
+              "horas_minimas": 0,
+              "horas_operadas": 4,
+              "horas_facturables": 4,
+              "horas_sobretiempo": 0,
+              "has_locked_edp": true,
+              "active_unlocked_compliant": null
+            }
+          ]
+        },
+        {
+          "id_proyecto": 123,
+          "codi_proyecto": "INT-2611-00026",
+          "nombre_proyecto": "Sucursal PRUEBA RUTA",
+          "id_proyecto_estado": 5,
+          "modalidad_ssot": "VALOR_FIJO",
+          "valor_fijo_principal": 0,
+          "valor_adicionales_fijos": 0,
+          "valor_flete": 0,
+          "venta_neta_proyectada": 0,
+          "edps": [],
+          "has_locked_edp": false,
+          "reports": [
+            {
+              "id_reporte_avance": "242",
+              "dia_correlativo": 1,
+              "fecha_reporte": "2026-11-20",
+              "estado_reporte": "CERRADO_POR_DEFECTO",
+              "es_reporte_interno": false,
+              "unidad_cobro": "VALOR_FIJO",
+              "horas_minimas": 0,
+              "horas_operadas": 0,
+              "horas_facturables": 0,
+              "horas_sobretiempo": 0,
+              "has_locked_edp": false,
+              "active_unlocked_compliant": true
+            }
+          ]
+        },
+        {
+          "id_proyecto": 128,
+          "codi_proyecto": "INT-2611-00027",
+          "nombre_proyecto": "Sucursal MAC ARAUCANIA",
+          "id_proyecto_estado": 5,
+          "modalidad_ssot": "VALOR_FIJO",
+          "valor_fijo_principal": 0,
+          "valor_adicionales_fijos": 0,
+          "valor_flete": 0,
+          "venta_neta_proyectada": 0,
+          "edps": [],
+          "has_locked_edp": false,
+          "reports": [
+            {
+              "id_reporte_avance": "243",
+              "dia_correlativo": 1,
+              "fecha_reporte": "2026-11-20",
+              "estado_reporte": "CERRADO_POR_DEFECTO",
+              "es_reporte_interno": false,
+              "unidad_cobro": "VALOR_FIJO",
+              "horas_minimas": 0,
+              "horas_operadas": 0,
+              "horas_facturables": 0,
+              "horas_sobretiempo": 0,
+              "has_locked_edp": false,
+              "active_unlocked_compliant": true
+            }
+          ]
+        },
+        {
+          "id_proyecto": 130,
+          "codi_proyecto": "RYL-2611-00006",
+          "nombre_proyecto": "PLANTA CCU PILLALELBUN",
+          "id_proyecto_estado": 5,
+          "modalidad_ssot": "VALOR_FIJO",
+          "valor_fijo_principal": 150000,
+          "valor_adicionales_fijos": 0,
+          "valor_flete": 400000,
+          "venta_neta_proyectada": 550000,
+          "edps": [
+            {
+              "id_edp": "54",
+              "numero_edp": "EDP-130-01",
+              "estado_edp": "EN_CONTABILIDAD",
+              "monto_neto": "550000.00",
+              "naturaleza_edp": "DE_COBRO",
+              "tipo_emision": "CIERRE_MENSUAL"
+            }
+          ],
+          "has_locked_edp": false,
+          "reports": [
+            {
+              "id_reporte_avance": "244",
+              "dia_correlativo": 1,
+              "fecha_reporte": "2026-11-23",
+              "estado_reporte": "VALIDADO_ANALISTA",
+              "es_reporte_interno": false,
+              "unidad_cobro": "VALOR_FIJO",
+              "horas_minimas": 0,
+              "horas_operadas": 1.3,
+              "horas_facturables": 0,
+              "horas_sobretiempo": 0,
+              "has_locked_edp": false,
+              "active_unlocked_compliant": true
+            },
+            {
+              "id_reporte_avance": "245",
+              "dia_correlativo": null,
+              "fecha_reporte": "2026-11-23",
+              "estado_reporte": "ANULADO",
+              "es_reporte_interno": false,
+              "unidad_cobro": "VALOR_FIJO",
+              "horas_minimas": 0,
+              "horas_operadas": 0,
+              "horas_facturables": 0,
+              "horas_sobretiempo": 0,
+              "has_locked_edp": false,
+              "active_unlocked_compliant": null
+            }
+          ]
+        },
+        {
+          "id_proyecto": 131,
+          "codi_proyecto": "INT-2611-00028",
+          "nombre_proyecto": "Sucursal PUERO MONTT",
+          "id_proyecto_estado": 5,
+          "modalidad_ssot": "VALOR_FIJO",
+          "valor_fijo_principal": 0,
+          "valor_adicionales_fijos": 0,
+          "valor_flete": 0,
+          "venta_neta_proyectada": 0,
+          "edps": [],
+          "has_locked_edp": false,
+          "reports": [
+            {
+              "id_reporte_avance": "246",
+              "dia_correlativo": 1,
+              "fecha_reporte": "2026-11-23",
+              "estado_reporte": "CERRADO_POR_DEFECTO",
+              "es_reporte_interno": false,
+              "unidad_cobro": "VALOR_FIJO",
+              "horas_minimas": 0,
+              "horas_operadas": 0,
+              "horas_facturables": 0,
+              "horas_sobretiempo": 0,
+              "has_locked_edp": false,
+              "active_unlocked_compliant": true
+            }
+          ]
+        },
+        {
+          "id_proyecto": 135,
+          "codi_proyecto": "INT-2611-00029",
+          "nombre_proyecto": "Sucursal FREIRE",
+          "id_proyecto_estado": 5,
+          "modalidad_ssot": "VALOR_FIJO",
+          "valor_fijo_principal": 0,
+          "valor_adicionales_fijos": 0,
+          "valor_flete": 0,
+          "venta_neta_proyectada": 0,
+          "edps": [],
+          "has_locked_edp": false,
+          "reports": [
+            {
+              "id_reporte_avance": "249",
+              "dia_correlativo": 1,
+              "fecha_reporte": "2026-11-23",
+              "estado_reporte": "CERRADO_POR_DEFECTO",
+              "es_reporte_interno": false,
+              "unidad_cobro": "VALOR_FIJO",
+              "horas_minimas": 0,
+              "horas_operadas": 0,
+              "horas_facturables": 0,
+              "horas_sobretiempo": 0,
+              "has_locked_edp": false,
+              "active_unlocked_compliant": true
+            }
+          ]
+        },
+        {
+          "id_proyecto": 141,
+          "codi_proyecto": "INT-2611-00031",
+          "nombre_proyecto": "Sucursal PORTAL",
+          "id_proyecto_estado": 5,
+          "modalidad_ssot": "VALOR_FIJO",
+          "valor_fijo_principal": 0,
+          "valor_adicionales_fijos": 0,
+          "valor_flete": 0,
+          "venta_neta_proyectada": 0,
+          "edps": [],
+          "has_locked_edp": false,
+          "reports": [
+            {
+              "id_reporte_avance": "250",
+              "dia_correlativo": 1,
+              "fecha_reporte": "2026-11-24",
+              "estado_reporte": "CERRADO_POR_DEFECTO",
+              "es_reporte_interno": false,
+              "unidad_cobro": "VALOR_FIJO",
+              "horas_minimas": 0,
+              "horas_operadas": 0,
+              "horas_facturables": 0,
+              "horas_sobretiempo": 0,
+              "has_locked_edp": false,
+              "active_unlocked_compliant": true
+            }
+          ]
+        },
+        {
+          "id_proyecto": 142,
+          "codi_proyecto": "INT-2611-00032",
+          "nombre_proyecto": "Sucursal PORTA TEMUCO",
+          "id_proyecto_estado": 5,
+          "modalidad_ssot": "VALOR_FIJO",
+          "valor_fijo_principal": 0,
+          "valor_adicionales_fijos": 0,
+          "valor_flete": 0,
+          "venta_neta_proyectada": 0,
+          "edps": [],
+          "has_locked_edp": false,
+          "reports": [
+            {
+              "id_reporte_avance": "251",
+              "dia_correlativo": 1,
+              "fecha_reporte": "2026-11-24",
+              "estado_reporte": "CERRADO_POR_DEFECTO",
+              "es_reporte_interno": false,
+              "unidad_cobro": "VALOR_FIJO",
+              "horas_minimas": 0,
+              "horas_operadas": 0,
+              "horas_facturables": 0,
+              "horas_sobretiempo": 0,
+              "has_locked_edp": false,
+              "active_unlocked_compliant": true
+            }
+          ]
+        },
+        {
+          "id_proyecto": 145,
+          "codi_proyecto": "INT-2611-00033",
+          "nombre_proyecto": "Sucursal TEMUCO",
+          "id_proyecto_estado": 5,
+          "modalidad_ssot": "VALOR_FIJO",
+          "valor_fijo_principal": 0,
+          "valor_adicionales_fijos": 0,
+          "valor_flete": 0,
+          "venta_neta_proyectada": 0,
+          "edps": [],
+          "has_locked_edp": false,
+          "reports": [
+            {
+              "id_reporte_avance": "252",
+              "dia_correlativo": 1,
+              "fecha_reporte": "2026-11-24",
+              "estado_reporte": "CERRADO_POR_DEFECTO",
+              "es_reporte_interno": false,
+              "unidad_cobro": "VALOR_FIJO",
+              "horas_minimas": 0,
+              "horas_operadas": 0,
+              "horas_facturables": 0,
+              "horas_sobretiempo": 0,
+              "has_locked_edp": false,
+              "active_unlocked_compliant": true
+            }
+          ]
+        },
+        {
+          "id_proyecto": 146,
+          "codi_proyecto": "INT-2611-00034",
+          "nombre_proyecto": "Sucursal CASA MATRIZ",
+          "id_proyecto_estado": 5,
+          "modalidad_ssot": "VALOR_FIJO",
+          "valor_fijo_principal": 0,
+          "valor_adicionales_fijos": 0,
+          "valor_flete": 0,
+          "venta_neta_proyectada": 0,
+          "edps": [],
+          "has_locked_edp": false,
+          "reports": [
+            {
+              "id_reporte_avance": "253",
+              "dia_correlativo": 1,
+              "fecha_reporte": "2026-11-24",
+              "estado_reporte": "CERRADO_POR_DEFECTO",
+              "es_reporte_interno": false,
+              "unidad_cobro": "VALOR_FIJO",
+              "horas_minimas": 0,
+              "horas_operadas": 0,
+              "horas_facturables": 0,
+              "horas_sobretiempo": 0,
+              "has_locked_edp": false,
+              "active_unlocked_compliant": true
+            }
+          ]
+        },
+        {
+          "id_proyecto": 158,
+          "codi_proyecto": "INT-2611-00036",
+          "nombre_proyecto": "Sucursal TEMUCO",
+          "id_proyecto_estado": 5,
+          "modalidad_ssot": "VALOR_FIJO",
+          "valor_fijo_principal": 0,
+          "valor_adicionales_fijos": 0,
+          "valor_flete": 0,
+          "venta_neta_proyectada": 0,
+          "edps": [],
+          "has_locked_edp": false,
+          "reports": [
+            {
+              "id_reporte_avance": "255",
+              "dia_correlativo": 1,
+              "fecha_reporte": "2026-11-25",
+              "estado_reporte": "CERRADO_POR_DEFECTO",
+              "es_reporte_interno": false,
+              "unidad_cobro": "VALOR_FIJO",
+              "horas_minimas": 0,
+              "horas_operadas": 0,
+              "horas_facturables": 0,
+              "horas_sobretiempo": 0,
+              "has_locked_edp": false,
+              "active_unlocked_compliant": true
+            }
+          ]
+        },
+        {
+          "id_proyecto": 159,
+          "codi_proyecto": "INT-2611-00037",
+          "nombre_proyecto": "Sucursal fundo caracas",
+          "id_proyecto_estado": 5,
+          "modalidad_ssot": "VALOR_FIJO",
+          "valor_fijo_principal": 0,
+          "valor_adicionales_fijos": 0,
+          "valor_flete": 0,
+          "venta_neta_proyectada": 0,
+          "edps": [],
+          "has_locked_edp": false,
+          "reports": [
+            {
+              "id_reporte_avance": "256",
+              "dia_correlativo": 1,
+              "fecha_reporte": "2026-11-26",
+              "estado_reporte": "CERRADO_POR_DEFECTO",
+              "es_reporte_interno": false,
+              "unidad_cobro": "VALOR_FIJO",
+              "horas_minimas": 0,
+              "horas_operadas": 0,
+              "horas_facturables": 0,
+              "horas_sobretiempo": 0,
+              "has_locked_edp": false,
+              "active_unlocked_compliant": true
+            }
+          ]
+        },
+        {
+          "id_proyecto": 162,
+          "codi_proyecto": "INT-2611-00038",
+          "nombre_proyecto": "Sucursal labranza",
+          "id_proyecto_estado": 5,
+          "modalidad_ssot": "VALOR_FIJO",
+          "valor_fijo_principal": 0,
+          "valor_adicionales_fijos": 0,
+          "valor_flete": 0,
+          "venta_neta_proyectada": 0,
+          "edps": [],
+          "has_locked_edp": false,
+          "reports": [
+            {
+              "id_reporte_avance": "257",
+              "dia_correlativo": 1,
+              "fecha_reporte": "2026-11-26",
+              "estado_reporte": "CERRADO_POR_DEFECTO",
+              "es_reporte_interno": false,
+              "unidad_cobro": "VALOR_FIJO",
+              "horas_minimas": 0,
+              "horas_operadas": 0,
+              "horas_facturables": 0,
+              "horas_sobretiempo": 0,
+              "has_locked_edp": false,
+              "active_unlocked_compliant": true
+            }
+          ]
+        },
+        {
+          "id_proyecto": 164,
+          "codi_proyecto": "INT-2611-00039",
+          "nombre_proyecto": "Sucursal temuco",
+          "id_proyecto_estado": 5,
+          "modalidad_ssot": "VALOR_FIJO",
+          "valor_fijo_principal": 0,
+          "valor_adicionales_fijos": 0,
+          "valor_flete": 0,
+          "venta_neta_proyectada": 0,
+          "edps": [],
+          "has_locked_edp": false,
+          "reports": [
+            {
+              "id_reporte_avance": "258",
+              "dia_correlativo": 1,
+              "fecha_reporte": "2026-11-27",
+              "estado_reporte": "CERRADO_POR_DEFECTO",
+              "es_reporte_interno": false,
+              "unidad_cobro": "VALOR_FIJO",
+              "horas_minimas": 0,
+              "horas_operadas": 0,
+              "horas_facturables": 0,
+              "horas_sobretiempo": 0,
+              "has_locked_edp": false,
+              "active_unlocked_compliant": true
+            }
+          ]
+        },
+        {
+          "id_proyecto": 168,
+          "codi_proyecto": "GSP-2611-00093",
+          "nombre_proyecto": "ALUMINIO 2000",
+          "id_proyecto_estado": 6,
+          "modalidad_ssot": "VALOR_FIJO",
+          "valor_fijo_principal": 200000,
+          "valor_adicionales_fijos": 0,
+          "valor_flete": 0,
+          "venta_neta_proyectada": 200000,
+          "edps": [
+            {
+              "id_edp": "38",
+              "numero_edp": "EDP-168-01",
+              "estado_edp": "EN_CONTABILIDAD",
+              "monto_neto": "200000.00",
+              "naturaleza_edp": "DE_COBRO",
+              "tipo_emision": "CIERRE_MENSUAL"
+            }
+          ],
+          "has_locked_edp": false,
+          "reports": [
+            {
+              "id_reporte_avance": "259",
+              "dia_correlativo": 1,
+              "fecha_reporte": "2026-11-27",
+              "estado_reporte": "VALIDADO_ANALISTA",
+              "es_reporte_interno": false,
+              "unidad_cobro": "VALOR_FIJO",
+              "horas_minimas": 0,
+              "horas_operadas": 1.1,
+              "horas_facturables": 0,
+              "horas_sobretiempo": 0,
+              "has_locked_edp": false,
+              "active_unlocked_compliant": true
+            }
+          ]
+        },
+        {
+          "id_proyecto": 174,
+          "codi_proyecto": "INT-2611-00042",
+          "nombre_proyecto": "Sucursal PUERTO MONTT",
+          "id_proyecto_estado": 5,
+          "modalidad_ssot": "VALOR_FIJO",
+          "valor_fijo_principal": 0,
+          "valor_adicionales_fijos": 0,
+          "valor_flete": 0,
+          "venta_neta_proyectada": 0,
+          "edps": [],
+          "has_locked_edp": false,
+          "reports": [
+            {
+              "id_reporte_avance": "281",
+              "dia_correlativo": 1,
+              "fecha_reporte": "2026-11-30",
+              "estado_reporte": "CERRADO_POR_DEFECTO",
+              "es_reporte_interno": false,
+              "unidad_cobro": "VALOR_FIJO",
+              "horas_minimas": 0,
+              "horas_operadas": 0,
+              "horas_facturables": 0,
+              "horas_sobretiempo": 0,
+              "has_locked_edp": false,
+              "active_unlocked_compliant": true
+            }
+          ]
+        },
+        {
+          "id_proyecto": 175,
+          "codi_proyecto": "INT-2611-00043",
+          "nombre_proyecto": "Sucursal VILLARICA",
+          "id_proyecto_estado": 5,
+          "modalidad_ssot": "VALOR_FIJO",
+          "valor_fijo_principal": 0,
+          "valor_adicionales_fijos": 0,
+          "valor_flete": 0,
+          "venta_neta_proyectada": 0,
+          "edps": [],
+          "has_locked_edp": false,
+          "reports": [
+            {
+              "id_reporte_avance": "282",
+              "dia_correlativo": 1,
+              "fecha_reporte": "2026-11-30",
+              "estado_reporte": "CERRADO_POR_DEFECTO",
+              "es_reporte_interno": false,
+              "unidad_cobro": "VALOR_FIJO",
+              "horas_minimas": 0,
+              "horas_operadas": 0,
+              "horas_facturables": 0,
+              "horas_sobretiempo": 0,
+              "has_locked_edp": false,
+              "active_unlocked_compliant": true
+            }
+          ]
+        },
+        {
+          "id_proyecto": 176,
+          "codi_proyecto": "INT-2611-00044",
+          "nombre_proyecto": "Sucursal FREIRE",
+          "id_proyecto_estado": 5,
+          "modalidad_ssot": "VALOR_FIJO",
+          "valor_fijo_principal": 0,
+          "valor_adicionales_fijos": 0,
+          "valor_flete": 0,
+          "venta_neta_proyectada": 0,
+          "edps": [],
+          "has_locked_edp": false,
+          "reports": [
+            {
+              "id_reporte_avance": "283",
+              "dia_correlativo": 1,
+              "fecha_reporte": "2026-11-30",
+              "estado_reporte": "CERRADO_POR_DEFECTO",
+              "es_reporte_interno": false,
+              "unidad_cobro": "VALOR_FIJO",
+              "horas_minimas": 0,
+              "horas_operadas": 0,
+              "horas_facturables": 0,
+              "horas_sobretiempo": 0,
+              "has_locked_edp": false,
+              "active_unlocked_compliant": true
+            }
+          ]
+        },
+        {
+          "id_proyecto": 200,
+          "codi_proyecto": "GSP-2612-00113",
+          "nombre_proyecto": "PLANTA FINNING",
+          "id_proyecto_estado": 6,
+          "modalidad_ssot": "VALOR_FIJO",
+          "valor_fijo_principal": 600000,
+          "valor_adicionales_fijos": 0,
+          "valor_flete": 0,
+          "venta_neta_proyectada": 600000,
+          "edps": [
+            {
+              "id_edp": "61",
+              "numero_edp": "EDP-200-01",
+              "estado_edp": "EN_CONTABILIDAD",
+              "monto_neto": "600000.00",
+              "naturaleza_edp": "DE_COBRO",
+              "tipo_emision": "CIERRE_MENSUAL"
+            }
+          ],
+          "has_locked_edp": false,
+          "reports": [
+            {
+              "id_reporte_avance": "315",
+              "dia_correlativo": null,
+              "fecha_reporte": "2026-12-02",
+              "estado_reporte": "ANULADO",
+              "es_reporte_interno": false,
+              "unidad_cobro": "VALOR_FIJO",
+              "horas_minimas": 0,
+              "horas_operadas": 10.2,
+              "horas_facturables": 1,
+              "horas_sobretiempo": 0,
+              "has_locked_edp": false,
+              "active_unlocked_compliant": null
+            },
+            {
+              "id_reporte_avance": "317",
+              "dia_correlativo": 1,
+              "fecha_reporte": "2026-12-02",
+              "estado_reporte": "VALIDADO_ANALISTA",
+              "es_reporte_interno": false,
+              "unidad_cobro": "VALOR_FIJO",
+              "horas_minimas": 0,
+              "horas_operadas": 1.7,
+              "horas_facturables": 0,
+              "horas_sobretiempo": 0,
+              "has_locked_edp": false,
+              "active_unlocked_compliant": true
+            }
+          ]
+        },
+        {
+          "id_proyecto": 211,
+          "codi_proyecto": "INT-2612-00047",
+          "nombre_proyecto": "Sucursal LOS ANGELES",
+          "id_proyecto_estado": 5,
+          "modalidad_ssot": "VALOR_FIJO",
+          "valor_fijo_principal": 0,
+          "valor_adicionales_fijos": 0,
+          "valor_flete": 0,
+          "venta_neta_proyectada": 0,
+          "edps": [],
+          "has_locked_edp": false,
+          "reports": [
+            {
+              "id_reporte_avance": "347",
+              "dia_correlativo": 1,
+              "fecha_reporte": "2026-12-03",
+              "estado_reporte": "CERRADO_POR_DEFECTO",
+              "es_reporte_interno": false,
+              "unidad_cobro": "VALOR_FIJO",
+              "horas_minimas": 0,
+              "horas_operadas": 0,
+              "horas_facturables": 0,
+              "horas_sobretiempo": 0,
+              "has_locked_edp": false,
+              "active_unlocked_compliant": true
+            }
+          ]
+        },
+        {
+          "id_proyecto": 216,
+          "codi_proyecto": "INT-2612-00048",
+          "nombre_proyecto": "Sucursal temuco",
+          "id_proyecto_estado": 5,
+          "modalidad_ssot": "VALOR_FIJO",
+          "valor_fijo_principal": 0,
+          "valor_adicionales_fijos": 0,
+          "valor_flete": 0,
+          "venta_neta_proyectada": 0,
+          "edps": [],
+          "has_locked_edp": false,
+          "reports": [
+            {
+              "id_reporte_avance": "348",
+              "dia_correlativo": 1,
+              "fecha_reporte": "2026-12-03",
+              "estado_reporte": "CERRADO_POR_DEFECTO",
+              "es_reporte_interno": false,
+              "unidad_cobro": "VALOR_FIJO",
+              "horas_minimas": 0,
+              "horas_operadas": 0,
+              "horas_facturables": 0,
+              "horas_sobretiempo": 0,
+              "has_locked_edp": false,
+              "active_unlocked_compliant": true
+            }
+          ]
+        },
+        {
+          "id_proyecto": 224,
+          "codi_proyecto": "GSP-2612-00130",
+          "nombre_proyecto": "PLANTA SURLAT PITRUFQUEN",
+          "id_proyecto_estado": 5,
+          "modalidad_ssot": "VALOR_FIJO",
+          "valor_fijo_principal": 350000,
+          "valor_adicionales_fijos": 0,
+          "valor_flete": 0,
+          "venta_neta_proyectada": 350000,
+          "edps": [],
+          "has_locked_edp": false,
+          "reports": []
+        },
+        {
+          "id_proyecto": 227,
+          "codi_proyecto": "INT-2612-00050",
+          "nombre_proyecto": "Sucursal PEDRO DE VALDIVIA",
+          "id_proyecto_estado": 5,
+          "modalidad_ssot": "VALOR_FIJO",
+          "valor_fijo_principal": 0,
+          "valor_adicionales_fijos": 0,
+          "valor_flete": 0,
+          "venta_neta_proyectada": 0,
+          "edps": [],
+          "has_locked_edp": false,
+          "reports": [
+            {
+              "id_reporte_avance": "358",
+              "dia_correlativo": 1,
+              "fecha_reporte": "2026-12-03",
+              "estado_reporte": "CERRADO_POR_DEFECTO",
+              "es_reporte_interno": false,
+              "unidad_cobro": "VALOR_FIJO",
+              "horas_minimas": 0,
+              "horas_operadas": 0,
+              "horas_facturables": 0,
+              "horas_sobretiempo": 0,
+              "has_locked_edp": false,
+              "active_unlocked_compliant": true
+            }
+          ]
+        },
+        {
+          "id_proyecto": 229,
+          "codi_proyecto": "GSP-2612-00133",
+          "nombre_proyecto": "BODEGAS SANTA ANA ",
+          "id_proyecto_estado": 5,
+          "modalidad_ssot": "VALOR_FIJO",
+          "valor_fijo_principal": 550000,
+          "valor_adicionales_fijos": 0,
+          "valor_flete": 0,
+          "venta_neta_proyectada": 550000,
+          "edps": [],
+          "has_locked_edp": false,
+          "reports": [
+            {
+              "id_reporte_avance": "367",
+              "dia_correlativo": 1,
+              "fecha_reporte": "2026-12-04",
+              "estado_reporte": "CERRADO_POR_DEFECTO",
+              "es_reporte_interno": false,
+              "unidad_cobro": "VALOR_FIJO",
+              "horas_minimas": 0,
+              "horas_operadas": 0,
+              "horas_facturables": 0,
+              "horas_sobretiempo": 0,
+              "has_locked_edp": false,
+              "active_unlocked_compliant": true
+            }
+          ]
+        },
+        {
+          "id_proyecto": 231,
+          "codi_proyecto": "LDS-2612-00006",
+          "nombre_proyecto": "OBRA RUTA 5 CAMINO KM 1042",
+          "id_proyecto_estado": 5,
+          "modalidad_ssot": "VALOR_FIJO",
+          "valor_fijo_principal": 400000,
+          "valor_adicionales_fijos": 0,
+          "valor_flete": 0,
+          "venta_neta_proyectada": 400000,
+          "edps": [],
+          "has_locked_edp": false,
+          "reports": [
+            {
+              "id_reporte_avance": "368",
+              "dia_correlativo": 1,
+              "fecha_reporte": "2026-12-04",
+              "estado_reporte": "VALIDADO_ANALISTA",
+              "es_reporte_interno": false,
+              "unidad_cobro": "VALOR_FIJO",
+              "horas_minimas": 0,
+              "horas_operadas": 1,
+              "horas_facturables": 0,
+              "horas_sobretiempo": 0,
+              "has_locked_edp": false,
+              "active_unlocked_compliant": true
+            }
+          ]
+        },
+        {
+          "id_proyecto": 236,
+          "codi_proyecto": "INT-2612-00052",
+          "nombre_proyecto": "Sucursal BESALCO TEMUCO",
+          "id_proyecto_estado": 5,
+          "modalidad_ssot": "VALOR_FIJO",
+          "valor_fijo_principal": 0,
+          "valor_adicionales_fijos": 0,
+          "valor_flete": 0,
+          "venta_neta_proyectada": 0,
+          "edps": [],
+          "has_locked_edp": false,
+          "reports": [
+            {
+              "id_reporte_avance": "381",
+              "dia_correlativo": 1,
+              "fecha_reporte": "2026-12-05",
+              "estado_reporte": "CERRADO_POR_DEFECTO",
+              "es_reporte_interno": false,
+              "unidad_cobro": "VALOR_FIJO",
+              "horas_minimas": 0,
+              "horas_operadas": 0,
+              "horas_facturables": 0,
+              "horas_sobretiempo": 0,
+              "has_locked_edp": false,
+              "active_unlocked_compliant": true
+            }
+          ]
+        },
+        {
+          "id_proyecto": 239,
+          "codi_proyecto": "INT-2612-00053",
+          "nombre_proyecto": "Sucursal REVISION TECNICA TEUCO",
+          "id_proyecto_estado": 5,
+          "modalidad_ssot": "VALOR_FIJO",
+          "valor_fijo_principal": 0,
+          "valor_adicionales_fijos": 0,
+          "valor_flete": 0,
+          "venta_neta_proyectada": 0,
+          "edps": [],
+          "has_locked_edp": false,
+          "reports": [
+            {
+              "id_reporte_avance": "390",
+              "dia_correlativo": 1,
+              "fecha_reporte": "2026-12-07",
+              "estado_reporte": "CERRADO_POR_DEFECTO",
+              "es_reporte_interno": false,
+              "unidad_cobro": "VALOR_FIJO",
+              "horas_minimas": 0,
+              "horas_operadas": 0,
+              "horas_facturables": 0,
+              "horas_sobretiempo": 0,
+              "has_locked_edp": false,
+              "active_unlocked_compliant": true
+            }
+          ]
+        },
+        {
+          "id_proyecto": 241,
+          "codi_proyecto": "INT-2612-00054",
+          "nombre_proyecto": "Sucursal PUERTO MONTT",
+          "id_proyecto_estado": 5,
+          "modalidad_ssot": "VALOR_FIJO",
+          "valor_fijo_principal": 0,
+          "valor_adicionales_fijos": 0,
+          "valor_flete": 0,
+          "venta_neta_proyectada": 0,
+          "edps": [],
+          "has_locked_edp": false,
+          "reports": [
+            {
+              "id_reporte_avance": "391",
+              "dia_correlativo": 1,
+              "fecha_reporte": "2026-12-07",
+              "estado_reporte": "CERRADO_POR_DEFECTO",
+              "es_reporte_interno": false,
+              "unidad_cobro": "VALOR_FIJO",
+              "horas_minimas": 0,
+              "horas_operadas": 0,
+              "horas_facturables": 0,
+              "horas_sobretiempo": 0,
+              "has_locked_edp": false,
+              "active_unlocked_compliant": true
+            }
+          ]
+        }
+      ],
+      "pass": false
+    },
+    "rrhh_immunity_ot200": {
+      "api_its_200_status": 200,
+      "its_cabecera": {
+        "id_its": "46",
+        "estado_its": "EN_REVISION_OPERACIONES",
+        "es_valor_fijo": true,
+        "valor_fijo_principal": 600000,
+        "total_ingresos_facturables": 600000,
+        "total_costos_operacionales": 28000
+      },
+      "its_jornadas_stored": [
+        {
+          "id_jornada": "4384",
+          "id_reporte_avance": "315",
+          "tipo_servicio": "Valor Fijo",
+          "horas_reales": 2.12,
+          "horas_report": 2.12,
+          "tarifa_hora": 600000,
+          "subtotal": 600000
+        }
+      ],
+      "costos_rrhh_its200": {
+        "total_costo_operador_clp": 25000,
+        "total_viatico_alimentacion_clp": 3000,
+        "costo_hora_operador": [
+          {
+            "id_costo_item": "8696",
+            "nombre_personal": "NICOLAS CEBALLOS",
+            "cantidad_unidades": 5,
+            "precio_unitario": 5000,
+            "monto_total": 25000,
+            "horas_reales_equipo": 2.12,
+            "horas_faena_pagar": 5
+          }
+        ],
+        "alimentacion_viaticos": [
+          {
+            "id_costo_item": "8695",
+            "nombre_personal": "NICOLAS CEBALLOS",
+            "monto_total": 3000,
+            "horas_efectivas": 2.8,
+            "concepto_detalle": "ALIMENTACION OPERADOR/ SE PROPORCIONA 70/30 DE CORRIDO CON INGEVEC (11HRS EN TOTAL DE CORRIDO)"
+          }
+        ]
+      },
+      "db_rep317_liquidacion_personal_dia": {
+        "operador_nombre": "NICOLAS CEBALLOS",
+        "regimen": "URBANO",
+        "horas_faena_sugeridas": 1.93,
+        "horas_faena_pagar": 5,
+        "precio_unitario": 5000,
+        "monto_total_hora_operador": 25000,
+        "monto_viatico_operador": 3000,
+        "validado_rrhh": true
+      },
+      "tarifas_operador_recalc_from_1_7h": {
+        "info_tarifa": {
+          "valor_hora": 5000,
+          "toneladas_comercial": 50,
+          "glosa_comercial": "GRUA 50 TON"
+        },
+        "rrhh_calc_horas_317": {
+          "horas_reales_equipo": 1.7,
+          "horas_faena_pagar": 1.7,
+          "horas_flete_pagar": 0,
+          "horas_totales_pagar": 1.7,
+          "monto_flete_total": 0,
+          "colacion_horas": 0
+        },
+        "expected_monto_1_7h_clp": 8500
+      },
+      "motor_calcularLiquidacionProyecto_200_idEdp": {
+        "id_edp": 61,
+        "modalidad": "VALOR_FIJO",
+        "total_horas_operadas": 1.7,
+        "total_horas_facturables": 0,
+        "subtotal_equipos_neto": 600000,
+        "subtotal_base": 600000,
+        "total_neto": 600000
+      },
+      "pass": true
+    },
+    "pdf_verification": {
+      "report_html_checks": {
+        "rep_19": {
+          "id_reporte_avance": "19",
+          "id_proyecto": 28,
+          "expected_horas_operadas_str": "9.0 hrs",
+          "contains_expected_horas_operadas_str": true,
+          "occurrences_Total_Facturable": 0,
+          "occurrences_Para_Estado_Pago": 0,
+          "has_Horas_Operadas": true,
+          "has_Respaldo_Tecnico": true,
+          "pass": true
+        },
+        "rep_259": {
+          "id_reporte_avance": "259",
+          "id_proyecto": 168,
+          "expected_horas_operadas_str": "1.1 hrs",
+          "contains_expected_horas_operadas_str": true,
+          "occurrences_Total_Facturable": 0,
+          "occurrences_Para_Estado_Pago": 0,
+          "has_Horas_Operadas": true,
+          "has_Respaldo_Tecnico": true,
+          "pass": true
+        },
+        "rep_317": {
+          "id_reporte_avance": "317",
+          "id_proyecto": 200,
+          "expected_horas_operadas_str": "1.7 hrs",
+          "contains_expected_horas_operadas_str": true,
+          "occurrences_Total_Facturable": 0,
+          "occurrences_Para_Estado_Pago": 0,
+          "has_Horas_Operadas": true,
+          "has_Respaldo_Tecnico": true,
+          "pass": true
+        },
+        "rep_368": {
+          "id_reporte_avance": "368",
+          "id_proyecto": 231,
+          "expected_horas_operadas_str": "1.0 hrs",
+          "contains_expected_horas_operadas_str": true,
+          "occurrences_Total_Facturable": 0,
+          "occurrences_Para_Estado_Pago": 0,
+          "has_Horas_Operadas": true,
+          "has_Respaldo_Tecnico": true,
+          "pass": true
+        }
+      },
+      "live_report_317_pdf": {
+        "url": "https://servidor.leanglobal.cl/lg-gsp-dev/api/operaciones/report/317/pdf?excluir_anexos=true",
+        "status": 200,
+        "content_type": "application/pdf",
+        "bytes": 39529,
+        "is_pdf_header": true
+      },
+      "edp_200_html_check": {
+        "has_VALOR_FIJO_SUMA_ALZADA": true,
+        "occurrences_Desglose_Horas": 0,
+        "pass": true
+      },
+      "live_edp_200_pdf": {
+        "url": "https://servidor.leanglobal.cl/lg-gsp-dev/api/operaciones/edp/proyecto/200/pdf?excluir_anexos=true",
+        "status": 200,
+        "content_type": "application/pdf",
+        "bytes": 80612,
+        "is_pdf_header": true
+      },
+      "pass": true
+    },
+    "etapa1_mixed_hourly_regression": {
+      "ots": [
+        {
+          "id_proyecto": 214,
+          "codi_proyecto": "GSP-2612-00124",
+          "desc": "Mixta Grua 9h $100k + Flete $200k + Rigger Fijo $80k",
+          "edp_active_id": 63,
+          "modalidad_ssot": "HRS_DIA",
+          "es_valor_fijo": false,
+          "motor_modalidad": "POR_HORA",
+          "motor_total_horas_facturables": 9,
+          "motor_total_neto": 1180000,
+          "api_edp_status": 200,
+          "api_edp_total_horas_facturables": 9,
+          "api_edp_total_neto": 1180000,
+          "api_its_status": 200,
+          "active_reports_count": 1,
+          "rep_html_sample": {
+            "id_reporte_avance": "357",
+            "unidad_cobro": "HRS_DIA",
+            "horas_operadas": 4,
+            "horas_facturables": 9,
+            "has_Total_Facturable": true,
+            "has_Para_Estado_Pago": true,
+            "is_mensual": false
+          },
+          "pass": true
+        },
+        {
+          "id_proyecto": 186,
+          "codi_proyecto": "GSP-2612-00105",
+          "desc": "Mixta Grua 10h $295k + Flete $4.49M + Rigger Fijo $200k",
+          "edp_active_id": 72,
+          "modalidad_ssot": "HRS_DIA",
+          "es_valor_fijo": false,
+          "motor_modalidad": "POR_HORA",
+          "motor_total_horas_facturables": 17.5,
+          "motor_total_neto": 9852500,
+          "api_edp_status": 200,
+          "api_edp_total_horas_facturables": 17.5,
+          "api_edp_total_neto": 9852500,
+          "api_its_status": 200,
+          "active_reports_count": 3,
+          "rep_html_sample": {
+            "id_reporte_avance": "302",
+            "unidad_cobro": "HRS_DIA",
+            "horas_operadas": 9,
+            "horas_facturables": 10,
+            "has_Total_Facturable": true,
+            "has_Para_Estado_Pago": true,
+            "is_mensual": false
+          },
+          "pass": true
+        },
+        {
+          "id_proyecto": 132,
+          "codi_proyecto": "GSP-2611-00070",
+          "desc": "Mixta Grua 9h $110k + Flete $1.1M + Rigger Fijo $60k",
+          "edp_active_id": 35,
+          "modalidad_ssot": "HRS_DIA",
+          "es_valor_fijo": false,
+          "motor_modalidad": "POR_HORA",
+          "motor_total_horas_facturables": 9,
+          "motor_total_neto": 2150000,
+          "api_edp_status": 200,
+          "api_edp_total_horas_facturables": 9,
+          "api_edp_total_neto": 2150000,
+          "api_its_status": 200,
+          "active_reports_count": 1,
+          "rep_html_sample": {
+            "id_reporte_avance": "247",
+            "unidad_cobro": "HRS_DIA",
+            "horas_operadas": 7.35,
+            "horas_facturables": 9,
+            "has_Total_Facturable": true,
+            "has_Para_Estado_Pago": true,
+            "is_mensual": false
+          },
+          "pass": true
+        },
+        {
+          "id_proyecto": 35,
+          "codi_proyecto": "GSP-2611-00006",
+          "desc": "Mensual 170h $70k + Rigger Fijo $1.2M + Flete $1.5M",
+          "edp_active_id": 49,
+          "modalidad_ssot": "HRS_MES",
+          "es_valor_fijo": false,
+          "motor_modalidad": "POR_HORA",
+          "motor_total_horas_facturables": 185,
+          "motor_total_neto": 16770000,
+          "api_edp_status": 200,
+          "api_edp_total_horas_facturables": 185,
+          "api_edp_total_neto": 16770000,
+          "api_its_status": 200,
+          "active_reports_count": 27,
+          "rep_html_sample": {
+            "id_reporte_avance": "15",
+            "unidad_cobro": "HRS_MES",
+            "horas_operadas": 9,
+            "horas_facturables": 9,
+            "has_Total_Facturable": true,
+            "has_Para_Estado_Pago": true,
+            "is_mensual": true
+          },
+          "pass": true
+        }
+      ],
+      "pass": true
+    }
+  },
+  "overall_pass": false
+}
