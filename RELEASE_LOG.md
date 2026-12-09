@@ -2,6 +2,38 @@
 
 Este archivo contiene el historial detallado de versiones y mejoras liberadas en los ambientes del Ecosistema GSP (Web, PWA y Backend).
 
+## [Backend API — Acreditación y Credenciales QR] - Versión 2.0.24 (DEV) / Patch `2.0.19-p3` (PROD) - Resolución de Credenciales QR Públicas `/trabajador/:rut` (`SPEC-022 §9`)
+- **Ambiente:** `prod` & `dev`
+- **Fecha de Despliegue:** 2026-12-08
+- **Ruta de Despliegue:** `/home/nodeadmin/proyectos/lean-services-gsp-prod` (PM2 ID 13) y `/home/nodeadmin/proyectos/lean-services-gsp` (PM2 ID 10)
+- **Requerimientos Asociados:** `REQ-1227` (`SPEC-022 §9`)
+- **Especificación Técnica:**
+  - **[Backend (`acreditacionModel.js`)]**:
+    - `getPersonalAcreditacion`: uso de `COALESCE(u.id_empresa, 9) = 9` para evitar que trabajadores activos sin `id_empresa` queden ocultos para nómina y QR público.
+    - `getPersonalByRut`: priorización de registro `activo = true` y lectura relacional desde `tsec_certificados_persona`.
+  - **[Datafix `sch_leangsp_prod`]**:
+    - Consolidación de certificados y referencias operativas hacia los registros titulares activos de **José Soto (`100`)**, **Rodrigo Sepúlveda (`51`)**, **Jorge Saavedra (`87`)**, **Ernesto Ríos (`9`)**, **César Estay (`91`)** y **Daniel Sepúlveda (`8`)**, preservando 100% intactos los links QR físicos impresos.
+
+## [Backend API — Workers] - Versión 2.0.23 (DEV) / Patch `2.0.19-p2` (PROD) - Desactivación de Worker Automático de Alertas SLA 13:00 hrs (`WORKER-SLA`)
+- **Ambiente:** `prod` & `dev`
+- **Fecha de Despliegue:** 2026-12-07
+- **Ruta de Despliegue:** `/home/nodeadmin/proyectos/lean-services-gsp-prod` (PM2 ID 13) y `/home/nodeadmin/proyectos/lean-services-gsp` (PM2 ID 10)
+- **Requerimientos Asociados:** `REQ-1226` (`SPEC-088 §6.7`)
+- **Especificación Técnica:**
+  - **[Backend (`index.js`, `slaAuditorService.js`)]**:
+    - Desactivación por defecto del `setInterval` de `WORKER-SLA` (`13:00 hrs`, correos y WhatsApp a Jorge Ponce y Yiara Mendoza) salvo configuración explícita `ENABLE_SLA_WORKER=true`, más doble candado en `slaAuditorService.ejecutarAlertasSLA`, manteniendo operativos `WORKER-ROLLOVER` y `WORKER-MNT`.
+
+## [Backend API — Generador PDF Report Diario] - Versión 2.0.22 (DEV) / Patch `2.0.19-p1` (PROD) - Supresión de "Total Facturable / Para Estado Pago" en PDF de Servicios a Valor Fijo (`SPEC-088 INV-10` / `GSP-2612-00130`)
+- **Ambiente:** `prod` & `dev` *(Parche quirúrgico aislado en `reportDiarioPdfService.js` de PROD sin arrastrar módulos exclusivos de rama DEV)*
+- **Fecha de Despliegue:** 2026-12-07
+- **Ruta de Despliegue:** `/home/nodeadmin/proyectos/lean-services-gsp-prod` (PM2 ID 13) y `/home/nodeadmin/proyectos/lean-services-gsp` (PM2 ID 10), esquemas `sch_leangsp_prod` y `sch_leangsp`
+- **Requerimientos Asociados:** `REQ-1225` (`SPEC-088 INV-10`)
+- **Especificación Técnica:**
+  - **[Backend (`reportDiarioPdfService.js`)]**:
+    - Cuando `esValorFijo === true`, la tabla `3. Liquidación de Jornada y Tiempos de Servicio` reemplaza el encabezado `Total Facturable` por `Horas Operadas`, imprime `${horasOperadas} hrs` con subtítulo `Respaldo Técnico` (suprimiendo `Para Estado Pago`) y rotula `Sobretiempo` como `No aplica` (`Modalidad Valor Fijo`).
+  - **[Regeneración Documental (`sch_leangsp_prod` & `sch_leangsp`)]**:
+    - Limpieza de caché `id_doc_pdf = NULL` y regeneración certificada del PDF oficial de `REP-GSP-2612-00130-D1` (`#389`, Catamutún Energía) y reports `VALOR_FIJO` abiertos.
+
 ## [Portal Web GSP y Backend API] - Versión 2.0.21 - WP-1: Cierre Quirúrgico de Brechas G1..G6 en Report Diario, ITS, Motor Único y EDP
 - **Ambiente:** `dev` (SOLO DEV — rama `feature/etapa1-lineas-negocio`, sin pase a PROD)
 - **Fecha de Despliegue:** 2026-12-07

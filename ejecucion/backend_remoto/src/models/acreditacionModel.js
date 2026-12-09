@@ -34,7 +34,7 @@ const acreditacionModel = {
 
   // Obtener nómina de personal para la vista Acreditación Personal
   async getPersonalAcreditacion(q = '') {
-    let whereClause = "WHERE u.activo = true AND u.id_empresa = 9";
+    let whereClause = "WHERE u.activo = true AND COALESCE(u.id_empresa, 9) = 9";
     const params = [];
 
     if (q && q.trim() !== '') {
@@ -172,16 +172,36 @@ const acreditacionModel = {
         u.activo,
         u.json_data
       FROM tsec_users u
-      WHERE UPPER(REGEXP_REPLACE(u.rut, '[^0-9kK]', '', 'g')) = $1
+      WHERE UPPER(REGEXP_REPLACE(COALESCE(u.rut, ''), '[^0-9kK]', '', 'g')) = $1
+      ORDER BY (u.activo IS TRUE) DESC, (u.id_empresa = 9) DESC, u.id_user DESC
+      LIMIT 1
     `;
     const resUser = await db.query(sqlUser, [cleanRut]);
     if (resUser.rows.length === 0) return null;
     const user = resUser.rows[0];
 
-    let certificados = [];
-    if (user.json_data && Array.isArray(user.json_data.certificados)) {
-      certificados = user.json_data.certificados;
-    }
+    const certsSql = `
+      SELECT 
+        cp.id_certificado_persona AS id_cert,
+        cp.id_certificado_persona AS id_certificado,
+        cp.id_tipo_certificado_persona,
+        tp.nombre_tipo,
+        tp.obligatorio,
+        cp.fecha_emision,
+        cp.fecha_vencimiento,
+        cp.id_doc,
+        cp.observaciones
+      FROM tsec_certificados_persona cp
+      JOIN tsec_tipos_certificado_persona tp ON cp.id_tipo_certificado_persona = tp.id_tipo_certificado_persona
+      WHERE cp.id_user = $1
+      ORDER BY cp.fecha_vencimiento DESC NULLS FIRST, cp.id_certificado_persona DESC
+    `;
+    const certsRes = await db.query(certsSql, [user.id_user]);
+    const certificados = certsRes.rows.map(c => ({
+      ...c,
+      fecha_vencimiento: c.fecha_vencimiento ? c.fecha_vencimiento.toISOString().split('T')[0] : null,
+      fecha_emision: c.fecha_emision ? c.fecha_emision.toISOString().split('T')[0] : null
+    }));
 
     return {
       ...user,

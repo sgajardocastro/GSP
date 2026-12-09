@@ -127,6 +127,13 @@ const slaAuditorService = {
    * para todas las OTs que hayan incumplido y no hayan sido alertadas hoy.
    */
   async ejecutarAlertasSLA(forzar = false) {
+    if (process.env.ENABLE_SLA_WORKER !== 'true' && !forzar) {
+      return {
+        success: false,
+        message: 'Despacho automático de alertas SLA 13:00 hrs desactivado por gobernanza operativa (REQ-1226).',
+        total_alertadas: 0
+      };
+    }
     const isProd = process.env.APP_ENV === 'prod' || process.env.NODE_ENV === 'production' || SCHEMA === 'sch_leangsp_prod';
     if (!isProd && !forzar) {
       return {

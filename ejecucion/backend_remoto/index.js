@@ -43,20 +43,24 @@ app.listen(PORT, ()=> {
         return;
     }
 
-    // Iniciar Worker Auditor de SLA PMO 13:00 hrs (Spec 57 / REQ-026)
-    const slaAuditorService = require('./src/services/slaAuditorService');
-    const INTERVALO_SLA_MS = 15 * 60 * 1000; // cada 15 minutos
-    setInterval(async () => {
-        try {
-            const res = await slaAuditorService.ejecutarAlertasSLA();
-            if (res.total_alertadas > 0) {
-                console.log(`[WORKER-SLA] Alertas enviadas para ${res.total_alertadas} OT(s) a Yiara y Jorge.`);
+    // Worker Auditor de SLA PMO 13:00 hrs: DESACTIVADO por defecto por gobernanza operativa (REQ-1226)
+    if (process.env.ENABLE_SLA_WORKER === 'true') {
+        const slaAuditorService = require('./src/services/slaAuditorService');
+        const INTERVALO_SLA_MS = 15 * 60 * 1000; // cada 15 minutos
+        setInterval(async () => {
+            try {
+                const res = await slaAuditorService.ejecutarAlertasSLA();
+                if (res.total_alertadas > 0) {
+                    console.log(`[WORKER-SLA] Alertas enviadas para ${res.total_alertadas} OT(s) a Yiara y Jorge.`);
+                }
+            } catch (e) {
+                console.warn('[WORKER-SLA] Error en ejecución periódica:', e.message);
             }
-        } catch (e) {
-            console.warn('[WORKER-SLA] Error en ejecución periódica:', e.message);
-        }
-    }, INTERVALO_SLA_MS);
-    console.log("[WORKER-SLA] Worker auditor de SLA PMO iniciado (intervalo: 15 min).");
+        }, INTERVALO_SLA_MS);
+        console.log("[WORKER-SLA] Worker auditor de SLA PMO iniciado (intervalo: 15 min).");
+    } else {
+        console.log("[WORKER-SLA] Worker auditor de SLA PMO 13:00 hrs DESACTIVADO (REQ-1226).");
+    }
 
     // Iniciar Worker Auditor de Mantenimiento Flota (Spec 67)
     const mantenimientoAlertasService = require('./src/services/mantenimientoAlertasService');

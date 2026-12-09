@@ -307,3 +307,28 @@ Cuando Operaciones o Patio decide sustituir una máquina o trabajador por averí
    - **Eslabón 3 — Persistencia Relacional PostgreSQL (`tpry_proyecto`):** `fecha_plan_ini` y `fecha_plan_fin` nunca nacen en `NULL` cuando existe fecha de servicio y se mantienen sincronizadas con `tpry_rel_equipo` al pasar a Operaciones.
    - **Eslabón 4 — Visualización Interna en Consola Web (`Torre.vue`, PMO, Contabilidad):** `getFichaOperativa(p)` en `Torre.vue` lee exclusivamente `p.fecha_plan_ini`, `p.fecha_plan_fin` y `p.fecha_creacion`.
    - **Eslabón 5 — Salida en Documentos Oficiales PDF / Correo:** Las cotizaciones y OTs utilizan las fechas relacionales consistentes con la etapa comercial u operativa vigente.
+
+
+---
+
+## 9. Gobernanza de Identidad Única de Personal y Portal Público de Credenciales QR (`REQ-1227`)
+
+1. **Inmutabilidad de URLs QR Físicas:**
+   - Las tarjetas físicas impresas apuntan a la ruta pública `/lg-gsp-prod/trabajador/<rutClean>` (sin puntos ni guión, ej. `/lg-gsp-prod/trabajador/120573179`). Estas URLs son contratos físicos inmutables y toda resolución debe soportarse dinámicamente en base de datos y backend sin modificar ni reimprimir credenciales.
+
+2. **Regla de Unicidad e Integridad en `tsec_users`:**
+   - Todo trabajador operativo de GSP debe contar con **un único registro activo titular** por RUT normalizado (`UPPER(REGEXP_REPLACE(rut, '[^0-9kK]', '', 'g'))`) con `activo = true` e `id_empresa = 9` (`SAN PABLO`).
+   - Queda prohibido dejar certificados (`tsec_certificados_persona`) colgados en registros antiguos `activo = false` mientras la operación (faena, `tpry_rel_persona`, `tedp_reporte_avance`) apunta a un segundo `id_user` duplicado con `id_empresa IS NULL`.
+
+3. **Los 5 Eslabones E2E (`REQ-1227` — Credenciales QR y Nómina de Personal):**
+   - **Eslabón 1 — Captura en UI (`ModalCrearEditarPersonal.vue`, `FichaTrabajadorPublica.vue`):**
+     - La generación de QR normaliza el RUT (`replace(/[^0-9kK]/g, '').toUpperCase()`) hacia `/trabajador/:rut`. La vista pública `FichaTrabajadorPublica.vue` consume `/acreditacion/personal` y `/acreditacion/personal/:id` para desplegar ficha y certificados.
+   - **Eslabón 2 — Contrato API (`GET /api/acreditacion/personal`, `GET /api/acreditacion/personal/rut/:rut`):**
+     - `getPersonalAcreditacion` filtra `WHERE u.activo = true AND COALESCE(u.id_empresa, 9) = 9`, evitando que trabajadores creados sin `id_empresa` queden ocultos en nómina y QR.
+     - `getPersonalByRut` prioriza `u.activo = true` y `u.id_empresa = 9` y consulta los certificados vigentes desde la tabla relacional `tsec_certificados_persona` (no desde `json_data.certificados`).
+   - **Eslabón 3 — Persistencia Relacional PostgreSQL (`tsec_users`, `tsec_certificados_persona`, `tpry_rel_persona`):**
+     - Consolidación atómica de certificados hacia el `id_user` operativo activo y asignación explícita de `id_empresa = 9` y `activo = true`, desactivando duplicados fantasma.
+   - **Eslabón 4 — Visualización Interna en Consola Web:**
+     - El módulo de Acreditación Personal y Asignación de Recursos muestra la nómina consolidada sin duplicados ni ocultamiento de trabajadores activos.
+   - **Eslabón 5 — Salida Pública en Credencial QR (`/trabajador/:rut`):**
+     - Al escanear el QR impreso, la ficha pública carga nombre completo, RUT, cargo, estado y el listado íntegro de certificados desde `tsec_certificados_persona` con enlace de descarga a `/api/archivo/ver/:id_doc`.

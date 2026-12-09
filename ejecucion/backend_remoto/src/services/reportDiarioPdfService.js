@@ -800,7 +800,7 @@ function buildReportDiarioHtml(data) {
           <th>Horario Término Faena</th>
           <th>Colación</th>
           <th>Piso Mínimo OT</th>
-          <th style="background: #047857;">Total Facturable</th>
+          <th style="background: #047857;">${esValorFijo ? 'Horas Operadas' : 'Total Facturable'}</th>
           <th>Sobretiempo</th>
         </tr>
       </thead>
@@ -810,8 +810,8 @@ function buildReportDiarioHtml(data) {
           <td><strong>${horaTermino}</strong></td>
           <td><strong>${colacionTexto}</strong><span class="metric-sub">${Number(horasColacion) > 0 ? `${horasColacion} hrs colación` : 'Sin colación'}</span></td>
           <td>${esValorFijo ? '<strong>Valor Fijo</strong><span class="metric-sub">Suma Alzada OT</span>' : (esSinMinimoDiario ? '<strong>Sin mín. diario</strong><span class="metric-sub">Acumula mensual</span>' : `${horasMinimas} hrs<span class="metric-sub">Base pactada</span>`)}</td>
-          <td style="background: #ecfdf5;"><span class="metric-highlight">${horasFacturables} hrs</span><span class="metric-sub">Para Estado Pago</span></td>
-          <td>${horasSobretiempo > 0 ? `<strong style="color:#b45309;">+${horasSobretiempo} hrs</strong>` : '0.0 hrs'}<span class="metric-sub">Excedente base</span></td>
+          <td style="background: #ecfdf5;"><span class="metric-highlight">${esValorFijo ? horasOperadas : horasFacturables} hrs</span><span class="metric-sub">${esValorFijo ? 'Respaldo Técnico' : 'Para Estado Pago'}</span></td>
+          <td>${esValorFijo ? '<strong>No aplica</strong><span class="metric-sub">Modalidad Valor Fijo</span>' : `${horasSobretiempo > 0 ? `<strong style="color:#b45309;">+${horasSobretiempo} hrs</strong>` : '0.0 hrs'}<span class="metric-sub">Excedente base</span>`}</td>
         </tr>
       </tbody>
     </table>
