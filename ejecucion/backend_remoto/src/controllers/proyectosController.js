@@ -2,6 +2,7 @@ const ProyectoModel = require("../models/proyectoModel.js");
 const EquipoProyectoModel = require("../models/equipoProyectoModel.js"); // ✅ nuevo
 const pool = require("../config/postgresPool.js");
 const notificacionService = require("../services/notificacionService.js");
+const { esUsuarioAutorizadoBiblioteca, evaluarPilaresREF } = require("../services/refBibliotecaService.js");
 const jwt = require("jsonwebtoken");
 const { decryptToken } = require("../middleware/authMiddleware.js");
 
@@ -1097,12 +1098,14 @@ module.exports = {
         });
       }
 
-      const { observacion, fecha_desmovilizacion } = req.body || {};
+      const { observacion, fecha_desmovilizacion, forzar_cierre_jornadas_abiertas, motivo_cierre_jornadas } = req.body || {};
       const data = await proyecto.cerrarOperacionProyecto(idProyecto, {
         id_user: usuario.id_user,
         nombre_usuario: usuario.nombre_usuario,
         observacion,
-        fecha_desmovilizacion
+        fecha_desmovilizacion,
+        forzar_cierre_jornadas_abiertas: Boolean(forzar_cierre_jornadas_abiertas),
+        motivo_cierre_jornadas: motivo_cierre_jornadas || ''
       });
 
       return res.status(200).json({
@@ -1118,6 +1121,13 @@ module.exports = {
           codigo: err.codigo || 'CONFLICTO_CIERRE_OT',
           error: err.message,
           jornadas_abiertas: err.jornadas_abiertas || []
+        });
+      }
+      if (err.statusCode === 400) {
+        return res.status(400).json({
+          success: false,
+          codigo: err.codigo || 'DATOS_INVALIDOS',
+          error: err.message
         });
       }
       if (err.statusCode === 404) {
@@ -1179,6 +1189,13 @@ module.exports = {
           error: err.message
         });
       }
+      if (err.statusCode === 400) {
+        return res.status(400).json({
+          success: false,
+          codigo: err.codigo || 'DATOS_INVALIDOS',
+          error: err.message
+        });
+      }
       if (err.statusCode === 404) {
         return res.status(404).json({ success: false, error: err.message });
       }
@@ -1186,7 +1203,7 @@ module.exports = {
     }
   },
 
-  // REQ-1216 (SPEC-038 §13): Cierre Certificado de 4 Pilares hacia Biblioteca (Exclusivo Yiara Mendoza / GSP_PROG / ADMIN)
+  // REQ-1216 / REQ-1233 (SPEC-038 §13.4): Cierre Certificado Estándar REF 4 Hitos hacia Biblioteca (Exclusivo Yiara Mendoza y ADMIN)
   archivarProyectoBiblioteca: async (req, res) => {
     try {
       const idProyecto = Number(req.params.id);
@@ -1199,32 +1216,23 @@ module.exports = {
         return res.status(401).json({ success: false, error: "Usuario no autenticado o inactivo." });
       }
 
-      const emailLow = String(usuario.email || '').toLowerCase();
-      const esAdmin =
-        usuario.rolesIds.includes(1) ||
-        usuario.rolesNames.some(nom => nom.includes('ADMIN')) ||
-        emailLow.includes('sgajardo') ||
-        emailLow.includes('jponce@') ||
-        emailLow.includes('omar.ghiselini@');
-      const esYiaraOPmo =
-        Number(usuario.id_user) === 65 ||
-        emailLow.includes('controlflota@') ||
-        usuario.rolesNames.some(nom => nom === 'GSP_PROG' || nom.includes('PMO') || nom.includes('CONTROL'));
-
-      if (!esAdmin && !esYiaraOPmo) {
+      if (!esUsuarioAutorizadoBiblioteca(usuario)) {
         return res.status(403).json({
           success: false,
           code: 'SOLO_AUTORIZADOS_BIBLIOTECA',
-          error: "Acceso denegado: solo Control de Gestión (Yiara Mendoza) o Administración pueden enviar procesos a Biblioteca."
+          error: "Acceso denegado: solo Yiara Mendoza o Administración pueden cerrar y enviar procesos a Biblioteca."
         });
       }
 
       const pRes = await pool.query(`
         SELECT p.id_proyecto, p.codi_proyecto, p.id_proyecto_estado, p.json_field, p.archivado_biblioteca,
-               its.id_its, its.estado_its
+               its.id_its, its.estado_its, its.id_flow, its.id_user_elaborado, its.id_user_aprobado, its.id_user_recibido, its.codigo_validacion_fes,
+               CASE WHEN its.id_flow IS NOT NULL THEN (
+                 SELECT COUNT(*)::int FROM tflw_flow_steps fs WHERE fs.id_flow = its.id_flow AND fs.estado = 'APROBADO'
+               ) ELSE NULL END AS its_pasos_aprobados
         FROM tpry_proyecto p
         LEFT JOIN LATERAL (
-          SELECT i.id_its, i.estado_its
+          SELECT i.id_its, i.estado_its, i.id_flow, i.id_user_elaborado, i.id_user_aprobado, i.id_user_recibido, i.codigo_validacion_fes
           FROM tits_informe_termino i
           WHERE i.id_proyecto = p.id_proyecto
           ORDER BY i.id_its DESC
@@ -1247,29 +1255,15 @@ module.exports = {
         Boolean(l?.sin_operador)
       );
 
-      // Pilar 1: Reportes Correctos
       const repRes = await pool.query(`
-        SELECT
-          COUNT(*) FILTER (WHERE COALESCE(estado_reporte, '') = 'JORNADA_EN_CURSO') AS en_curso,
-          COUNT(*) FILTER (WHERE COALESCE(estado_reporte, '') NOT IN ('ANULADO', 'JORNADA_EN_CURSO') AND COALESCE(es_reporte_interno, false) = false) AS total_comerciales,
-          COUNT(*) FILTER (WHERE estado_reporte = 'VALIDADO_ANALISTA' AND COALESCE(es_reporte_interno, false) = false) AS validados,
-          COUNT(*) FILTER (WHERE COALESCE(estado_reporte, '') NOT IN ('ANULADO', 'JORNADA_EN_CURSO') AND COALESCE(es_reporte_interno, false) = false AND estado_reporte != 'VALIDADO_ANALISTA') AS pendientes_validar,
-          COUNT(*) FILTER (WHERE COALESCE(estado_reporte, '') NOT IN ('ANULADO', 'JORNADA_EN_CURSO') AND COALESCE(es_reporte_interno, false) = false AND id_edp IS NULL) AS libres_sin_edp
+        SELECT id_reporte_avance, estado_reporte, estado_jornada, es_reporte_interno, id_edp, codigo_validacion_fes
         FROM tedp_reporte_avance
         WHERE id_proyecto = $1
       `, [idProyecto]);
-      const repStats = repRes.rows[0] || {};
-      const opCerrada =
-        Number(prj.id_proyecto_estado) >= 6 ||
-        String(prj.estado_its || '').toUpperCase() === 'CONCLUIDO' ||
-        Boolean(jf?.ejecucion_v1?.cierre_operativo?.cerrado);
 
-      // Pilar 2: ITS Concluido
-      const itsOk = String(prj.estado_its || '').toUpperCase() === 'CONCLUIDO';
-
-      // Pilar 3: EDP Aprobado
       const edpRes = await pool.query(`
-        SELECT e.id_edp, e.estado_edp, e.monto_neto, e.folio_factura_erp, e.id_user_firma_2, e.firma_2_contabilidad,
+        SELECT e.id_edp, e.estado_edp, e.naturaleza_edp, e.monto_neto, e.folio_factura_erp,
+               e.id_user_firma_1, e.firma_1_analista, e.id_user_firma_2, e.firma_2_contabilidad,
                COALESCE((SELECT SUM(d.monto_neto) FROM tedp_factura_dte d WHERE d.id_edp = e.id_edp), 0) AS suma_dte,
                COALESCE((SELECT COUNT(*) FROM tedp_factura_dte d WHERE d.id_edp = e.id_edp), 0) AS cnt_dte
         FROM tedp_estado_pago e
@@ -1277,57 +1271,102 @@ module.exports = {
           AND COALESCE(e.estado_edp, '') NOT IN ('ANULADO', 'EMITIDO_INFORMATIVO')
           AND COALESCE(e.naturaleza_edp, 'DE_COBRO') = 'DE_COBRO'
       `, [idProyecto]);
-      const edps = edpRes.rows || [];
-      const todosCerradoInterno = edps.length > 0 && edps.every(e => e.estado_edp === 'CERRADO_INTERNO');
-      const edpOk =
-        edps.length > 0 &&
-        edps.every(e => !['BORRADOR', 'OBSERVADO_CONTABILIDAD', 'DEVUELTO_CONTABILIDAD'].includes(String(e.estado_edp || ''))) &&
-        edps.every(e =>
-          e.estado_edp === 'CERRADO_INTERNO' ||
-          Boolean(e.id_user_firma_2) ||
-          Boolean(e.firma_2_contabilidad) ||
-          e.estado_edp === 'FACTURADO_CONFORME'
-        );
 
-      const reportsOk =
-        opCerrada &&
-        Number(repStats.en_curso || 0) === 0 &&
-        Number(repStats.pendientes_validar || 0) === 0 &&
-        (esRental || todosCerradoInterno || (Number(repStats.validados || 0) > 0 && Number(repStats.libres_sin_edp || 0) === 0));
+      const dteRes = await pool.query(`
+        SELECT d.id_factura_dte, d.id_edp, d.monto_neto
+        FROM tedp_factura_dte d
+        JOIN tedp_estado_pago e ON d.id_edp = e.id_edp
+        WHERE e.id_proyecto = $1
+          AND COALESCE(e.estado_edp, '') NOT IN ('ANULADO', 'EMITIDO_INFORMATIVO')
+          AND COALESCE(e.naturaleza_edp, 'DE_COBRO') = 'DE_COBRO'
+      `, [idProyecto]);
 
-      // Pilar 4: Factura DTE emitida y saldo $0
-      const sumaEdpsNeto = edps.filter(e => e.estado_edp !== 'CERRADO_INTERNO').reduce((acc, e) => acc + Math.round(Number(e.monto_neto || 0)), 0);
-      const sumaDtesNeto = edps.filter(e => e.estado_edp !== 'CERRADO_INTERNO').reduce((acc, e) => {
-        const sd = Math.round(Number(e.suma_dte || 0));
-        if (sd > 0) return acc + sd;
-        if (e.folio_factura_erp && e.folio_factura_erp !== 'SERVICIO INTERNO' && e.estado_edp === 'FACTURADO_CONFORME') {
-          return acc + Math.round(Number(e.monto_neto || 0));
+      const pilaresEval = evaluarPilaresREF({
+        id_proyecto_estado: prj.id_proyecto_estado,
+        cierre_operativo_cerrado: Boolean(jf?.ejecucion_v1?.cierre_operativo?.cerrado),
+        es_rental: esRental,
+        reports: repRes.rows || [],
+        its: prj.id_its ? {
+          id_its: prj.id_its,
+          estado_its: prj.estado_its,
+          id_user_elaborado: prj.id_user_elaborado,
+          id_user_aprobado: prj.id_user_aprobado,
+          id_user_recibido: prj.id_user_recibido,
+          codigo_validacion_fes: prj.codigo_validacion_fes
+        } : null,
+        its_pasos_aprobados: prj.its_pasos_aprobados,
+        edps: edpRes.rows || [],
+        dtes: dteRes.rows || []
+      });
+
+      const { archivo_historico_excepcional = false, motivo_cierre_historico = '' } = req.body || {};
+
+      if (!pilaresEval.listo_archivar) {
+        if (archivo_historico_excepcional === true) {
+          const motivoHist = String(motivo_cierre_historico || '').trim();
+          if (motivoHist.length < 15) {
+            return res.status(400).json({
+              success: false,
+              code: 'MOTIVO_HISTORICO_REQUERIDO',
+              error: 'El cierre histórico excepcional pre-REF requiere un motivo de al menos 15 caracteres.'
+            });
+          }
+          if (Number(pilaresEval.detalle?.en_curso_count || 0) > 0) {
+            return res.status(409).json({
+              success: false,
+              code: 'JORNADAS_ABIERTAS',
+              error: 'No se puede archivar históricamente mientras existan jornadas en curso en PWA sin cerrar o anular.'
+            });
+          }
+          if (!pilaresEval.detalle?.op_cerrada && !pilaresEval.factura_ok) {
+            return res.status(422).json({
+              success: false,
+              code: 'LEGADO_NO_CERRADO',
+              error: 'El archivo histórico excepcional exige que la operación esté cerrada/desmovilizada o facturada conforme.'
+            });
+          }
+          const jfHist = {
+            ...jf,
+            biblioteca_historico_v1: {
+              excepcional_pre_ref: true,
+              motivo: motivoHist,
+              id_user: usuario.id_user,
+              nombre_usuario: usuario.nombre_usuario,
+              fecha: new Date().toISOString(),
+              pilares_al_archivar: pilaresEval
+            }
+          };
+          const updHist = await pool.query(`
+            UPDATE tpry_proyecto
+            SET archivado_biblioteca = true,
+                fecha_archivo_biblioteca = COALESCE(fecha_archivo_biblioteca, NOW()),
+                id_user_archivo_biblioteca = COALESCE(id_user_archivo_biblioteca, $1),
+                id_proyecto_estado = CASE WHEN id_proyecto_estado < 6 THEN 6 ELSE id_proyecto_estado END,
+                json_field = $2::jsonb
+            WHERE id_proyecto = $3
+            RETURNING id_proyecto, codi_proyecto, archivado_biblioteca, fecha_archivo_biblioteca, id_user_archivo_biblioteca
+          `, [usuario.id_user, JSON.stringify(jfHist), idProyecto]);
+
+          return res.status(200).json({
+            success: true,
+            historico_excepcional: true,
+            message: `Proceso histórico ${prj.codi_proyecto} regularizado y archivado en Biblioteca.`,
+            ...updHist.rows[0],
+            pilares: pilaresEval
+          });
         }
-        return acc;
-      }, 0);
-      const tieneAlgunDte = edps.some(e => Number(e.cnt_dte || 0) > 0 || (Boolean(e.folio_factura_erp) && e.folio_factura_erp !== 'SERVICIO INTERNO' && e.estado_edp === 'FACTURADO_CONFORME'));
-      const facturaOk = todosCerradoInterno || (edps.length > 0 && tieneAlgunDte && Math.max(0, sumaEdpsNeto - sumaDtesNeto) <= 0);
 
-      const pilares = {
-        reports_ok: Boolean(reportsOk),
-        its_ok: Boolean(itsOk),
-        edp_ok: Boolean(edpOk),
-        factura_ok: Boolean(facturaOk)
-      };
-
-      const faltantes = [];
-      if (!pilares.reports_ok) faltantes.push('Reportes Diarios validados al 100% y sin jornadas pendientes/libres');
-      if (!pilares.its_ok) faltantes.push('ITS en estado CONCLUIDO');
-      if (!pilares.edp_ok) faltantes.push('EDP aprobado por Control de Gestión y Contabilidad');
-      if (!pilares.factura_ok) faltantes.push('Factura DTE emitida y saldo pendiente en $0');
-
-      if (faltantes.length > 0) {
         return res.status(422).json({
           success: false,
           code: 'PILARES_INCOMPLETOS',
-          error: `No es posible enviar la OT ${prj.codi_proyecto} a Biblioteca porque faltan pilares obligatorios: ${faltantes.join('; ')}.`,
-          pilares,
-          faltantes
+          error: `No es posible enviar la OT ${prj.codi_proyecto} a Biblioteca porque faltan hitos REF obligatorios: ${pilaresEval.faltantes.join('; ')}.`,
+          pilares: {
+            reports_ok: pilaresEval.reports_ok,
+            its_ok: pilaresEval.its_ok,
+            edp_ok: pilaresEval.edp_ok,
+            factura_ok: pilaresEval.factura_ok
+          },
+          faltantes: pilaresEval.faltantes
         });
       }
 
@@ -1342,9 +1381,14 @@ module.exports = {
 
       return res.status(200).json({
         success: true,
-        message: `Proceso ${prj.codi_proyecto} certificado (4/4 Pilares) y archivado en Biblioteca.`,
+        message: `Proceso ${prj.codi_proyecto} certificado (REF 4/4) y archivado en Biblioteca.`,
         ...updRes.rows[0],
-        pilares
+        pilares: {
+          reports_ok: pilaresEval.reports_ok,
+          its_ok: pilaresEval.its_ok,
+          edp_ok: pilaresEval.edp_ok,
+          factura_ok: pilaresEval.factura_ok
+        }
       });
     } catch (err) {
       console.error("Error en archivarProyectoBiblioteca:", err);

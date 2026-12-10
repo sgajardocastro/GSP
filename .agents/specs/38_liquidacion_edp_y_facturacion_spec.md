@@ -1255,3 +1255,27 @@ ALTER TABLE tpry_proyecto
    - Al consultar `tpry_rel_equipo` (incluyendo filas `PROGRAMADO`, `FINALIZADO` y `REEMPLAZADO`), se construye `equiposIdsPorUidLinea` (`uid_linea_comercial -> Array<id_equipo>`).
    - **Caso `I15` (Multimáquina):** Cada línea comercial vinculada por `_uid` resuelve su propio `id_equipo` en Prioridad 0 sin depender del orden en BD ni mezclar tarifas entre equipos de la misma familia o modalidades híbridas (`Horas Diarias Minimas` + `Valor Fijo`). Además, toda línea no vinculada por `uid_linea_comercial` tiene prohibido reclamar un equipo cuyo `uid_linea_comercial` apunte a otra línea presente en `lineasEquipo`.
    - **Caso `I14` (Relevo por Falla):** Si una misma línea comercial (`uid_linea_comercial`) acumula más de un `id_equipo` (ej. `E1` `REEMPLAZADO` + `E2` `PROGRAMADO`), `obtenerDatosConsolidadosPorUidLinea(lUid)` consolida sus `horas_fact`, `horas_op`, `st` y fechas únicas bajo **1 sola línea conciliada** exponiendo `equipos_relevo_ids: eqIds`, incluso cuando ocurra dentro de una OT multimáquina.
+
+---
+
+### 13.4. Consolidación Estándar REF (4 Hitos), Detalle de Archivados en Biblioteca y RBAC Estricto (`REQ-1233`)
+
+- **Origen de Negocio:** Minuta `antecedentes_reuniones/reuniones/2026-12-09_revision_filtros_biblioteca_ref_y_persistencia_ot_132.md` (§§2.2 y 2.3) y Minuta `2026-12-03` (§2.9).
+- **Motor Único SSOT (`refBibliotecaService.js`):** Tanto `GET /api/operaciones/edp/perspectiva-contabilidad` como `POST /api/proyectos/:id/archivar-biblioteca` delegan la evaluación de los 4 hitos **REF** (`[R][I][E][F]`) en una única función pura compartida:
+  1. **`R` — Reportes Diarios Validados con Firma FES Control de Gestión (`reports_ok`):**
+     - Operación cerrada (`id_proyecto_estado >= 6` o `estado_its = 'CONCLUIDO'` o `cierre_operativo.cerrado = true`).
+     - **`0` jornadas comerciales en `JORNADA_EN_CURSO`** (corrigiendo la ceguera previa de `getPerspectivaContabilidad`, que filtraba `JORNADA_EN_CURSO` en SQL antes de calcular pilares).
+     - **`0` reportes comerciales pendientes** (`estado_reporte != 'VALIDADO_ANALISTA'`), y todo report `VALIDADO_ANALISTA` cuenta con `codigo_validacion_fes IS NOT NULL` (garantizado también en origen por `reportDiarioController.adjuntarRespaldoFisico`).
+     - Para OTs no-Rental y no-`CERRADO_INTERNO`: al menos `1` reporte validado con FES y `0` reportes libres sin EDP (`id_edp IS NULL`).
+  2. **`I` — ITS Concluido / Firmado 3 Partes (`its_ok`):**
+     - Existe registro en `tits_informe_termino` con `UPPER(estado_its) = 'CONCLUIDO'` y respaldo de cierre de 3 partes (`id_user_elaborado`, `id_user_aprobado`, `id_user_recibido` o `3` pasos `APROBADO` en `tflw_flow_steps` / `codigo_validacion_fes` vigente; si existe `id_flow`, verificar los 3 pasos aprobados).
+  3. **`E` — EDP Aprobado / Firmado 2 Partes (`edp_ok`):**
+     - Existe al menos `1` EDP `DE_COBRO` activo en `tedp_estado_pago`, `0` en `BORRADOR` / `OBSERVADO_CONTABILIDAD` / `DEVUELTO_CONTABILIDAD`, y cada EDP activo es `CERRADO_INTERNO` o posee **ambas firmas FES** (Hito 1 Control de Gestión `id_user_firma_1` / `firma_1_analista` **y** Hito 2 Contabilidad `id_user_firma_2` / `firma_2_contabilidad`).
+  4. **`F` — Factura DTE con Saldo Cero (`factura_ok`):**
+     - `CERRADO_INTERNO`, o existe al menos `1` factura DTE (`tedp_factura_dte` o folio ERP histórico conforme), sin EDPs en `FACTURACION_PARCIAL` y con `saldo_pendiente_facturar <= 0`.
+- **RBAC Estricto de Cierre a Biblioteca:**
+  - La acción `📚 Enviar a Biblioteca` y el endpoint `POST /api/proyectos/:id/archivar-biblioteca` quedan restringidos **exclusivamente** a **Yiara Mendoza** (`id_user = 65` o email `controlflota@arriendosanpablo.cl` / `ymendoza@arriendosanpablo.cl`) y **`ADMIN`** (`id_rol = 1` o `name_rol = 'ADMIN'`). Se elimina el acceso por `GSP_PROG` genérico o tokens `PMO` / `CONTROL` en backend y frontend.
+- **KPIs sin Mezcla Oculta, Bucket `ARCHIVADOS` y Puente Directo a Biblioteca (`MatrizSeguimientoComercial.vue`):**
+  - El KPI 6 conserva el total facturado de activos + indicador explícito del subconjunto archivado, y `mostrarArchivados` deja de ocultar las filas archivadas bajo `LISTOS_BIBLIOTECA`: se agrega un **bucket/píldora clicable `📚 En Biblioteca (N · $X)`** para inspeccionar el detalle exacto de los negocios archivados dentro de la misma matriz y un botón **`Ver en Biblioteca ↗`** en Columna 9 que navega directamente a `/documentos?dim=biblioteca&id_proyecto={id}`.
+- **Canal Excepcional Auditado para Legado Pre-REF (`260015` y Paquete Noviembre):**
+  - Para servicios históricos anteriores al estándar REF facturados sin ITS completo, `POST /api/proyectos/:id/archivar-biblioteca` admite `{ archivo_historico_excepcional: true, motivo_cierre_historico: "..." }` (mín. 15 caracteres) **exclusivo para `ADMIN` / Yiara Mendoza**, exigiendo al menos operación cerrada (`>= 6` o desmovilizada) y factura/cierre financiero sin `JORNADA_EN_CURSO`, registrando auditoría explícita en `json_field.biblioteca_historico_v1`.

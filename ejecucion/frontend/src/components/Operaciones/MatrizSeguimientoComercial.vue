@@ -66,15 +66,15 @@
         </div>
 
         <button
-          @click="mostrarArchivados = !mostrarArchivados"
+          @click="toggleMostrarArchivados"
           class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition-all cursor-pointer flex items-center gap-1.5"
           :class="mostrarArchivados
             ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
             : 'bg-[#070b14] text-slate-400 border-white/10 hover:text-white'"
-          title="Mostrar u ocultar procesos ya certificados 4/4 y archivados en Biblioteca"
+          title="Mostrar u ocultar procesos ya certificados REF 4/4 y archivados en Biblioteca"
         >
           <span>📚</span>
-          <span>Archivados ({{ totalArchivadosBiblioteca }})</span>
+          <span>Archivados ({{ totalArchivadosBiblioteca }} · {{ formatCLP(totalArchivadosNeto) }})</span>
         </button>
 
         <button
@@ -166,31 +166,45 @@
         <div class="text-[10px] text-slate-400 mt-0.5">En bandeja Contabilidad</div>
       </button>
 
-      <!-- KPI 6: Facturado & Listos 4/4 Biblioteca -->
+      <!-- KPI 6: Facturado & Listos REF 4/4 Biblioteca -->
       <button
         @click="toggleBucket('LISTOS_BIBLIOTECA')"
         class="text-left p-3 rounded-xl border transition-all cursor-pointer"
         :class="bucketActivo === 'LISTOS_BIBLIOTECA' ? 'bg-cyan-950/60 border-cyan-400 ring-1 ring-cyan-400/40' : 'bg-[#0f1629] border-white/10 hover:border-cyan-500/40'"
       >
         <div class="flex items-center justify-between text-[10px] font-bold uppercase text-cyan-300">
-          <span>✅ Facturado / 4 Pilares</span>
+          <span>✅ Facturado / REF 4/4</span>
           <span class="font-mono bg-cyan-500/15 px-1.5 py-0.5 rounded">{{ kpisO2c.listosBibliotecaCount }} 4/4</span>
         </div>
         <div class="mt-1 text-base font-black font-mono text-white">{{ formatCLP(kpisO2c.facturadoNeto) }}</div>
-        <div class="text-[10px] text-emerald-300 mt-0.5 font-bold">
-          📚 {{ kpisO2c.listosBibliotecaCount }} listas para Biblioteca
+        <div class="text-[10px] text-emerald-300 mt-0.5 font-bold truncate" :title="mostrarArchivados && kpisO2c.facturadoArchivadosNeto > 0 ? `Activos: ${formatCLP(kpisO2c.facturadoActivosNeto)} + Biblioteca: ${formatCLP(kpisO2c.facturadoArchivadosNeto)}` : ''">
+          <template v-if="mostrarArchivados && totalArchivadosBiblioteca > 0">
+            📚 {{ kpisO2c.listosBibliotecaCount }} listos · {{ kpisO2c.archivadosCount }} en Biblioteca ({{ formatCLP(kpisO2c.facturadoArchivadosNeto) }})
+          </template>
+          <template v-else>
+            📚 {{ kpisO2c.listosBibliotecaCount }} listos para Biblioteca
+          </template>
         </div>
       </button>
     </div>
 
-    <!-- Chip indicador de filtro bucket activo -->
-    <div v-if="bucketActivo !== 'TODOS'" class="flex items-center gap-2 text-xs">
-      <span class="text-slate-400">Filtro KPI activo:</span>
-      <span class="px-2.5 py-0.5 rounded-full bg-blue-500/20 text-blue-300 border border-blue-500/40 font-bold">
-        {{ bucketActivo }}
-      </span>
-      <button @click="bucketActivo = 'TODOS'" class="text-slate-400 hover:text-white underline cursor-pointer">
-        Limpiar filtro KPI
+    <!-- Chip indicador de filtro bucket activo / acceso rápido detalle Archivados -->
+    <div v-if="bucketActivo !== 'TODOS' || mostrarArchivados" class="flex flex-wrap items-center gap-2 text-xs">
+      <template v-if="bucketActivo !== 'TODOS'">
+        <span class="text-slate-400">Filtro KPI activo:</span>
+        <span class="px-2.5 py-0.5 rounded-full bg-blue-500/20 text-blue-300 border border-blue-500/40 font-bold">
+          {{ bucketActivo === 'ARCHIVADOS' ? '📚 SOLO ARCHIVADOS EN BIBLIOTECA' : bucketActivo }}
+        </span>
+        <button @click="bucketActivo = 'TODOS'" class="text-slate-400 hover:text-white underline cursor-pointer">
+          Limpiar filtro KPI
+        </button>
+      </template>
+      <button
+        v-if="totalArchivadosBiblioteca > 0 && bucketActivo !== 'ARCHIVADOS'"
+        @click="verDetalleArchivados"
+        class="px-2.5 py-0.5 rounded-full bg-emerald-500/15 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/30 font-bold cursor-pointer transition-colors"
+      >
+        📚 Ver detalle de Archivados ({{ totalArchivadosBiblioteca }} · {{ formatCLP(totalArchivadosNeto) }})
       </button>
     </div>
 
@@ -211,7 +225,7 @@
               <th class="py-2.5 px-3 text-center">5. OC Mandante</th>
               <th class="py-2.5 px-3 text-center">6. Estado EDP & Cliente</th>
               <th class="py-2.5 px-3 text-center">7. Facturación DTE</th>
-              <th class="py-2.5 px-3 text-center">8. 4 Pilares [R][I][E][F]</th>
+              <th class="py-2.5 px-3 text-center">8. Estándar REF [R][I][E][F]</th>
               <th class="py-2.5 px-3 text-right">9. Acciones</th>
             </tr>
           </thead>
@@ -378,32 +392,45 @@
                 </div>
               </td>
 
-              <!-- 8. 4 Pilares [R][I][E][F] -->
+              <!-- 8. Estándar REF 4 Hitos [R][I][E][F] -->
               <td class="py-2.5 px-3 text-center whitespace-nowrap">
                 <div class="inline-flex items-center gap-1 font-mono text-[9px] font-black">
                   <span
                     class="px-1.5 py-0.5 rounded border"
                     :class="p.pilares_biblioteca?.reports_ok ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' : 'bg-slate-800 text-slate-500 border-white/10'"
-                    title="Pilar 1: Reportes Diarios validados FES (0 libres)"
+                    title="R — Reportes Diarios validados con firma FES Control de Gestión (0 en curso, 0 pendientes, 0 libres)"
                   >R</span>
                   <span
                     class="px-1.5 py-0.5 rounded border"
                     :class="p.pilares_biblioteca?.its_ok ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' : 'bg-slate-800 text-slate-500 border-white/10'"
-                    title="Pilar 2: ITS en estado CONCLUIDO"
+                    title="I — ITS concluido y firmado (3 partes FES)"
                   >I</span>
                   <span
                     class="px-1.5 py-0.5 rounded border"
                     :class="p.pilares_biblioteca?.edp_ok ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' : 'bg-slate-800 text-slate-500 border-white/10'"
-                    title="Pilar 3: EDP aprobado Control de Gestión + Contabilidad"
+                    title="E — EDP aprobado y firmado 2 partes (Control de Gestión + Contabilidad)"
                   >E</span>
                   <span
                     class="px-1.5 py-0.5 rounded border"
                     :class="p.pilares_biblioteca?.factura_ok ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40' : 'bg-slate-800 text-slate-500 border-white/10'"
-                    title="Pilar 4: Factura DTE emitida y saldo $0"
+                    title="F — Factura DTE emitida y saldo pendiente $0"
                   >F</span>
                 </div>
                 <div class="text-[9px] mt-0.5 font-bold" :class="p.pilares_biblioteca?.listo_archivar ? 'text-emerald-400' : 'text-slate-500'">
-                  {{ p.archivado_biblioteca ? '📚 En Biblioteca' : `${p.pilares_biblioteca?.total_cumplidos || 0}/4` }}
+                  <button
+                    v-if="p.archivado_biblioteca"
+                    @click="irABibliotecaProyecto(p)"
+                    class="text-emerald-300 hover:text-emerald-200 underline cursor-pointer"
+                    title="Abrir expediente archivado en Biblioteca"
+                  >
+                    📚 En Biblioteca ↗
+                  </button>
+                  <span
+                    v-else
+                    :title="Array.isArray(p.pilares_biblioteca?.faltantes) && p.pilares_biblioteca.faltantes.length ? `Pendiente: ${p.pilares_biblioteca.faltantes.join(' | ')}` : 'Estándar REF 4/4 completo'"
+                  >
+                    REF {{ p.pilares_biblioteca?.total_cumplidos || 0 }}/4
+                  </span>
                 </div>
               </td>
 
@@ -452,14 +479,22 @@
                     📩
                   </button>
                   <button
-                    v-if="esAutorizadoBiblioteca && !p.archivado_biblioteca"
+                    v-if="p.archivado_biblioteca"
+                    @click="irABibliotecaProyecto(p)"
+                    class="px-2 py-1 rounded text-[10px] font-bold border bg-emerald-500/15 hover:bg-emerald-500 text-emerald-300 hover:text-black border-emerald-500/40 cursor-pointer transition-colors"
+                    title="Ubicar y abrir expediente completo en Biblioteca REF"
+                  >
+                    📚 Biblioteca ↗
+                  </button>
+                  <button
+                    v-else-if="esAutorizadoBiblioteca"
                     @click="abrirModalBiblioteca(p)"
                     :disabled="!p.pilares_biblioteca?.listo_archivar"
                     class="px-2 py-1 rounded text-[10px] font-bold border transition-all"
                     :class="p.pilares_biblioteca?.listo_archivar
                       ? 'bg-emerald-500/20 hover:bg-emerald-500 text-emerald-300 hover:text-black border-emerald-500/40 cursor-pointer'
                       : 'bg-slate-800/60 text-slate-600 border-white/5 cursor-not-allowed'"
-                    :title="p.pilares_biblioteca?.listo_archivar ? 'Enviar proceso certificado 4/4 a Biblioteca' : 'Faltan pilares obligatorios (4/4) para archivar en Biblioteca'"
+                    :title="p.pilares_biblioteca?.listo_archivar ? 'Certificar REF 4/4 y enviar a Biblioteca' : (Array.isArray(p.pilares_biblioteca?.faltantes) && p.pilares_biblioteca.faltantes.length ? `Falta REF: ${p.pilares_biblioteca.faltantes.join('; ')}` : 'Faltan hitos REF (4/4) para archivar en Biblioteca')"
                   >
                     📚
                   </button>
@@ -560,7 +595,7 @@
     <div v-if="modalBiblioteca.visible" class="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
       <div class="bg-[#0f1629] border border-emerald-500/30 rounded-2xl w-full max-w-md p-5 space-y-4 shadow-2xl">
         <div class="flex items-center justify-between border-b border-white/10 pb-3">
-          <h3 class="text-sm font-black text-emerald-300 uppercase">📚 Certificar y Enviar a Biblioteca</h3>
+          <h3 class="text-sm font-black text-emerald-300 uppercase">📚 Certificar Estándar REF (4/4) y Enviar a Biblioteca</h3>
           <button @click="modalBiblioteca.visible = false" class="text-slate-400 hover:text-white">✕</button>
         </div>
         <div class="text-xs text-slate-300 space-y-2">
@@ -568,10 +603,10 @@
             Se archivará en Biblioteca el proceso <strong class="text-white font-mono">{{ modalBiblioteca.proceso?.codi_proyecto }}</strong> ({{ modalBiblioteca.proceso?.cliente_nombre }}), retirándolo del Kanban activo.
           </p>
           <div class="bg-[#070b14] border border-white/10 rounded-lg p-3 space-y-1 font-mono text-[11px]">
-            <div>✅ 1. Reportes Diarios: {{ modalBiblioteca.proceso?.reports_validados || 0 }} validados</div>
-            <div>✅ 2. ITS: {{ modalBiblioteca.proceso?.folio_its || modalBiblioteca.proceso?.estado_its }}</div>
-            <div>✅ 3. EDP: {{ (modalBiblioteca.proceso?.edps_folios || []).join(', ') || 'Aprobado' }}</div>
-            <div>✅ 4. Factura DTE: #{{ modalBiblioteca.proceso?.factura_numero || 'OK' }} (Saldo $0)</div>
+            <div>✅ R · Reportes Diarios FES: {{ modalBiblioteca.proceso?.reports_validados || 0 }} validados</div>
+            <div>✅ I · ITS Concluido (3 partes): {{ modalBiblioteca.proceso?.folio_its || modalBiblioteca.proceso?.estado_its }}</div>
+            <div>✅ E · EDP Aprobado (2 partes): {{ (modalBiblioteca.proceso?.edps_folios || []).join(', ') || 'Aprobado' }}</div>
+            <div>✅ F · Factura DTE: #{{ modalBiblioteca.proceso?.factura_numero || 'OK' }} (Saldo $0)</div>
           </div>
           <p v-if="modalBiblioteca.error" class="text-red-400 text-[11px]">{{ modalBiblioteca.error }}</p>
         </div>
@@ -592,8 +627,11 @@
 
 <script setup>
 import { ref, computed, onMounted, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import apiAxios from '../../services/api'
 import { navStore } from '../../stores/navStore'
+
+const router = useRouter()
 
 const props = defineProps({
   embeddedPmo: { type: Boolean, default: false }
@@ -648,16 +686,16 @@ const esComercialPuro = computed(() => {
 
 const esAutorizadoBiblioteca = computed(() => {
   const roles = userRoles.value
-  const email = String(currentUser.value?.email || '').toLowerCase()
+  const email = String(currentUser.value?.email || '').trim().toLowerCase()
   const uid = Number(currentUser.value?.id_user)
-  return (
+  const esAdmin =
+    roles.some(r => ['ADMIN', 'ADMINISTRADOR', 'GSP_ADMIN'].includes(r)) ||
+    email === 'sgajardoc@gmail.com'
+  const esYiara =
     uid === 65 ||
-    email.includes('controlflota@') ||
-    email.includes('sgajardo') ||
-    email.includes('jponce@') ||
-    email.includes('omar.ghiselini@') ||
-    roles.some(r => r === 'ADMIN' || r === 'GSP_PROG' || r.includes('ADMIN') || r.includes('PMO'))
-  )
+    email === 'controlflota@arriendosanpablo.cl' ||
+    email === 'ymendoza@arriendosanpablo.cl'
+  return esAdmin || esYiara
 })
 
 const esAutorizadoBorrador = computed(() => !esComercialPuro.value)
@@ -713,6 +751,7 @@ const listaEjecutivos = computed(() => {
 })
 
 const totalArchivadosBiblioteca = computed(() => procesosRaw.value.filter(p => Boolean(p.archivado_biblioteca)).length)
+const totalArchivadosNeto = computed(() => procesosRaw.value.filter(p => Boolean(p.archivado_biblioteca)).reduce((a, p) => a + Number(p.monto_facturado_neto || 0), 0))
 
 const procesosBase = computed(() => {
   return procesosRaw.value.filter(p => {
@@ -746,6 +785,7 @@ const matchBucket = (p, bucket) => {
   if (bucket === 'FALTA_OC') return p.requiere_oc_hes && !p.tiene_oc && !p.facturado
   if (bucket === 'LISTO_FACTURAR') return p.habilitado_facturar && p.saldo_pendiente_facturar > 0
   if (bucket === 'LISTOS_BIBLIOTECA') return Boolean(p.pilares_biblioteca?.listo_archivar) && !p.archivado_biblioteca
+  if (bucket === 'ARCHIVADOS') return Boolean(p.archivado_biblioteca)
   return true
 }
 
@@ -784,9 +824,36 @@ const kpisO2c = computed(() => {
     listosFacturarCount: listosFac.length,
     listosFacturarNeto: listosFac.reduce((a, p) => a + Number(p.saldo_pendiente_facturar || 0), 0),
     facturadoNeto: base.reduce((a, p) => a + Number(p.monto_facturado_neto || 0), 0),
+    facturadoActivosNeto: base.filter(p => !p.archivado_biblioteca).reduce((a, p) => a + Number(p.monto_facturado_neto || 0), 0),
+    facturadoArchivadosNeto: base.filter(p => Boolean(p.archivado_biblioteca)).reduce((a, p) => a + Number(p.monto_facturado_neto || 0), 0),
+    archivadosCount: base.filter(p => Boolean(p.archivado_biblioteca)).length,
     listosBibliotecaCount: listosBib.length
   }
 })
+
+const toggleMostrarArchivados = () => {
+  mostrarArchivados.value = !mostrarArchivados.value
+  if (mostrarArchivados.value) {
+    if (bucketActivo.value !== 'TODOS') {
+      bucketActivo.value = 'ARCHIVADOS'
+    }
+  } else if (bucketActivo.value === 'ARCHIVADOS') {
+    bucketActivo.value = 'TODOS'
+  }
+}
+
+const verDetalleArchivados = () => {
+  mostrarArchivados.value = true
+  bucketActivo.value = 'ARCHIVADOS'
+}
+
+const irABibliotecaProyecto = (p) => {
+  if (!p?.id_proyecto) return
+  router.push({
+    path: '/documentos',
+    query: { dim: 'biblioteca', id_proyecto: String(p.id_proyecto) }
+  })
+}
 
 const toggleBucket = (id) => {
   bucketActivo.value = bucketActivo.value === id ? 'TODOS' : id

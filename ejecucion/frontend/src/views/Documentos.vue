@@ -168,7 +168,7 @@
                     {{ dimRoot.label }}
                   </h3>
                   <!-- Semáforo compacto de la dimensión -->
-                  <div v-if="dimRoot.id !== 'dim-procesos'" class="flex items-center gap-1 font-mono text-[10px] font-bold">
+                  <div v-if="dimRoot.id !== 'dim-procesos' && dimRoot.id !== 'dim-biblioteca'" class="flex items-center gap-1 font-mono text-[10px] font-bold">
                     <span
                       v-if="getNodeStats(dimRoot).vigentes > 0"
                       class="bg-emerald-500/10 text-emerald-300 border border-emerald-500/20 px-1.5 py-0.2 rounded flex items-center gap-1"
@@ -226,7 +226,7 @@
                   <span class="text-xs font-bold text-slate-200 hover:text-white truncate">{{ groupNode.label }}</span>
                   
                   <!-- Semáforo compacto del grupo a la derecha del nombre (solo para grupos con documentos completos indexados: flota, personas, empresas) -->
-                  <div v-if="!String(groupNode.id).startsWith('clt-')" class="flex items-center gap-1 font-mono text-[10px] font-bold ml-1">
+                  <div v-if="!String(groupNode.id).startsWith('clt-') && !String(groupNode.id).startsWith('bib-clt-')" class="flex items-center gap-1 font-mono text-[10px] font-bold ml-1">
                     <span
                       v-if="getNodeStats(groupNode).vigentes > 0"
                       class="bg-emerald-500/10 text-emerald-300 border border-emerald-500/20 px-1.5 py-0.2 rounded flex items-center gap-0.5"
@@ -253,11 +253,11 @@
                     </span>
                   </div>
 
-                  <span v-if="groupNode.detail && !String(groupNode.id).startsWith('clt-')" class="text-[10px] text-slate-500 truncate">{{ groupNode.detail }}</span>
+                  <span v-if="groupNode.detail && !String(groupNode.id).startsWith('clt-') && !String(groupNode.id).startsWith('bib-clt-')" class="text-[10px] text-slate-500 truncate">{{ groupNode.detail }}</span>
                 </div>
 
                 <span class="text-[10px] text-slate-400 bg-white/5 px-2 py-0.5 rounded font-mono shrink-0">
-                  <template v-if="String(groupNode.id).startsWith('clt-')">
+                  <template v-if="String(groupNode.id).startsWith('clt-') || String(groupNode.id).startsWith('bib-clt-')">
                     {{ groupNode.children?.length || 0 }} {{ (groupNode.children?.length === 1) ? 'proceso' : 'procesos' }}
                   </template>
                   <template v-else>
@@ -292,7 +292,7 @@
 
                       <!-- SEMÁFOROS COMPACTOS A LA DERECHA INMEDIATA DEL NOMBRE (Solo cuando la OT ya tiene su expediente completo cargado) -->
                       <div
-                        v-if="!String(itemNode.id).startsWith('pry-') || expedientesProyectosCache.has(Number(itemNode.id_proyecto))"
+                        v-if="!itemNode.id_proyecto || expedientesProyectosCache.has(Number(itemNode.id_proyecto))"
                         class="flex items-center gap-1 font-mono text-[10px] font-bold ml-1 shrink-0"
                       >
                         <span
@@ -335,13 +335,20 @@
                         <span>+ 📤</span>
                         <span>Subir Doc</span>
                       </button>
-                      <template v-if="String(itemNode.id).startsWith('pry-')">
+                      <template v-if="itemNode.id_proyecto">
+                        <span
+                          v-if="itemNode.monto_facturado_neto > 0"
+                          class="text-[10px] text-cyan-300 bg-cyan-500/10 border border-cyan-500/20 px-2 py-0.5 rounded font-mono font-bold shrink-0"
+                          title="Monto Facturado Neto"
+                        >
+                          ${{ Math.round(itemNode.monto_facturado_neto).toLocaleString('es-CL') }}
+                        </span>
                         <span
                           v-if="itemNode.archivado_biblioteca"
                           class="text-[10px] text-emerald-300 bg-emerald-500/15 border border-emerald-500/30 px-2 py-0.5 rounded font-bold shrink-0"
-                          title="Proceso certificado 4/4 Pilares y archivado en Biblioteca"
+                          title="Proceso certificado REF 4/4 y archivado en Biblioteca"
                         >
-                          📚 Certificado 4/4
+                          📚 REF 4/4
                         </span>
                         <span v-if="expedientesProyectosCache.has(Number(itemNode.id_proyecto))" class="text-[10px] text-slate-400 bg-white/5 px-2 py-0.5 rounded font-mono shrink-0">
                           {{ countTotalArchivos(itemNode) }} docs
@@ -374,7 +381,7 @@
                     </div>
 
                     <!-- CASO C: EXPEDIENTE INTEGRAL E2E POR OT (SPEC-086) -->
-                    <div v-else-if="String(itemNode.id).startsWith('pry-')" class="space-y-2 pt-1 pb-1">
+                    <div v-else-if="itemNode.id_proyecto" class="space-y-2 pt-1 pb-1">
                       <!-- Cabecera de Resumen de Expediente -->
                       <div class="flex items-center justify-between px-3 py-1.5 bg-[#070e1c] rounded border border-sky-500/20 text-xs">
                         <div class="flex items-center gap-2">
@@ -887,11 +894,14 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import apiAxios from '../services/api'
 import { navStore } from '../stores/navStore'
 import ModalVisorReport from '../components/Operaciones/ModalVisorReport.vue'
 import { resolverFotoUrl } from '@/utils/storage'
+
+const route = useRoute()
 
 // --- ESTADO GENERAL ---
 const activeDimension = ref('todas')
@@ -939,6 +949,7 @@ const empresasList = ref([
 const equiposList = ref([])
 const personasList = ref([])
 const proyectosList = ref([])
+const resumenRefPorProyecto = ref(new Map())
 const visitasTerrenoList = ref([])
 const reportsProyectosCache = ref(new Map())
 const actasProyectosMap = ref(new Map())
@@ -961,11 +972,27 @@ const certsPersonasCache = ref(new Map())
 const certsEmpresasCache = ref(new Map())
 
 // --- DEFINICIÓN DE DIMENSIONES CANÓNICAS ---
+const proyectosArchivadosBiblioteca = computed(() => {
+  const activeEmpId = Number(navStore.activeEmpresa || 0)
+  return proyectosList.value.filter(pry =>
+    Boolean(pry.archivado_biblioteca) &&
+    (activeEmpId === 0 || Number(pry.id_empresa) === activeEmpId)
+  )
+})
+
+const totalFacturadoBiblioteca = computed(() => {
+  return proyectosArchivadosBiblioteca.value.reduce((acc, pry) => {
+    const o2c = resumenRefPorProyecto.value.get(Number(pry.id_proyecto))
+    return acc + Number(o2c?.monto_facturado_neto || 0)
+  }, 0)
+})
+
 const dimensiones = computed(() => [
   { id: 'empresa', label: 'Empresa / Holding', icon: '🏛️', count: empresasList.value.length },
   { id: 'equipos', label: 'Flota y Equipos', icon: '🚜', count: equiposList.value.length },
   { id: 'personas', label: 'Personas y Tripulación', icon: '👷', count: personasList.value.length },
-  { id: 'procesos', label: 'Clientes y Procesos OTs', icon: '🏢', count: proyectosList.value.length }
+  { id: 'procesos', label: 'Clientes y Procesos OTs', icon: '🏢', count: proyectosList.value.length },
+  { id: 'biblioteca', label: 'Biblioteca REF', icon: '📚', count: proyectosArchivadosBiblioteca.value.length }
 ])
 
 // --- CARGA DE DATOS DESDE ENDPOINTS OFICIALES ---
@@ -986,6 +1013,17 @@ const fetchDatosDimensiones = async () => {
       params: { _bypass_empresa: true, _id_empresa: 0 }
     })
     proyectosList.value = Array.isArray(pryData?.proyectos) ? pryData.proyectos : []
+
+    // 3.5 Resumen REF & Facturación O2C (opcional según RBAC) para Biblioteca
+    try {
+      const { data: o2cData } = await apiAxios.get('/operaciones/edp/perspectiva-contabilidad')
+      const procs = Array.isArray(o2cData?.data?.procesos) ? o2cData.data.procesos : []
+      const mapRef = new Map()
+      procs.forEach(pr => mapRef.set(Number(pr.id_proyecto), pr))
+      resumenRefPorProyecto.value = mapRef
+    } catch (_) {
+      resumenRefPorProyecto.value = new Map()
+    }
 
     // 4. Visitas Técnicas a Terreno (66 visitas en BD con PDF)
     try {
@@ -1199,11 +1237,15 @@ const cargarExpedienteProyectoDirecto = async (idProyecto) => {
       : []
 
     const its = (itsRes.status === 'fulfilled' && itsRes.value?.data?.success)
-      ? itsRes.value.data
+      ? (itsRes.value.data.data || itsRes.value.data)
       : null
 
-    const edps = edpRes.status === 'fulfilled' && Array.isArray(edpRes.value?.data)
-      ? edpRes.value.data
+    const edps = edpRes.status === 'fulfilled'
+      ? (Array.isArray(edpRes.value?.data?.data?.estados_pago)
+          ? edpRes.value.data.data.estados_pago
+          : (Array.isArray(edpRes.value?.data?.estados_pago)
+              ? edpRes.value.data.estados_pago
+              : (Array.isArray(edpRes.value?.data) ? edpRes.value.data : [])))
       : []
 
     const newMap = new Map(expedientesProyectosCache.value)
@@ -1890,10 +1932,10 @@ const allTreeRoots = computed(() => {
             etapa_icon: '💰',
             id_doc: itsObj.id_doc_pdf || null,
             url: itsObj.id_doc_pdf ? `/api/archivo/ver/${itsObj.id_doc_pdf}` : `/api/operaciones/its/preview-pdf/${pIdNum}`,
-            name: `ITS-${cod}-Informe-Termino.pdf`,
-            tipo: `Inspección Técnica de Salida (${itsObj.estado || 'Emitido'})`,
+            name: `${itsObj.folio_its || 'ITS-' + cod}-Informe-Termino.pdf`,
+            tipo: `Inspección Técnica de Salida (${itsObj.estado_its || itsObj.estado || 'Emitido'})`,
             emisor: itsObj.usuario_validador_nombre || 'Inspector Técnico GSP',
-            fecha_emision: itsObj.fecha_emision ? String(itsObj.fecha_emision).split('T')[0] : 'S/I',
+            fecha_emision: (itsObj.fecha_recibido || itsObj.fecha_actualizacion || itsObj.fecha_emision) ? String(itsObj.fecha_recibido || itsObj.fecha_actualizacion || itsObj.fecha_emision).split('T')[0] : 'S/I',
             fecha_vencimiento: 'Permanente',
             size: 'ITS Oficial'
           })
@@ -1921,8 +1963,30 @@ const allTreeRoots = computed(() => {
                 size: `$${Number(e.monto_total || 0).toLocaleString('es-CL')}`
               })
             }
-            // Factura ERP si está adjunta
-            if (e.archivo_factura_pdf_path) {
+            // Facturas Electrónicas DTE relacionales (tedp_factura_dte) + respaldo legado
+            const dtesEdp = Array.isArray(e.facturas_dte) ? e.facturas_dte : []
+            if (dtesEdp.length > 0) {
+              dtesEdp.forEach(dte => {
+                const rawUrlDte = dte.archivo_url ? String(dte.archivo_url) : ''
+                const dteUrlNorm = rawUrlDte.startsWith('/uploads/dte_facturas/')
+                  ? `/api/operaciones/edp/dte-pdf/${rawUrlDte.split('/').pop()}`
+                  : (rawUrlDte || e.archivo_factura_pdf_path || null)
+                filesProy.push({
+                  etapa_num: 5,
+                  etapa_nombre: '5. Cierre Técnico, Liquidación & Facturación',
+                  etapa_icon: '💰',
+                  id_doc: null,
+                  url: dteUrlNorm,
+                  directUrl: dteUrlNorm,
+                  name: `Factura-DTE-${dte.folio_dte || 'S/F'}-${cod}.pdf`,
+                  tipo: `Factura Electrónica DTE (Folio ${dte.folio_dte || 'S/F'})`,
+                  emisor: 'Contabilidad GSP',
+                  fecha_emision: dte.fecha_emision ? String(dte.fecha_emision).split('T')[0] : 'S/I',
+                  fecha_vencimiento: 'Permanente',
+                  size: `$${Math.round(Number(dte.monto_neto || 0)).toLocaleString('es-CL')} Neto`
+                })
+              })
+            } else if (e.archivo_factura_pdf_path) {
               filesProy.push({
                 etapa_num: 5,
                 etapa_nombre: '5. Cierre Técnico, Liquidación & Facturación',
@@ -1941,13 +2005,60 @@ const allTreeRoots = computed(() => {
           })
         }
 
+        const o2cMeta = resumenRefPorProyecto.value.get(pIdNum) || null
         return {
           id: `pry-${pry.id_proyecto}`,
           id_proyecto: pry.id_proyecto,
           archivado_biblioteca: Boolean(pry.archivado_biblioteca),
+          monto_facturado_neto: Number(o2cMeta?.monto_facturado_neto || 0),
           label: `${cod}: ${pry.nombre_proyecto || 'Servicio de Izaje'}`,
           icon: '📋',
           files: filesProy
+        }
+      })
+    }))
+  })
+
+  // 5. DIMENSIÓN BIBLIOTECA DE PROCESOS CERRADOS REF (4/4)
+  const gruposBiblioteca = {}
+  proyectosArchivadosBiblioteca.value.forEach(pry => {
+    const cliente = pry.nombre_cliente || pry.name_empresa_cliente || 'CLIENTE MANDANTE DIRECTO'
+    if (!gruposBiblioteca[cliente]) gruposBiblioteca[cliente] = []
+    gruposBiblioteca[cliente].push(pry)
+  })
+  const dimProcesosRoot = roots.find(r => r.id === 'dim-procesos')
+  const mapFilesProyecto = new Map()
+  if (dimProcesosRoot && Array.isArray(dimProcesosRoot.children)) {
+    dimProcesosRoot.children.forEach(cNode => {
+      (cNode.children || []).forEach(pNode => {
+        if (pNode.id_proyecto) mapFilesProyecto.set(Number(pNode.id_proyecto), pNode)
+      })
+    })
+  }
+  roots.push({
+    id: 'dim-biblioteca',
+    dimKey: 'biblioteca',
+    label: '5. Biblioteca de Procesos Cerrados (Estándar REF 4/4)',
+    subtitle: `${proyectosArchivadosBiblioteca.value.length} procesos certificados y archivados · Total Facturado Neto: $${Math.round(totalFacturadoBiblioteca.value).toLocaleString('es-CL')}`,
+    icon: '📚',
+    badge: `${proyectosArchivadosBiblioteca.value.length} Archivados`,
+    children: Object.keys(gruposBiblioteca).sort().map(cliente => ({
+      id: `bib-clt-${cliente}`,
+      label: cliente,
+      icon: '🏭',
+      detail: `${gruposBiblioteca[cliente].length} servicios`,
+      children: gruposBiblioteca[cliente].map(pry => {
+        const baseNode = mapFilesProyecto.get(Number(pry.id_proyecto))
+        const o2cMeta = resumenRefPorProyecto.value.get(Number(pry.id_proyecto)) || null
+        const cod = pry.codi_proyecto || `OT-${pry.id_proyecto}`
+        return {
+          id: `bib-pry-${pry.id_proyecto}`,
+          id_proyecto: pry.id_proyecto,
+          archivado_biblioteca: true,
+          monto_facturado_neto: Number(o2cMeta?.monto_facturado_neto || baseNode?.monto_facturado_neto || 0),
+          label: baseNode?.label || `${cod}: ${pry.nombre_proyecto || 'Servicio de Izaje'}`,
+          icon: '📚',
+          files: baseNode?.files || []
         }
       })
     }))
@@ -2061,18 +2172,18 @@ const toggleNode = (id) => {
       const cargoName = strId.replace('cargo-', '')
       const persEnCargo = personasList.value.filter(p => (p.cargo || p.json_data?.cargo || 'PERSONAL OPERATIVO').toUpperCase().trim() === cargoName)
       persEnCargo.forEach(p => cargarCertificadosPersonaDirecto(p.id_user))
-    } else if (strId.startsWith('clt-')) {
-      const clienteName = strId.replace('clt-', '')
+    } else if (strId.startsWith('clt-') || strId.startsWith('bib-clt-')) {
+      const clienteName = strId.replace(/^bib-clt-/, '').replace(/^clt-/, '')
       const proysDelCliente = proyectosList.value.filter(pry => (pry.nombre_cliente || pry.name_empresa_cliente || 'CLIENTE MANDANTE DIRECTO') === clienteName)
       proysDelCliente.forEach(p => {
         const pId = Number(p.id_proyecto)
         cargarReportsProyectoDirecto(pId)
         if (proysDelCliente.length === 1) {
-          expandedNodes.value.add(`pry-${pId}`)
+          expandedNodes.value.add(strId.startsWith('bib-clt-') ? `bib-pry-${pId}` : `pry-${pId}`)
         }
       })
-    } else if (strId.startsWith('pry-')) {
-      const pId = Number(strId.replace('pry-', ''))
+    } else if (strId.startsWith('pry-') || strId.startsWith('bib-pry-')) {
+      const pId = Number(strId.replace(/^bib-pry-/, '').replace(/^pry-/, ''))
       cargarReportsProyectoDirecto(pId)
     }
   }
@@ -2435,5 +2546,39 @@ const darDeBajaDocumentoEmpresa = async (file, idEmpresa) => {
   }
 }
 
-onMounted(fetchDatosDimensiones)
+const aplicarFocoDesdeRuta = () => {
+  const qDim = String(route.query?.dim || '').trim().toLowerCase()
+  const qId = Number(route.query?.id_proyecto || 0)
+  if (qDim && ['empresa', 'equipos', 'personas', 'procesos', 'biblioteca'].includes(qDim)) {
+    activeDimension.value = qDim
+    expandedNodes.value.add(`dim-${qDim}`)
+  }
+  if (qId > 0) {
+    const pry = proyectosList.value.find(p => Number(p.id_proyecto) === qId)
+    if (pry) {
+      const cli = pry.nombre_cliente || pry.name_empresa_cliente || 'CLIENTE MANDANTE DIRECTO'
+      if (qDim === 'biblioteca' || Boolean(pry.archivado_biblioteca)) {
+        activeDimension.value = 'biblioteca'
+        expandedNodes.value.add('dim-biblioteca')
+        expandedNodes.value.add(`bib-clt-${cli}`)
+        expandedNodes.value.add(`bib-pry-${qId}`)
+      } else {
+        activeDimension.value = 'procesos'
+        expandedNodes.value.add('dim-procesos')
+        expandedNodes.value.add(`clt-${cli}`)
+        expandedNodes.value.add(`pry-${qId}`)
+      }
+      cargarExpedienteProyectoDirecto(qId)
+    }
+  }
+}
+
+watch(() => [route.query?.dim, route.query?.id_proyecto], () => {
+  if (proyectosList.value.length > 0) aplicarFocoDesdeRuta()
+})
+
+onMounted(async () => {
+  await fetchDatosDimensiones()
+  aplicarFocoDesdeRuta()
+})
 </script>

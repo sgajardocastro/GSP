@@ -110,3 +110,17 @@ Los semáforos se presentan como badges compactos en fuente monoespaciada (`🟢
 * **Compilación:** `npx vite build` — **0 errores** (Bundle de producción certificado).
 * **Ruta Activa Local:** `http://localhost:5174/lg-gsp-dev/documentos`
 * **Ruta Activa Remota:** `https://servidor.leanglobal.cl/lg-gsp-dev/documentos`
+
+---
+
+## 📚 7. Sección Biblioteca de Procesos Cerrados REF y Corrección de Expediente 360° (`REQ-1233`)
+
+1. **Nueva Sub-Vista / Dimensión Canónica `dim-biblioteca` (`📚 Biblioteca REF`):**
+   * `Documentos.vue` incorpora el selector de dimensión **`📚 Biblioteca REF (N)`** filtrando exclusivamente los procesos con `archivado_biblioteca === true`, acompañados de una cinta de resumen con **Cantidad Archivada** y **Total Facturado Neto** (obtenido desde `GET /api/operaciones/edp/perspectiva-contabilidad` cuando el rol tenga acceso) para cuadrar 1:1 con el toggle `Archivados` de `Seguimiento Comercial`.
+   * Cada fila `pry-{id_proyecto}` en Biblioteca y en `dim-procesos` exhibe los badges **REF `[R][I][E][F]`**, fecha de archivo, monto facturado y botón directo al expediente completo.
+2. **Deep-Linking Directo desde Seguimiento Comercial (`/documentos?dim=biblioteca&id_proyecto=X`):**
+   * Al recibir `route.query.dim` y `route.query.id_proyecto`, `Documentos.vue` activa automáticamente la dimensión solicitada, expande la carpeta del cliente (`clt-*`) y el nodo `pry-{id}`, y dispara la carga del expediente completo (`cargarExpedienteProyectoDirecto(id)`).
+3. **Corrección de Desestructuración API en `cargarExpedienteProyectoDirecto`:**
+   * **ITS:** Leer `itsRes.value?.data?.data || itsRes.value?.data` (y soportar `itsObj.estado_its`, `itsObj.fecha_recibido || itsObj.fecha_actualizacion`).
+   * **EDPs:** Leer `edpRes.value?.data?.data?.estados_pago || (Array.isArray(edpRes.value?.data) ? edpRes.value.data : [])`.
+   * **Facturas Multi-DTE:** Iterar `e.facturas_dte[]` (provenientes de `tedp_factura_dte` en `getEstadosPagoPorProyecto`) además del fallback legado `e.archivo_factura_pdf_path`, desplegando cada DTE en Etapa 5 con su folio y monto neto.

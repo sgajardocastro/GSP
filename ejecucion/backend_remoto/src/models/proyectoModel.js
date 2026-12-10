@@ -3678,7 +3678,7 @@ ProyectoModel.prototype.solicitarVbGerencia = async function(id_proyecto, data =
 };
 
 // REQ-1206: Cierre Operativo Explícito de OT (Estado 5 -> Estado 6) con liberación de flota y cierre de viajes pendientes
-ProyectoModel.prototype.cerrarOperacionProyecto = async function(id_proyecto, { id_user = null, nombre_usuario = null, observacion = null, fecha_desmovilizacion = null } = {}) {
+ProyectoModel.prototype.cerrarOperacionProyecto = async function(id_proyecto, { id_user = null, nombre_usuario = null, observacion = null, fecha_desmovilizacion = null, forzar_cierre_jornadas_abiertas = false, motivo_cierre_jornadas = '' } = {}) {
   const viajeModel = require('./viajeModel');
   const client = await this.pool.connect();
 
@@ -3725,11 +3725,43 @@ ProyectoModel.prototype.cerrarOperacionProyecto = async function(id_proyecto, { 
     `, [id_proyecto]);
 
     if (openRes.rows.length > 0) {
-      const err = new Error(`No es posible cerrar la operación: existen ${openRes.rows.length} jornada(s) en curso sin cierre.`);
-      err.statusCode = 409;
-      err.codigo = 'JORNADAS_ABIERTAS';
-      err.jornadas_abiertas = openRes.rows;
-      throw err;
+      if (forzar_cierre_jornadas_abiertas === true) {
+        const motivoLimpio = String(motivo_cierre_jornadas || '').trim();
+        if (motivoLimpio.length < 10) {
+          const errMotivo = new Error('Debe indicar un motivo de al menos 10 caracteres para anular/cerrar administrativamente jornadas en curso en PWA.');
+          errMotivo.statusCode = 400;
+          errMotivo.codigo = 'MOTIVO_CIERRE_JORNADAS_REQUERIDO';
+          throw errMotivo;
+        }
+        const openIds = openRes.rows.map(r => Number(r.id_reporte_avance)).filter(Boolean);
+        await client.query(`
+          UPDATE tedp_reporte_avance
+          SET estado_reporte = 'ANULADO',
+              estado_jornada = 'ANULADO',
+              id_user_validador = COALESCE(id_user_validador, $1),
+              fecha_validacion = COALESCE(fecha_validacion, CURRENT_TIMESTAMP),
+              obs_validador = COALESCE(obs_validador || E'\\n', '') || $2,
+              ajustes_analista = COALESCE(ajustes_analista, '{}'::jsonb) || $3::jsonb
+          WHERE id_reporte_avance = ANY($4::bigint[])
+        `, [
+          id_user ? Number(id_user) : null,
+          `[CIERRE_ADMIN_JORNADA_HUERFANA] ${motivoLimpio} (${nombre_usuario || 'Operaciones'})`,
+          JSON.stringify({
+            cierre_admin_jornada_huerfana: true,
+            motivo: motivoLimpio,
+            id_user_cierre: id_user ? Number(id_user) : null,
+            nombre_usuario: nombre_usuario || 'Operaciones GSP',
+            fecha_cierre_admin: new Date().toISOString()
+          }),
+          openIds
+        ]);
+      } else {
+        const err = new Error(`No es posible cerrar la operación: existen ${openRes.rows.length} jornada(s) en curso sin cierre.`);
+        err.statusCode = 409;
+        err.codigo = 'JORNADAS_ABIERTAS';
+        err.jornadas_abiertas = openRes.rows;
+        throw err;
+      }
     }
 
     let jf = proy.json_field;

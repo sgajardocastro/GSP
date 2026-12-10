@@ -11,6 +11,7 @@ const { isLineaCobroUnico, calcularSubtotalLinea } = require('../utils/lineaCobr
 const { conciliarEdpProyectoCanonica, calcularLiquidacionProyecto, esProyectoRental, calcularDiasCalendarioUtc, calcularSubtotalNodo, normalizarUnidad } = require('../services/motorValorizacionService');
 const { getModoClasificador, resolverPrincipalYModalidadOT } = require('../services/clasificadorLineasComercialesService');
 const { decryptToken } = require('../middleware/authMiddleware');
+const { evaluarPilaresREF } = require('../services/refBibliotecaService');
 
 function parseBoolStrict(val, def = false) {
   if (val === undefined || val === null) return def;
@@ -963,9 +964,23 @@ exports.getEstadosPagoPorProyecto = async (req, res) => {
         [idProy]
       );
       const anexMap = new Map((anexRes.rows || []).map(r => [Number(r.id_edp), r.incluir_anexos_dossier !== false]));
+      const dtesProjRes = await db.query(
+        `SELECT id_factura_dte, id_edp, folio_dte, fecha_emision, monto_neto, monto_iva, monto_total, archivo_url
+         FROM tedp_factura_dte
+         WHERE id_proyecto = $1
+         ORDER BY id_factura_dte ASC`,
+        [idProy]
+      ).catch(() => ({ rows: [] }));
+      const dtesPorEdpMap = new Map();
+      for (const d of (dtesProjRes.rows || [])) {
+        const eid = Number(d.id_edp || 0);
+        if (!dtesPorEdpMap.has(eid)) dtesPorEdpMap.set(eid, []);
+        dtesPorEdpMap.get(eid).push(d);
+      }
       edps = (edps || []).map(e => ({
         ...e,
-        incluir_anexos_dossier: anexMap.has(Number(e.id_edp)) ? anexMap.get(Number(e.id_edp)) : (e.incluir_anexos_dossier !== false)
+        incluir_anexos_dossier: anexMap.has(Number(e.id_edp)) ? anexMap.get(Number(e.id_edp)) : (e.incluir_anexos_dossier !== false),
+        facturas_dte: dtesPorEdpMap.get(Number(e.id_edp)) || []
       }));
     } catch (_) {
       edps = (edps || []).map(e => ({ ...e, incluir_anexos_dossier: e.incluir_anexos_dossier !== false }));
@@ -4940,6 +4955,14 @@ exports.getPerspectivaContabilidad = async (req, res) => {
         its.id_its,
         its.folio_its,
         its.estado_its,
+        its.id_flow AS its_id_flow,
+        its.id_user_elaborado AS its_id_user_elaborado,
+        its.id_user_aprobado AS its_id_user_aprobado,
+        its.id_user_recibido AS its_id_user_recibido,
+        its.codigo_validacion_fes AS its_codigo_validacion_fes,
+        CASE WHEN its.id_flow IS NOT NULL THEN (
+          SELECT COUNT(*)::int FROM tflw_flow_steps fs WHERE fs.id_flow = its.id_flow AND fs.estado = 'APROBADO'
+        ) ELSE NULL END AS its_pasos_aprobados,
         COALESCE(its.total_ingresos_facturables, 0) AS its_ingresos_neto,
         COALESCE(its.total_costos_operacionales, 0) AS its_costos_operacionales,
         COALESCE(its.utilidad_bruta, 0) AS its_utilidad_bruta,
@@ -5329,7 +5352,20 @@ exports.getPerspectivaContabilidad = async (req, res) => {
       }
     }
 
-    // Indexar reports por proyecto
+    // Indexar reports por proyecto (incluyendo jornadas en curso comerciales para evaluación estricta REF)
+    const enCursoPorProyecto = new Map();
+    const enCursoRes = await db.query(`
+      SELECT id_proyecto, COUNT(*)::int AS cnt
+      FROM tedp_reporte_avance
+      WHERE COALESCE(estado_reporte, '') != 'ANULADO'
+        AND COALESCE(es_reporte_interno, false) = false
+        AND (UPPER(COALESCE(estado_reporte, '')) = 'JORNADA_EN_CURSO' OR UPPER(COALESCE(estado_jornada, '')) = 'JORNADA_EN_CURSO')
+      GROUP BY id_proyecto
+    `).catch(() => ({ rows: [] }));
+    for (const rowEc of enCursoRes.rows) {
+      enCursoPorProyecto.set(Number(rowEc.id_proyecto), Number(rowEc.cnt || 0));
+    }
+
     const reportsPorProyecto = new Map();
     for (const r of repsRes.rows) {
       if (!reportsPorProyecto.has(r.id_proyecto)) {
@@ -5914,22 +5950,32 @@ exports.getPerspectivaContabilidad = async (req, res) => {
         ? calcDiasDesde(edpPrincipalRel?.fecha_firma_1 || ultimoReportFecha || p.fecha_plan_ini || p.fecha_creacion)
         : 0;
 
-      const pilarReportsOk = Boolean(
-        opTerminadaFlag &&
-        reportsPendientes === 0 &&
-        (esProyRentalCont || todosEdpCerradoInterno || (reportsValidados > 0 && reportsLibresCount === 0))
-      );
-      const pilarItsOk = String(p.estado_its || '').toUpperCase() === 'CONCLUIDO';
-      const pilarEdpOk = Boolean(
-        edpsProyectoLista.length > 0 &&
-        edpsProyectoLista.every(e => !['BORRADOR', 'OBSERVADO_CONTABILIDAD', 'DEVUELTO_CONTABILIDAD'].includes(String(e.estado_edp || ''))) &&
-        (todosEdpsAprobadosConta || todosEdpCerradoInterno)
-      );
-      const pilarFacturaOk = Boolean(
-        todosEdpCerradoInterno ||
-        (tieneFacturasEmitidas && saldoPendienteFacturar <= 0)
-      );
-      const pilaresTotalCumplidos = [pilarReportsOk, pilarItsOk, pilarEdpOk, pilarFacturaOk].filter(Boolean).length;
+      const enCursoCountPry = enCursoPorProyecto.get(Number(p.id_proyecto)) || 0;
+      const repsParaRef = enCursoCountPry > 0
+        ? [...repsProyecto, ...Array.from({ length: enCursoCountPry }, () => ({ estado_reporte: 'JORNADA_EN_CURSO', estado_jornada: 'JORNADA_EN_CURSO', es_reporte_interno: false }))]
+        : repsProyecto;
+      const refEval = evaluarPilaresREF({
+        id_proyecto_estado: p.id_proyecto_estado,
+        cierre_operativo_cerrado: jf?.ejecucion_v1?.cierre_operativo?.cerrado === true,
+        es_rental: esProyRentalCont,
+        reports: repsParaRef,
+        its: p.id_its ? {
+          id_its: p.id_its,
+          estado_its: p.estado_its,
+          id_user_elaborado: p.its_id_user_elaborado,
+          id_user_aprobado: p.its_id_user_aprobado,
+          id_user_recibido: p.its_id_user_recibido,
+          codigo_validacion_fes: p.its_codigo_validacion_fes
+        } : null,
+        its_pasos_aprobados: p.its_pasos_aprobados,
+        edps: edpsProyectoLista,
+        dtes: facturasDteLista
+      });
+      const pilarReportsOk = refEval.reports_ok;
+      const pilarItsOk = refEval.its_ok;
+      const pilarEdpOk = refEval.edp_ok;
+      const pilarFacturaOk = refEval.factura_ok;
+      const pilaresTotalCumplidos = refEval.total_cumplidos;
 
       procesos.push({
         id_proyecto: p.id_proyecto,
@@ -6030,7 +6076,9 @@ exports.getPerspectivaContabilidad = async (req, res) => {
           edp_ok: pilarEdpOk,
           factura_ok: pilarFacturaOk,
           total_cumplidos: pilaresTotalCumplidos,
-          listo_archivar: pilaresTotalCumplidos === 4
+          listo_archivar: pilaresTotalCumplidos === 4,
+          faltantes: refEval.faltantes,
+          detalle: refEval.detalle
         },
         edp_estado: tieneEdpCerradoInterno ? 'CERRADO_INTERNO' : (edpFlujo?.estado || (esCierreTotalFacturado ? 'FACTURADO_CONFORME' : (edpEmitido ? 'EMITIDO' : 'PENDIENTE'))),
         edp_paso_actual: edpFlujo?.paso_actual || 1,

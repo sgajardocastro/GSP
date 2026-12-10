@@ -8247,21 +8247,37 @@
       </div>
 
       <div class="p-6 space-y-4 text-xs text-slate-200">
-        <!-- Alerta de bloqueante si existen jornadas abiertas en curso en PWA -->
-        <div v-if="jornadasAbiertasEnCurso.length > 0" class="bg-rose-950/50 border border-rose-500/60 rounded-xl p-3.5 space-y-2">
+        <!-- Alerta de bloqueante / resolución administrativa si existen jornadas abiertas en curso en PWA -->
+        <div v-if="jornadasAbiertasEnCurso.length > 0" class="bg-rose-950/50 border border-rose-500/60 rounded-xl p-3.5 space-y-2.5">
           <div class="flex items-center gap-2 text-rose-300 font-black uppercase tracking-wider">
             <span>⛔</span>
-            <span>No se puede finalizar: {{ jornadasAbiertasEnCurso.length }} jornada(s) en curso en PWA</span>
+            <span>{{ jornadasAbiertasEnCurso.length }} jornada(s) comercial(es) en curso en PWA</span>
           </div>
           <p class="text-rose-200/90 leading-relaxed">
-            Existen reportes diarios con estado <strong>JORNADA_EN_CURSO</strong> activos en terreno. El operador debe cerrar las jornadas en la PWA antes de declarar la desmovilización definitiva:
+            Existen reportes diarios con estado <strong>JORNADA_EN_CURSO</strong> activos en terreno. Lo ideal es que el operador cierre en PWA antes de desmovilizar, o puedes regularizar/anular administrativamente estas jornadas huérfanas:
           </p>
-          <ul class="space-y-1 max-h-28 overflow-y-auto bg-black/30 rounded-lg p-2 border border-rose-500/25 font-mono text-[11px]">
+          <ul class="space-y-1 max-h-24 overflow-y-auto bg-black/30 rounded-lg p-2 border border-rose-500/25 font-mono text-[11px]">
             <li v-for="j in jornadasAbiertasEnCurso" :key="j.id_reporte_avance" class="text-rose-200 flex items-center justify-between gap-2">
               <span>• Día #{{ j.dia_correlativo || '?' }} ({{ j.fecha_reporte_fmt || j.fecha_reporte || 'Sin fecha' }})</span>
               <span class="text-rose-300 truncate max-w-[180px]">{{ j.equipo_patente || 'Equipo' }} · {{ j.operador_nombre || 'Operador' }}</span>
             </li>
           </ul>
+          <label class="flex items-start gap-2 pt-1 cursor-pointer select-none text-amber-200 font-semibold">
+            <input
+              v-model="formCerrarOperacion.forzar_cierre_jornadas_abiertas"
+              type="checkbox"
+              class="mt-0.5 rounded border-amber-500/50 bg-[#050810] text-amber-500 focus:ring-0"
+            />
+            <span>Anular / cerrar administrativamente estas jornadas abiertas huérfanas para desbloquear el cierre de la OT</span>
+          </label>
+          <div v-if="formCerrarOperacion.forzar_cierre_jornadas_abiertas">
+            <input
+              v-model="formCerrarOperacion.motivo_cierre_jornadas"
+              type="text"
+              placeholder="Motivo obligatorio (mín. 10 caracteres, ej. Servicio antiguo cerrado sin término PWA)"
+              class="w-full bg-[#050810] border border-amber-500/40 rounded-lg px-3 py-1.5 text-xs text-white placeholder:text-slate-500 focus:border-amber-400 outline-none"
+            />
+          </div>
         </div>
 
         <div v-if="errorCierreOperativo" class="bg-rose-950/60 border border-rose-500/70 rounded-xl p-3 text-rose-200 font-semibold">
@@ -8304,7 +8320,7 @@
         <button
           type="button"
           @click="confirmarCerrarOperacion"
-          :disabled="cerrandoOperacion || jornadasAbiertasEnCurso.length > 0 || !formCerrarOperacion.fecha_desmovilizacion"
+          :disabled="cerrandoOperacion || !formCerrarOperacion.fecha_desmovilizacion || (jornadasAbiertasEnCurso.length > 0 && (!formCerrarOperacion.forzar_cierre_jornadas_abiertas || formCerrarOperacion.motivo_cierre_jornadas.trim().length < 10))"
           class="px-5 py-2 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed text-white rounded-lg text-xs font-black uppercase tracking-wider flex items-center gap-1.5 cursor-pointer shadow-lg shadow-emerald-600/30"
         >
           <span v-if="cerrandoOperacion" class="animate-spin">⏳</span>
@@ -8483,7 +8499,9 @@ const cerrandoOperacion = ref(false)
 const errorCierreOperativo = ref('')
 const formCerrarOperacion = reactive({
   fecha_desmovilizacion: new Date().toLocaleDateString('en-CA', { timeZone: 'America/Santiago' }),
-  observacion: ''
+  observacion: '',
+  forzar_cierre_jornadas_abiertas: false,
+  motivo_cierre_jornadas: ''
 })
 
 const mostrarModalReabrirOperacion = ref(false)
@@ -8561,7 +8579,7 @@ const puedeReabrirOperacion = computed(() => {
 
 const jornadasAbiertasEnCurso = computed(() => {
   return (reportsProyecto.value || []).filter(r => {
-    if (!r || r.anulado === true || String(r.estado_reporte || '').toUpperCase() === 'ANULADO') return false
+    if (!r || r.anulado === true || Boolean(r.es_reporte_interno) || String(r.estado_reporte || '').toUpperCase() === 'ANULADO') return false
     const estRep = String(r.estado_reporte || '').toUpperCase()
     const estJor = String(r.estado_jornada || '').toUpperCase()
     return estRep === 'JORNADA_EN_CURSO' || estJor === 'JORNADA_EN_CURSO'
@@ -8572,6 +8590,8 @@ const abrirModalCerrarOperacion = async () => {
   errorCierreOperativo.value = ''
   formCerrarOperacion.fecha_desmovilizacion = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Santiago' })
   formCerrarOperacion.observacion = ''
+  formCerrarOperacion.forzar_cierre_jornadas_abiertas = false
+  formCerrarOperacion.motivo_cierre_jornadas = ''
   mostrarModalCerrarOperacion.value = true
   const pId = activeProjectId.value || props.proyectoId || currentProyectoId.value
   if (pId) {
@@ -8582,8 +8602,12 @@ const abrirModalCerrarOperacion = async () => {
 const confirmarCerrarOperacion = async () => {
   const pId = activeProjectId.value || props.proyectoId || currentProyectoId.value
   if (!pId) return
-  if (jornadasAbiertasEnCurso.value.length > 0) {
+  if (jornadasAbiertasEnCurso.value.length > 0 && !formCerrarOperacion.forzar_cierre_jornadas_abiertas) {
     errorCierreOperativo.value = `Existen ${jornadasAbiertasEnCurso.value.length} jornada(s) en curso en PWA.`
+    return
+  }
+  if (jornadasAbiertasEnCurso.value.length > 0 && formCerrarOperacion.forzar_cierre_jornadas_abiertas && formCerrarOperacion.motivo_cierre_jornadas.trim().length < 10) {
+    errorCierreOperativo.value = 'Debe indicar un motivo de al menos 10 caracteres para cerrar administrativamente las jornadas abiertas.'
     return
   }
   if (!formCerrarOperacion.fecha_desmovilizacion) {
@@ -8599,7 +8623,9 @@ const confirmarCerrarOperacion = async () => {
     const { data } = await apiAxios.post(`/proyectos/${pId}/cerrar-operacion`, {
       id_user,
       fecha_desmovilizacion: formCerrarOperacion.fecha_desmovilizacion,
-      observacion: formCerrarOperacion.observacion.trim()
+      observacion: formCerrarOperacion.observacion.trim(),
+      forzar_cierre_jornadas_abiertas: Boolean(jornadasAbiertasEnCurso.value.length > 0 && formCerrarOperacion.forzar_cierre_jornadas_abiertas),
+      motivo_cierre_jornadas: formCerrarOperacion.motivo_cierre_jornadas.trim()
     })
     mostrarModalCerrarOperacion.value = false
     alert(data?.message || 'Cierre operativo y desmovilización registrados exitosamente.')

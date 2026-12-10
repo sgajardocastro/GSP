@@ -744,3 +744,14 @@ Verificar que ningún registro con pensiones a cargo del mandante tenga inflado 
    - Al resolver la línea comercial para un `id_equipo`, la **Prioridad 1** es el emparejamiento exacto `uid_linea_comercial === linea._uid`. Solo cuando `uid_linea_comercial IS NULL` se cae a Prioridad 2 (`equipo_asignado_id`) y Prioridad 3 (`esCompatibleFamiliaEquipo`).
 2. **Soporte Multimáquina Híbrida en Auto-Inicialización (`REQ-1230`):**
    - Cuando en una misma OT coexisten máquinas principales con distinta modalidad (ej. Grúa 1 en `Horas Diarias Minimas` + Grúa 2 en `Valor Fijo`), `esValorFijoComercial` global es `false`, pero toda jornada cuya línea resuelta `lEqInit` tenga `normalizarCodUnidad(lEqInit.unidad || lEqInit.unidad_cobro) === 'VALOR_FIJO'` se auto-inicializa como `tipo_servicio = 'Valor Fijo'`, `tarifa_hora = 0` e imputa el `subtotal` fijo **únicamente en la primera jornada de esa línea (`!fijosPorLineaAplicadosSet.has(uidLineaEq)`)** y `0` en las jornadas subsecuentes de esa misma línea fija, sumando dicho monto en `total_ingresos_horas` (o bolsa fija correspondiente) para cuadrar al peso en multimáquina híbrida.
+
+---
+
+## 14. Cierre Operativo de Servicios Bloqueados por `JORNADA_EN_CURSO` Huérfana y Trazabilidad 3 Firmas FES para Estándar REF (`REQ-1233`)
+
+1. **Desbloqueo Gobernado de `Finalizar Servicio / Desmovilizar` (`GestorOportunidades.vue` + `proyectoModel.cerrarOperacionProyecto`):**
+   - **Frontend (`jornadasAbiertasEnCurso`):** Excluir explícitamente reportes internos (`es_reporte_interno === true`) para guardar paridad con el auto-cierre interno del backend.
+   - **Resolución Administrativa de Jornadas Huérfanas en PWA:** Cuando una OT (ej. servicios históricos como `260015`) permanezca bloqueada en Estado `5` por filas comerciales abiertas en `JORNADA_EN_CURSO` que nunca fueron cerradas en PWA, el modal de `Finalizar Servicio / Desmovilizar` permite a perfiles autorizados (`ADMIN`, `GSP_APROB`, `COORD` o Yiara Mendoza `id_user = 65`) marcar la confirmación explícita **"Anular / cerrar administrativamente jornadas abiertas en PWA sin término"** enviando `forzar_cierre_jornadas_abiertas: true` y `motivo_cierre_jornadas` (mín. 10 caracteres) a `POST /api/proyectos/:id/cerrar-operacion`.
+   - **Backend (`proyectoModel.cerrarOperacionProyecto`):** Si `forzar_cierre_jornadas_abiertas === true` (y el usuario está autorizado), antes de pasar a Estado `6`, marca esas filas `JORNADA_EN_CURSO` sin horas/término como `estado_reporte = 'ANULADO'`, `estado_jornada = 'ANULADO'` (preservando traza de auditoría en `obs_validador` / `ajustes_analista`), evitando el bloqueo permanente `409 JORNADAS_ABIERTAS`.
+2. **Trazabilidad de 3 Firmas FES para Pilar `I` (REF):**
+   - El pilar `I` del estándar REF exige `estado_its = 'CONCLUIDO'` respaldado por firma de las 3 partes (`id_user_elaborado`, `id_user_aprobado`, `id_user_recibido` o los 3 pasos `APROBADO` en `tflw_flow_steps` cuando exista `id_flow`).

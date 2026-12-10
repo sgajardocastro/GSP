@@ -32,7 +32,7 @@
           class="flex items-center rounded-xl transition-all duration-200 group relative border border-transparent"
           :class="[
             navStore.isCollapsed ? 'justify-center py-2.5 px-0' : 'gap-3 px-3 py-2.5 w-full',
-            (($route?.name === item.routeName && (!item.queryView || $route?.query?.view === item.queryView) && !($route?.name === 'torre' && !item.queryView && $route?.query?.view === 'comercial')) || (item.path && !item.queryView && $route?.path === item.path))
+            (($route?.name === item.routeName && (!item.queryView || $route?.query?.view === item.queryView) && (!item.queryDim || $route?.query?.dim === item.queryDim) && !($route?.name === 'torre' && !item.queryView && $route?.query?.view === 'comercial') && !($route?.name === 'documentos' && !item.queryDim && $route?.query?.dim === 'biblioteca')) || (item.path && !item.queryView && !item.queryDim && $route?.path === item.path))
               ? activeClass 
               : 'text-muted-foreground hover:text-white hover:bg-white/5'
           ]"
@@ -431,6 +431,14 @@ const menuItems = computed(() => {
       routeName: 'documentos', 
       icon: FolderOpen,
       allowedRoles: ['ADMIN', 'ADM_COM', 'COMERCIAL', 'COORD', 'GSP_APROB', 'GSP_PROG', 'SECRETARIA', 'GSP_CONTA', 'GSP_PREV', 'GSP_TALLER_APROB', 'GSP_TALLER_PROG', 'GSP_BODEGA']
+    },
+    {
+      name: 'Biblioteca REF',
+      routeName: 'documentos',
+      queryDim: 'biblioteca',
+      path: '/documentos?dim=biblioteca',
+      icon: BookOpen,
+      allowedRoles: ['ADMIN', 'ADM_COM', 'COMERCIAL', 'COORD', 'GSP_APROB', 'GSP_PROG', 'SECRETARIA', 'GSP_CONTA', 'GSP_PREV']
     },
     { 
       name: 'Centro Documentación', 

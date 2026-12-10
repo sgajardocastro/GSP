@@ -2,6 +2,23 @@
 
 Este archivo contiene el historial detallado de versiones y mejoras liberadas en los ambientes del Ecosistema GSP (Web, PWA y Backend).
 
+## [Portal Web GSP y Backend API] - Versión 2.0.28 (Frontend) / 2.0.31 (Backend) (DEV) - Biblioteca & Estándar REF 4 Hitos, Detalle Archivados, RBAC Estricto y Desbloqueo `260015` (`SPEC-038 §13.4`, `SPEC-044 §7`, `SPEC-046 §14`)
+- **Ambiente:** `dev` (SOLO DEV — rama `feature/etapa2a-vinculo-cotizador`)
+- **Fecha de Despliegue:** 2026-12-10
+- **Ruta de Despliegue:** `/var/www/html/lg-gsp-dev`, `/home/nodeadmin/proyectos/lean-services-gsp` (PM2 ID 10) y esquema PostgreSQL `sch_leangsp`
+- **Requerimiento Backlog:** `REQ-1233` (`SPEC-038 §13.4`, `SPEC-044 §7`, `SPEC-046 §14`)
+- **Especificación Técnica:**
+  - **[Specs Maestras (`.agents/specs/38_liquidacion_edp_y_facturacion_spec.md` §13.4, `44_gestor_documental_dimensional_tree_spec.md` §7, `46_informe_termino_servicio_its_spec.md` §14)]**: Consolidación del Estándar REF (4 Hitos obligatorios `[R][I][E][F]`), detalle y ubicación de archivados en Biblioteca, RBAC exclusivo Yiara Mendoza y `ADMIN`, y desbloqueo administrativo de jornadas `JORNADA_EN_CURSO` huérfanas + archivo histórico pre-REF.
+  - **[Backend (`refBibliotecaService.js`, `estadoPagoController.js`, `proyectosController.js`, `proyectoModel.js`, `reportDiarioController.js`)]**:
+    - Nuevo servicio SSOT `refBibliotecaService.js` (`evaluarPilaresREF` + `esUsuarioAutorizadoBiblioteca`) restringido exclusivamente a `ADMIN` y Yiara Mendoza (`id_user = 65` / `controlflota@` / `ymendoza@`), cerrando la fuga previa por `GSP_PROG` genérico o tokens `PMO`/`CONTROL`.
+    - Simetría completa entre `getPerspectivaContabilidad` y `archivarProyectoBiblioteca` (detección real de `JORNADA_EN_CURSO`, exigencia de `codigo_validacion_fes` en reports, 3 partes en ITS, 2 firmas FES Hito 1 + Hito 2 en EDP, y DTE saldo `$0`).
+    - Persistencia de `codigo_validacion_fes` y `fecha_firma_fes` al regularizar respaldo físico en `reportDiarioController.adjuntarRespaldoFisico`.
+    - Enriquecimiento de `facturas_dte` en `getEstadosPagoPorProyecto`, soporte `forzar_cierre_jornadas_abiertas` en `proyectoModel.cerrarOperacionProyecto` y canal auditado `archivo_historico_excepcional` en `archivarProyectoBiblioteca`.
+  - **[Frontend (`MatrizSeguimientoComercial.vue`, `Documentos.vue`, `Sidebar.vue`, `GestorOportunidades.vue`)]**:
+    - Desglose de activos vs archivados en KPI 6, bucket `ARCHIVADOS` para inspeccionar el detalle completo sin perder filas y botón `📚 Biblioteca ↗` hacia `/documentos?dim=biblioteca&id_proyecto=...`.
+    - Nueva dimensión `5. Biblioteca de Procesos Cerrados (Estándar REF 4/4)` en `Documentos.vue` con totalizador neto, deep-linking automático y corrección de desestructuración ITS, EDP y facturas multi-DTE.
+    - Acceso directo `Biblioteca REF` en `Sidebar.vue` y opción controlada en modal `Finalizar Servicio / Desmovilizar` (`GestorOportunidades.vue`) para anular/cerrar jornadas huérfanas en PWA.
+
 ## [Portal Web GSP y Backend API] - Versión `2.0.27` (Frontend) / `2.0.30` (Backend) (DEV) - Bloqueo Estricto "PDF Oficial" EDP sin Firma Hito 1 FES (`SPEC-038 INV-EDP-12 Opción B`) y Cierre Residual Adjuntos Report (`SPEC-088 §6.9`)
 - **Ambiente:** `dev` (SOLO DEV — rama `feature/etapa2a-vinculo-cotizador`)
 - **Fecha de Despliegue:** 2026-12-10
@@ -42,10 +59,10 @@ Este archivo contiene el historial detallado de versiones y mejoras liberadas en
   - **[Datafix (`sch_leangsp_prod`)]**:
     - Normalización de metadatos relacionales en `id_proyecto = 228` (`GSP-2612-00132`: `KDYS.90-1` `SOLO_IDA` `07/12` Hardy Cares; `DRCX. 62- 6` `SOLO_RETORNO` `09/12` Eduardo Mesas, con `horas_plan = NULL` para digitación de Operaciones) y enlace transversal `id_rel_equipo` en asignaciones activas de `Chofer Transporte`.
 
-## [Portal Web GSP y Backend API] - Versión 2.0.26 (PREPARADA EN RAMA `feature/etapa2a-vinculo-cotizador` PARA DEPLOY DEV) - Etapa 2A: Roundtrip Idempotente Cotizador CRM (`2A.1`) + Vínculo Relacional `uid_linea_comercial` <-> Patente (`2A.2`)
-- **Ambiente:** `dev` (SOLO DEV — preparada localmente en rama `feature/etapa2a-vinculo-cotizador` para despliegue tras validación de Etapa 1; sin pase a PROD)
-- **Fecha de Preparación:** 2026-12-09
-- **Ruta de Despliegue Objetivo:** `/var/www/html/lg-gsp-dev`, `/home/nodeadmin/proyectos/lean-services-gsp` (PM2 ID 10) y esquema PostgreSQL `sch_leangsp` (`scripts/deploy_etapa2a_v2026_dev.cjs`)
+## [Portal Web GSP y Backend API] - Versión 2.0.26 (DESPLEGADA EN DEV — Sincronizada bajo FE v2.0.27 / BE v2.0.30) - Etapa 2A: Roundtrip Idempotente Cotizador CRM (`2A.1`) + Vínculo Relacional `uid_linea_comercial` <-> Patente (`2A.2`)
+- **Ambiente:** `dev` (SOLO DEV — rama `feature/etapa2a-vinculo-cotizador`; sin pase a PROD)
+- **Fecha de Despliegue:** 2026-12-10 *(preparada originalmente el 2026-12-09 y sincronizada en DEV junto a los módulos backend pendientes bajo la línea vigente `FE v2.0.27 / BE v2.0.30`)*
+- **Ruta de Despliegue:** `/var/www/html/lg-gsp-dev`, `/home/nodeadmin/proyectos/lean-services-gsp` (PM2 ID 10) y esquema PostgreSQL `sch_leangsp` (`scripts/sync_etapa2a_y_backend_dev_v2030.cjs`)
 - **Requerimientos Asociados:** `REQ-1229` (`2A.1` / `SPEC-016 §29.5`), `REQ-1230` (`2A.2` / `SPEC-022 §10`, `SPEC-088 §6.8`, `SPEC-046 §13.3`, `SPEC-038 §14.3`)
 - **Especificación Técnica:**
   - **[Paquete `2A.1` (`REQ-1229` — Roundtrip Idempotente CRM + `_uid` Estable)]**:

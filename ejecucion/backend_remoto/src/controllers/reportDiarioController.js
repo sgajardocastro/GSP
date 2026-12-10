@@ -5736,12 +5736,15 @@ const reportDiarioController = {
         console.warn('[REQ-1107] Aviso compilando PDF oficial con anexo integrado:', errCompAnexo.message);
       }
 
+      const codigoFesAnx = rep.codigo_validacion_fes || `FES-ANX-${id}`;
       const upRes = await db.query(`
         UPDATE tedp_reporte_avance
         SET id_doc_pdf = $1,
             estado_reporte = 'VALIDADO_ANALISTA',
             estado_jornada = 'CONCLUIDO',
             fecha_validacion = COALESCE(fecha_validacion, CURRENT_TIMESTAMP),
+            fecha_firma_fes = COALESCE(fecha_firma_fes, CURRENT_TIMESTAMP),
+            codigo_validacion_fes = COALESCE(codigo_validacion_fes, $6),
             id_user_validador = COALESCE(id_user_validador, $2),
             obs_validador = COALESCE(obs_validador, $3),
             ajustes_analista = $4
@@ -5752,7 +5755,8 @@ const reportDiarioController = {
         idUserValidador,
         notas_evidencia || 'Validado mediante respaldo físico escaneado',
         JSON.stringify(nuevosAjustes),
-        id
+        id,
+        codigoFesAnx
       ]);
 
       const repActualizado = upRes.rows[0];
