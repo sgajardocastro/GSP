@@ -103,7 +103,7 @@
               </tr>
             </thead>
             <tbody class="divide-y divide-slate-800/60 font-mono">
-              <tr v-for="e in filteredExistencias.slice(0, 100)" :key="e.id" class="hover:bg-slate-800/30 transition-colors">
+              <tr v-for="e in paginatedExistencias" :key="e.id" class="hover:bg-slate-800/30 transition-colors">
                 <td class="p-3 font-sans">
                   <div class="font-bold text-white">{{ e.producto_nombre }}</div>
                   <div class="text-[11px] text-amber-400/90 font-mono">{{ e.sku }} · {{ e.codigo_legado || '—' }}</div>
@@ -154,8 +154,13 @@
             </tbody>
           </table>
         </div>
-        <div class="p-3 bg-slate-950/60 border-t border-slate-800 text-[11px] text-slate-400 font-sans">
-          💡 <strong>Regla WMS:</strong> Una fila = Producto × Ubicación × (Lote/Serie si aplica). Un mismo repuesto puede estar fraccionado en varias ubicaciones simultáneas.
+        <div class="p-3 bg-slate-950/60 border-t border-slate-800 text-[11px] text-slate-400 font-sans flex flex-wrap items-center justify-between gap-2">
+          <span>💡 <strong>Regla WMS:</strong> Una fila = Producto × Ubicación × (Lote/Serie si aplica).</span>
+          <div class="flex items-center gap-2 font-mono">
+            <span>Mostrando {{ filteredExistencias.length ? ((paginaExistencias - 1) * pageSizeExistencias + 1) : 0 }}-{{ Math.min(paginaExistencias * pageSizeExistencias, filteredExistencias.length) }} de {{ filteredExistencias.length }}</span>
+            <button @click="paginaExistencias = Math.max(1, paginaExistencias - 1)" :disabled="paginaExistencias <= 1" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-white">Anterior</button>
+            <button @click="paginaExistencias = Math.min(totalPaginasExistencias, paginaExistencias + 1)" :disabled="paginaExistencias >= totalPaginasExistencias" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 disabled:opacity-40 text-white">Siguiente</button>
+          </div>
         </div>
       </div>
     </div>
@@ -164,12 +169,17 @@
     <!-- PESTAÑA 2: BITÁCORA DE BAJAS & DESINCORPORACIONES                     -->
     <!-- ===================================================================== -->
     <div v-if="activeTab === 'bajas'" class="bg-slate-900/80 border border-slate-800 rounded-2xl overflow-hidden shadow-xl">
-      <div class="p-4 border-b border-slate-800 bg-slate-950/60 flex justify-between items-center">
+      <div class="p-4 border-b border-slate-800 bg-slate-950/60 flex flex-wrap justify-between items-center gap-3">
         <div>
           <h2 class="text-xs font-bold text-white uppercase font-mono tracking-wider">Bitácora Oficial de Bajas y Mermas</h2>
           <p class="text-[11px] text-slate-400">Desincorporación física de repuestos por daño irreparable, obsolescencia o scrap</p>
         </div>
-        <span class="text-xs font-mono text-rose-400 font-bold">{{ bajasLog.length }} actas de baja</span>
+        <div class="flex flex-wrap items-center gap-2 text-xs">
+          <input v-model="searchBajas" type="text" placeholder="Buscar SKU, producto, quién o motivo..." class="bg-slate-950 border border-slate-800 rounded-xl px-3 py-1.5 text-white w-56 font-mono" />
+          <input v-model="fechaDesdeBajas" type="date" class="bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-1.5 text-white font-mono" />
+          <input v-model="fechaHastaBajas" type="date" class="bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-1.5 text-white font-mono" />
+          <span class="font-mono text-rose-400 font-bold ml-1">{{ filteredBajasLog.length }} actas</span>
+        </div>
       </div>
 
       <div class="overflow-x-auto">
@@ -188,7 +198,7 @@
               </tr>
             </thead>
             <tbody class="divide-y divide-slate-800/60 font-mono">
-              <tr v-for="b in bajasLog" :key="b.id" class="hover:bg-slate-800/30 transition-colors">
+              <tr v-for="b in filteredBajasLog" :key="b.id" class="hover:bg-slate-800/30 transition-colors">
                 <td class="p-3 font-bold text-amber-400">#{{ b.documento_folio || b.id }}</td>
                 <td class="p-3 text-slate-400 text-[11px]">{{ formatDateCL(b.fecha_movimiento) }}</td>
                 <td class="p-3 font-sans">
@@ -199,7 +209,7 @@
                 <td class="p-3 text-rose-400 font-black font-mono">−{{ b.cantidad_rebajada }} {{ b.uom || 'UN' }}</td>
                 <td class="p-3">
                   <span class="px-2 py-0.5 rounded bg-rose-500/10 text-rose-400 border border-rose-500/20 text-[10px] font-bold">
-                    {{ b.motivo_baja }}
+                    {{ formatMotivoBaja(b.motivo_baja) }}
                   </span>
                 </td>
                 <td class="p-3 text-slate-200 text-[11px] font-sans font-bold">{{ b.usuario_nombre }}</td>
@@ -208,7 +218,7 @@
                   −${{ Number(b.valor_total || 0).toLocaleString('es-CL') }}
                 </td>
               </tr>
-              <tr v-if="!bajasLog.length">
+              <tr v-if="!filteredBajasLog.length">
                 <td colspan="9" class="p-8 text-center text-slate-500 font-sans italic">
                   No se registran rebajas o bajas físicas en la bitácora.
                 </td>
@@ -230,12 +240,18 @@
         </div>
 
         <div class="space-y-3 text-xs">
-          <div>
-            <label class="block text-slate-400 font-bold uppercase mb-1">Existencia (Producto × Casillero Libre) *</label>
+          <div class="space-y-1.5">
+            <label class="block text-slate-400 font-bold uppercase">Buscar Existencia (SKU, Nombre o Casillero) *</label>
+            <input
+              v-model="searchExistenciaBaja"
+              type="text"
+              placeholder="Escriba código SKU, nombre del repuesto o casillero..."
+              class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-mono text-xs focus:border-amber-500 outline-none"
+            />
             <select v-model="bajaForm.existenciaKey" @change="onSelectExistenciaBaja" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-mono text-xs">
-              <option value="" disabled>-- Seleccione existencia con stock disponible --</option>
-              <option v-for="ex in existenciasLibresConStock" :key="`${ex.id_producto}-${ex.id_ubicacion}`" :value="`${ex.id_producto}-${ex.id_ubicacion}`">
-                {{ ex.sku }} · {{ ex.producto_nombre }} | 📍 {{ ex.ubicacion_codigo }} (Disp: {{ ex.cantidad_fisica }} {{ ex.uom || 'UN' }})
+              <option value="" disabled>-- Seleccione existencia ({{ existenciasBajaFiltradas.length }} disponibles) --</option>
+              <option v-for="ex in existenciasBajaFiltradas" :key="String(ex.id || `${ex.id_producto}-${ex.id_ubicacion}`)" :value="String(ex.id || `${ex.id_producto}-${ex.id_ubicacion}`)">
+                [{{ ex.sku }}] {{ ex.producto_nombre }} | 📍 {{ ex.ubicacion_codigo }} (Disp: {{ ex.cantidad_fisica }} {{ ex.uom || 'UN' }})
               </option>
             </select>
           </div>
@@ -306,6 +322,12 @@ const stockFilters = [
 
 const existencias = ref([])
 const bajasLog = ref([])
+const searchExistenciaBaja = ref('')
+const searchBajas = ref('')
+const fechaDesdeBajas = ref('')
+const fechaHastaBajas = ref('')
+const paginaExistencias = ref(1)
+const pageSizeExistencias = 50
 const guardandoBaja = ref(false)
 const bajaError = ref('')
 const bajaForm = ref({
@@ -319,9 +341,28 @@ const bajaForm = ref({
   observaciones: ''
 })
 
+const MOTIVOS_BAJA_MAP = {
+  DANO_OPERACIONAL: 'Daño Operacional / Rotura',
+  VENCIMIENTO: 'Vencimiento / Caducidad',
+  OBSOLESCENCIA: 'Obsolescencia Técnica',
+  MERMA_EXTRAVIO: 'Merma / Extravío',
+  CONSUMO_INTERNO_TALLER: 'Consumo Interno Taller',
+  AJUSTE_DIFERENCIA: 'Ajuste Diferencia Física'
+}
+const formatMotivoBaja = (m) => MOTIVOS_BAJA_MAP[m] || m || '—'
+
 const existenciasLibresConStock = computed(() =>
   existencias.value.filter(e => (e.estado_stock || 'LIBRE') === 'LIBRE' && Number(e.cantidad_fisica) > 0)
 )
+const existenciasBajaFiltradas = computed(() => {
+  const q = searchExistenciaBaja.value.trim().toLowerCase()
+  if (!q) return existenciasLibresConStock.value
+  return existenciasLibresConStock.value.filter(e =>
+    (e.sku && e.sku.toLowerCase().includes(q)) ||
+    (e.producto_nombre && e.producto_nombre.toLowerCase().includes(q)) ||
+    (e.ubicacion_codigo && e.ubicacion_codigo.toLowerCase().includes(q))
+  )
+})
 
 const formatDateCL = (val) => {
   if (!val) return '—'
@@ -331,7 +372,7 @@ const formatDateCL = (val) => {
 }
 
 const onSelectExistenciaBaja = () => {
-  const found = existenciasLibresConStock.value.find(e => `${e.id_producto}-${e.id_ubicacion}` === bajaForm.value.existenciaKey)
+  const found = existenciasLibresConStock.value.find(e => String(e.id || `${e.id_producto}-${e.id_ubicacion}`) === bajaForm.value.existenciaKey)
   if (found) {
     bajaForm.value.id_producto = Number(found.id_producto)
     bajaForm.value.id_ubicacion = Number(found.id_ubicacion)
@@ -343,8 +384,9 @@ const onSelectExistenciaBaja = () => {
 
 const abrirModalBajaDesdeFila = (e) => {
   bajaError.value = ''
+  searchExistenciaBaja.value = ''
   bajaForm.value = {
-    existenciaKey: `${e.id_producto}-${e.id_ubicacion}`,
+    existenciaKey: String(e.id || `${e.id_producto}-${e.id_ubicacion}`),
     id_producto: Number(e.id_producto),
     id_ubicacion: Number(e.id_ubicacion),
     cantidad: 1,
@@ -404,6 +446,37 @@ const filteredExistencias = computed(() => {
       (e.producto_nombre && e.producto_nombre.toLowerCase().includes(q)) ||
       (e.ubicacion_codigo && e.ubicacion_codigo.toLowerCase().includes(q))
     )
+  }
+  return list
+})
+
+const totalPaginasExistencias = computed(() => Math.max(1, Math.ceil(filteredExistencias.value.length / pageSizeExistencias)))
+const paginatedExistencias = computed(() => {
+  const p = Math.min(paginaExistencias.value, totalPaginasExistencias.value)
+  const start = (p - 1) * pageSizeExistencias
+  return filteredExistencias.value.slice(start, start + pageSizeExistencias)
+})
+
+const filteredBajasLog = computed(() => {
+  let list = bajasLog.value
+  if (searchBajas.value.trim()) {
+    const q = searchBajas.value.toLowerCase()
+    list = list.filter(b =>
+      (b.sku && b.sku.toLowerCase().includes(q)) ||
+      (b.producto_nombre && b.producto_nombre.toLowerCase().includes(q)) ||
+      (b.usuario_nombre && b.usuario_nombre.toLowerCase().includes(q)) ||
+      (b.documento_folio && b.documento_folio.toLowerCase().includes(q)) ||
+      (formatMotivoBaja(b.motivo_baja).toLowerCase().includes(q)) ||
+      (b.observaciones && b.observaciones.toLowerCase().includes(q))
+    )
+  }
+  if (fechaDesdeBajas.value) {
+    const d0 = new Date(fechaDesdeBajas.value + 'T00:00:00')
+    list = list.filter(b => new Date(b.fecha_movimiento) >= d0)
+  }
+  if (fechaHastaBajas.value) {
+    const d1 = new Date(fechaHastaBajas.value + 'T23:59:59')
+    list = list.filter(b => new Date(b.fecha_movimiento) <= d1)
   }
   return list
 })

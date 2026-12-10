@@ -402,7 +402,12 @@
               <td class="p-3.5">
                 <div class="font-bold text-white">{{ ot.patente || `Equipo #${ot.id_equipo}` }}</div>
                 <div class="text-[10px] text-slate-400 font-mono">{{ ot.equipo_nombre || ot.marca_modelo }}</div>
-                <div class="text-[10px] text-amber-400/90 font-mono mt-0.5">⏱️ {{ ot.horometro_inicio || 0 }} hrs</div>
+                <div class="text-[10px] text-amber-400/90 font-mono mt-0.5">
+                  ⏱️ {{ ot.horometro_inicio || 0 }} hrs
+                  <span v-if="Number(ot.odometro_inicio) > 0 || String(ot.codigo_pauta || '').startsWith('PMK')" class="text-cyan-400 ml-1">
+                    • {{ Number(ot.odometro_inicio || 0).toLocaleString('es-CL') }} km
+                  </span>
+                </div>
               </td>
               <td class="p-3.5 max-w-[220px]">
                 <div class="flex items-center gap-1.5">
@@ -1130,7 +1135,7 @@
 
             <!-- Franja de Trazabilidad Completa: Equipo, Creador, Mecánico, Inicio, Fin y Duración -->
             <div class="text-xs text-slate-400 mt-2 font-mono flex flex-wrap items-center gap-x-4 gap-y-1">
-              <span>Equipo: <strong class="text-white">{{ selectedOt.ot?.patente }}</strong> ({{ selectedOt.ot?.marca || selectedOt.ot?.equipo_marca }} {{ selectedOt.ot?.modelo || selectedOt.ot?.equipo_modelo }}) • <strong class="text-amber-400">{{ selectedOt.ot?.horometro_inicio || 0 }} hrs</strong></span>
+              <span>Equipo: <strong class="text-white">{{ selectedOt.ot?.patente }}</strong> ({{ selectedOt.ot?.marca || selectedOt.ot?.equipo_marca }} {{ selectedOt.ot?.modelo || selectedOt.ot?.equipo_modelo }}) • <strong class="text-amber-400">{{ selectedOt.ot?.horometro_inicio || 0 }} hrs</strong><span v-if="Number(selectedOt.ot?.odometro_inicio) > 0 || String(selectedOt.ot?.codigo_pauta || '').startsWith('PMK')" class="text-cyan-400 ml-1">• <strong>{{ Number(selectedOt.ot?.odometro_inicio || 0).toLocaleString('es-CL') }} km</strong></span></span>
               <span>👤 Creada por: <strong class="text-white">{{ selectedOt.ot?.nombre_creador || selectedOt.ot?.nombre_supervisor || 'Sistema' }}</strong></span>
               <span class="inline-flex items-center gap-1.5">
                 👷 Mecánico: <strong class="text-amber-400">{{ selectedOt.ot?.nombre_tecnico || 'Sin asignar' }}</strong>
@@ -1149,9 +1154,34 @@
               <span>⏱️ Duración: <strong class="text-cyan-400">{{ calcularDuracionOt(selectedOt.ot) }}</strong></span>
             </div>
 
-            <div v-if="selectedOt.ot?.observaciones" class="mt-2 px-3 py-1.5 bg-amber-500/10 border border-amber-500/20 rounded-xl text-xs text-amber-200">
-              <span class="font-bold text-amber-400 uppercase text-[10px]">📝 Observación de Asignación:</span>
-              {{ selectedOt.ot?.observaciones }}
+            <div v-if="selectedOt.ot?.observaciones || (selectedOt.ot?.estado !== 'CERRADA' && selectedOt.ot?.estado !== 'ANULADA')" class="mt-2 px-3 py-2 bg-amber-500/10 border border-amber-500/20 rounded-xl text-xs text-amber-200">
+              <div class="flex items-center justify-between gap-2">
+                <span class="font-bold text-amber-400 uppercase text-[10px]">📝 Observación de Asignación / Instrucciones Técnicas:</span>
+                <button
+                  v-if="!editandoObsOt && selectedOt.ot?.estado !== 'CERRADA' && selectedOt.ot?.estado !== 'ANULADA'"
+                  @click="abrirEditarObsOt"
+                  class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-700 text-[10px] font-bold uppercase"
+                >
+                  {{ selectedOt.ot?.observaciones ? 'Editar Instrucciones' : '+ Agregar Instrucciones' }}
+                </button>
+              </div>
+              <div v-if="!editandoObsOt" class="mt-1 whitespace-pre-line">
+                {{ selectedOt.ot?.observaciones || 'Sin instrucciones específicas registradas para el mecánico.' }}
+              </div>
+              <div v-else class="mt-2 space-y-2">
+                <textarea
+                  v-model="obsOtDraft"
+                  rows="2"
+                  placeholder="Escriba las instrucciones específicas para el mecánico (se imprimirán en la OT PDF)..."
+                  class="w-full bg-slate-950 border border-slate-700 rounded-lg p-2 text-xs text-white focus:outline-none focus:border-amber-500"
+                ></textarea>
+                <div class="flex justify-end gap-2">
+                  <button @click="editandoObsOt = false" class="px-3 py-1 text-[11px] text-slate-400 hover:text-white">Cancelar</button>
+                  <button @click="guardarObservacionesOt" :disabled="guardandoAccionOt" class="px-3 py-1 rounded bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-[11px] uppercase disabled:opacity-50">
+                    Guardar Instrucciones
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -2063,21 +2093,48 @@
         </div>
       </div>
 
-      <!-- SUBTAB 8: AUDITORÍA DE ESTADOS -->
-      <div v-if="activeOtSubTab === 'historial'" class="space-y-3 font-mono text-xs">
-        <div
-          v-for="log in selectedOt.historialEstados"
-          :key="log.id_log"
-          class="p-3 bg-slate-900/40 border border-slate-800 rounded-xl flex items-center justify-between"
-        >
-          <div>
-            <span class="text-slate-400">{{ formatDateTime(log.fecha) }}: </span>
-            <span class="text-amber-400">{{ log.estado_anterior }}</span>
-            <span class="text-slate-500"> ➔ </span>
-            <span class="text-emerald-400 font-bold">{{ log.estado_nuevo }}</span>
-            <span class="text-slate-400 ml-2">({{ log.nombre_usuario || 'Sistema' }})</span>
+      <!-- SUBTAB 8: AUDITORÍA DE ESTADOS Y REASIGNACIONES -->
+      <div v-if="activeOtSubTab === 'historial'" class="space-y-4 font-mono text-xs">
+        <div class="space-y-2">
+          <div class="text-[11px] font-bold uppercase text-slate-400">Transiciones de Estado OT</div>
+          <div
+            v-for="log in (selectedOt.historial_estados || selectedOt.historialEstados || [])"
+            :key="log.id_log"
+            class="p-3 bg-slate-900/40 border border-slate-800 rounded-xl flex items-center justify-between"
+          >
+            <div>
+              <span class="text-slate-400">{{ formatDateTime(log.fecha) }}: </span>
+              <span class="text-amber-400">{{ log.estado_anterior }}</span>
+              <span class="text-slate-500"> ➔ </span>
+              <span class="text-emerald-400 font-bold">{{ log.estado_nuevo }}</span>
+              <span class="text-slate-400 ml-2">({{ log.nombre_usuario || 'Sistema' }})</span>
+            </div>
+            <div class="text-slate-500 text-[11px]">{{ log.motivo || 'Transición FSM' }}</div>
           </div>
-          <div class="text-slate-500 text-[11px]">{{ log.motivo || 'Transición FSM' }}</div>
+          <div v-if="!(selectedOt.historial_estados || selectedOt.historialEstados || []).length" class="p-3 bg-slate-900/20 border border-slate-800/60 rounded-xl text-slate-500 italic">
+            Sin transiciones de estado registradas.
+          </div>
+        </div>
+
+        <div class="space-y-2 pt-2 border-t border-slate-800">
+          <div class="text-[11px] font-bold uppercase text-cyan-400">Bitácora de Asignación y Cambios de Mecánico</div>
+          <div
+            v-for="asig in (selectedOt.historial_asignaciones || [])"
+            :key="asig.id_asignacion_log"
+            class="p-3 bg-slate-900/40 border border-slate-800 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+          >
+            <div>
+              <span class="text-slate-400">{{ formatDateTime(asig.fecha_cambio) }}: </span>
+              <span class="text-slate-300">{{ asig.nombre_tecnico_anterior || 'Sin asignar' }}</span>
+              <span class="text-slate-500"> ➔ </span>
+              <span class="text-amber-400 font-bold">{{ asig.nombre_tecnico_nuevo }}</span>
+              <span class="text-slate-400 ml-2">({{ asig.nombre_usuario_cambio || 'Jefe de Taller' }})</span>
+            </div>
+            <div class="text-slate-300 text-[11px] font-sans">Motivo: {{ asig.motivo }}</div>
+          </div>
+          <div v-if="!(selectedOt.historial_asignaciones || []).length" class="p-3 bg-slate-900/20 border border-slate-800/60 rounded-xl text-slate-500 italic">
+            No se registran cambios de mecánico en esta OT.
+          </div>
         </div>
       </div>
         </div>
@@ -3248,9 +3305,15 @@
               <label class="block text-slate-400 font-bold uppercase mb-1">Descripción *</label>
               <input v-model="editarItemForm.descripcion" type="text" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white" />
             </div>
-            <div>
-              <label class="block text-slate-400 font-bold uppercase mb-1">Costo Neto ($)</label>
-              <input v-model.number="editarItemForm.costo" type="number" min="0" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-mono" />
+            <div class="grid grid-cols-2 gap-3">
+              <div>
+                <label class="block text-slate-400 font-bold uppercase mb-1">Costo Neto ($)</label>
+                <input v-model.number="editarItemForm.costo" type="number" min="0" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-mono" />
+              </div>
+              <div>
+                <label class="block text-slate-400 font-bold uppercase mb-1">N° Factura / OC / Doc.</label>
+                <input v-model="editarItemForm.numero_documento_compra" type="text" placeholder="Opcional" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-mono" />
+              </div>
             </div>
           </template>
         </div>
@@ -3297,6 +3360,21 @@
           <div>
             <label class="block text-slate-400 font-bold uppercase mb-1">Motivo / Fuente de Lectura *</label>
             <input v-model="medidoresEquipoForm.motivo" type="text" placeholder="Ej: Toma física de tablero en patio Temuco" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white" />
+          </div>
+          <div v-if="historialMedidoresModal.length > 0" class="pt-2 border-t border-slate-800">
+            <div class="text-[10px] font-bold uppercase text-slate-400 mb-1.5">Últimos Ajustes Manuales Registrados</div>
+            <div class="max-h-36 overflow-y-auto space-y-1.5 pr-1">
+              <div v-for="ml in historialMedidoresModal" :key="ml.id_medidor_log" class="p-2 bg-slate-950/70 border border-slate-800 rounded-lg text-[10px] font-mono">
+                <div class="flex justify-between text-slate-400">
+                  <span>{{ formatDateTime(ml.fecha_registro) }}</span>
+                  <span class="text-cyan-400 font-sans font-bold">{{ ml.nombre_usuario }}</span>
+                </div>
+                <div class="text-slate-200 mt-0.5">
+                  Grúa: {{ ml.horometro_grua_anterior }}➔{{ ml.horometro_grua_nuevo }} hrs | Chasis: {{ ml.horometro_chasis_anterior }}➔{{ ml.horometro_chasis_nuevo }} hrs | Km: {{ ml.odometro_anterior }}➔{{ ml.odometro_nuevo }}
+                </div>
+                <div class="text-amber-300 font-sans">Motivo: {{ ml.motivo }}</div>
+              </div>
+            </div>
           </div>
         </div>
         <div class="flex justify-end gap-2 pt-3 border-t border-slate-800">
@@ -3398,7 +3476,7 @@
 
     <!-- Ficha del Activo y Asignación Compacta -->
     <div class="border border-black rounded-lg p-2 mb-2 bg-slate-50 grid grid-cols-2 gap-x-3 gap-y-1 text-[11px]">
-      <div><strong class="text-slate-900">Equipo:</strong> <span class="font-black text-black ml-1">{{ selectedOt.ot?.patente }}</span> ({{ selectedOt.ot?.marca }} {{ selectedOt.ot?.modelo }})</div>
+      <div><strong class="text-slate-900">Equipo:</strong> <span class="font-black text-black ml-1">{{ selectedOt.ot?.patente }}</span> ({{ selectedOt.ot?.equipo_marca || selectedOt.ot?.marca || '' }} {{ selectedOt.ot?.equipo_modelo || selectedOt.ot?.modelo || '' }})</div>
       <div><strong class="text-slate-900">Jefe de Taller:</strong> <span class="font-bold text-black ml-1">{{ selectedOt.ot?.nombre_supervisor || 'Allan / Leonel Vergara' }}</span></div>
       <div><strong class="text-slate-900">Alcance:</strong> <span class="font-medium text-slate-800 ml-1">{{ selectedOt.ot?.alcance_mantenimiento || 'Superestructura / Chasis' }}</span></div>
       <div><strong class="text-slate-900">Mecánico(s):</strong> <span class="font-bold text-black ml-1">{{ selectedOt.ot?.nombre_tecnico || 'Por asignar en patio' }}</span></div>
@@ -3525,9 +3603,9 @@
           <tbody>
             <tr v-for="(rep, rIdx) in (selectedOt.repuestos || []).slice(0, 3)" :key="'rep-real-' + rIdx" class="border-b border-slate-300">
               <td class="text-center py-0.5 border-r border-black font-mono">{{ rIdx + 1 }}</td>
-              <td class="py-0.5 px-2 border-r border-black font-semibold">{{ rep.nombre_repuesto || rep.descripcion }}</td>
-              <td class="text-center py-0.5 border-r border-black font-mono">{{ rep.cantidad }} {{ rep.unidad || 'UN' }}</td>
-              <td class="text-center py-0.5 font-mono text-[9px]">{{ rep.origen || 'BODEGA' }}</td>
+              <td class="py-0.5 px-2 border-r border-black font-semibold">{{ rep.descripcion_material || rep.nombre_repuesto || rep.descripcion || 'Repuesto' }}</td>
+              <td class="text-center py-0.5 border-r border-black font-mono">{{ rep.cantidad_entregada || rep.cantidad_solicitada || rep.cantidad }} {{ rep.unidad_medida || rep.unidad || 'UN' }}</td>
+              <td class="text-center py-0.5 font-mono text-[9px]">{{ rep.origen_insumo || rep.origen || 'BODEGA_WMS' }}</td>
             </tr>
             <tr v-for="i in Math.max(1, 2 - (selectedOt.repuestos?.length || 0))" :key="'rep-pad-' + i" class="border-b border-slate-300">
               <td class="text-center py-1 border-r border-black font-mono text-slate-400">{{ (selectedOt.repuestos?.length || 0) + i }}</td>
@@ -3840,6 +3918,30 @@ const editarItemForm = ref({
 })
 
 const showMedidoresEquipoModal = ref(false)
+const historialMedidoresModal = ref([])
+const editandoObsOt = ref(false)
+const obsOtDraft = ref('')
+const abrirEditarObsOt = () => {
+  obsOtDraft.value = selectedOt.value?.ot?.observaciones || ''
+  editandoObsOt.value = true
+}
+const guardarObservacionesOt = async () => {
+  if (!selectedOt.value?.ot?.id_ot) return
+  guardandoAccionOt.value = true
+  try {
+    await apiAxios.put(`/mantenimiento/ots/${selectedOt.value.ot.id_ot}/observaciones`, {
+      observaciones: obsOtDraft.value
+    })
+    editandoObsOt.value = false
+    await recargarSelectedOt()
+    await fetchRealData()
+    mostrarToast('Instrucciones técnicas actualizadas en la OT.', 'success')
+  } catch (err) {
+    mostrarToast(err.response?.data?.error || 'Error al guardar instrucciones', 'error')
+  } finally {
+    guardandoAccionOt.value = false
+  }
+}
 const medidoresEquipoForm = ref({
   id_equipo: null,
   patente: '',
@@ -3881,7 +3983,7 @@ const confirmarReasignarMecanico = async () => {
   try {
     await apiAxios.put(`/mantenimiento/ots/${selectedOt.value.ot.id_ot}/reasignar-mecanico`, reasignarForm.value)
     showReasignarMecanicoModal.value = false
-    await seleccionarOt(selectedOt.value.ot.id_ot)
+    await recargarSelectedOt()
     await fetchRealData()
     mostrarToast('Mecánico reasignado y registrado en bitácora.', 'success')
   } catch (err) {
@@ -3917,7 +4019,8 @@ const abrirModalEditarItem = (tipo, item) => {
       id: item.id_servicio_ext,
       proveedor: item.proveedor,
       descripcion: item.descripcion_servicio || item.descripcion,
-      costo: Number(item.costo || 0)
+      costo: Number(item.costo || 0),
+      numero_documento_compra: item.numero_documento_compra || ''
     }
   }
   showEditarItemOtModal.value = true
@@ -3940,10 +4043,17 @@ const confirmarEditarItemOt = async () => {
     } else if (f.tipo === 'hh') {
       await apiAxios.put(`/mantenimiento/hh/${f.id}`, { descripcion_trabajo: f.descripcion_trabajo, horas: f.horas, tarifa: f.tarifa })
     } else if (f.tipo === 'servicio') {
-      await apiAxios.put(`/mantenimiento/servicios-externos/${f.id}`, { proveedor: f.proveedor, descripcion: f.descripcion, costo: f.costo })
+      await apiAxios.put(`/mantenimiento/servicios-externos/${f.id}`, {
+        proveedor: f.proveedor,
+        descripcion_servicio: f.descripcion,
+        descripcion: f.descripcion,
+        costo: f.costo,
+        numero_documento_compra: f.numero_documento_compra || null
+      })
     }
     showEditarItemOtModal.value = false
-    await seleccionarOt(selectedOt.value.ot.id_ot)
+    await recargarSelectedOt()
+    await fetchRealData()
     mostrarToast('Ítem actualizado correctamente.', 'success')
   } catch (err) {
     mostrarToast(err.response?.data?.error || 'Error al editar ítem', 'error')
@@ -3963,14 +4073,15 @@ const eliminarItemOt = async (tipo, item) => {
     if (tipo === 'material') await apiAxios.delete(`/mantenimiento/materiales/${item.id_ot_repuesto}`)
     if (tipo === 'hh') await apiAxios.delete(`/mantenimiento/hh/${item.id_hh}`)
     if (tipo === 'servicio') await apiAxios.delete(`/mantenimiento/servicios-externos/${item.id_servicio_ext}`)
-    await seleccionarOt(selectedOt.value.ot.id_ot)
+    await recargarSelectedOt()
+    await fetchRealData()
     mostrarToast('Ítem eliminado.', 'success')
   } catch (err) {
     mostrarToast(err.response?.data?.error || 'Error al eliminar ítem', 'error')
   }
 }
 
-const abrirModalMedidoresManual = (eq) => {
+const abrirModalMedidoresManual = async (eq) => {
   const hGrua = Number(eq.horometro_grua_acumulado || eq.horometro_actual || 0)
   const hChasis = Number(eq.horometro_chasis_acumulado || 0)
   const odo = Number(eq.odometro_acumulado || 0)
@@ -3986,7 +4097,12 @@ const abrirModalMedidoresManual = (eq) => {
     origChasis: hChasis,
     origOdo: odo
   }
+  historialMedidoresModal.value = []
   showMedidoresEquipoModal.value = true
+  try {
+    const { data } = await apiAxios.get(`/mantenimiento/equipo/${eq.id_equipo}/medidores-log`)
+    historialMedidoresModal.value = data?.data || data || []
+  } catch (_) {}
 }
 
 const guardarMedidoresEquipoManual = async () => {
@@ -4478,6 +4594,10 @@ const submitNuevaOt = async () => {
   const minHoroActual = Number(eqSel?.horometro_actual || 0)
   if (minHoroActual > 0 && Number(formNuevaOt.value.horometro_inicio || 0) < minHoroActual) {
     nuevaOtError.value = `El horómetro de ingreso (${formNuevaOt.value.horometro_inicio} hrs) no puede ser menor al horómetro acumulado del equipo (${minHoroActual} hrs).`
+    return
+  }
+  if (formNuevaOt.value.tipo_mantenimiento === 'PREVENTIVO' && modoPautaNuevaOt.value === 'KM' && Number(formNuevaOt.value.odometro_inicio || 0) <= 0) {
+    nuevaOtError.value = 'Para pautas preventivas por kilómetros debe ingresar el odómetro actual (> 0 km).'
     return
   }
 

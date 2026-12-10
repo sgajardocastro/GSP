@@ -468,12 +468,25 @@ class ComprasModel {
   }
 
   async upsertProveedor(data = {}, client = this.pool) {
-    const rutRaw = String(data.rut_proveedor || '').trim();
-    const razonSocial = String(data.razon_social || data.razon_social_proveedor || '').trim();
-    const rutNorm = rutRaw.replace(/[^0-9kK]/g, '').toUpperCase();
-    if (rutNorm.length < 7 || !razonSocial || rutRaw === '76.000.000-0') {
+    const razonSocial = String(data.razon_social || data.razon_social_proveedor || data.proveedor_o_origen || '').trim();
+    if (!razonSocial || ['PROVEEDOR GENERAL', 'INGRESO DIRECTO MAESTRO'].includes(razonSocial.toUpperCase())) {
       return null;
     }
+    const rutRawInput = String(data.rut_proveedor || '').trim();
+    const esPlaceholder = ['76.000.000-0', '760000000', '76.540.320-1', '765403201'].includes(rutRawInput);
+    const rutLimpio = esPlaceholder ? '' : rutRawInput.replace(/[^0-9kK]/g, '').toUpperCase();
+
+    let rutGuardar = 'SIN-RUT';
+    let rutNorm = '';
+    if (rutLimpio.length >= 7) {
+      rutGuardar = rutRawInput;
+      rutNorm = rutLimpio.slice(0, 20);
+    } else {
+      const slugNombre = razonSocial.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
+      if (slugNombre.length < 3) return null;
+      rutNorm = `SR_${slugNombre}`.slice(0, 20);
+    }
+
     const { rows } = await client.query(`
       INSERT INTO tcmp_proveedor (
         id_empresa, rut_proveedor, rut_normalizado, razon_social,
@@ -481,6 +494,7 @@ class ComprasModel {
         condicion_pago_default, ultima_compra_at
       ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW())
       ON CONFLICT (rut_normalizado) DO UPDATE SET
+        rut_proveedor = CASE WHEN EXCLUDED.rut_proveedor <> 'SIN-RUT' THEN EXCLUDED.rut_proveedor ELSE tcmp_proveedor.rut_proveedor END,
         razon_social = EXCLUDED.razon_social,
         giro = COALESCE(NULLIF(EXCLUDED.giro, ''), tcmp_proveedor.giro),
         contacto_nombre = COALESCE(NULLIF(EXCLUDED.contacto_nombre, ''), tcmp_proveedor.contacto_nombre),
@@ -493,10 +507,10 @@ class ComprasModel {
       RETURNING *;
     `, [
       Number(data.id_empresa || 9),
-      rutRaw,
+      rutGuardar,
       rutNorm,
       razonSocial,
-      data.giro || null,
+      data.giro || data.giro_proveedor || null,
       data.contacto_nombre || data.contacto_proveedor || null,
       data.email || data.email_proveedor || null,
       data.telefono || data.telefono_proveedor || null,

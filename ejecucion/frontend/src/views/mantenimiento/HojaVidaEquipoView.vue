@@ -448,13 +448,26 @@
               <input v-model.number="medidoresHvForm.odometro_km" type="number" step="1" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-mono" />
             </div>
           </div>
-          <label class="flex items-center gap-2 text-amber-300 cursor-pointer">
+          <label v-if="esBajaMedidorHv" class="flex items-center gap-2 p-2.5 bg-amber-500/10 border border-amber-500/30 rounded-xl text-amber-300 cursor-pointer font-bold">
             <input type="checkbox" v-model="medidoresHvForm.confirmar_rectificacion_baja" class="rounded border-slate-700" />
-            <span>Confirmar si es rectificación a la baja respecto al valor anterior</span>
+            <span>Confirmo rectificación a la baja respecto al valor anterior</span>
           </label>
           <div>
             <label class="block text-slate-400 font-bold uppercase mb-1">Motivo / Fuente *</label>
             <input v-model="medidoresHvForm.motivo" type="text" placeholder="Ej: Toma física de tablero" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white" />
+          </div>
+          <div v-if="historialMedidoresHv.length > 0" class="pt-2 border-t border-slate-800">
+            <div class="text-[10px] font-bold uppercase text-slate-400 mb-1.5">Últimos Ajustes Manuales</div>
+            <div class="max-h-32 overflow-y-auto space-y-1.5 pr-1 font-mono text-[10px]">
+              <div v-for="ml in historialMedidoresHv" :key="ml.id_medidor_log" class="p-2 bg-slate-950/70 border border-slate-800 rounded-lg">
+                <div class="flex justify-between text-slate-400">
+                  <span>{{ formatFecha(ml.fecha_registro) }}</span>
+                  <span class="text-cyan-400 font-sans font-bold">{{ ml.nombre_usuario }}</span>
+                </div>
+                <div class="text-slate-200">Grúa: {{ ml.horometro_grua_anterior }}➔{{ ml.horometro_grua_nuevo }} | Km: {{ ml.odometro_anterior }}➔{{ ml.odometro_nuevo }}</div>
+                <div class="text-amber-300 font-sans">{{ ml.motivo }}</div>
+              </div>
+            </div>
           </div>
         </div>
         <div class="flex justify-end gap-2 pt-3 border-t border-slate-800">
@@ -471,6 +484,9 @@
           <h3 class="text-sm font-black uppercase text-white">Emitir Certificado de Mantención y Operabilidad</h3>
           <button @click="showCertHvModal = false" class="text-slate-400 hover:text-white">✕</button>
         </div>
+        <div v-if="certHvPreview?.bloqueado_emision" class="p-3 bg-rose-500/15 border border-rose-500/40 rounded-xl text-rose-300 text-xs font-bold">
+          ⛔ Emisión bloqueada: {{ certHvPreview.motivo_bloqueo }}
+        </div>
         <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
           <div>
             <label class="block text-slate-400 font-bold uppercase mb-1">Cliente Destinatario</label>
@@ -480,14 +496,29 @@
             <label class="block text-slate-400 font-bold uppercase mb-1">Faena / Proyecto</label>
             <input v-model="certHvForm.faena_proyecto" type="text" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white" />
           </div>
+          <div>
+            <label class="block text-slate-400 font-bold uppercase mb-1">Estado Operabilidad</label>
+            <select v-model="certHvForm.estado_operabilidad" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white">
+              <option value="OPERATIVO">OPERATIVO</option>
+              <option value="OPERATIVO_CON_OBSERVACIONES">OPERATIVO CON OBSERVACIONES</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-slate-400 font-bold uppercase mb-1">Vigencia / Próxima Mantención</label>
+            <input v-model="certHvForm.fecha_vencimiento" type="date" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-mono" />
+          </div>
           <div class="md:col-span-2">
             <label class="block text-slate-400 font-bold uppercase mb-1">Resumen Técnico de Mantención *</label>
             <textarea v-model="certHvForm.resumen_trabajos" rows="3" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white"></textarea>
           </div>
+          <div class="md:col-span-2">
+            <label class="block text-slate-400 font-bold uppercase mb-1">Observaciones Técnicas</label>
+            <input v-model="certHvForm.observaciones_tecnicas" type="text" placeholder="Opcional" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white" />
+          </div>
         </div>
         <div class="flex justify-end gap-2 pt-3 border-t border-slate-800">
           <button @click="showCertHvModal = false" class="px-4 py-2 text-xs font-bold text-slate-400 hover:text-white">Cerrar</button>
-          <button @click="emitirCertHv" :disabled="!certHvForm.resumen_trabajos.trim()" class="px-5 py-2 rounded-xl bg-cyan-500 text-slate-950 font-black text-xs uppercase disabled:opacity-50">Emitir e Imprimir</button>
+          <button @click="emitirCertHv" :disabled="certHvPreview?.bloqueado_emision || !certHvForm.resumen_trabajos.trim()" class="px-5 py-2 rounded-xl bg-cyan-500 text-slate-950 font-black text-xs uppercase disabled:opacity-50">Emitir e Imprimir</button>
         </div>
       </div>
     </div>
@@ -514,19 +545,37 @@ const historialHallazgos = ref([])
 const historialAvisos = ref([])
 const certificadosOperabilidad = ref([])
 const showMedidoresHvModal = ref(false)
-const medidoresHvForm = ref({ horometro_grua: 0, horometro_chasis: 0, odometro_km: 0, motivo: '', confirmar_rectificacion_baja: false })
+const historialMedidoresHv = ref([])
+const medidoresHvForm = ref({ horometro_grua: 0, horometro_chasis: 0, odometro_km: 0, motivo: '', confirmar_rectificacion_baja: false, origGrua: 0, origChasis: 0, origOdo: 0 })
+const esBajaMedidorHv = computed(() =>
+  Number(medidoresHvForm.value.horometro_grua) < Number(medidoresHvForm.value.origGrua) ||
+  Number(medidoresHvForm.value.horometro_chasis) < Number(medidoresHvForm.value.origChasis) ||
+  Number(medidoresHvForm.value.odometro_km) < Number(medidoresHvForm.value.origOdo)
+)
 const showCertHvModal = ref(false)
-const certHvForm = ref({ cliente_destinatario: '', faena_proyecto: '', resumen_trabajos: '' })
+const certHvPreview = ref(null)
+const certHvForm = ref({ cliente_destinatario: '', faena_proyecto: '', estado_operabilidad: 'OPERATIVO', fecha_vencimiento: '', resumen_trabajos: '', observaciones_tecnicas: '' })
 
-const abrirModalMedidoresHv = () => {
+const abrirModalMedidoresHv = async () => {
+  const hGrua = Number(equipo.value?.horometro_grua_acumulado || equipo.value?.horometro_actual || 0)
+  const hChasis = Number(equipo.value?.horometro_chasis_acumulado || equipo.value?.horometro_chasis_actual || 0)
+  const odo = Number(equipo.value?.odometro_acumulado || equipo.value?.odometro_actual || 0)
   medidoresHvForm.value = {
-    horometro_grua: Number(equipo.value?.horometro_grua_acumulado || equipo.value?.horometro_actual || 0),
-    horometro_chasis: Number(equipo.value?.horometro_chasis_acumulado || equipo.value?.horometro_chasis_actual || 0),
-    odometro_km: Number(equipo.value?.odometro_acumulado || equipo.value?.odometro_actual || 0),
+    horometro_grua: hGrua,
+    horometro_chasis: hChasis,
+    odometro_km: odo,
     motivo: '',
-    confirmar_rectificacion_baja: false
+    confirmar_rectificacion_baja: false,
+    origGrua: hGrua,
+    origChasis: hChasis,
+    origOdo: odo
   }
+  historialMedidoresHv.value = []
   showMedidoresHvModal.value = true
+  try {
+    const res = await apiAxios.get(`/mantenimiento/equipo/${idEquipo.value}/medidores-log`)
+    historialMedidoresHv.value = res.data?.data || res.data || []
+  } catch (_) {}
 }
 
 const guardarMedidoresHv = async () => {
@@ -539,12 +588,20 @@ const guardarMedidoresHv = async () => {
   }
 }
 
-const abrirModalCertHv = () => {
-  const ult = historialOts.value.find(o => o.estado === 'CERRADA')
+const abrirModalCertHv = async () => {
+  certHvPreview.value = null
+  try {
+    const res = await apiAxios.get(`/mantenimiento/equipo/${idEquipo.value}/certificado-preview`)
+    certHvPreview.value = res.data?.data || null
+  } catch (_) {}
+  const ult = certHvPreview.value?.ultima_ot_cerrada || historialOts.value.find(o => o.estado === 'CERRADA')
   certHvForm.value = {
     cliente_destinatario: '',
     faena_proyecto: '',
-    resumen_trabajos: ult?.diagnostico_final || ult?.descripcion_falla || `Mantención preventiva y verificación operacional conforme para ${equipo.value?.patente || 'equipo'}.`
+    estado_operabilidad: 'OPERATIVO',
+    fecha_vencimiento: '',
+    resumen_trabajos: ult?.diagnostico_final || ult?.descripcion_falla || `Mantención preventiva y verificación operacional conforme para ${equipo.value?.patente || 'equipo'}.`,
+    observaciones_tecnicas: ''
   }
   showCertHvModal.value = true
 }

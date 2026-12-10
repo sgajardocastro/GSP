@@ -1036,6 +1036,7 @@
               v-model="formOC.razon_social_proveedor"
               @input="onBuscarProveedorOc('nombre')"
               @focus="mostrarSugerenciasProvOc = true"
+              @blur="onBlurRutProveedorOc"
               type="text"
               placeholder="Escriba para buscar proveedor guardado o ingrese uno nuevo..."
               class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white focus:border-amber-500 outline-none"
@@ -1076,6 +1077,16 @@
               v-model="formOC.email_proveedor"
               type="email"
               placeholder="ventas@proveedor.cl"
+              class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white focus:border-amber-500 outline-none"
+            />
+          </div>
+
+          <div>
+            <label class="block text-slate-400 font-bold uppercase mb-1">Teléfono Proveedor</label>
+            <input
+              v-model="formOC.telefono_proveedor"
+              type="text"
+              placeholder="+56 9 1234 5678"
               class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white focus:border-amber-500 outline-none"
             />
           </div>
@@ -1635,9 +1646,11 @@ const catalogoProductosWms = ref([])
 const catalogoProveedores = ref([])
 const mostrarSugerenciasProvOc = ref(false)
 const proveedorMemorizadoActivo = ref(false)
+const campoActivoProvOc = ref('nombre')
 
 const proveedoresFiltradosOc = computed(() => {
-  const q = String(formOC.razon_social_proveedor || formOC.rut_proveedor || '').toLowerCase().trim()
+  const raw = campoActivoProvOc.value === 'rut' ? formOC.rut_proveedor : formOC.razon_social_proveedor
+  const q = String(raw || '').toLowerCase().trim()
   const qNorm = q.replace(/[^0-9k]/gi, '')
   if (!q) return catalogoProveedores.value.slice(0, 10)
   return catalogoProveedores.value
@@ -1649,7 +1662,8 @@ const proveedoresFiltradosOc = computed(() => {
     .slice(0, 12)
 })
 
-function onBuscarProveedorOc() {
+function onBuscarProveedorOc(campo = 'nombre') {
+  campoActivoProvOc.value = campo
   proveedorMemorizadoActivo.value = false
   mostrarSugerenciasProvOc.value = true
 }
@@ -2130,6 +2144,7 @@ function abrirModalNuevaOC() {
   formOC.razon_social_proveedor = ''
   formOC.contacto_proveedor = ''
   formOC.email_proveedor = ''
+  formOC.telefono_proveedor = ''
   formOC.condicion_pago = 'Crédito 30 días'
   formOC.glosa_general = ''
   formOC.lineas = [{ sku_codigo: '', descripcion: '', unidad_medida: 'SERV', cantidad: 1, precio_unitario: 0, descuento_pct: 0 }]
@@ -2145,12 +2160,20 @@ function convertirSolicitudEnOC(sol) {
   formOC.rubro_its = sol.rubro_its || 'GASTO_EXTRA'
   formOC.codigo_cuenta_laudus = sol.codigo_cuenta_laudus || getCuentaSugeridaPorRubro(sol.rubro_its)?.codigo_cuenta || '5101-01'
   formOC.centro_costo_laudus = sol.centro_costo_laudus || sol.equipo_patente || sol.codi_proyecto || 'CASA MATRIZ TEMUCO'
-  formOC.rut_proveedor = '76.540.320-1'
+  formOC.rut_proveedor = ''
   formOC.razon_social_proveedor = sol.proveedor_sugerido || ''
   formOC.contacto_proveedor = ''
   formOC.email_proveedor = ''
+  formOC.telefono_proveedor = ''
   formOC.condicion_pago = 'Crédito 30 días'
   formOC.glosa_general = `${sol.titulo_necesidad}${sol.justificacion ? ' - ' + sol.justificacion : ''}`
+  if (sol.proveedor_sugerido) {
+    const qProv = sol.proveedor_sugerido.trim().toLowerCase()
+    const match = catalogoProveedores.value.find(p =>
+      (p.razon_social || '').toLowerCase() === qProv || (p.razon_social || '').toLowerCase().includes(qProv)
+    )
+    if (match) seleccionarProveedorOc(match)
+  }
 
   if (Array.isArray(sol.items_json) && sol.items_json.length > 0) {
     formOC.lineas = sol.items_json.map(it => ({

@@ -10,18 +10,14 @@ SET search_path TO sch_leangsp, public;
 -- ============================================================================
 -- 1. BODEGA: EXTENSIÓN DE tinv_movimiento Y tinv_recepcion (TRAZABILIDAD)
 -- ============================================================================
-DO $$
-BEGIN
-    ALTER TABLE tinv_movimiento DROP CONSTRAINT IF EXISTS tinv_movimiento_tipo_movimiento_check;
-    ALTER TABLE tinv_movimiento ADD CONSTRAINT tinv_movimiento_tipo_movimiento_check
-        CHECK (tipo_movimiento IN (
-            'RECEPCION_COMPRA', 'CARGA_INICIAL', 'SALIDA_OT', 'DEVOLUCION_OT',
-            'TRASPASO_SALIDA', 'TRASPASO_ENTRADA', 'AJUSTE_CONTEO',
-            'BAJA_OBSOLESCENCIA', 'BAJA_INVENTARIO', 'REVERSO'
-        ));
-EXCEPTION WHEN OTHERS THEN
-    NULL;
-END $$;
+ALTER TABLE tinv_movimiento DROP CONSTRAINT IF EXISTS tinv_movimiento_tipo_movimiento_check;
+ALTER TABLE tinv_movimiento ADD CONSTRAINT tinv_movimiento_tipo_movimiento_check
+    CHECK (tipo_movimiento IN (
+        'RECEPCION_COMPRA', 'CARGA_INICIAL', 'SALIDA_OT', 'DEVOLUCION_OT',
+        'TRASPASO_SALIDA', 'TRASPASO_ENTRADA', 'SALIDA_TRASPASO', 'ENTRADA_TRASPASO',
+        'AJUSTE_CONTEO', 'BAJA_OBSOLESCENCIA', 'BAJA_INVENTARIO', 'REVERSO',
+        'INGRESO', 'EGRESO'
+    )) NOT VALID;
 
 ALTER TABLE tinv_recepcion
     ADD COLUMN IF NOT EXISTS id_oc BIGINT NULL,
@@ -269,7 +265,9 @@ CREATE INDEX IF NOT EXISTS idx_tmnt_cert_op_equipo
     ON tmnt_certificado_operabilidad (id_equipo, fecha_emision DESC);
 
 -- ============================================================================
--- 8. GRANTS DE APLICACIÓN
+-- 8. GRANTS DE APLICACIÓN Y SANEAMIENTO DE PLACEHOLDERS
+-- NOTA PROD: Al ejecutar en producción cambiar search_path y GRANT a sch_leangsp_prod.
 -- ============================================================================
+DELETE FROM tcmp_proveedor WHERE rut_normalizado IN ('760000000');
 GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA sch_leangsp TO usr_leangsp, usrpglgbl;
 GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA sch_leangsp TO usr_leangsp, usrpglgbl;

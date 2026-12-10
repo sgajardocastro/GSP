@@ -310,7 +310,7 @@ const router = createRouter({
       path: '/compras-oc',
       alias: ['/inventario/compras', '/lg-gsp-dev/compras-oc', '/lg-gsp-qa/compras-oc', '/lg-gsp-prod/compras-oc'],
       name: 'compras_oc',
-      component: () => import('../views/Inventario/ComprasOcView.vue')
+      component: () => import('../views/inventario/ComprasOcView.vue')
     },
     {
       path: '/aprobacion-gerencia/:token(.*)',
@@ -377,7 +377,7 @@ router.beforeEach((to, from, next) => {
       }
 
       const isOnlyTaller = roles.every(r => r.startsWith('GSP_TALLER_'))
-      const isOnlyBodega = roles.every(r => r === 'GSP_BODEGA')
+      const isOnlyBodega = roles.every(r => r === 'GSP_BODEGA' || r.startsWith('GSP_BODEGA_'))
       const isOnlyPrev = roles.every(r => r === 'GSP_PREV')
       const isOnlyEjec = roles.every(r => r === 'GSP_EJEC')
 

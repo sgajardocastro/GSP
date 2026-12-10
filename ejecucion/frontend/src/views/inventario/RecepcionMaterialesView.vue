@@ -226,7 +226,8 @@
                 <label class="block text-slate-400 mb-1 font-bold uppercase">Proveedor / Origen *</label>
                 <input
                   v-model="formHeader.proveedor"
-                  @focus="mostrarSugProvRec = true"
+                  @input="campoProvRec = 'nombre'; mostrarSugProvRec = true"
+                  @focus="campoProvRec = 'nombre'; mostrarSugProvRec = true"
                   @blur="ocultarSugProvRec"
                   type="text"
                   placeholder="Escriba para buscar proveedor o ingrese uno nuevo"
@@ -250,12 +251,45 @@
               </div>
 
               <div>
-                <label class="block text-slate-400 mb-1 font-bold uppercase">RUT Proveedor (Opcional)</label>
+                <label class="block text-slate-400 mb-1 font-bold uppercase">RUT Proveedor</label>
                 <input
                   v-model="formHeader.rutProveedor"
+                  @input="campoProvRec = 'rut'; mostrarSugProvRec = true"
+                  @focus="campoProvRec = 'rut'; mostrarSugProvRec = true"
+                  @blur="ocultarSugProvRec"
                   type="text"
-                  placeholder="Ej: 76.543.210-K"
+                  placeholder="Ej: 76.543.210-K (busca o memoriza)"
                   class="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-white font-mono focus:border-amber-500 outline-none"
+                />
+              </div>
+
+              <div>
+                <label class="block text-slate-400 mb-1 font-bold uppercase">Contacto Proveedor</label>
+                <input
+                  v-model="formHeader.contactoProveedor"
+                  type="text"
+                  placeholder="Nombre Ejecutivo / Ventas"
+                  class="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-white focus:border-amber-500 outline-none"
+                />
+              </div>
+
+              <div>
+                <label class="block text-slate-400 mb-1 font-bold uppercase">Teléfono Proveedor</label>
+                <input
+                  v-model="formHeader.telefonoProveedor"
+                  type="text"
+                  placeholder="+56 9 1234 5678"
+                  class="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-white font-mono focus:border-amber-500 outline-none"
+                />
+              </div>
+
+              <div>
+                <label class="block text-slate-400 mb-1 font-bold uppercase">Email Proveedor</label>
+                <input
+                  v-model="formHeader.emailProveedor"
+                  type="email"
+                  placeholder="ventas@proveedor.cl"
+                  class="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-white focus:border-amber-500 outline-none"
                 />
               </div>
 
@@ -357,7 +391,7 @@
                   <th class="p-3.5 text-center">Unidad</th>
                   <th v-if="modoRecepcion === 'CON_OC'" class="p-3.5 text-right">Cant. OC</th>
                   <th class="p-3.5 text-right">Cant. a Ingresar</th>
-                  <th class="p-3.5 text-right">Costo Unit. PMP</th>
+                  <th class="p-3.5 text-right">Valor Unit. Compra</th>
                   <th class="p-3.5 text-right">Subtotal Neto</th>
                   <th class="p-3.5">Casillero de Destino</th>
                   <th class="p-3.5">Lote / N° Serie</th>
@@ -729,6 +763,7 @@ const catalogoCompleto = ref([])
 const historialRecepciones = ref([])
 const catalogoProveedoresRec = ref([])
 const mostrarSugProvRec = ref(false)
+const campoProvRec = ref('nombre')
 
 // Formulario Cabecera
 const selectedOcId = ref(null)
@@ -737,6 +772,9 @@ const formHeader = ref({
   docReferencia: '',
   proveedor: '',
   rutProveedor: '',
+  contactoProveedor: '',
+  telefonoProveedor: '',
+  emailProveedor: '',
   fechaDocumento: new Date().toISOString().slice(0, 10),
   guiaDespacho: '',
   factura: '',
@@ -745,17 +783,23 @@ const formHeader = ref({
 })
 
 const proveedoresFiltradosRec = computed(() => {
-  const q = String(formHeader.value.proveedor || '').toLowerCase().trim()
+  const raw = campoProvRec.value === 'rut' ? formHeader.value.rutProveedor : formHeader.value.proveedor
+  const q = String(raw || '').toLowerCase().trim()
+  const qNorm = q.replace(/[^0-9k]/gi, '')
   if (!q) return catalogoProveedoresRec.value.slice(0, 8)
   return catalogoProveedoresRec.value.filter(p =>
     (p.razon_social || '').toLowerCase().includes(q) ||
-    (p.rut_proveedor || '').toLowerCase().includes(q)
+    (p.rut_proveedor || '').toLowerCase().includes(q) ||
+    (qNorm && (p.rut_normalizado || '').toLowerCase().includes(qNorm))
   ).slice(0, 10)
 })
 
 const seleccionarProveedorRec = (prov) => {
   formHeader.value.proveedor = prov.razon_social || ''
   formHeader.value.rutProveedor = prov.rut_proveedor || ''
+  formHeader.value.contactoProveedor = prov.contacto_nombre || ''
+  formHeader.value.telefonoProveedor = prov.telefono || ''
+  formHeader.value.emailProveedor = prov.email || ''
   mostrarSugProvRec.value = false
 }
 
@@ -795,7 +839,10 @@ const historialFiltrado = computed(() => {
   return historialRecepciones.value.filter(h =>
     (h.sku && h.sku.toLowerCase().includes(q)) ||
     (h.producto_nombre && h.producto_nombre.toLowerCase().includes(q)) ||
-    (h.documento_folio && h.documento_folio.toLowerCase().includes(q))
+    (h.documento_folio && h.documento_folio.toLowerCase().includes(q)) ||
+    (h.proveedor_nombre && h.proveedor_nombre.toLowerCase().includes(q)) ||
+    (h.rut_proveedor && h.rut_proveedor.toLowerCase().includes(q)) ||
+    (h.numero_factura && h.numero_factura.toLowerCase().includes(q))
   )
 })
 
@@ -822,10 +869,11 @@ const cargarDatosOc = async () => {
 
     lineasRecepcion.value = lineas.map(lin => {
       // Buscar producto en catálogo para obtener SKU y ubicación sugerida
-      const p = catalogoCompleto.value.find(prod => prod.id === lin.id_producto || prod.sku === lin.codigo_item)
+      const skuLin = lin.sku_codigo || lin.codigo_item
+      const p = catalogoCompleto.value.find(prod => prod.id === lin.id_producto || (skuLin && prod.sku === skuLin))
       return {
         id_producto: lin.id_producto || p?.id || null,
-        sku: p?.sku || lin.codigo_item || 'GSP-REP',
+        sku: p?.sku || skuLin || 'GSP-REP',
         nombre: lin.descripcion || p?.nombre || 'Repuesto',
         uom: lin.unidad_medida || p?.uom || 'UN',
         cantidad_pedida: Number(lin.cantidad) || 1,
@@ -914,6 +962,9 @@ const limpiarFormulario = () => {
     docReferencia: '',
     proveedor: '',
     rutProveedor: '',
+    contactoProveedor: '',
+    telefonoProveedor: '',
+    emailProveedor: '',
     fechaDocumento: new Date().toISOString().slice(0, 10),
     guiaDespacho: '',
     factura: '',
@@ -949,6 +1000,9 @@ const confirmarRecepcion = async () => {
       documento_referencia: docRef,
       proveedor_o_origen: formHeader.value.proveedor || selectedOcData.value?.razon_social_proveedor || 'Proveedor General',
       rut_proveedor: formHeader.value.rutProveedor || selectedOcData.value?.rut_proveedor || null,
+      contacto_proveedor: formHeader.value.contactoProveedor || null,
+      telefono_proveedor: formHeader.value.telefonoProveedor || null,
+      email_proveedor: formHeader.value.emailProveedor || null,
       numero_factura: formHeader.value.factura || null,
       numero_guia: formHeader.value.guiaDespacho || null,
       fecha_documento: formHeader.value.fechaDocumento || null,
@@ -971,6 +1025,10 @@ const confirmarRecepcion = async () => {
       repuestosParaEtiquetar.value = [...lineasValidas]
       showSuccessModal.value = true
       loadHistorialKardex()
+      try {
+        const resProv = await apiAxios.get('/compras/proveedores')
+        catalogoProveedoresRec.value = resProv.data?.data || []
+      } catch (_) {}
     }
   } catch (err) {
     console.error('Error al confirmar recepción:', err)
@@ -1116,7 +1174,7 @@ const imprimirEtiquetasLote = () => {
 // Carga de historial de Kardex
 const loadHistorialKardex = async () => {
   try {
-    const res = await apiAxios.get('/inventario/kardex', { params: { limit: 100 } })
+    const res = await apiAxios.get('/inventario/kardex', { params: { flujo: 'INGRESOS', limit: 500 } })
     const data = res.data?.data || res.data?.movimientos || []
     if (Array.isArray(data)) {
       // Filtrar movimientos de entrada / recepciones

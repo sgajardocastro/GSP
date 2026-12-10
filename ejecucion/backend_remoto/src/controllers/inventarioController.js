@@ -26,8 +26,9 @@ class InventarioController {
 
   async getUbicaciones(req, res) {
     try {
-      const idBodega = parseInt(req.query.id_bodega || 1, 10);
-      const ubicaciones = await inventarioModel.getUbicaciones(idBodega);
+      const empresaId = this._getEmpresaId(req);
+      const idBodega = req.query.id_bodega ? parseInt(req.query.id_bodega, 10) : null;
+      const ubicaciones = await inventarioModel.getUbicaciones(idBodega, empresaId);
       return res.status(200).json({ success: true, count: ubicaciones.length, data: ubicaciones });
     } catch (err) {
       console.error('Error en InventarioController.getUbicaciones:', err);

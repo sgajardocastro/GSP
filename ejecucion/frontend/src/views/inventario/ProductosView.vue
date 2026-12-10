@@ -433,10 +433,27 @@
 
           <!-- TAB 2: UBICACIÓN EN RACKS -->
           <div v-if="activeModalTab === 'ubicaciones'" class="space-y-4 text-xs">
-            <div class="bg-slate-950/80 p-4 rounded-2xl border border-slate-800">
+            <div v-if="(detalleProducto?.stock_posiciones || []).length > 0" class="bg-slate-950/80 p-4 rounded-2xl border border-slate-800 space-y-2">
+              <div class="font-bold text-white uppercase font-mono border-b border-slate-800 pb-2">Posiciones Físicas con Stock</div>
+              <div v-for="pos in detalleProducto.stock_posiciones" :key="pos.id_stock || pos.id_ubicacion" class="grid grid-cols-1 md:grid-cols-3 gap-3 bg-slate-900 p-3 rounded-xl border border-slate-800">
+                <div>
+                  <div class="text-[10px] text-slate-400">Bodega</div>
+                  <div class="font-bold text-white mt-0.5">{{ pos.bodega_nombre || 'Bodega Central' }}</div>
+                </div>
+                <div>
+                  <div class="text-[10px] text-slate-400">Casillero / Rack</div>
+                  <div class="font-mono font-black text-amber-400 mt-0.5">📍 {{ pos.codigo_ubicacion }}</div>
+                </div>
+                <div>
+                  <div class="text-[10px] text-slate-400">Stock Físico ({{ pos.estado_stock || 'LIBRE' }})</div>
+                  <div class="font-mono font-black text-emerald-400 mt-0.5">{{ formatCantidad(pos.cantidad_fisica, selectedProduct.uom) }}</div>
+                </div>
+              </div>
+            </div>
+            <div v-else class="bg-slate-950/80 p-4 rounded-2xl border border-slate-800">
               <div class="flex items-center justify-between mb-3 border-b border-slate-800 pb-2">
                 <span class="font-bold text-white uppercase font-mono">Ubicación Física Asignada en Bodega</span>
-                <span class="text-amber-400 font-mono font-bold">📍 {{ selectedProduct.ubicacion_codigo || 'E4-F2' }}</span>
+                <span class="text-amber-400 font-mono font-bold">📍 {{ selectedProduct.ubicacion_codigo || 'Sin ubicación' }}</span>
               </div>
               <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
                 <div class="bg-slate-900 p-3 rounded-xl border border-slate-800">
@@ -445,7 +462,7 @@
                 </div>
                 <div class="bg-slate-900 p-3 rounded-xl border border-slate-800">
                   <div class="text-[10px] text-slate-400">Casillero / Viga</div>
-                  <div class="font-mono font-black text-amber-400 text-lg mt-0.5">{{ selectedProduct.ubicacion_codigo || 'E4-F2' }}</div>
+                  <div class="font-mono font-black text-amber-400 text-lg mt-0.5">{{ selectedProduct.ubicacion_codigo || 'Sin asignar' }}</div>
                 </div>
                 <div class="bg-slate-900 p-3 rounded-xl border border-slate-800">
                   <div class="text-[10px] text-slate-400">Stock en este Casillero</div>
@@ -524,9 +541,19 @@
                       <div class="text-[11px]">{{ k.documento_folio || k.documento_tipo || '—' }}</div>
                     </td>
                     <td class="p-2.5 font-sans text-slate-200">
-                      <div v-if="k.proveedor_nombre" class="font-bold text-white">{{ k.proveedor_nombre }}</div>
-                      <div v-if="k.rut_proveedor" class="text-[10px] text-slate-400 font-mono">{{ k.rut_proveedor }}</div>
-                      <span v-if="!k.proveedor_nombre" class="text-slate-500 text-[11px]">{{ k.ubicacion_codigo || '—' }}</span>
+                      <template v-if="k.proveedor_nombre">
+                        <div class="font-bold text-white">{{ k.proveedor_nombre }}</div>
+                        <div v-if="k.rut_proveedor" class="text-[10px] text-slate-400 font-mono">{{ k.rut_proveedor }}</div>
+                        <div v-if="k.ubicacion_codigo" class="text-[10px] text-amber-400/90 font-mono">📍 {{ k.ubicacion_codigo }}</div>
+                      </template>
+                      <template v-else-if="k.tipo_movimiento === 'SALIDA_OT' || k.tipo_movimiento === 'DEVOLUCION_OT' || k.documento_tipo === 'OT_MNT'">
+                        <div class="font-bold text-cyan-400 font-mono">OT: {{ k.documento_folio || k.referencia || 'OT' }}</div>
+                        <div v-if="k.ubicacion_codigo" class="text-[10px] text-slate-400 font-mono">📍 {{ k.ubicacion_codigo }}</div>
+                      </template>
+                      <template v-else>
+                        <div class="text-slate-300 text-[11px]">{{ k.motivo_baja || k.documento_tipo || 'Interno' }}</div>
+                        <div v-if="k.ubicacion_codigo" class="text-[10px] text-slate-400 font-mono">📍 {{ k.ubicacion_codigo }}</div>
+                      </template>
                     </td>
                     <td class="p-2.5 text-right whitespace-nowrap">
                       <div class="text-amber-300 font-bold">${{ Math.round(Number(k.costo_unitario_compra || k.costo_unitario_pmp || 0)).toLocaleString('es-CL') }}</div>
@@ -645,7 +672,7 @@
               <div>
                 <label class="block text-slate-400 font-bold uppercase mb-1">Casillero Destino</label>
                 <select v-model="nuevoProdForm.id_ubicacion" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-mono">
-                  <option v-for="u in ubicacionesMaestro" :key="u.id_ubicacion" :value="u.id_ubicacion">{{ u.codigo }}</option>
+                  <option v-for="u in ubicacionesMaestro" :key="u.id_ubicacion || u.id" :value="u.id_ubicacion || u.id">{{ u.codigo }}</option>
                 </select>
               </div>
               <div>
@@ -654,11 +681,23 @@
               </div>
               <div>
                 <label class="block text-slate-400 font-bold uppercase mb-1">RUT Proveedor</label>
-                <input v-model="nuevoProdForm.rut_proveedor" type="text" placeholder="Ej: 76.543.210-K" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-mono" />
+                <input v-model="nuevoProdForm.rut_proveedor" @change="onSelectProveedorPorRut(nuevoProdForm)" type="text" placeholder="Ej: 76.543.210-K" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-mono" />
+              </div>
+              <div>
+                <label class="block text-slate-400 font-bold uppercase mb-1">Contacto / Teléfono Proveedor</label>
+                <input v-model="nuevoProdForm.telefono_proveedor" type="text" placeholder="+56 9 ... / Nombre" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-mono" />
+              </div>
+              <div>
+                <label class="block text-slate-400 font-bold uppercase mb-1">Email Proveedor</label>
+                <input v-model="nuevoProdForm.email_proveedor" type="email" placeholder="ventas@proveedor.cl" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white" />
               </div>
               <div>
                 <label class="block text-slate-400 font-bold uppercase mb-1">N° Factura / DTE</label>
                 <input v-model="nuevoProdForm.numero_factura" type="text" placeholder="Ej: 45120" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-mono" />
+              </div>
+              <div>
+                <label class="block text-slate-400 font-bold uppercase mb-1">Fecha Compra / Factura</label>
+                <input v-model="nuevoProdForm.fecha_documento" type="date" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-mono" />
               </div>
               <div>
                 <label class="block text-slate-400 font-bold uppercase mb-1">Valor Unitario Compra ($ CLP)</label>
@@ -694,7 +733,15 @@
           </div>
           <div>
             <label class="block text-slate-400 font-bold uppercase mb-1">RUT Proveedor</label>
-            <input v-model="ingresoMaestroForm.rut_proveedor" type="text" placeholder="76.543.210-K" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-mono" />
+            <input v-model="ingresoMaestroForm.rut_proveedor" @change="onSelectProveedorPorRut(ingresoMaestroForm)" type="text" placeholder="76.543.210-K" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-mono" />
+          </div>
+          <div>
+            <label class="block text-slate-400 font-bold uppercase mb-1">Contacto Proveedor</label>
+            <input v-model="ingresoMaestroForm.contacto_proveedor" type="text" placeholder="Nombre Ejecutivo" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white" />
+          </div>
+          <div>
+            <label class="block text-slate-400 font-bold uppercase mb-1">Teléfono / Email Proveedor</label>
+            <input v-model="ingresoMaestroForm.telefono_proveedor" type="text" placeholder="+56 9 ... / correo" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-mono" />
           </div>
           <div>
             <label class="block text-slate-400 font-bold uppercase mb-1">N° Factura / Documento *</label>
@@ -715,7 +762,7 @@
           <div class="md:col-span-2">
             <label class="block text-slate-400 font-bold uppercase mb-1">Casillero Destino *</label>
             <select v-model="ingresoMaestroForm.id_ubicacion" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-mono">
-              <option v-for="u in ubicacionesMaestro" :key="u.id_ubicacion" :value="u.id_ubicacion">{{ u.codigo }}</option>
+              <option v-for="u in ubicacionesMaestro" :key="u.id_ubicacion || u.id" :value="u.id_ubicacion || u.id">{{ u.codigo }}</option>
             </select>
           </div>
         </div>
@@ -764,6 +811,7 @@ const showNuevoModal = ref(false)
 // Estado del Modal Formulario Único
 const showExpedienteModal = ref(false)
 const selectedProduct = ref(null)
+const detalleProducto = ref(null)
 const activeModalTab = ref('general')
 const kardexList = ref([])
 const loadingKardex = ref(false)
@@ -908,6 +956,7 @@ const paginatedProductos = computed(() => {
 const openProductModal = async (p) => {
   if (!p) return
   selectedProduct.value = p
+  detalleProducto.value = null
   activeModalTab.value = 'general'
   showExpedienteModal.value = true
   kardexList.value = []
@@ -919,8 +968,12 @@ const openProductModal = async (p) => {
 
   try {
     const idProd = p.id_producto || p.id
-    const res = await apiAxios.get('/inventario/kardex', { params: { id_producto: idProd } })
-    kardexList.value = res.data?.data || res.data?.movimientos || []
+    const [resKardex, resDet] = await Promise.all([
+      apiAxios.get('/inventario/kardex', { params: { id_producto: idProd } }),
+      apiAxios.get(`/inventario/productos/${idProd}`).catch(() => ({ data: null }))
+    ])
+    kardexList.value = resKardex.data?.data || resKardex.data?.movimientos || []
+    detalleProducto.value = resDet?.data?.data || null
   } catch (err) {
     console.error('Error cargando Kardex del producto:', err)
   } finally {
@@ -928,15 +981,30 @@ const openProductModal = async (p) => {
   }
 }
 
+const onSelectProveedorPorRut = (formObj) => {
+  const rutNorm = String(formObj.rut_proveedor || '').replace(/[^0-9kK]/g, '').toUpperCase()
+  if (rutNorm.length < 7) return
+  const match = proveedoresMaestro.value.find(p => p.rut_normalizado === rutNorm)
+  if (match) {
+    formObj.proveedor_o_origen = match.razon_social || formObj.proveedor_o_origen
+    if (formObj.contacto_proveedor !== undefined) formObj.contacto_proveedor = match.contacto_nombre || ''
+    if (formObj.telefono_proveedor !== undefined) formObj.telefono_proveedor = match.telefono || ''
+    if (formObj.email_proveedor !== undefined) formObj.email_proveedor = match.email || ''
+  }
+}
+
 const abrirModalIngresoDesdeMaestro = () => {
   ingresoMaestroForm.value = {
     proveedor_o_origen: '',
     rut_proveedor: '',
+    contacto_proveedor: '',
+    telefono_proveedor: '',
+    email_proveedor: '',
     numero_factura: '',
     fecha_documento: new Date().toISOString().slice(0, 10),
     cantidad: 1,
     costo_unitario: Number(selectedProduct.value?.pmp || selectedProduct.value?.costo_pmp_vigente || 0),
-    id_ubicacion: ubicacionesMaestro.value[0]?.id_ubicacion || 1
+    id_ubicacion: ubicacionesMaestro.value[0]?.id_ubicacion || ubicacionesMaestro.value[0]?.id || 1
   }
   showIngresoMaestroModal.value = true
 }
@@ -950,6 +1018,9 @@ const confirmarIngresoDesdeMaestro = async () => {
       tipo_ingreso: 'COMPRA',
       proveedor_o_origen: ingresoMaestroForm.value.proveedor_o_origen,
       rut_proveedor: ingresoMaestroForm.value.rut_proveedor || null,
+      contacto_proveedor: ingresoMaestroForm.value.contacto_proveedor || null,
+      telefono_proveedor: ingresoMaestroForm.value.telefono_proveedor || null,
+      email_proveedor: ingresoMaestroForm.value.email_proveedor || null,
       numero_factura: ingresoMaestroForm.value.numero_factura || null,
       documento_referencia: ingresoMaestroForm.value.numero_factura ? `FACT-${ingresoMaestroForm.value.numero_factura}` : 'INGRESO-MAESTRO',
       fecha_documento: ingresoMaestroForm.value.fecha_documento || null,
@@ -964,6 +1035,12 @@ const confirmarIngresoDesdeMaestro = async () => {
     })
     showIngresoMaestroModal.value = false
     await loadProductos()
+    const updated = productos.value.find(x => (x.id_producto || x.id) === idProd)
+    if (updated) selectedProduct.value = updated
+    try {
+      const resProv = await apiAxios.get('/compras/proveedores')
+      proveedoresMaestro.value = resProv.data?.data || []
+    } catch (_) {}
     const res = await apiAxios.get('/inventario/kardex', { params: { id_producto: idProd } })
     kardexList.value = res.data?.data || []
     activeModalTab.value = 'kardex'
@@ -987,13 +1064,21 @@ const guardarNuevoProducto = async () => {
       familia: 'Repuestos Taller Mecánico',
       unidad_medida_base: 'UN',
       stock_inicial: 0,
-      id_ubicacion: ubicacionesMaestro.value[0]?.id_ubicacion || 1,
+      id_ubicacion: ubicacionesMaestro.value[0]?.id_ubicacion || ubicacionesMaestro.value[0]?.id || 1,
       proveedor_o_origen: '',
       rut_proveedor: '',
+      contacto_proveedor: '',
+      telefono_proveedor: '',
+      email_proveedor: '',
       numero_factura: '',
+      fecha_documento: new Date().toISOString().slice(0, 10),
       costo_unitario_compra: 0
     }
     await loadProductos()
+    try {
+      const resProv = await apiAxios.get('/compras/proveedores')
+      proveedoresMaestro.value = resProv.data?.data || []
+    } catch (_) {}
   } catch (err) {
     alert(err.response?.data?.error || err.message || 'Error al crear producto')
   } finally {

@@ -283,6 +283,35 @@
           <span class="text-amber-500 text-[11px] font-bold">1 Tap para Marcar</span>
         </div>
 
+        <!-- Botón Agregar Actividad en PWA (TAL-02) -->
+        <div v-if="otDetalle?.ot?.estado !== 'CERRADA' && otDetalle?.ot?.estado !== 'ANULADA'" class="p-3 rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-white/10 shadow-sm space-y-2">
+          <div class="text-[10px] font-bold uppercase text-amber-500">+ Agregar Actividad al Checklist</div>
+          <div class="flex gap-2">
+            <input
+              v-model="nuevaActPwa.descripcion"
+              type="text"
+              placeholder="Descripción de la tarea..."
+              class="flex-1 bg-slate-100 dark:bg-slate-950 border border-slate-300 dark:border-white/15 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-white"
+            />
+            <input
+              v-model.number="nuevaActPwa.horas_estimadas"
+              type="number"
+              min="0.5"
+              step="0.5"
+              class="w-16 bg-slate-100 dark:bg-slate-950 border border-slate-300 dark:border-white/15 rounded-xl px-2 py-2 text-xs text-center font-mono text-slate-900 dark:text-white"
+              title="HH Estimadas"
+            />
+            <button
+              type="button"
+              @click="agregarActividadPwa"
+              :disabled="!nuevaActPwa.descripcion.trim()"
+              class="px-3 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs uppercase disabled:opacity-50"
+            >
+              +
+            </button>
+          </div>
+        </div>
+
         <!-- TARJETA SOCIAL DE CADA TAREA -->
         <div
           v-for="act in otDetalle?.actividades"
@@ -315,9 +344,27 @@
               </div>
             </div>
 
-            <v-chip size="x-small" :color="act.estado === 'COMPLETADA' ? 'success' : 'grey'" class="font-mono text-[9px] uppercase">
-              {{ act.estado }}
-            </v-chip>
+            <div class="flex items-center gap-1.5 shrink-0">
+              <v-chip size="x-small" :color="act.estado === 'COMPLETADA' ? 'success' : 'grey'" class="font-mono text-[9px] uppercase">
+                {{ act.estado }}
+              </v-chip>
+              <button
+                v-if="otDetalle?.ot?.estado !== 'CERRADA' && otDetalle?.ot?.estado !== 'ANULADA'"
+                type="button"
+                @click.stop="abrirEditarPwaItem('actividad', act)"
+                class="px-2 py-0.5 rounded bg-amber-500/15 text-amber-400 border border-amber-500/30 text-[10px] font-bold"
+              >
+                Editar
+              </button>
+              <button
+                v-if="otDetalle?.ot?.estado !== 'CERRADA' && otDetalle?.ot?.estado !== 'ANULADA'"
+                type="button"
+                @click.stop="eliminarActividadPwa(act)"
+                class="px-2 py-0.5 rounded bg-rose-500/15 text-rose-400 border border-rose-500/30 text-[10px] font-bold"
+              >
+                Eliminar
+              </button>
+            </div>
           </div>
 
           <!-- Galería de Evidencias Fotográficas (Miniaturas estilo Facebook) -->
@@ -509,7 +556,25 @@
               <div class="font-bold text-slate-900 dark:text-white">{{ hh.tecnico_nombre }}</div>
               <div class="text-slate-500 dark:text-slate-400 text-[11px]">{{ hh.descripcion_trabajo }}</div>
             </div>
-            <span class="font-mono text-amber-600 dark:text-amber-400 font-bold text-sm">{{ hh.horas_reales }} hrs</span>
+            <div class="flex items-center gap-2">
+              <span class="font-mono text-amber-600 dark:text-amber-400 font-bold text-sm">{{ hh.horas_reales }} hrs</span>
+              <button
+                v-if="otDetalle?.ot?.estado !== 'CERRADA' && otDetalle?.ot?.estado !== 'ANULADA'"
+                type="button"
+                @click="abrirEditarPwaItem('hh', hh)"
+                class="px-2 py-0.5 rounded bg-amber-500/15 text-amber-400 border border-amber-500/30 text-[10px] font-bold"
+              >
+                Editar
+              </button>
+              <button
+                v-if="otDetalle?.ot?.estado !== 'CERRADA' && otDetalle?.ot?.estado !== 'ANULADA'"
+                type="button"
+                @click="eliminarHhPwa(hh)"
+                class="px-2 py-0.5 rounded bg-rose-500/15 text-rose-400 border border-rose-500/30 text-[10px] font-bold"
+              >
+                Eliminar
+              </button>
+            </div>
           </div>
         </div>
       </div>
@@ -787,13 +852,21 @@
               <div class="font-mono text-emerald-400 font-bold">
                 ${{ Number(rep.costo_total || 0).toLocaleString('es-CL') }}
               </div>
-              <button
-                v-if="otDetalle?.ot?.estado !== 'CERRADA' && otDetalle?.ot?.estado !== 'ANULADA' && (rep.estado === 'SOLICITADO' || rep.origen_insumo === 'COMPRA_DIRECTA')"
-                @click="eliminarMaterialPwa(rep)"
-                class="px-2 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/30 text-[10px] font-bold"
-              >
-                Eliminar
-              </button>
+              <div class="flex items-center justify-end gap-1" v-if="otDetalle?.ot?.estado !== 'CERRADA' && otDetalle?.ot?.estado !== 'ANULADA'">
+                <button
+                  v-if="rep.estado === 'SOLICITADO' || rep.origen_insumo === 'COMPRA_DIRECTA'"
+                  @click="abrirEditarPwaItem('material', rep)"
+                  class="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/30 text-[10px] font-bold"
+                >
+                  Editar
+                </button>
+                <button
+                  @click="eliminarMaterialPwa(rep)"
+                  class="px-2 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/30 text-[10px] font-bold"
+                >
+                  Eliminar
+                </button>
+              </div>
             </div>
           </div>
         </div>
@@ -1132,6 +1205,49 @@
     <!-- ================================================================= -->
     <!-- MODAL: FICHA CLÍNICA 360° DEL ACTIVO (3 PESTAÑAS) -->
     <!-- ================================================================= -->
+    <!-- MODAL EDICIÓN DE ÍTEM EN PWA (TAL-02) -->
+    <v-dialog v-model="showEditPwaItemModal" max-width="460">
+      <v-card class="rounded-2xl bg-slate-900 text-white border border-white/15 pa-4 space-y-3">
+        <div class="text-sm font-black uppercase text-amber-400">
+          Editar {{ editPwaItemForm.tipo === 'actividad' ? 'Actividad' : editPwaItemForm.tipo === 'hh' ? 'Horas Hombre (HH)' : 'Material / Repuesto' }}
+        </div>
+        <div v-if="editPwaItemForm.tipo === 'actividad'" class="space-y-2 text-xs">
+          <div>
+            <label class="block text-slate-400 font-bold uppercase mb-1">Descripción *</label>
+            <input v-model="editPwaItemForm.descripcion" type="text" class="w-full bg-slate-950 border border-slate-700 rounded-xl p-2.5 text-white" />
+          </div>
+          <div>
+            <label class="block text-slate-400 font-bold uppercase mb-1">HH Estimadas</label>
+            <input v-model.number="editPwaItemForm.horas_estimadas" type="number" min="0.5" step="0.5" class="w-full bg-slate-950 border border-slate-700 rounded-xl p-2.5 text-white font-mono" />
+          </div>
+        </div>
+        <div v-else-if="editPwaItemForm.tipo === 'hh'" class="space-y-2 text-xs">
+          <div>
+            <label class="block text-slate-400 font-bold uppercase mb-1">Trabajo Realizado *</label>
+            <input v-model="editPwaItemForm.descripcion_trabajo" type="text" class="w-full bg-slate-950 border border-slate-700 rounded-xl p-2.5 text-white" />
+          </div>
+          <div>
+            <label class="block text-slate-400 font-bold uppercase mb-1">Horas Reales *</label>
+            <input v-model.number="editPwaItemForm.horas" type="number" min="0.1" step="0.5" class="w-full bg-slate-950 border border-slate-700 rounded-xl p-2.5 text-white font-mono" />
+          </div>
+        </div>
+        <div v-else-if="editPwaItemForm.tipo === 'material'" class="space-y-2 text-xs">
+          <div>
+            <label class="block text-slate-400 font-bold uppercase mb-1">Descripción *</label>
+            <input v-model="editPwaItemForm.descripcion_material" type="text" class="w-full bg-slate-950 border border-slate-700 rounded-xl p-2.5 text-white" />
+          </div>
+          <div>
+            <label class="block text-slate-400 font-bold uppercase mb-1">Cantidad *</label>
+            <input v-model.number="editPwaItemForm.cantidad" type="number" min="0.1" step="any" class="w-full bg-slate-950 border border-slate-700 rounded-xl p-2.5 text-white font-mono" />
+          </div>
+        </div>
+        <div class="flex justify-end gap-2 pt-2">
+          <button type="button" @click="showEditPwaItemModal = false" class="px-4 py-2 text-xs font-bold text-slate-400">Cancelar</button>
+          <button type="button" @click="confirmarEditarPwaItem" :disabled="guardandoEditPwa" class="px-4 py-2 rounded-xl bg-amber-500 text-slate-950 font-black text-xs uppercase">Guardar</button>
+        </div>
+      </v-card>
+    </v-dialog>
+
     <v-dialog v-model="mostrarFichaClinicaModal" max-width="580" scrollable>
       <v-card class="rounded-2xl bg-slate-950 text-white border border-white/20">
         <!-- Cabecera Ficha Técnica y QR Oficial -->
@@ -1867,8 +1983,90 @@ const formatFechaCorta = (isoStr) => {
   } catch { return '' }
 }
 
+const nuevaActPwa = ref({ descripcion: '', horas_estimadas: 1 })
+const showEditPwaItemModal = ref(false)
+const guardandoEditPwa = ref(false)
+const editPwaItemForm = ref({
+  tipo: '',
+  id: null,
+  descripcion: '',
+  horas_estimadas: 1,
+  descripcion_trabajo: '',
+  horas: 1,
+  descripcion_material: '',
+  cantidad: 1
+})
+
+const agregarActividadPwa = async () => {
+  if (!nuevaActPwa.value.descripcion.trim()) return
+  try {
+    await api.post(`/mantenimiento/ots/${idOt.value}/actividades`, {
+      descripcion: nuevaActPwa.value.descripcion.trim(),
+      horas_estimadas: Number(nuevaActPwa.value.horas_estimadas || 1)
+    })
+    nuevaActPwa.value = { descripcion: '', horas_estimadas: 1 }
+    await cargarDetalleOt()
+  } catch (err) {
+    alert(err.response?.data?.error || 'No se pudo agregar la actividad')
+  }
+}
+
+const abrirEditarPwaItem = (tipo, item) => {
+  if (tipo === 'actividad') {
+    editPwaItemForm.value = { tipo, id: item.id_actividad, descripcion: item.descripcion, horas_estimadas: Number(item.horas_estimadas || 1) }
+  } else if (tipo === 'hh') {
+    editPwaItemForm.value = { tipo, id: item.id_hh, descripcion_trabajo: item.descripcion_trabajo, horas: Number(item.horas_reales || item.horas || 1) }
+  } else if (tipo === 'material') {
+    editPwaItemForm.value = { tipo, id: item.id_ot_repuesto, descripcion_material: item.descripcion_material, cantidad: Number(item.cantidad_solicitada || item.cantidad || 1) }
+  }
+  showEditPwaItemModal.value = true
+}
+
+const confirmarEditarPwaItem = async () => {
+  guardandoEditPwa.value = true
+  try {
+    const f = editPwaItemForm.value
+    if (f.tipo === 'actividad') {
+      await api.put(`/mantenimiento/actividades/${f.id}`, { descripcion: f.descripcion, horas_estimadas: f.horas_estimadas })
+    } else if (f.tipo === 'hh') {
+      await api.put(`/mantenimiento/hh/${f.id}`, { descripcion_trabajo: f.descripcion_trabajo, horas: f.horas })
+    } else if (f.tipo === 'material') {
+      await api.put(`/mantenimiento/materiales/${f.id}`, { descripcion_material: f.descripcion_material, cantidad: f.cantidad, cantidad_solicitada: f.cantidad })
+    }
+    showEditPwaItemModal.value = false
+    await cargarDetalleOt()
+  } catch (err) {
+    alert(err.response?.data?.error || 'Error al actualizar el ítem')
+  } finally {
+    guardandoEditPwa.value = false
+  }
+}
+
+const eliminarActividadPwa = async (act) => {
+  if (!confirm(`¿Eliminar la actividad "${act.descripcion}"?`)) return
+  try {
+    await api.delete(`/mantenimiento/actividades/${act.id_actividad}`)
+    await cargarDetalleOt()
+  } catch (err) {
+    alert(err.response?.data?.error || 'No se pudo eliminar la actividad')
+  }
+}
+
+const eliminarHhPwa = async (hh) => {
+  if (!confirm(`¿Eliminar registro de ${hh.horas_reales} hrs?`)) return
+  try {
+    await api.delete(`/mantenimiento/hh/${hh.id_hh}`)
+    await cargarDetalleOt()
+  } catch (err) {
+    alert(err.response?.data?.error || 'No se pudo eliminar el registro HH')
+  }
+}
+
 const eliminarMaterialPwa = async (rep) => {
-  if (!confirm(`¿Eliminar "${rep.descripcion_material}" de la OT?`)) return
+  const avisoStock = rep.origen_insumo === 'BODEGA_WMS' && Number(rep.cantidad_entregada || 0) > 0
+    ? ' Este repuesto ya fue entregado desde Bodega y se reintegrará al stock.'
+    : ''
+  if (!confirm(`¿Eliminar "${rep.descripcion_material}" de la OT?${avisoStock}`)) return
   try {
     await api.delete(`/mantenimiento/materiales/${rep.id_ot_repuesto}`)
     await cargarDetalleOt()

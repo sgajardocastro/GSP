@@ -413,6 +413,7 @@
                 <th class="p-3">Repuesto Insumo</th>
                 <th class="p-3">Casillero Salida</th>
                 <th class="p-3 text-center">Cant. Despachada</th>
+                <th class="p-3">Entrega (Fecha / Quién)</th>
                 <th class="p-3 text-right">Costo PMP</th>
                 <th class="p-3 text-right">Total Imputado</th>
                 <th class="p-3 text-center">Estado</th>
@@ -436,13 +437,17 @@
                   📍 {{ c.codigo_ubicacion || 'Pañol' }}
                 </td>
                 <td class="p-3 text-center text-white font-bold">
-                  {{ formatCantidad(c.cantidad, c.unidad_medida) }}
+                  {{ formatCantidad(c.cantidad_entregada ?? c.cantidad, c.unidad_medida) }}
+                </td>
+                <td class="p-3 font-sans text-[11px]">
+                  <div class="text-slate-200 font-semibold">{{ c.usuario_entrega_nombre || 'Bodega' }}</div>
+                  <div class="text-slate-400 font-mono text-[10px]">{{ formatDateShort(c.fecha_entrega || c.fecha_creacion) }}</div>
                 </td>
                 <td class="p-3 text-right text-slate-300">
                   {{ formatCurrency(c.costo_unitario) }}
                 </td>
                 <td class="p-3 text-right text-emerald-400 font-bold">
-                  {{ formatCurrency(c.costo_total || (Number(c.cantidad) * Number(c.costo_unitario))) }}
+                  {{ formatCurrency(c.costo_total || (Number(c.cantidad_entregada ?? c.cantidad) * Number(c.costo_unitario))) }}
                 </td>
                 <td class="p-3 text-center">
                   <span
@@ -706,7 +711,7 @@
               class="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-xs text-white focus:outline-none focus:border-purple-500 font-mono"
             >
               <option value="" disabled>Seleccione casillero de reingreso...</option>
-              <option v-for="ub in todasUbicaciones" :key="ub.id_ubicacion" :value="ub.id_ubicacion">
+              <option v-for="ub in todasUbicaciones" :key="ub.id_ubicacion || ub.id" :value="ub.id_ubicacion || ub.id">
                 📍 {{ ub.codigo }} · {{ ub.nombre_bodega || 'Bodega Central' }} ({{ ub.tipo_ubicacion || 'RACK' }})
               </option>
             </select>
@@ -786,8 +791,10 @@
           <div class="text-[10px] text-slate-400 font-bold uppercase font-mono">Repuesto Solicitado por Taller</div>
           <div class="text-xs font-bold text-white">{{ modalDespachoLineaTarget?.descripcion_material }}</div>
           <div v-if="modalDespachoLineaTarget?.sku" class="text-[11px] text-amber-400 font-mono">{{ modalDespachoLineaTarget.sku }}</div>
-          <div class="text-[11px] text-slate-400 mt-1">
-            Cantidad Requerida: <strong class="text-white font-mono">{{ modalDespachoLineaTarget?.cantidad_solicitada || modalDespachoLineaTarget?.cantidad }} {{ modalDespachoLineaTarget?.unidad_medida }}</strong>
+          <div class="text-[11px] text-slate-400 mt-1 flex flex-wrap gap-3">
+            <span>Solicitado: <strong class="text-white font-mono">{{ modalDespachoLineaTarget?.cantidad_solicitada || modalDespachoLineaTarget?.cantidad }} {{ modalDespachoLineaTarget?.unidad_medida }}</strong></span>
+            <span>Entregado previo: <strong class="text-emerald-400 font-mono">{{ modalDespachoLineaTarget?.cantidad_entregada || 0 }}</strong></span>
+            <span>Saldo pendiente: <strong class="text-amber-400 font-mono">{{ Math.max(0, Number(modalDespachoLineaTarget?.cantidad_solicitada || modalDespachoLineaTarget?.cantidad || 0) - Number(modalDespachoLineaTarget?.cantidad_entregada || 0)) }}</strong></span>
           </div>
         </div>
 
@@ -814,8 +821,9 @@
           <input
             v-model.number="despachoLineaForm.cantidad_despachar"
             type="number"
-            min="0.1"
-            step="1"
+            min="0.01"
+            step="any"
+            :max="maxStockLineaSeleccionada"
             class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-xs text-white font-mono focus:outline-none focus:border-amber-500"
           />
           <label class="flex items-center gap-2 text-[11px] text-slate-300 mt-1 cursor-pointer">
@@ -1063,13 +1071,19 @@ const filteredConsumosWms = computed(() => {
   return list
 })
 
+const maxStockLineaSeleccionada = computed(() => {
+  const u = ubicacionesLinea.value.find(x => Number(x.id_ubicacion) === Number(despachoLineaForm.value.id_ubicacion))
+  return u ? Number(u.cantidad_fisica || 0) : 999999
+})
+
 const formularioDevolucionValido = computed(() => {
+  const maxDev = Number(modalDevolucionTarget.value?.cantidad_entregada ?? modalDevolucionTarget.value?.cantidad ?? 0)
   return (
     devolucionForm.value.id_ot_repuesto &&
     devolucionForm.value.id_ubicacion_destino &&
     devolucionForm.value.cantidad_devolver > 0 &&
     modalDevolucionTarget.value &&
-    devolucionForm.value.cantidad_devolver <= Number(modalDevolucionTarget.value.cantidad)
+    devolucionForm.value.cantidad_devolver <= maxDev
   )
 })
 
@@ -1086,7 +1100,9 @@ const cargarDatos = async () => {
     ])
 
     const otsData = resOts.data?.data || resOts.data || []
-    otsActivas.value = otsData.filter(o => ['ABIERTA', 'EN_PROCESO', 'PENDIENTE_REPUESTOS'].includes(o.estado) || !o.estado)
+    otsActivas.value = otsData
+      .filter(o => !['CERRADA', 'ANULADA'].includes(String(o.estado || '').toUpperCase()))
+      .sort((a, b) => Number(b.solicitudes_repuestos_pendientes || 0) - Number(a.solicitudes_repuestos_pendientes || 0))
 
     catalogoProductos.value = resProds.data?.data || resProds.data || []
     consumosWms.value = resConsumos.data?.data || resConsumos.data || []
@@ -1220,8 +1236,8 @@ const abrirModalDevolucion = (repuesto, ot) => {
     patente: ot.patente
   }
   devolucionForm.value.id_ot_repuesto = repuesto.id_ot_repuesto
-  devolucionForm.value.cantidad_devolver = Number(repuesto.cantidad) || 1
-  devolucionForm.value.id_ubicacion_destino = repuesto.id_ubicacion || (todasUbicaciones.value[0]?.id_ubicacion || '')
+  devolucionForm.value.cantidad_devolver = Number(repuesto.cantidad_entregada ?? repuesto.cantidad) || 1
+  devolucionForm.value.id_ubicacion_destino = repuesto.id_ubicacion || (todasUbicaciones.value[0]?.id_ubicacion || todasUbicaciones.value[0]?.id || '')
   showDevolucionModal.value = true
 }
 
