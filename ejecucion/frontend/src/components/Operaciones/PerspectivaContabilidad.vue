@@ -623,11 +623,20 @@
                     <!-- Caso 1: Exactamente 1 EDP emitido -->
                     <template v-if="(p.estados_pago_lista || []).length === 1">
                       <button
+                        v-if="(p.estados_pago_lista[0].id_user_firma_1 || p.estados_pago_lista[0].visado_hito_1) && String(p.estados_pago_lista[0].estado_edp || 'BORRADOR').toUpperCase() !== 'BORRADOR'"
                         @click="abrirPdfEdpIndividual(p.estados_pago_lista[0].id_edp)"
                         class="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-amber-500/15 hover:bg-amber-500 text-amber-300 hover:text-slate-950 border border-amber-500/30 transition-colors cursor-pointer flex items-center gap-1"
                         title="Abrir Expediente PDF Oficial de este Estado de Pago con Firmas FES"
                       >
                         📑 {{ p.estados_pago_lista[0].numero_edp }} ↗
+                      </button>
+                      <button
+                        v-else
+                        @click="$emit('abrir-edp', { ...p, id_edp: p.estados_pago_lista[0].id_edp })"
+                        class="px-2 py-0.5 rounded text-[10px] font-mono font-bold bg-slate-800 hover:bg-slate-700 text-amber-300 border border-amber-500/30 transition-colors cursor-pointer flex items-center gap-1"
+                        title="Pendiente Firma FES (Control de Gestión) — Abrir Carátula para revisar borrador"
+                      >
+                        ⏳ {{ p.estados_pago_lista[0].numero_edp }} (Carátula)
                       </button>
                       <span
                         @click="abrirModalDoc('FE', p)"
@@ -661,10 +670,10 @@
                         <button
                           v-for="edp in p.estados_pago_lista"
                           :key="edp.id_edp"
-                          @click="abrirPdfEdpIndividual(edp.id_edp)"
+                          @click="(edp.id_user_firma_1 || edp.visado_hito_1) && String(edp.estado_edp || 'BORRADOR').toUpperCase() !== 'BORRADOR' ? abrirPdfEdpIndividual(edp.id_edp) : $emit('abrir-edp', { ...p, id_edp: edp.id_edp })"
                           :class="claseChipEdp(edp)"
                           class="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold border transition-colors cursor-pointer"
-                          :title="`Abrir PDF de ${edp.numero_edp} (${edp.estado_edp})`"
+                          :title="(edp.id_user_firma_1 || edp.visado_hito_1) && String(edp.estado_edp || 'BORRADOR').toUpperCase() !== 'BORRADOR' ? `Abrir PDF de ${edp.numero_edp} (${edp.estado_edp})` : `Abrir Carátula de ${edp.numero_edp} (Pendiente Firma FES)`"
                         >
                           {{ etiquetaChipEdp(edp) }}
                         </button>
@@ -685,11 +694,11 @@
                       </span>
                       <button
                         v-if="p.reports_validados > 0"
-                        @click="abrirPdfOficialEdp(p)"
+                        @click="$emit('abrir-edp', p)"
                         class="px-1.5 py-0.5 rounded text-[9px] font-mono bg-amber-500/10 hover:bg-amber-500/20 text-amber-300/80 border border-amber-500/20 transition-colors cursor-pointer"
-                        title="Previsualizar borrador de Estado de Pago"
+                        title="Abrir Carátula para previsualizar borrador de Estado de Pago"
                       >
-                        👁️ Preview
+                        👁️ Carátula
                       </button>
                     </template>
                   </div>
@@ -960,12 +969,20 @@
                           <td class="py-2.5 px-3 text-right align-middle">
                             <div class="inline-flex items-center justify-end gap-1.5 flex-wrap">
                               <button
+                                v-if="(edp.id_user_firma_1 || edp.visado_hito_1) && String(edp.estado_edp || 'BORRADOR').toUpperCase() !== 'BORRADOR'"
                                 @click="abrirPdfEdpIndividual(edp.id_edp)"
                                 class="px-2 py-1 rounded bg-amber-500/15 hover:bg-amber-500 text-amber-300 hover:text-slate-950 border border-amber-500/30 text-[10px] font-bold transition-colors cursor-pointer"
                                 title="Abrir PDF Oficial de este Estado de Pago"
                               >
                                 📄 PDF EDP ↗
                               </button>
+                              <span
+                                v-else
+                                class="px-2 py-1 rounded bg-amber-500/10 text-amber-300/80 border border-amber-500/25 text-[10px] font-mono font-bold"
+                                title="Pendiente Firma FES (Control de Gestión) — PDF Oficial disponible tras visación"
+                              >
+                                ⏳ Sin Firma FES
+                              </span>
                               <button
                                 @click="$emit('abrir-edp', { ...p, id_edp: edp.id_edp })"
                                 class="px-2 py-1 rounded bg-blue-600/20 hover:bg-blue-600 text-blue-300 hover:text-white border border-blue-500/30 text-[10px] font-bold transition-colors cursor-pointer"
@@ -3583,13 +3600,15 @@ function abrirPdfOficialCotizacion(p) {
 function abrirPdfOficialEdp(p) {
   const base = (api.defaults.baseURL || '').replace(/\/api\/?$/, '');
   const id = p.id_proyecto || p.id;
-  window.open(`${base}/api/operaciones/edp/proyecto/${id}/pdf`, '_blank');
+  const token = typeof localStorage !== 'undefined' ? encodeURIComponent(localStorage.getItem('token') || '') : '';
+  window.open(`${base}/api/operaciones/edp/proyecto/${id}/pdf${token ? `?token=${token}` : ''}`, '_blank');
 }
 
 function abrirPdfEdpIndividual(idEdp) {
   if (!idEdp) return;
   const base = (api.defaults.baseURL || '').replace(/\/api\/?$/, '');
-  window.open(`${base}/api/operaciones/edp/${idEdp}/pdf`, '_blank');
+  const token = typeof localStorage !== 'undefined' ? encodeURIComponent(localStorage.getItem('token') || '') : '';
+  window.open(`${base}/api/operaciones/edp/${idEdp}/pdf${token ? `?token=${token}` : ''}`, '_blank');
 }
 
 function abrirArchivoUrlNuevaPestana(url) {

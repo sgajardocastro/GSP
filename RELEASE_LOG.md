@@ -2,6 +2,21 @@
 
 Este archivo contiene el historial detallado de versiones y mejoras liberadas en los ambientes del Ecosistema GSP (Web, PWA y Backend).
 
+## [Portal Web GSP y Backend API] - Versión `2.0.27` (Frontend) / `2.0.30` (Backend) (DEV) - Bloqueo Estricto "PDF Oficial" EDP sin Firma Hito 1 FES (`SPEC-038 INV-EDP-12 Opción B`) y Cierre Residual Adjuntos Report (`SPEC-088 §6.9`)
+- **Ambiente:** `dev` (SOLO DEV — rama `feature/etapa2a-vinculo-cotizador`)
+- **Fecha de Despliegue:** 2026-12-10
+- **Ruta de Despliegue:** `/var/www/html/lg-gsp-dev`, `/home/nodeadmin/proyectos/lean-services-gsp` (PM2 ID 10) y esquema PostgreSQL `sch_leangsp`
+- **Requerimiento Backlog:** `REQ-1232` (`SPEC-038 INV-EDP-12` Opción B & `SPEC-088 §6.9`)
+- **Especificación Técnica:**
+  - **[Specs Maestras (`.agents/specs/38_liquidacion_edp_y_facturacion_spec.md`, `.agents/specs/88_jornada_canonica_report_diario_spec.md`)]**: Actualización de `INV-EDP-12` (fuente única `id_user_firma_1 IS NOT NULL AND UPPER(estado_edp) <> 'BORRADOR'`, bloqueo total de `PDF Oficial` pre-Hito 1 incluido `ADMIN`, y `?preview_borrador=1` exclusivo Control de Gestión y Contabilidad/Tesorería en Carátula) y §6.9 (cierre residual en `eliminarDocumentoDia`, `ModalVisorReport.vue`, `adjuntarRespaldoFisico` y `regularizarReporteManual`).
+  - **[Backend (`estadoPagoController.js`, `reportDiarioController.js`, `controlVivoController.js`)]**:
+    - `generarPdfEdp`: candado fail-closed `HTTP 403 EDP_NO_VISADO` cuando `!tieneVisacionHito1` sin `?preview_borrador=1` emitido por Control de Gestión (`31, 32, 35`) o Contabilidad/Tesorería (`6, 33`), eliminando bypass `ADMIN` y `esAmbienteDev`.
+    - `getPendientesAnalista`: exposición de `id_user_firma_1` en `ots_liquidacion`.
+    - `controlVivoController.js` & `reportDiarioController.js`: inicialización garantizada de `privacidad_pdf.docs_incluidos_pdf` en `adjuntarDocumentoDia`, invalidación `id_doc_pdf = NULL` y limpieza de `docs_incluidos_pdf` en `eliminarDocumentoDia`, eliminación del fallback `idDocFinal` en `adjuntarRespaldoFisico` y sincronización en `regularizarReporteManual`.
+  - **[Frontend (`GestorOportunidades.vue`, `Torre.vue`, `ModalCaratulaEDP.vue`, `MatrizSeguimientoComercial.vue`, `PerspectivaContabilidad.vue`, `Documentos.vue`, `ModalVisorReport.vue`)]**:
+    - Ocultamiento de `PDF Oficial` y enlaces directos antes de Firma 1 FES para todos los perfiles (incluido `ADMIN`), restringiendo `Previsualizar` (`&preview_borrador=1`) a Control de Gestión y Contabilidad/Tesorería dentro de `ModalCaratulaEDP.vue`.
+    - En `ModalVisorReport.vue`, eliminación de asignación local de `nuevoDoc.id_doc` en `id_doc_pdf` y fallback de `urlPdfOficial` a `/operaciones/report/:id/pdf` para recompilación automática.
+
 ## [Portal Web GSP y Backend API] - Versión `2.0.19-p7` (HOTFIX AISLADO PROD + FORWARD-PORT DEV) - Flota Completa Multi-Tramo y Ribbon de 3 Días en Tarjeta PMO `Control Operativo en Vivo` (`SPEC-022 §11` & `SPEC-088 §6.10`)
 - **Ambiente:** `prod` (línea base aislada `prod-v2.0.19` + `p1..p6`, sin arrastrar `Etapa 1`/`Etapa 2A` de DEV) & forward-port a `dev`
 - **Fecha de Despliegue:** 2026-12-09

@@ -1552,32 +1552,22 @@
                 <!-- Acción -->
                 <td class="py-2.5 px-3 text-right whitespace-nowrap">
                   <div class="flex items-center justify-end gap-1.5">
-                    <a
-                      v-if="esAutorizadoBorradorEdp"
-                      :href="getUrlPdfEdp(o.id_proyecto)"
-                      target="_blank"
-                      class="px-2 py-1 rounded bg-red-600/20 hover:bg-red-600 text-red-200 hover:text-white border border-red-500/40 text-[10px] font-mono font-bold transition-all flex items-center gap-1 shadow-sm"
-                      title="Abrir PDF Oficial del EDP"
-                      @click.stop
-                    >
-                      <span>📄 PDF</span>
-                    </a>
                     <span
-                      v-else-if="(!o.edp_flujo_v1?.firma_1_analista && !o.id_user_firma_1) || String(o.estado_edp || '').toUpperCase() === 'BORRADOR'"
+                      v-if="(!o.id_user_firma_1 && !o.edp_flujo_v1?.firma_1_analista?.id_user) || String(o.estado_edp || 'BORRADOR').toUpperCase() === 'BORRADOR'"
                       class="px-2 py-1 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[10px] font-mono font-bold flex items-center gap-1"
-                      title="En Revisión por Control de Gestión (Yiara Mendoza) — Documento no disponible hasta visación FES"
+                      title="Pendiente Firma FES (Control de Gestión) — PDF Oficial disponible tras visación"
                     >
-                      ⏳ En Revisión Ctl. Gestión
+                      ⏳ Pendiente Firma FES (Control de Gestión)
                     </span>
                     <a
                       v-else
                       :href="getUrlPdfEdp(o.id_proyecto)"
                       target="_blank"
                       class="px-2 py-1 rounded bg-emerald-600/25 hover:bg-emerald-600 text-emerald-200 hover:text-white border border-emerald-500/40 text-[10px] font-mono font-bold transition-all flex items-center gap-1 shadow-sm"
-                      title="Abrir EDP Oficial Firmado"
+                      title="Abrir PDF Oficial del EDP"
                       @click.stop
                     >
-                      <span>📄 EDP Firmado</span>
+                      <span>📄 PDF Oficial ↗</span>
                     </a>
                     <button
                       @click="abrirProyecto(o.id_proyecto, 'operaciones')"

@@ -262,9 +262,10 @@ Gate: **100% PASA** en DEV antes de desplegar a PROD. Además: build de la PWA c
 
 
 ### 6.9. Integridad de Anexos Físicos en PDF Oficial del Report, Kanban y EDP (`REQ-1228`)
-1. **Separación de Adjuntos vs `id_doc_pdf` (`controlVivoController.js`):**
-   - El endpoint de carga de documentos del día (`adjuntarDocumentoDia`, `tipo_doc = 'DOCUMENTO_JORNADA'`) **jamás debe escribir** el `id_doc` del archivo adjunto crudo en `tedp_reporte_avance.id_doc_pdf`.
-   - Al adjuntarse un documento nuevo sobre un Report con `privacidad_pdf` previo o ya compilado, se incorpora automáticamente a `privacidad_pdf.docs_incluidos_pdf` y se limpia `id_doc_pdf = NULL` para forzar recompilación del PDF Oficial con el anexo incluido (reflejándose tanto en el Visor del Report, como en el Kanban y en el EDP).
+1. **Separación de Adjuntos vs `id_doc_pdf` (`controlVivoController.js`, `reportDiarioController.js`, `ModalVisorReport.vue`):**
+   - Los endpoints de carga y regularización (`adjuntarDocumentoDia`, `adjuntarRespaldoFisico`, `regularizarReporteManual`) y el estado reactivo de `ModalVisorReport.vue` **jamás deben escribir** el `id_doc` de un archivo adjunto crudo en `tedp_reporte_avance.id_doc_pdf` (ni siquiera como fallback si falla la compilación PDF en `adjuntarRespaldoFisico`, donde debe quedar `NULL` para recompilación al vuelo).
+   - Al adjuntarse un documento nuevo en `adjuntarDocumentoDia` (exista o no `privacidad_pdf` previo en `ajustes_analista`), se inicializa/incorpora automáticamente en `privacidad_pdf.docs_incluidos_pdf` y se limpia `id_doc_pdf = NULL` para forzar recompilación del PDF Oficial con el anexo incluido (reflejándose tanto en el Visor del Report, como en el Kanban y en el EDP).
+   - Al desvincularse un documento en `eliminarDocumentoDia` (`controlVivoController.js`), se remueve el `id_doc` de `privacidad_pdf.docs_incluidos_pdf`, jamás se asigna otro adjunto crudo a `id_doc_pdf` y se invalida `id_doc_pdf = NULL` para forzar la recompilación limpia sin el anexo eliminado (manteniendo sincronía en `ModalVisorReport.vue`).
 2. **Regla Anti-Bucle Recursivo en `reportDiarioPdfService.js` (`MISMO_ID_DOC_PDF_ACTIVO`):**
    - El bloqueo por bucle recursivo (`Number(fRow.id_doc) === Number(rep.id_doc_pdf)`) aplica **única y exclusivamente** cuando `fRow` corresponde a un PDF compilado del sistema (`tipo_doc === 'REPORT_DIARIO'` o prefijo `Report_Diario_`), prohibiendo descartar documentos adjuntos de jornada (`DOCUMENTO_JORNADA`), respaldos físicos o fotografías.
 

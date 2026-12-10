@@ -2372,9 +2372,8 @@ const subirDocumentoDiaDesdeVisor = async () => {
           privacidadPdf.docs_incluidos_pdf.push(numDocId)
         }
       }
-      if (!reportLocal.value.id_doc_pdf && nuevoDoc.id_doc) {
-        reportLocal.value.id_doc_pdf = nuevoDoc.id_doc
-      }
+      // SPEC-088 §6.9: Nunca asignar el adjunto crudo a id_doc_pdf; invalidar a null para recompilación del PDF oficial con el anexo
+      reportLocal.value.id_doc_pdf = null
       if (!reportLocal.value.ajustes_analista) reportLocal.value.ajustes_analista = {}
       reportLocal.value.ajustes_analista.evidencia_fisica_adjunta = true
       cancelarAdjuntoDiaVisor()
@@ -2406,6 +2405,8 @@ const quitarDocumentoDiaDesdeVisor = async (doc) => {
     if (Array.isArray(reportLocal.value.ajustes_analista?.documentos_dia)) {
       reportLocal.value.ajustes_analista.documentos_dia = reportLocal.value.ajustes_analista.documentos_dia.filter(d => Number(d.id_doc) !== Number(doc.id_doc))
     }
+    privacidadPdf.docs_incluidos_pdf = privacidadPdf.docs_incluidos_pdf.filter(x => Number(x) !== Number(doc.id_doc))
+    reportLocal.value.id_doc_pdf = null
     emit('report-validado', reportLocal.value)
   } catch (err) {
     console.error('Error quitando documento desde visor:', err)
@@ -3162,15 +3163,25 @@ const currentUserAnalista = computed(() => {
 })
 
 const urlPdfOficial = computed(() => {
-  if (!reportLocal.value?.id_doc_pdf) return ''
   const base = (apiAxios.defaults.baseURL || '').replace(/\/$/, '')
-  return `${base}/v1/storage/view/${reportLocal.value.id_doc_pdf}`
+  if (reportLocal.value?.id_doc_pdf) {
+    return `${base}/v1/storage/view/${reportLocal.value.id_doc_pdf}`
+  }
+  if (reportLocal.value?.id_reporte_avance) {
+    return `${base}/operaciones/report/${reportLocal.value.id_reporte_avance}/pdf`
+  }
+  return ''
 })
 
 const urlDescargaPdfOficial = computed(() => {
-  if (!reportLocal.value?.id_doc_pdf) return ''
   const base = (apiAxios.defaults.baseURL || '').replace(/\/$/, '')
-  return `${base}/v1/storage/download/${reportLocal.value.id_doc_pdf}`
+  if (reportLocal.value?.id_doc_pdf) {
+    return `${base}/v1/storage/download/${reportLocal.value.id_doc_pdf}`
+  }
+  if (reportLocal.value?.id_reporte_avance) {
+    return `${base}/operaciones/report/${reportLocal.value.id_reporte_avance}/pdf`
+  }
+  return ''
 })
 
 const abrirPdfOficial = () => {

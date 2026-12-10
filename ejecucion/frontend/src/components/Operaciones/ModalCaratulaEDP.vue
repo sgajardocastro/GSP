@@ -93,43 +93,33 @@
             <span>Gestionar Jornadas / Nuevo Corte ({{ reportesDisponiblesEdpCount }})</span>
           </button>
 
-          <!-- BOTÓN PRINCIPAL: PREVISUALIZAR EDP EN GRANDE / CANDADO RBAC PRE-HITO 1 FES -->
-          <template v-if="esAutorizadoBorradorEdp">
-            <button
-              type="button"
-              @click="abrirPrevisualizacionPdfEdp"
-              class="px-4 py-2 rounded-lg bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white text-xs font-black shadow-lg shadow-blue-900/40 flex items-center gap-2 transition-all cursor-pointer transform active:scale-95 border border-blue-400/30"
-            >
-              <span>👁️</span>
-              <span>Previsualizar</span>
-            </button>
-
-            <button
-              type="button"
-              @click="descargarDossierPdf"
-              :disabled="descargandoPdf"
-              class="px-3 py-1.5 rounded-lg bg-red-600/20 hover:bg-red-600 text-red-200 hover:text-white text-xs font-bold border border-red-500/40 flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
-              title="Ver PDF Oficial del EDP"
-            >
-              <span>📄 {{ descargandoPdf ? 'Generando...' : 'PDF Oficial ↗' }}</span>
-            </button>
-          </template>
+          <!-- BOTÓN PRINCIPAL: PREVISUALIZAR EDP (SOLO CONTROL DE GESTIÓN / CONTABILIDAD) Y PDF OFICIAL TRAS HITO 1 -->
           <button
-            v-else-if="edpVisadoHito1"
+            v-if="esAutorizadoBorradorEdp"
+            type="button"
+            @click="abrirPrevisualizacionPdfEdp"
+            class="px-4 py-2 rounded-lg bg-gradient-to-r from-blue-600 to-indigo-600 hover:from-blue-500 hover:to-indigo-500 text-white text-xs font-black shadow-lg shadow-blue-900/40 flex items-center gap-2 transition-all cursor-pointer transform active:scale-95 border border-blue-400/30"
+          >
+            <span>👁️</span>
+            <span>Previsualizar</span>
+          </button>
+
+          <button
+            v-if="edpVisadoHito1"
             type="button"
             @click="descargarDossierPdf"
             :disabled="descargandoPdf"
-            class="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold border border-emerald-400/40 flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50 shadow-lg shadow-emerald-900/30"
-            title="Descargar EDP Oficial Firmado"
+            class="px-3.5 py-2 rounded-lg bg-red-600/20 hover:bg-red-600 text-red-200 hover:text-white text-xs font-bold border border-red-500/40 flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
+            title="Ver PDF Oficial del EDP"
           >
-            <span>{{ descargandoPdf ? '⏳ Generando...' : '📄 Descargar EDP Oficial Firmado' }}</span>
+            <span>📄 {{ descargandoPdf ? 'Generando...' : 'PDF Oficial ↗' }}</span>
           </button>
           <span
             v-else
             class="px-3 py-1.5 rounded-lg bg-amber-500/15 text-amber-300 border border-amber-500/40 text-xs font-mono font-bold flex items-center gap-1.5"
             title="Documento bloqueado hasta visación Hito 1 FES por Control de Gestión"
           >
-            ⏳ En Revisión por Control de Gestión (Yiara Mendoza) — Documento no disponible hasta visación FES
+            ⏳ Borrador sin Firma FES
           </span>
 
           <button @click="cerrar" class="text-slate-400 hover:text-white text-2xl p-1 font-bold cursor-pointer transition-colors ml-1">✕</button>
@@ -1586,20 +1576,12 @@
           </button>
 
           <button 
-            v-if="esAutorizadoBorradorEdp"
+            v-if="edpVisadoHito1"
             @click="descargarDossierPdf" 
             :disabled="descargandoPdf"
             class="px-3.5 py-2 rounded-lg bg-red-600/20 hover:bg-red-600 text-red-200 hover:text-white text-xs font-bold border border-red-500/40 transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
           >
             <span>📄 {{ descargandoPdf ? 'Generando PDF...' : 'PDF Oficial ↗' }}</span>
-          </button>
-          <button
-            v-else-if="edpVisadoHito1"
-            @click="descargarDossierPdf"
-            :disabled="descargandoPdf"
-            class="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold border border-emerald-400/40 transition-colors flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-          >
-            <span>{{ descargandoPdf ? '⏳ Generando PDF...' : '📄 Descargar EDP Oficial Firmado' }}</span>
           </button>
           <button 
             @click="cerrar" 
@@ -1776,12 +1758,19 @@
           <!-- Acciones Header Previsualización -->
           <div class="flex items-center gap-3 shrink-0">
             <button 
+              v-if="edpVisadoHito1"
               type="button" 
               @click="descargarDossierPdf"
               class="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold border border-white/15 flex items-center gap-1.5 transition-colors cursor-pointer"
             >
               <span>↗ Abrir en Pestaña</span>
             </button>
+            <span
+              v-else
+              class="px-2.5 py-1 rounded-lg bg-amber-500/15 text-amber-300 border border-amber-500/40 text-[11px] font-mono font-bold"
+            >
+              ⏳ Borrador sin Firma FES (Vista previa interna)
+            </span>
 
             <button 
               type="button"
@@ -2057,12 +2046,13 @@ const urlPdfPreviewEdpIframe = computed(() => {
   const baseApi = (apiAxios.defaults.baseURL || '').replace(/\/$/, '')
   const token = typeof localStorage !== 'undefined' ? encodeURIComponent(localStorage.getItem('token') || '') : ''
   const excluirFlag = excluirAnexosDossier.value ? 'true' : 'false'
+  const previewFlag = !edpVisadoHito1.value ? '&preview_borrador=1' : ''
   if (idEdpActivo.value) {
-    return `${baseApi}/operaciones/edp/${idEdpActivo.value}/pdf?token=${token}&excluir_anexos=${excluirFlag}&t=${pdfPreviewTimestampEdp.value}#navpanes=0&view=FitH`
+    return `${baseApi}/operaciones/edp/${idEdpActivo.value}/pdf?token=${token}&excluir_anexos=${excluirFlag}${previewFlag}&t=${pdfPreviewTimestampEdp.value}#navpanes=0&view=FitH`
   }
   const idProyecto = props.edpData?.proyecto?.id_proyecto || props.edpData?.id_proyecto || (typeof window !== 'undefined' ? new URLSearchParams(window.location.search).get('id_proyecto') : null)
   if (!idProyecto) return null
-  return `${baseApi}/operaciones/edp/proyecto/${idProyecto}/pdf?token=${token}&excluir_anexos=${excluirFlag}&t=${pdfPreviewTimestampEdp.value}#navpanes=0&view=FitH`
+  return `${baseApi}/operaciones/edp/proyecto/${idProyecto}/pdf?token=${token}&excluir_anexos=${excluirFlag}${previewFlag}&t=${pdfPreviewTimestampEdp.value}#navpanes=0&view=FitH`
 })
 
 const toggleConfigDossierAnexos = async () => {
@@ -2267,28 +2257,37 @@ const esHabilitadoEdicion = computed(() => {
   return ['ADMIN', 'CONTROL', 'GESTION', 'PMO', 'OPERAC', 'CONTA', 'TESOR'].some(t => rolesStr.includes(t))
 })
 
-// REQ-1200: Candado RBAC Pre-Hito 1 FES para Perfil Comercial en Borradores EDP
+// REQ-1200 / INV-EDP-12 Opción B: Previsualización en borrador restringida exclusivamente a Control de Gestión (31, 32, 35) y Contabilidad/Tesorería (6, 33)
 const esAutorizadoBorradorEdp = computed(() => {
-  if (esAdminGlobal.value || esPamelaTesoreria.value) return true
   const u = currentUser.value || {}
+  const idUser = Number(u.id_user)
   const idRol = Number(u.id_rol)
-  if ([1, 6, 31, 32, 33, 35].includes(idRol)) return true
   const email = String(u.email || '').toLowerCase()
-  const emailsAuth = ['controlflota', 'mseguel', 'pamela', 'jponce', 'logistica', 'omar.ghiselini', 'sgajardo']
-  if (emailsAuth.some(e => email.includes(e))) return true
   const rolesArr = Array.isArray(u.roles) ? u.roles : []
-  const rolesStr = [...rolesArr, u.name_rol, u.rol]
+  const rolesIds = [idRol, ...rolesArr.map(r => Number(r?.id_rol ?? r))].filter(n => !isNaN(n) && n > 0)
+  const rolesStr = [...rolesArr.map(r => r?.name_rol || r?.codi_rol || r?.name || r), u.name_rol, u.rol]
     .filter(Boolean)
     .map(r => String(r).toUpperCase())
     .join(' ')
-  const tokensAuth = ['ADMIN', 'CONTROL', 'GESTION', 'PMO', 'OPERAC', 'LOGIST', 'APROB', 'CONTA', 'TESOR']
-  if (tokensAuth.some(t => rolesStr.includes(t))) return true
-  return false
+
+  const esControlGestion =
+    idUser === 65 ||
+    rolesIds.some(rid => [31, 32, 35].includes(rid)) ||
+    ['GSP_PROG', 'PMO', 'CONTROL', 'GESTION'].some(t => rolesStr.includes(t)) ||
+    email.includes('controlflota@')
+
+  const esContabilidadTesoreria =
+    esPamelaTesoreria.value ||
+    rolesIds.some(rid => [6, 33].includes(rid)) ||
+    ['GSP_CONTA', 'CONTA', 'TESOR'].some(t => rolesStr.includes(t)) ||
+    ['mseguel@', 'pamela', 'crain@', 'bmartinez@'].some(e => email.includes(e))
+
+  return esControlGestion || esContabilidadTesoreria
 })
 
 const edpVisadoHito1 = computed(() => {
   return Boolean(
-    (flujoEdp.value?.firma_1_analista || props.edpData?.edp_activo?.id_user_firma_1 || props.edpData?.id_user_firma_1) &&
+    (props.edpData?.edp_activo?.id_user_firma_1 || props.edpData?.id_user_firma_1 || flujoEdp.value?.firma_1_analista?.id_user) &&
     estadoEdpActual.value !== 'BORRADOR'
   )
 })
@@ -3941,8 +3940,8 @@ const imprimirCaratula = () => {
 }
 
 const descargarDossierPdf = () => {
-  if (!esAutorizadoBorradorEdp.value && !edpVisadoHito1.value) {
-    alert('⏳ En Revisión por Control de Gestión (Yiara Mendoza) — Documento no disponible hasta visación FES')
+  if (!edpVisadoHito1.value) {
+    alert('⏳ Pendiente Firma FES (Control de Gestión) — PDF Oficial disponible tras visación')
     return
   }
   const baseApi = (apiAxios.defaults.baseURL || '').replace(/\/$/, '')

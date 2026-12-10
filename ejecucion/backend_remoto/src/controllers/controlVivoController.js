@@ -2867,17 +2867,22 @@ const controlVivoController = {
         const ajPrev = typeof repTarget.ajustes_analista === 'object' && repTarget.ajustes_analista !== null ? repTarget.ajustes_analista : {};
         const docsPrev = Array.isArray(ajPrev.documentos_dia) ? ajPrev.documentos_dia : [];
         const privPrev = typeof ajPrev.privacidad_pdf === 'object' && ajPrev.privacidad_pdf !== null ? ajPrev.privacidad_pdf : null;
+        const docsBase = [...docsPrev.filter(d => Number(d.id_doc) !== Number(idDoc)), docItem];
+        const docsIncPrev = Array.isArray(privPrev?.docs_incluidos_pdf)
+          ? privPrev.docs_incluidos_pdf.map(Number).filter(Boolean)
+          : docsPrev.map(d => Number(d.id_doc)).filter(Boolean);
+        if (!docsIncPrev.includes(Number(idDoc))) docsIncPrev.push(Number(idDoc));
         const nuevosAjustes = {
           ...ajPrev,
           evidencia_fisica_adjunta: true,
           requiere_evidencia_fisica: false,
-          documentos_dia: [...docsPrev.filter(d => Number(d.id_doc) !== Number(idDoc)), docItem]
+          documentos_dia: docsBase,
+          privacidad_pdf: {
+            incluir_foto_inicio: privPrev?.incluir_foto_inicio === true,
+            incluir_foto_termino: privPrev?.incluir_foto_termino === true,
+            docs_incluidos_pdf: docsIncPrev
+          }
         };
-        if (privPrev) {
-          const docsInc = Array.isArray(privPrev.docs_incluidos_pdf) ? privPrev.docs_incluidos_pdf.map(Number) : [];
-          if (!docsInc.includes(Number(idDoc))) docsInc.push(Number(idDoc));
-          nuevosAjustes.privacidad_pdf = { ...privPrev, docs_incluidos_pdf: docsInc };
-        }
         // REQ-1228: Nunca guardar el adjunto crudo en id_doc_pdf; si el report ya tenía PDF compilado, invalidar para recompilar con el nuevo anexo
         await pool.query(
           `UPDATE ${SCHEMA}.tedp_reporte_avance
@@ -2973,8 +2978,14 @@ const controlVivoController = {
           if (Array.isArray(aj.documentos_dia)) {
             aj.documentos_dia = aj.documentos_dia.filter(d => Number(d.id_doc) !== Number(id_doc));
           }
-          const newDocPdf = Number(repRes.rows[0].id_doc_pdf) === Number(id_doc) ? (aj.documentos_dia?.[0]?.id_doc || null) : repRes.rows[0].id_doc_pdf;
-          await pool.query(`UPDATE ${SCHEMA}.tedp_reporte_avance SET id_doc_pdf = $1, ajustes_analista = $2 WHERE id_reporte_avance = $3`, [newDocPdf, JSON.stringify(aj), id_reporte_avance]);
+          if (aj.privacidad_pdf && Array.isArray(aj.privacidad_pdf.docs_incluidos_pdf)) {
+            aj.privacidad_pdf.docs_incluidos_pdf = aj.privacidad_pdf.docs_incluidos_pdf.filter(x => Number(x) !== Number(id_doc));
+          }
+          if (Number(aj.id_doc_evidencia) === Number(id_doc)) {
+            aj.id_doc_evidencia = null;
+          }
+          // REQ-1228 / SPEC-088 §6.9: Nunca asignar un adjunto crudo a id_doc_pdf; invalidar a NULL para recompilar limpio sin el anexo eliminado
+          await pool.query(`UPDATE ${SCHEMA}.tedp_reporte_avance SET id_doc_pdf = NULL, ajustes_analista = $1 WHERE id_reporte_avance = $2`, [JSON.stringify(aj), id_reporte_avance]);
         }
       }
 

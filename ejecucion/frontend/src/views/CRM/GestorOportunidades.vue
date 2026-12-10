@@ -3981,21 +3981,12 @@
               <span>Abrir Carátula EDP / Firmar (3 Pasos)</span>
             </button>
             <span
-              v-if="!esUsuarioAutorizadoBorradorEdp && !edpActivoVisadoHito1"
+              v-if="!edpActivoVisadoHito1"
               class="px-3 py-2 rounded-lg bg-amber-500/15 text-amber-300 border border-amber-500/40 text-xs font-mono font-bold flex items-center gap-1.5"
               title="Documento bloqueado hasta que Control de Gestión firme el Hito 1 FES"
             >
-              ⏳ En Revisión por Control de Gestión (Yiara Mendoza) — Documento no disponible hasta visación FES
+              ⏳ Pendiente Firma FES (Control de Gestión) — PDF Oficial disponible tras visación
             </span>
-            <button
-              v-else-if="!esUsuarioAutorizadoBorradorEdp && edpActivoVisadoHito1"
-              @click="descargarDossierPdfGlobal"
-              :disabled="descargandoPdfEDP"
-              class="px-3 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white border border-emerald-400/40 disabled:opacity-50 text-xs font-bold transition-colors flex items-center gap-1.5 cursor-pointer shadow-lg shadow-emerald-900/30"
-              title="Descargar EDP Oficial Firmado"
-            >
-              <span>{{ descargandoPdfEDP ? '⏳ Generando...' : '📄 Descargar EDP Oficial Firmado' }}</span>
-            </button>
             <button
               v-else
               @click="descargarDossierPdfGlobal"
@@ -8685,7 +8676,7 @@ const esUsuarioAutorizadoBorradorEdp = computed(() => {
 
 const edpActivoVisadoHito1 = computed(() => {
   return Boolean(
-    (edpData.value?.edp_flujo_v1?.firma_1_analista || edpData.value?.id_user_firma_1 || edpData.value?.edp_activo?.id_user_firma_1) &&
+    (edpData.value?.id_user_firma_1 || edpData.value?.edp_activo?.id_user_firma_1 || edpData.value?.edp_flujo_v1?.firma_1_analista?.id_user) &&
     String(edpData.value?.estado_edp || edpData.value?.edp_activo?.estado_edp || 'BORRADOR').toUpperCase() !== 'BORRADOR'
   )
 })
@@ -17402,8 +17393,8 @@ const guardarRegularizacionManual = async () => {
 const descargandoPdfEDP = ref(false)
 
 const descargarDossierPdfGlobal = () => {
-  if (!esUsuarioAutorizadoBorradorEdp.value && !edpActivoVisadoHito1.value) {
-    alert('⏳ En Revisión por Control de Gestión (Yiara Mendoza) — Documento no disponible hasta visación FES')
+  if (!edpActivoVisadoHito1.value) {
+    alert('⏳ Pendiente Firma FES (Control de Gestión) — PDF Oficial disponible tras visación')
     return
   }
   let id = activeProjectId.value || props.proyectoId || currentProyectoId.value || route?.query?.id_proyecto || route?.query?.id

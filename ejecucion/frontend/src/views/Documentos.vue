@@ -1904,20 +1904,23 @@ const allTreeRoots = computed(() => {
         // ==========================================
         if (Array.isArray(expData.edps)) {
           expData.edps.forEach(e => {
-            // Carátula de EDP
-            filesProy.push({
-              etapa_num: 5,
-              etapa_nombre: '5. Cierre Técnico, Liquidación & Facturación',
-              etapa_icon: '💰',
-              id_doc: e.id_doc_pdf || null,
-              url: `/api/operaciones/edp/${e.id_edp}/pdf`,
-              name: `EDP-${e.numero_edp || e.id_edp}-${cod}.pdf`,
-              tipo: `Carátula Estado de Pago (EDP #${e.numero_edp || e.id_edp})`,
-              emisor: 'PMO / Finanzas GSP',
-              fecha_emision: e.fecha_corte_fin ? String(e.fecha_corte_fin).split('T')[0] : (e.fecha_creacion ? String(e.fecha_creacion).split('T')[0] : 'S/I'),
-              fecha_vencimiento: 'Permanente',
-              size: `$${Number(e.monto_total || 0).toLocaleString('es-CL')}`
-            })
+            const edpVisado = Boolean(e.id_user_firma_1) && String(e.estado_edp || 'BORRADOR').toUpperCase() !== 'BORRADOR'
+            if (edpVisado) {
+              // Carátula de EDP visada con Firma 1 FES
+              filesProy.push({
+                etapa_num: 5,
+                etapa_nombre: '5. Cierre Técnico, Liquidación & Facturación',
+                etapa_icon: '💰',
+                id_doc: e.id_doc_pdf || null,
+                url: `/api/operaciones/edp/${e.id_edp}/pdf`,
+                name: `EDP-${e.numero_edp || e.id_edp}-${cod}.pdf`,
+                tipo: `Carátula Estado de Pago (EDP #${e.numero_edp || e.id_edp})`,
+                emisor: 'PMO / Finanzas GSP',
+                fecha_emision: e.fecha_corte_fin ? String(e.fecha_corte_fin).split('T')[0] : (e.fecha_creacion ? String(e.fecha_creacion).split('T')[0] : 'S/I'),
+                fecha_vencimiento: 'Permanente',
+                size: `$${Number(e.monto_total || 0).toLocaleString('es-CL')}`
+              })
+            }
             // Factura ERP si está adjunta
             if (e.archivo_factura_pdf_path) {
               filesProy.push({
@@ -2268,7 +2271,11 @@ const abrirDocumentoNuevaPestana = (file) => {
   if (file.directUrl || (file.url && !file.id_doc && (file.url.startsWith('http') || file.url.startsWith('/uploads/') || file.url.startsWith('/api/')))) {
     const rawUrl = file.directUrl || file.url
     const rootBase = base.replace(/\/api$/, '')
-    const fullUrl = rawUrl.startsWith('http') ? rawUrl : `${rootBase}${rawUrl.startsWith('/') ? '' : '/'}${rawUrl}`
+    let fullUrl = rawUrl.startsWith('http') ? rawUrl : `${rootBase}${rawUrl.startsWith('/') ? '' : '/'}${rawUrl}`
+    if (fullUrl.includes('/api/operaciones/edp/') && !fullUrl.includes('token=')) {
+      const token = typeof localStorage !== 'undefined' ? encodeURIComponent(localStorage.getItem('token') || '') : ''
+      if (token) fullUrl += (fullUrl.includes('?') ? '&' : '?') + `token=${token}`
+    }
     window.open(fullUrl, '_blank', 'noopener,noreferrer')
     return
   }

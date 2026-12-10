@@ -139,17 +139,18 @@
    - Queda terminantemente prohibido liquidar `0.5` o `50%` sobre ítems de traslado en `motorValorizacionService.js`, `tedp_estado_pago_detalle`, `ModalCaratulaEDP.vue`, Visor Web y `edpPdfService.js`.
    - En cortes sucesivos del mismo proyecto, si el 100% del flete ya fue devengado en un corte previo activo, `fleteYaCobrado` deduce el `100%` completo impidiendo doble cobro.
 
-### `INV-EDP-12`: Gobernanza RBAC en EDP — Candado Pre-Hito 1 FES para Perfil Comercial *(Ref. `REQ-1200` / doc `REQ-1199`)*
-1. **Condición del Candado:**
-   - Mientras un Estado de Pago se encuentre en `estado_edp = 'BORRADOR'` o carezca de firma FES de Hito 1 (`id_user_firma_1 IS NULL`), el documento se considera en revisión interna de Control de Gestión y **no ha sido liberado comercialmente**.
-2. **Bloqueo en UI Web (`ModalCaratulaEDP.vue` / `GestorOportunidades.vue`):**
-   - Los usuarios con perfil **`COMERCIAL`** ven bloqueada la previsualización y los botones de descarga PDF, desplegándose el aviso explícito:
-     `⏳ En Revisión por Control de Gestión (Yiara Mendoza) — Documento no disponible hasta visación FES`.
-3. **Bloqueo Fail-Closed en Backend (`estadoPagoController.js`):**
-   - Tanto **`GET /api/operaciones/edp/:id_edp/pdf`** como **`GET /api/operaciones/edp/proyecto/:id_proyecto/pdf`** validan el rol del usuario autenticado y el estado del Hito 1 FES: si el usuario posee perfil `COMERCIAL` y el EDP está en `BORRADOR` o `id_user_firma_1 IS NULL`, responden **`HTTP 403 Forbidden`** con payload `{ success: false, code: 'EDP_NO_VISADO', error: 'En Revisión por Control de Gestión — Documento no disponible hasta visación FES' }`.
-4. **Roles Habilitados y Liberación:**
-   - Los perfiles **`ADMIN`**, **`SUPER_ADMIN`**, **`CONTROL_GESTION` / `PMO` / `OPERACIONES`** y **`CONTABILIDAD` / `TESORERIA`** mantienen acceso íntegro de previsualización y descarga incluso en estado `BORRADOR`.
-   - Una vez estampada la firma FES del Hito 1 (`id_user_firma_1 IS NOT NULL`), el backend y la UI liberan automáticamente la descarga oficial para `COMERCIAL` y habilitan los enlaces de despacho por correo al cliente mandante.
+### `INV-EDP-12`: Bloqueo Estricto de "PDF Oficial" EDP sin Firma Hito 1 FES — Opción B *(Actualizado)*
+1. **Condición Única de Liberación (Eslabón 3 — PostgreSQL):**
+   - Fuente única de liberación: `tedp_estado_pago.id_user_firma_1 IS NOT NULL AND UPPER(estado_edp) <> 'BORRADOR'`.
+   - Mientras un Estado de Pago no exista emitido o carezca de Firma Electrónica Simple Hito 1 (`id_user_firma_1 IS NULL` o `UPPER(estado_edp) = 'BORRADOR'`), el documento **NO está visado ni liberado**.
+2. **Bloqueo Estricto en UI Web (Eslabones 1 y 4 — `GestorOportunidades.vue`, `Torre.vue`, `ModalCaratulaEDP.vue`, `MatrizSeguimientoComercial.vue`, `PerspectivaContabilidad.vue`, `Documentos.vue`):**
+   - El botón público/directo **`PDF Oficial`** queda **oculto/bloqueado para todos los perfiles operativos y comerciales, incluido `ADMIN`**, mientras `!tieneVisacionHito1`, desplegándose el badge bloqueante:
+     `⏳ Pendiente Firma FES (Control de Gestión) — PDF Oficial disponible tras visación`.
+   - En `ModalCaratulaEDP.vue`, la acción **`Previsualizar`** (borrador de trabajo interno vía `?preview_borrador=1`) queda restringida **exclusivamente** a **Control de Gestión** (`id_rol IN (31, 32, 35)`, `GSP_PROG`/`PMO`/`CONTROL`/`GESTION`, `id_user = 65`, `controlflota@`) y **Contabilidad/Tesorería** (`id_rol IN (6, 33)`, `GSP_CONTA`/`CONTA`/`TESOR`, `mseguel@`, `pamela`, `crain@`, `bmartinez@`). El botón `PDF Oficial ↗` permanece oculto hasta que exista `id_user_firma_1`.
+3. **Bloqueo Fail-Closed en Backend (Eslabón 2 — `estadoPagoController.js`):**
+   - Tanto **`GET /api/operaciones/edp/:id_edp/pdf`** como **`GET /api/operaciones/edp/proyecto/:id_proyecto/pdf`** validan `tieneVisacionHito1`: cuando `!tieneVisacionHito1`, si el request no incluye **`?preview_borrador=1`** emitido por un usuario autenticado con rol **Control de Gestión** o **Contabilidad/Tesorería**, responden **`HTTP 403 Forbidden`** con payload `{ success: false, code: 'EDP_NO_VISADO', error: 'EDP pendiente de Firma FES por Control de Gestión' }` (aplicando también a **`ADMIN`** y **`COMERCIAL`**, sin excepciones por ambiente `DEV` ni ausencia de token).
+4. **Liberación Post-Firma 1 FES (Eslabones 4 y 5):**
+   - Solo tras estampar la firma FES del Hito 1 (`id_user_firma_1 IS NOT NULL` y `estado_edp <> 'BORRADOR'`), la UI y la API habilitan el botón `PDF Oficial` en Gestor de Oportunidades, Torre Kanban, Matriz O2C, Perspectiva Contabilidad, Biblioteca Documental y Carátula EDP, así como el despacho por correo al cliente mandante.
 
 ### `INV-EDP-13`: Edición Libre Integral de Líneas de Cobro en EDP, Desbloqueo RBAC para Control de Gestión/Operaciones y Sincronización 1-Clic desde ITS *(Ref. `REQ-1202` — Minuta 27-Nov-2026)*
 1. **Propósito de Negocio:**
@@ -1107,7 +1108,7 @@ Anteriormente, `calcularSubtotalLinea` en `ModalCaratulaEDP.vue` agrupaba todas 
    - **Rol `COMERCIAL` (Restringido):** El backend filtra en servidor (fail-closed) devolviendo únicamente las filas donde el usuario autenticado es titular del negocio:
      `Number(p.id_usuario_creacion) === uid || Number(crmV1.id_vendedor) === uid || String(crmV1.vendedor_email || '').toLowerCase() === userEmail`.
    - **Supresión de Costos Internos ITS para Ventas:** Cuando el solicitante es `COMERCIAL` o `ADM_COM` (sin rol `ADMIN`, `GSP_PROG` ni `GSP_CONTA`), el backend **enmascara a `null`** los campos `monto_its_costos`, `its_utilidad_bruta` y `margen_its_pct` (remuneraciones/viáticos internos), exponiendo solo `estado_its` (`CONCLUIDO` / `SIN_ITS`) y montos comerciales de venta/EDP/DTE.
-   - **Candado Pre-Hito 1 (`INV-EDP-12`):** Si un EDP está en `BORRADOR` u `OBSERVADO_CONTABILIDAD` sin firma Hito 1 (`!visado_hito_1`), `COMERCIAL` y `ADM_COM` ven `⏳ En Revisión Control` y tienen bloqueada la descarga del PDF preliminar y el envío al cliente (`HTTP 403`).
+   - **Candado Pre-Hito 1 (`INV-EDP-12` Opción B):** Si un EDP está en `BORRADOR` o carece de Firma 1 FES (`id_user_firma_1 IS NULL`), el botón directo `PDF Oficial` permanece oculto/bloqueado para **todos** los perfiles (incluido `ADMIN` y `COMERCIAL`), y la previsualización interna (`?preview_borrador=1`) queda restringida exclusivamente a Control de Gestión y Contabilidad/Tesorería dentro de `ModalCaratulaEDP.vue`.
 3. **Despacho / Reenvío de EDP Visado al Cliente Mandante (Habilitado para PMO, Admin y Comercial Titular):**
    - Todo EDP con `visado_hito_1 = true` puede ser enviado o reenviado formalmente por correo al cliente mandante tanto por Control de Gestión (`Yiara Mendoza` / `GSP_PROG`) y `ADMIN` como por `ADM_COM` o el `COMERCIAL` titular de esa OT, actualizando relacionalmente `copia_cliente_enviada = true`, `email_cliente_copia`, `fecha_envio_cliente = NOW()` e `id_user_envio_cliente`.
 4. **Compuerta Determinista de 4 Pilares para Archivo en Biblioteca (Exclusivo Yiara Mendoza & `ADMIN`):**

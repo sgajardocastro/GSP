@@ -2529,6 +2529,7 @@ const reportDiarioController = {
           ...o,
           total_ingresos_facturables: Number(o.total_ingresos_facturables) > 0 ? Number(o.total_ingresos_facturables) : montoCotizadoNeto,
           edp_flujo_v1: edpFlujo,
+          id_user_firma_1: edpRel?.id_user_firma_1 || null,
           estado_edp: edpRel?.estado_edp || 'BORRADOR',
           requiere_oc_hes: requiereOc,
           tiene_oc: tieneOc,
@@ -5651,18 +5652,26 @@ const reportDiarioController = {
       // 3. Actualizar tedp_reporte_avance a VALIDADO_ANALISTA con respaldo físico
       const nowIso = new Date().toISOString();
       const ajustesActuales = typeof rep.ajustes_analista === 'object' && rep.ajustes_analista !== null ? rep.ajustes_analista : {};
+      const privActual = typeof ajustesActuales.privacidad_pdf === 'object' && ajustesActuales.privacidad_pdf !== null ? ajustesActuales.privacidad_pdf : {};
+      const docsIncPrev = Array.isArray(privActual.docs_incluidos_pdf) ? privActual.docs_incluidos_pdf.map(Number).filter(Boolean) : [];
+      if (idDocFinal && !docsIncPrev.includes(Number(idDocFinal))) docsIncPrev.push(Number(idDocFinal));
       const nuevosAjustes = {
         ...ajustesActuales,
         evidencia_fisica_adjunta: true,
         requiere_evidencia_fisica: false,
         fecha_evidencia_adjuntada: nowIso,
         id_doc_evidencia: idDocFinal,
+        privacidad_pdf: {
+          incluir_foto_inicio: privActual.incluir_foto_inicio === true,
+          incluir_foto_termino: privActual.incluir_foto_termino === true,
+          docs_incluidos_pdf: docsIncPrev
+        },
         usuario_adjunto: req.user?.name_frst ? `${req.user.name_frst} ${req.user.apellido_pat || ''}`.trim() : (req.user?.email || 'Control Gestión'),
         notas_evidencia: notas_evidencia || 'Respaldo físico digitalizado y verificado conforme'
       };
 
-      // REQ-1107: Compilar el PDF oficial del Reporte Diario integrando automáticamente el documento/foto adjunto al final como Anexo
-      let idDocPdfOficialConAnexo = idDocFinal;
+      // REQ-1107 / SPEC-088 §6.9: Compilar el PDF oficial del Reporte Diario integrando automáticamente el anexo; nunca guardar el adjunto crudo en id_doc_pdf si falla la compilación
+      let idDocPdfOficialConAnexo = null;
       try {
         const proyResPdf = await db.query(
           `SELECT p.id_proyecto, p.codi_proyecto, p.nombre_proyecto, p.json_field,
@@ -5699,6 +5708,7 @@ const reportDiarioController = {
             obra_direccion: proyRowPdf.obra_direccion
           },
           idDocEvidencia: idDocFinal,
+          privacidad_pdf: nuevosAjustes.privacidad_pdf,
           validador: { name_frst: nuevosAjustes.usuario_adjunto || 'Control Gestión', apellido_pat: '' },
           codigoFes: rep.codigo_validacion_fes || `FES-ANX-${id}`
         });
@@ -6023,6 +6033,9 @@ const reportDiarioController = {
         const ajExistente = typeof repExistente.ajustes_analista === 'string'
           ? JSON.parse(repExistente.ajustes_analista || '{}')
           : (repExistente.ajustes_analista || {});
+        const privEx = typeof ajExistente.privacidad_pdf === 'object' && ajExistente.privacidad_pdf !== null ? ajExistente.privacidad_pdf : {};
+        const docsIncReg = Array.isArray(privEx.docs_incluidos_pdf) ? privEx.docs_incluidos_pdf.map(Number).filter(Boolean) : [];
+        if (idDocFinal && !docsIncReg.includes(Number(idDocFinal))) docsIncReg.push(Number(idDocFinal));
         const ajConsolidado = {
           ...ajExistente,
           ...ajustesAnalista,
@@ -6030,6 +6043,11 @@ const reportDiarioController = {
           regularizado_manual: true,
           evidencia_fisica_adjunta: tieneDoc || ajExistente.evidencia_fisica_adjunta || false,
           id_doc_evidencia: idDocFinal || ajExistente.id_doc_evidencia || null,
+          privacidad_pdf: {
+            incluir_foto_inicio: privEx.incluir_foto_inicio === true,
+            incluir_foto_termino: privEx.incluir_foto_termino === true,
+            docs_incluidos_pdf: docsIncReg
+          },
           documentos_dia: [
             ...(Array.isArray(ajExistente.documentos_dia) ? ajExistente.documentos_dia : []),
             ...(idDocFinal ? [{ id_doc: idDocFinal, fecha: new Date().toISOString(), tipo: 'RESPALDO_FISICO' }] : [])
@@ -6057,7 +6075,8 @@ const reportDiarioController = {
             ajustes_analista = $17,
             fecha_validacion = COALESCE(fecha_validacion, $18),
             horas_minimas = COALESCE($19, horas_minimas),
-            unidad_cobro = COALESCE($20, unidad_cobro)
+            unidad_cobro = COALESCE($20, unidad_cobro),
+            id_doc_pdf = CASE WHEN $22 THEN NULL ELSE id_doc_pdf END
           WHERE id_reporte_avance = $21
           RETURNING *;
         `;
@@ -6082,7 +6101,8 @@ const reportDiarioController = {
           tieneDoc ? new Date().toISOString() : null,
           minimas,
           unidadRegularizacion,
-          repExistente.id_reporte_avance
+          repExistente.id_reporte_avance,
+          Boolean(idDocFinal)
         ]);
 
         const folioUpd = construirFolioReportCanonico(proyecto.codi_proyecto, id_proyecto, updRes.rows[0].dia_correlativo);

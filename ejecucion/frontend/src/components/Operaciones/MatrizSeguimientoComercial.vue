@@ -433,6 +433,13 @@
                   >
                     EDP
                   </button>
+                  <span
+                    v-else-if="p.edps_count > 0"
+                    class="px-1.5 py-1 rounded bg-amber-500/10 text-amber-300/80 text-[10px] font-mono border border-amber-500/20"
+                    title="Pendiente Firma FES (Control de Gestión) — PDF Oficial disponible tras visación"
+                  >
+                    ⏳
+                  </span>
                   <button
                     v-if="p.edp_visado_alguno && getEdpVisadoParaEnviar(p)"
                     @click="abrirModalEnviarEdp(p)"
@@ -848,10 +855,11 @@ const getEdpVisadoParaEnviar = (p) => {
 
 const getEdpPdfId = (p) => {
   const lista = Array.isArray(p.estados_pago_lista) ? p.estados_pago_lista : []
-  const visado = lista.find(e => e.visado_hito_1)
-  if (visado) return visado.id_edp
-  if (esAutorizadoBorrador.value && lista.length > 0) return lista[lista.length - 1].id_edp
-  return null
+  const visado = lista.find(e =>
+    (e.id_user_firma_1 || e.visado_hito_1) &&
+    String(e.estado_edp || 'BORRADOR').toUpperCase() !== 'BORRADOR'
+  )
+  return visado ? visado.id_edp : null
 }
 
 const getPrimerDteUrl = (p) => {

@@ -1088,48 +1088,44 @@ exports.generarPdfEdp = async (req, res) => {
       idProyecto = paramId;
     }
 
-    // REQ-1200 (INV-EDP-12): Candado RBAC Pre-Hito 1 FES (Fail-Closed para Comercial y sin token antes de firma FES 1)
+    // REQ-1200 / INV-EDP-12 Opción B: Candado Estricto Pre-Hito 1 FES (Fail-Closed para todos, incluido ADMIN y COMERCIAL)
     const tieneVisacionHito1 = Boolean(
       edp &&
-      (edp.id_user_firma_1 || edp.codigo_fes_1 || edp.firma_1_analista) &&
+      edp.id_user_firma_1 &&
       String(edp.estado_edp || 'BORRADOR').toUpperCase() !== 'BORRADOR'
     );
     if (!tieneVisacionHito1) {
+      const esPreviewBorrador =
+        String(req.query?.preview_borrador || '').trim() === '1' ||
+        String(req.query?.preview_borrador || '').trim().toLowerCase() === 'true';
       const solicitante = await resolverUsuarioSolicitantePdf(req, db);
       const rolesIds = solicitante?.rolesIds || [];
       const rolesNames = solicitante?.rolesNames || [];
       const emailSol = solicitante?.email || '';
+      const uidSol = Number(solicitante?.id_user || 0);
 
-      const esAdmin = rolesIds.includes(1) || rolesNames.some(rn => rn.includes('ADMIN'));
-      const esGestion =
-        rolesNames.some(rn => ['CONTROL', 'GESTION', 'PMO', 'OPERAC', 'LOGIST', 'APROB', 'PROG', 'COORD', 'TALLER'].some(k => rn.includes(k))) ||
-        rolesIds.some(rid => [1, 31, 32, 33, 34, 35, 46].includes(rid)) ||
-        ['controlflota@', 'jponce@', 'logistica@', 'omar.ghiselini@', 'sgajardo', 'alfonso', 'driquelme', 'crain'].some(em => emailSol.includes(em));
-      const esConta =
-        rolesIds.some(rid => [6, 33].includes(rid)) ||
-        rolesNames.some(rn => rn.includes('CONTA') || rn.includes('TESOR')) ||
-        ['mseguel@', 'pamela', 'crain@', 'bmartinez@'].some(em => emailSol.includes(em));
-      const esPerfilComercial = rolesNames.some(rn => rn.includes('COMERCIAL') || rn.includes('VENTA'));
-      const esSoloComercial = esPerfilComercial && !(esAdmin || esGestion || esConta);
+      const esControlGestion = Boolean(
+        solicitante && (
+          uidSol === 65 ||
+          rolesIds.some(rid => [31, 32, 35].includes(rid)) ||
+          rolesNames.some(rn => ['GSP_PROG', 'PMO', 'CONTROL', 'GESTION'].some(k => rn.includes(k))) ||
+          emailSol.includes('controlflota@')
+        )
+      );
+      const esContabilidadTesoreria = Boolean(
+        solicitante && (
+          rolesIds.some(rid => [6, 33].includes(rid)) ||
+          rolesNames.some(rn => ['GSP_CONTA', 'CONTA', 'TESOR'].some(k => rn.includes(k))) ||
+          ['mseguel@', 'pamela', 'crain@', 'bmartinez@'].some(em => emailSol.includes(em))
+        )
+      );
 
-      // Candado Jorge: Bloquear única y exclusivamente al rol Comercial puro (vendedores sin rol operativo)
-      if (esSoloComercial) {
+      if (!esPreviewBorrador || !(esControlGestion || esContabilidadTesoreria)) {
         return res.status(403).json({
           success: false,
           code: 'EDP_NO_VISADO',
-          message: 'El Estado de Pago se encuentra en proceso de auditoría por Control de Gestión. Solo estará disponible para descarga una vez visado con firma electrónica FES.'
-        });
-      }
-
-      // Si no es solo comercial, verificar que tenga rol de gestión/admin/conta o que esté en ambiente de desarrollo/simulación
-      const esAutorizado = esAdmin || esGestion || esConta;
-      const esAmbienteDev = !process.env.NODE_ENV || process.env.NODE_ENV === 'development' || (process.env.BASE_URL && process.env.BASE_URL.includes('-dev'));
-
-      if (!esAutorizado && !esAmbienteDev && !solicitante) {
-        return res.status(403).json({
-          success: false,
-          code: 'EDP_NO_VISADO',
-          message: 'El Estado de Pago se encuentra en proceso de auditoría por Control de Gestión. Solo estará disponible para descarga una vez visado con firma electrónica FES.'
+          error: 'EDP pendiente de Firma FES por Control de Gestión',
+          message: 'EDP pendiente de Firma FES por Control de Gestión'
         });
       }
     }
