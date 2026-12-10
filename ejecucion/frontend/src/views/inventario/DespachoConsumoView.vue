@@ -530,22 +530,25 @@
           </div>
 
           <!-- Resultados del buscador de productos -->
-          <div v-if="productosFiltrados.length > 0 && !productoSeleccionado" class="max-h-44 overflow-y-auto bg-slate-950 border border-slate-800 rounded-xl divide-y divide-slate-800/60">
+          <div v-if="productosFiltrados.length > 0 && !productoSeleccionado" class="max-h-48 overflow-y-auto bg-slate-950 border border-slate-800 rounded-xl divide-y divide-slate-800/60">
             <div
-              v-for="p in productosFiltrados.slice(0, 10)"
+              v-for="p in productosFiltrados.slice(0, 20)"
               :key="p.id"
               @click="seleccionarProductoDespacho(p)"
               class="p-2.5 hover:bg-slate-800/60 cursor-pointer flex items-center justify-between text-xs"
             >
-              <div>
-                <span class="font-mono font-bold text-amber-400 mr-2">{{ p.sku }}</span>
-                <span class="text-white">{{ p.nombre }}</span>
+              <div class="min-w-0 pr-2">
+                <span class="font-mono font-bold text-amber-400 mr-2">{{ p.sku || 'S/SKU' }}</span>
+                <span class="text-white font-medium">{{ p.nombre }}</span>
               </div>
-              <div class="text-right font-mono">
+              <div class="text-right font-mono shrink-0">
                 <span class="text-emerald-400 font-bold mr-2">{{ formatCantidad(p.stock_fisico, p.uom) }}</span>
                 <span class="text-slate-400 text-[11px]">PMP: {{ formatCurrency(p.pmp) }}</span>
               </div>
             </div>
+          </div>
+          <div v-else-if="searchProdDespacho.trim() && productosFiltrados.length === 0 && !productoSeleccionado" class="p-3 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-400">
+            No se encontraron repuestos que coincidan con "{{ searchProdDespacho }}".
           </div>
         </div>
 
@@ -591,7 +594,7 @@
             >
               <option value="" disabled>Seleccione casillero con stock...</option>
               <option v-for="ub in ubicacionesProducto" :key="ub.id_ubicacion" :value="ub.id_ubicacion">
-                📍 {{ ub.codigo_ubicacion }} · Disponible: {{ formatCantidad(ub.cantidad_fisica, productoSeleccionado.uom) }}
+                📍 {{ ub.codigo_ubicacion }} · [{{ productoSeleccionado.sku || 'S/SKU' }}] {{ productoSeleccionado.nombre }} · Disponible: {{ formatCantidad(ub.cantidad_fisica, productoSeleccionado.uom) }}
               </option>
             </select>
           </div>
@@ -800,7 +803,7 @@
             class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-xs text-white focus:outline-none focus:border-amber-500 font-mono"
           >
             <option v-for="u in ubicacionesLinea" :key="u.id_ubicacion" :value="u.id_ubicacion">
-              {{ u.codigo_ubicacion }} — Saldo disponible: {{ u.cantidad_fisica }} UN
+              {{ u.codigo_ubicacion }} — [{{ modalDespachoLineaTarget?.sku || 'S/SKU' }}] {{ modalDespachoLineaTarget?.descripcion_material || '' }} — Saldo disponible: {{ u.cantidad_fisica }} {{ modalDespachoLineaTarget?.unidad_medida || 'UN' }}
             </option>
           </select>
         </div>
@@ -1007,12 +1010,15 @@ const totalSobrantesDevueltos = computed(() => {
 })
 
 const productosFiltrados = computed(() => {
-  if (!searchProdDespacho.value.trim()) return []
-  const q = searchProdDespacho.value.toLowerCase()
+  const q = searchProdDespacho.value.trim().toLowerCase()
+  if (!q) {
+    return catalogoProductos.value.filter(p => Number(p.stock_fisico || 0) > 0)
+  }
   return catalogoProductos.value.filter(p =>
     (p.sku && p.sku.toLowerCase().includes(q)) ||
     (p.nombre && p.nombre.toLowerCase().includes(q)) ||
-    (p.codigo_legado && p.codigo_legado.toLowerCase().includes(q))
+    (p.codigo_legado && p.codigo_legado.toLowerCase().includes(q)) ||
+    (p.codigo_fabricante && p.codigo_fabricante.toLowerCase().includes(q))
   )
 })
 
