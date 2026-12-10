@@ -2,6 +2,16 @@
 
 Este archivo contiene el historial detallado de versiones y mejoras liberadas en los ambientes del Ecosistema GSP (Web, PWA y Backend).
 
+## [Portal Web GSP y Backend API] - Versión `2.0.28` (Frontend) / `2.0.14` (PWA) (DEV) - Mejoras Integrales de Inventario (Bodega WMS) y Taller (Mantenimiento)
+- **Ambiente:** `dev` (SOLO DEV — rama `mejoras_inventario_taller` rebaseada sobre `2618294` / `v2.0.27`)
+- **Fecha de Despliegue:** 2026-12-10
+- **Ruta de Despliegue:** `/var/www/html/lg-gsp-dev`, `/var/www/html/pwa-gsp-dev`, `/home/nodeadmin/proyectos/lean-services-gsp` (PM2 ID 10) y esquema PostgreSQL `sch_leangsp`
+- **Requerimiento Backlog:** `REQ-1184` (`SPEC-048`, `SPEC-067`, `SPEC-079`, `SPEC-087`, `SPEC-090`, `SPEC-091`, `SPEC-092`, `SPEC-093`, `SPEC-095`, `SPEC-096`, `SPEC-097`)
+- **Especificación Técnica:**
+  - **[BD (`20261210_mejoras_inventario_taller_ddl.sql`)]**: `tcmp_proveedor`, columnas de trazabilidad de compras/bajas en `tinv_recepcion` y `tinv_movimiento`, hitos horarios y entregas parciales en `tmnt_ot_repuesto`, actualización de `fn_chk_cierre_ot()`, pautas `PMK10000`–`PMK80000`, `tmnt_equipo_medidor_log`, `tmnt_ot_asignacion_log` y `tmnt_certificado_operabilidad`.
+  - **[Backend (`inventario*`, `compras*`, `mantenimiento*`)]**: Fix de filtrado por `id_producto` en `GET /inventario/existencias`, endpoints de bajas (`GET/POST /inventario/bajas`), memoria de proveedores (`GET/POST /compras/proveedores`), historial Kardex completo con factura/proveedor/valor unitario de compra, entregas parciales e hitos horarios en OT, `PUT` en ítems de OT, reasignación de mecánico con motivo, ajuste manual de horómetros/km, pautas por km y certificados de operabilidad.
+  - **[Frontend & PWA (`DespachoConsumoView.vue`, `ExistenciasYBajasView.vue`, `ComprasOcView.vue`, `RecepcionMaterialesView.vue`, `ProductosView.vue`, `MantenimientoView.vue`, `HojaVidaEquipoView.vue`, `TallerOtDetalleView.vue`)]**: UI completa para los 13 requerimientos de Bodega y Taller.
+
 ## [Portal Web GSP y Backend API] - Versión `2.0.27` (Frontend) / `2.0.30` (Backend) (DEV) - Bloqueo Estricto "PDF Oficial" EDP sin Firma Hito 1 FES (`SPEC-038 INV-EDP-12 Opción B`) y Cierre Residual Adjuntos Report (`SPEC-088 §6.9`)
 - **Ambiente:** `dev` (SOLO DEV — rama `feature/etapa2a-vinculo-cotizador`)
 - **Fecha de Despliegue:** 2026-12-10
