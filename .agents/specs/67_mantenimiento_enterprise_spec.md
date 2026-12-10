@@ -350,3 +350,12 @@ Rutas antiguas (`/actividades/:id/estado`, `/materiales/:id`, `/hh/:id`, `/servi
 - Confirmar **tarifa HH** (provisional $15.000).
 - Usuarios reales para los 3 roles (enrolamiento) y teléfono para WhatsApp.
 - Validación posterior de matriz C1–C4, checklists y tareas de pauta por Dayana y Jorge (ajuste por datos, sin código).
+
+
+---
+
+## 8. Actualización v1.1 (2026-12-10): Certificados de Mantención y Operabilidad (`TAL-03`) y Pautas por KM (`TAL-04`)
+- **Tabla `tmnt_certificado_operabilidad`:** Folio correlativo `CERT-OP-YYMM-XXXX` (`seq_tmnt_cert_operabilidad`), vinculada a `tequ_equipo` y opcionalmente a `tmnt_ot`, con medidores actualizados (`horometro_grua`, `horometro_chasis`, `odometro_km`), `estado_operabilidad` (`OPERATIVO` | `OPERATIVO_CON_OBSERVACIONES`), `checklist_sistemas` JSONB, `resumen_trabajos`, `observaciones_tecnicas`, `cliente_destinatario`, `faena_proyecto`, firmante y `id_doc_pdf`.
+- **Candado de Seguridad:** Bloquea emisión si `equipo.estado_mnt = 'FUERA_DE_SERVICIO'` o existen hallazgos `C1` abiertos.
+- **Endpoints:** `GET /equipo/:id/certificado-preview`, `GET /equipo/:id/certificados-operabilidad`, `POST /equipo/:id/certificados-operabilidad`, `GET /certificados-operabilidad/:idCert/html-print`.
+- **Pautas por KM:** Se amplía `tmnt_ot.codigo_pauta` a `VARCHAR(25)` sin constraint rígido para soportar pautas por horas (`PM*`) y por kilómetros (`PMK*`) cargadas dinámicamente desde `tmnt_pauta_tarea`.

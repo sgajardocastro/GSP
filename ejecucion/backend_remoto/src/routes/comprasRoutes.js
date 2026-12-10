@@ -35,6 +35,12 @@ router.get('/ordenes/:id_oc', authOrFallback, (req, res) => comprasController.ge
 router.post('/ordenes', authOrFallback, (req, res) => comprasController.crearOrden(req, res));
 
 // =============================================================================
+// 3.1. MAESTRO DE PROVEEDORES CON MEMORIA (tcmp_proveedor)
+// =============================================================================
+router.get('/proveedores', authOrFallback, (req, res) => comprasController.getProveedores(req, res));
+router.post('/proveedores', authOrFallback, (req, res) => comprasController.upsertProveedor(req, res));
+
+// =============================================================================
 // 4. VISACIÓN MÓVIL DE GERENCIA (OMAR - WEB TOKEN DE 1 USO)
 // =============================================================================
 router.post('/ordenes/:id_oc/enviar-vb-omar', authOrFallback, (req, res) => comprasController.enviarVbOmar(req, res));

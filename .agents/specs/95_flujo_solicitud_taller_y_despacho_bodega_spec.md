@@ -124,3 +124,12 @@ stateDiagram-v2
 ## 5. Actualización v1.1 (REQ-1075 / 26-Oct-2026): Segregación de Valorización (`$ CLP`) entre Taller y Adquisiciones/Bodega
 - **Regla de Negocio:** El personal de Mantenimiento / Taller solicita repuestos por **ítem y cantidad**, sin digitar precios ni costos unitarios manuales. La asignación de valor unitario neto (`$ CLP`) y registro de factura/OC corresponde exclusivamente a **Adquisiciones / Bodega (`adquisiciones@arriendosanpablo.cl`)** al momento de la recepción.
 - **Implementación (`MantenimientoView.vue` y `TallerOtDetalleView.vue`):** Se elimina el input manual `Costo Unitario CLP (Neto)` en el formulario de solicitud/compra de taller (Web y PWA), manteniendo `costo_unitario: 0` por defecto desde Taller y mostrando aviso informativo de valorización centralizada en Adquisiciones/Bodega.
+
+
+---
+
+## 6. Actualización v1.2 (2026-12-10): Hitos Horarios, Entregas Parciales y Segregación de Solicitados vs Entregados (`TAL-01`)
+- **Columnas de Trazabilidad en `tmnt_ot_repuesto`:** `fecha_solicitud`, `id_user_solicita`, `fecha_primera_entrega`, `fecha_entrega`, `id_user_entrega` y `historial_entregas` (`JSONB`).
+- **Estado `PARCIAL`:** Si `despacharLineaOt` entrega una cantidad menor a `cantidad_solicitada` (y `cerrar_saldo_pendiente !== true`), la línea pasa a `PARCIAL`, acumula `cantidad_entregada`, **preserva intacta `cantidad_solicitada`** y registra cada hito en `historial_entregas`.
+- **Trigger `fn_chk_cierre_ot()`:** Evalúa `COALESCE(estado, 'SOLICITADO') IN ('SOLICITADO', 'PARCIAL', 'PENDIENTE')`.
+- **UI (`MantenimientoView.vue`, `TallerOtDetalleView.vue`, `DespachoConsumoView.vue`):** Columnas separadas `Cant. Solicitada` vs `Cant. Entregada`, hito horario de solicitud (Taller) vs hito horario de entrega (Bodega) con cálculo de tiempo de respuesta (SLA).

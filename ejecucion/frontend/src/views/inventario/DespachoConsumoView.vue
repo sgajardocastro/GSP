@@ -253,8 +253,10 @@
                   <tr class="bg-slate-950 text-slate-400 border-b border-slate-800 font-mono font-bold uppercase">
                     <th class="p-3">Insumo / Descripción</th>
                     <th class="p-3">Origen / Casillero</th>
-                    <th class="p-3 text-center">Cantidad</th>
-                    <th class="p-3 text-right">Costo Unitario</th>
+                    <th class="p-3 text-center">Solicitado</th>
+                    <th class="p-3 text-center">Entregado</th>
+                    <th class="p-3">Hitos (Solicitud / Entrega)</th>
+                    <th class="p-3 text-right">Costo Unit.</th>
                     <th class="p-3 text-right">Total Imputado</th>
                     <th class="p-3 text-center">Estado</th>
                     <th class="p-3 text-right">Acción</th>
@@ -280,8 +282,26 @@
                         📝 Compra Faena: {{ rep.numero_documento_compra || 'S/D' }}
                       </span>
                     </td>
-                    <td class="p-3 text-center text-white font-bold">
-                      {{ formatCantidad(rep.cantidad, rep.unidad_medida) }}
+                    <td class="p-3 text-center font-mono">
+                      <span v-if="rep.cantidad_solicitada > 0" class="text-amber-300 font-bold">
+                        {{ formatCantidad(rep.cantidad_solicitada, rep.unidad_medida) }}
+                      </span>
+                      <span v-else class="text-slate-500">—</span>
+                    </td>
+                    <td class="p-3 text-center font-mono">
+                      <span class="text-white font-bold">{{ formatCantidad(rep.cantidad_entregada ?? rep.cantidad, rep.unidad_medida) }}</span>
+                      <div v-if="rep.cantidad_solicitada > 0 && Number(rep.cantidad_entregada || 0) < Number(rep.cantidad_solicitada)" class="text-[10px] text-amber-400">
+                        Pend: {{ formatCantidad(Number(rep.cantidad_solicitada) - Number(rep.cantidad_entregada || 0), rep.unidad_medida) }}
+                      </div>
+                    </td>
+                    <td class="p-3 text-[10px] font-sans text-slate-300 space-y-0.5">
+                      <div v-if="rep.fecha_solicitud">
+                        <span class="text-amber-400 font-bold">Sol:</span> {{ formatDateShort(rep.fecha_solicitud) }} <span v-if="rep.nombre_solicita" class="text-slate-400">({{ rep.nombre_solicita }})</span>
+                      </div>
+                      <div v-if="rep.fecha_entrega">
+                        <span class="text-emerald-400 font-bold">Ent:</span> {{ formatDateShort(rep.fecha_entrega) }} <span v-if="rep.nombre_entrega" class="text-slate-400">({{ rep.nombre_entrega }})</span>
+                      </div>
+                      <span v-if="!rep.fecha_solicitud && !rep.fecha_entrega" class="text-slate-500">—</span>
                     </td>
                     <td class="p-3 text-right text-slate-300">
                       {{ formatCurrency(rep.costo_unitario) }}
@@ -294,22 +314,23 @@
                         :class="[
                           'px-2 py-0.5 rounded text-[10px] font-black uppercase border',
                           rep.estado === 'SOLICITADO' ? 'bg-amber-500/10 text-amber-400 border-amber-500/30 animate-pulse' :
+                          rep.estado === 'PARCIAL' ? 'bg-cyan-500/10 text-cyan-400 border-cyan-500/30' :
                           rep.estado === 'DEVUELTO' ? 'bg-purple-500/10 text-purple-400 border-purple-500/30' :
                           'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
                         ]"
                       >
-                        {{ rep.estado === 'SOLICITADO' ? '⏳ SOLICITADO' : (rep.estado || 'ENTREGADO') }}
+                        {{ rep.estado === 'SOLICITADO' ? '⏳ SOLICITADO' : rep.estado === 'PARCIAL' ? '📦 PARCIAL' : (rep.estado || 'ENTREGADO') }}
                       </span>
                     </td>
                     <td class="p-3 text-right">
                       <button
-                        v-if="rep.estado === 'SOLICITADO'"
+                        v-if="rep.estado === 'SOLICITADO' || rep.estado === 'PARCIAL'"
                         @click="abrirModalDespachoLinea(rep)"
                         class="px-2.5 py-1 rounded bg-amber-500 hover:bg-amber-400 text-slate-950 text-[10px] font-black uppercase tracking-wider whitespace-nowrap shadow-sm shadow-amber-500/20 flex items-center gap-1 ml-auto"
                         title="Realizar picking y despachar físicamente a la OT"
                       >
                         <Package class="w-3.5 h-3.5" />
-                        <span>Despachar</span>
+                        <span>{{ rep.estado === 'PARCIAL' ? 'Completar' : 'Despachar' }}</span>
                       </button>
                       <button
                         v-else-if="rep.origen_insumo === 'BODEGA_WMS' && rep.estado === 'ENTREGADO' && Number(rep.cantidad) > 0"
@@ -327,7 +348,7 @@
                   </tr>
 
                   <tr v-if="repuestosOtActual.length === 0">
-                    <td colspan="7" class="p-8 text-center text-slate-500 font-sans">
+                    <td colspan="9" class="p-8 text-center text-slate-500 font-sans">
                       <Package class="w-8 h-8 mx-auto mb-2 text-slate-600" />
                       <p class="font-bold text-white">No se han despachado repuestos a esta OT todavía.</p>
                       <p class="text-xs text-slate-400 mt-1">Presione el botón "+ Despachar Repuesto" para realizar picking desde pañol central.</p>
@@ -794,6 +815,10 @@
             step="1"
             class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-xs text-white font-mono focus:outline-none focus:border-amber-500"
           />
+          <label class="flex items-center gap-2 text-[11px] text-slate-300 mt-1 cursor-pointer">
+            <input type="checkbox" v-model="despachoLineaForm.cerrar_saldo_pendiente" class="rounded border-slate-700" />
+            <span>Dar por cerrada la solicitud con esta entrega (aunque sea parcial)</span>
+          </label>
         </div>
 
         <!-- Botones de Acción -->
@@ -1122,17 +1147,20 @@ const seleccionarProductoDespacho = async (prod) => {
   despachoForm.value.id_producto = prod.id
   despachoForm.value.cantidad = 1
 
-  // Buscar ubicaciones con stock para este producto
+  // Buscar ubicaciones con stock para este producto (WP-01: filtrado estricto por id_producto)
   try {
     const { data } = await apiAxios.get('/inventario/existencias', {
-      params: { id_producto: prod.id }
+      params: { id_producto: prod.id, estado_stock: 'LIBRE', solo_con_stock: true }
     })
     const existencias = data?.data || data || []
-    ubicacionesProducto.value = existencias.map(e => ({
-      id_ubicacion: e.id_ubicacion || e.id,
-      codigo_ubicacion: e.codigo_ubicacion || e.ubicacion_codigo || 'Pañol',
-      cantidad_fisica: Number(e.cantidad_fisica || e.stock_fisico || 0)
-    })).filter(u => u.cantidad_fisica > 0)
+    ubicacionesProducto.value = existencias
+      .filter(e => Number(e.id_producto) === Number(prod.id) && (e.estado_stock || 'LIBRE') === 'LIBRE')
+      .map(e => ({
+        id_ubicacion: Number(e.id_ubicacion),
+        codigo_ubicacion: e.codigo_ubicacion || e.ubicacion_codigo || 'Pañol',
+        cantidad_fisica: Number(e.cantidad_fisica || 0)
+      }))
+      .filter(u => u.id_ubicacion > 0 && u.cantidad_fisica > 0)
 
     if (ubicacionesProducto.value.length > 0) {
       despachoForm.value.id_ubicacion = ubicacionesProducto.value[0].id_ubicacion
@@ -1218,24 +1246,37 @@ const ejecutarDevolucion = async () => {
   }
 }
 
+const formatDateShort = (val) => {
+  if (!val) return '—'
+  const d = new Date(val)
+  if (isNaN(d.getTime())) return String(val)
+  return d.toLocaleString('es-CL', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+}
+
 const abrirModalDespachoLinea = async (rep) => {
   modalDespachoLineaTarget.value = rep
+  const sol = Number(rep.cantidad_solicitada || rep.cantidad || 1)
+  const ent = Number(rep.cantidad_entregada || 0)
   despachoLineaForm.value.id_ot_repuesto = rep.id_ot_repuesto
-  despachoLineaForm.value.cantidad_despachar = Number(rep.cantidad_solicitada || rep.cantidad || 1)
+  despachoLineaForm.value.cantidad_despachar = Math.max(0.1, sol - ent)
   despachoLineaForm.value.id_ubicacion = ''
+  despachoLineaForm.value.cerrar_saldo_pendiente = false
   ubicacionesLinea.value = []
   showDespachoLineaModal.value = true
 
   try {
     const { data } = await apiAxios.get('/inventario/existencias', {
-      params: { id_producto: rep.id_producto }
+      params: { id_producto: rep.id_producto, estado_stock: 'LIBRE', solo_con_stock: true }
     })
     const existencias = data?.data || data || []
-    ubicacionesLinea.value = existencias.map(e => ({
-      id_ubicacion: e.id_ubicacion || e.id,
-      codigo_ubicacion: e.codigo_ubicacion || e.ubicacion_codigo || 'Pañol Central',
-      cantidad_fisica: Number(e.cantidad_fisica || e.stock_fisico || 0)
-    })).filter(u => u.cantidad_fisica > 0)
+    ubicacionesLinea.value = existencias
+      .filter(e => Number(e.id_producto) === Number(rep.id_producto) && (e.estado_stock || 'LIBRE') === 'LIBRE')
+      .map(e => ({
+        id_ubicacion: Number(e.id_ubicacion),
+        codigo_ubicacion: e.codigo_ubicacion || e.ubicacion_codigo || 'Pañol Central',
+        cantidad_fisica: Number(e.cantidad_fisica || 0)
+      }))
+      .filter(u => u.id_ubicacion > 0 && u.cantidad_fisica > 0)
 
     if (ubicacionesLinea.value.length > 0) {
       despachoLineaForm.value.id_ubicacion = ubicacionesLinea.value[0].id_ubicacion
@@ -1252,7 +1293,8 @@ const ejecutarDespachoLinea = async () => {
     await apiAxios.post('/inventario/despacho-linea-ot', {
       id_ot_repuesto: despachoLineaForm.value.id_ot_repuesto,
       id_ubicacion: despachoLineaForm.value.id_ubicacion,
-      cantidad_despachar: despachoLineaForm.value.cantidad_despachar
+      cantidad_despachar: despachoLineaForm.value.cantidad_despachar,
+      cerrar_saldo_pendiente: Boolean(despachoLineaForm.value.cerrar_saldo_pendiente)
     })
     mostrarToast('Repuesto despachado exitosamente e imputado a la OT.')
     showDespachoLineaModal.value = false

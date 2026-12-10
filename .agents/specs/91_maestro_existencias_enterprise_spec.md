@@ -131,3 +131,13 @@ Sustituto formal y definitivo del antiguo drawer deslizante:
 | **TC-E04** | Erradicación del Drawer | Clic sobre una fila de producto | NO se abre cajón lateral. Se despliega el Modal Centrado 360° | **PASA** |
 | **TC-E05** | Trazabilidad Kardex | Clic en pestaña "Kardex" del modal | Consulta `/api/inventario/kardex` y renderiza la tabla inmutable con fecha y folios | **PASA** |
 | **TC-E06** | Impresión Térmica SKU | Clic en `[ Imprimir Etiqueta SKU ]` | Ventana emergente con etiqueta 50×30 mm, QR SVG legible y diálogo de impresión | **PASA** |
+
+
+---
+
+## 4. Actualización v1.1 (2026-12-10): Trazabilidad de Proveedor desde Maestro e Historial Completo de Movimientos (`BOD-04`, `BOD-06`)
+- **Ingreso / Alta con Proveedor (`ProductosView.vue` + `inventarioModel.js`):**
+  - El alta de producto (`showNuevoModal`) con stock inicial y el botón `[ + Registrar Ingreso / Compra ]` dentro del Modal Expediente 360° exigen y persisten `proveedor_o_origen` (autocompletado desde `GET /api/compras/proveedores`), `rut_proveedor`, `numero_factura`, `fecha_documento` y `costo_unitario_compra` en `tinv_recepcion` y `tinv_movimiento`.
+- **Historial Completo de Movimientos (Tab 3: Trazabilidad Kardex):**
+  - `GET /api/inventario/kardex` sin límite ciego de 150 cuando se consulta `id_producto`, soportando `flujo` (`TODOS` | `INGRESOS` | `SALIDAS`), `tipo_movimiento`, `fecha_desde`, `fecha_hasta` y `q`.
+  - La tabla exhibe: `Fecha / Hora`, `Flujo & Tipo`, `Factura / Doc / Folio`, `Proveedor / Destino OT`, `Valor Unit. Momento`, `PMP`, `Cantidad (+/-)`, `Saldo` y `Usuario & Observaciones/Motivo`, junto con totales de Ingresos y Salidas del producto.

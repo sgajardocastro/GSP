@@ -99,6 +99,7 @@
                 <th class="p-3">En Tránsito</th>
                 <th class="p-3">Disponible</th>
                 <th class="p-3 text-right">Valor PMP</th>
+                <th class="p-3 text-right">Acción</th>
               </tr>
             </thead>
             <tbody class="divide-y divide-slate-800/60 font-mono">
@@ -139,6 +140,16 @@
                 <td class="p-3 text-right text-emerald-400 font-bold">
                   ${{ Math.round(Number(e.valorizacion_total || (Number(e.pmp || 0) * Number(e.cantidad_fisica || 0)))).toLocaleString('es-CL') }}
                 </td>
+                <td class="p-3 text-right">
+                  <button
+                    v-if="(e.estado_stock || 'LIBRE') === 'LIBRE' && Number(e.cantidad_fisica) > 0"
+                    @click="abrirModalBajaDesdeFila(e)"
+                    class="px-2.5 py-1 rounded-lg bg-rose-500/15 hover:bg-rose-500/30 text-rose-300 border border-rose-500/30 text-[10px] font-bold uppercase whitespace-nowrap"
+                  >
+                    Rebajar Stock
+                  </button>
+                  <span v-else class="text-slate-600 text-[10px]">—</span>
+                </td>
               </tr>
             </tbody>
           </table>
@@ -163,40 +174,113 @@
 
       <div class="overflow-x-auto">
         <table class="w-full text-left border-collapse text-xs">
-          <thead>
-            <tr class="bg-slate-950 text-slate-400 border-b border-slate-800 font-mono font-bold uppercase">
-              <th class="p-3"># Acta</th>
-              <th class="p-3">Fecha</th>
-              <th class="p-3">Repuesto Insumo</th>
-              <th class="p-3">Ubicación Origen</th>
-              <th class="p-3">Cantidad Dada de Baja</th>
-              <th class="p-3">Motivo Tipificado</th>
-              <th class="p-3">Usuario Auditor</th>
-              <th class="p-3 text-right">Pérdida Contable</th>
-            </tr>
-          </thead>
-          <tbody class="divide-y divide-slate-800/60 font-mono">
-            <tr v-for="b in bajasLog" :key="b.id" class="hover:bg-slate-800/30 transition-colors">
-              <td class="p-3 font-bold text-amber-400">#{{ b.id }}</td>
-              <td class="p-3 text-slate-400 text-[11px]">{{ b.fecha }}</td>
-              <td class="p-3 font-sans">
-                <div class="font-bold text-white">{{ b.nombre }}</div>
-                <div class="text-[11px] text-slate-400 font-mono">{{ b.sku }}</div>
-              </td>
-              <td class="p-3 font-bold text-amber-300">📍 {{ b.ubicacion }}</td>
-              <td class="p-3 text-rose-400 font-black font-mono">−{{ b.cantidad }} UN</td>
-              <td class="p-3">
-                <span class="px-2 py-0.5 rounded bg-rose-500/10 text-rose-400 border border-rose-500/20 text-[10px] font-bold">
-                  {{ b.motivo }}
-                </span>
-              </td>
-              <td class="p-3 text-slate-300 text-[11px]">{{ b.usuario }}</td>
-              <td class="p-3 text-right text-rose-400 font-bold font-mono">
-                −${{ b.valor.toLocaleString('es-CL') }}
-              </td>
-            </tr>
-          </tbody>
-        </table>
+            <thead>
+              <tr class="bg-slate-950 text-slate-400 border-b border-slate-800 font-mono font-bold uppercase">
+                <th class="p-3"># Acta</th>
+                <th class="p-3">Fecha y Hora</th>
+                <th class="p-3">Repuesto / Insumo</th>
+                <th class="p-3">Ubicación Origen</th>
+                <th class="p-3">Cantidad Rebajada</th>
+                <th class="p-3">Motivo</th>
+                <th class="p-3">Ejecutado Por (Quién)</th>
+                <th class="p-3">Detalle / Justificación</th>
+                <th class="p-3 text-right">Impacto PMP</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-800/60 font-mono">
+              <tr v-for="b in bajasLog" :key="b.id" class="hover:bg-slate-800/30 transition-colors">
+                <td class="p-3 font-bold text-amber-400">#{{ b.documento_folio || b.id }}</td>
+                <td class="p-3 text-slate-400 text-[11px]">{{ formatDateCL(b.fecha_movimiento) }}</td>
+                <td class="p-3 font-sans">
+                  <div class="font-bold text-white">{{ b.producto_nombre }}</div>
+                  <div class="text-[11px] text-slate-400 font-mono">{{ b.sku }}</div>
+                </td>
+                <td class="p-3 font-bold text-amber-300">📍 {{ b.ubicacion_codigo }}</td>
+                <td class="p-3 text-rose-400 font-black font-mono">−{{ b.cantidad_rebajada }} {{ b.uom || 'UN' }}</td>
+                <td class="p-3">
+                  <span class="px-2 py-0.5 rounded bg-rose-500/10 text-rose-400 border border-rose-500/20 text-[10px] font-bold">
+                    {{ b.motivo_baja }}
+                  </span>
+                </td>
+                <td class="p-3 text-slate-200 text-[11px] font-sans font-bold">{{ b.usuario_nombre }}</td>
+                <td class="p-3 text-slate-400 text-[11px] font-sans max-w-xs truncate" :title="b.observaciones">{{ b.observaciones || '—' }}</td>
+                <td class="p-3 text-right text-rose-400 font-bold font-mono">
+                  −${{ Number(b.valor_total || 0).toLocaleString('es-CL') }}
+                </td>
+              </tr>
+              <tr v-if="!bajasLog.length">
+                <td colspan="9" class="p-8 text-center text-slate-500 font-sans italic">
+                  No se registran rebajas o bajas físicas en la bitácora.
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+    <!-- MODAL ENTERPRISE DE REBAJA / BAJA FÍSICA DE STOCK -->
+    <div v-if="showBajaModal" class="fixed inset-0 z-50 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-4" @click.self="showBajaModal = false">
+      <div class="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-xl p-6 space-y-4 shadow-2xl">
+        <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+          <div>
+            <h3 class="text-sm font-black uppercase text-white tracking-wider">Rebaja Física / Desincorporación de Stock</h3>
+            <p class="text-[11px] text-slate-400">Descuenta stock libre de casillero con trazabilidad inmutable en Kardex.</p>
+          </div>
+          <button @click="showBajaModal = false" class="text-slate-400 hover:text-white text-sm font-bold">✕</button>
+        </div>
+
+        <div class="space-y-3 text-xs">
+          <div>
+            <label class="block text-slate-400 font-bold uppercase mb-1">Existencia (Producto × Casillero Libre) *</label>
+            <select v-model="bajaForm.existenciaKey" @change="onSelectExistenciaBaja" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-mono text-xs">
+              <option value="" disabled>-- Seleccione existencia con stock disponible --</option>
+              <option v-for="ex in existenciasLibresConStock" :key="`${ex.id_producto}-${ex.id_ubicacion}`" :value="`${ex.id_producto}-${ex.id_ubicacion}`">
+                {{ ex.sku }} · {{ ex.producto_nombre }} | 📍 {{ ex.ubicacion_codigo }} (Disp: {{ ex.cantidad_fisica }} {{ ex.uom || 'UN' }})
+              </option>
+            </select>
+          </div>
+
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="block text-slate-400 font-bold uppercase mb-1">Cantidad a Rebajar *</label>
+              <input v-model.number="bajaForm.cantidad" type="number" min="0.01" :max="bajaForm.maxDisponible || 999999" step="any" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-mono" />
+              <div v-if="bajaForm.maxDisponible > 0" class="text-[10px] text-emerald-400 mt-1 font-mono">
+                Saldo en casillero: {{ bajaForm.maxDisponible }} {{ bajaForm.uom }}
+              </div>
+            </div>
+            <div>
+              <label class="block text-slate-400 font-bold uppercase mb-1">Motivo de Rebaja *</label>
+              <select v-model="bajaForm.motivo_baja" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white text-xs">
+                <option value="DANO_OPERACIONAL">Daño Operacional / Rotura</option>
+                <option value="VENCIMIENTO">Vencimiento / Caducidad</option>
+                <option value="OBSOLESCENCIA">Obsolescencia Técnica</option>
+                <option value="MERMA_EXTRAVIO">Merma / Extravío</option>
+                <option value="CONSUMO_INTERNO_TALLER">Consumo Interno Taller</option>
+                <option value="AJUSTE_DIFERENCIA">Ajuste por Diferencia Física</option>
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label class="block text-slate-400 font-bold uppercase mb-1">Detalle / Justificación Obligatoria *</label>
+            <textarea v-model="bajaForm.observaciones" rows="2" placeholder="Indique el motivo detallado de la rebaja..." class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white text-xs"></textarea>
+          </div>
+
+          <div v-if="bajaError" class="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-[11px] font-bold">
+            {{ bajaError }}
+          </div>
+        </div>
+
+        <div class="flex justify-end gap-2 pt-3 border-t border-slate-800">
+          <button @click="showBajaModal = false" class="px-4 py-2 rounded-xl text-xs font-bold text-slate-400 hover:text-white">Cancelar</button>
+          <button
+            @click="confirmarBajaStock"
+            :disabled="guardandoBaja || !bajaForm.id_producto || !bajaForm.id_ubicacion || bajaForm.cantidad <= 0 || !bajaForm.observaciones.trim()"
+            class="px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white font-black text-xs uppercase tracking-wider disabled:opacity-50"
+          >
+            {{ guardandoBaja ? 'Registrando...' : 'Confirmar Rebaja de Stock' }}
+          </button>
+        </div>
       </div>
     </div>
   </div>
@@ -221,11 +305,92 @@ const stockFilters = [
 ]
 
 const existencias = ref([])
+const bajasLog = ref([])
+const guardandoBaja = ref(false)
+const bajaError = ref('')
+const bajaForm = ref({
+  existenciaKey: '',
+  id_producto: null,
+  id_ubicacion: null,
+  cantidad: 1,
+  maxDisponible: 0,
+  uom: 'UN',
+  motivo_baja: 'DANO_OPERACIONAL',
+  observaciones: ''
+})
 
-const bajasLog = ref([
-  { id: 'BAJA-2026-004', fecha: '11-10-2026 15:40', sku: 'GSP-000977', nombre: 'Ampolleta H4 24V 75/70W', ubicacion: 'E3-B2', cantidad: 2, motivo: 'DAÑO_OPERACIONAL', usuario: 'supervisor.aprob', valor: 5800 },
-  { id: 'BAJA-2026-003', fecha: '08-10-2026 11:20', sku: 'GSP-000618', nombre: 'Grasa multipropósito EP2 (Balde)', ubicacion: 'PAÑOL', cantidad: 1, motivo: 'VENCIMIENTO', usuario: 'supervisor.aprob', valor: 75600 }
-])
+const existenciasLibresConStock = computed(() =>
+  existencias.value.filter(e => (e.estado_stock || 'LIBRE') === 'LIBRE' && Number(e.cantidad_fisica) > 0)
+)
+
+const formatDateCL = (val) => {
+  if (!val) return '—'
+  const d = new Date(val)
+  if (isNaN(d.getTime())) return String(val)
+  return d.toLocaleString('es-CL', { dateStyle: 'short', timeStyle: 'short' })
+}
+
+const onSelectExistenciaBaja = () => {
+  const found = existenciasLibresConStock.value.find(e => `${e.id_producto}-${e.id_ubicacion}` === bajaForm.value.existenciaKey)
+  if (found) {
+    bajaForm.value.id_producto = Number(found.id_producto)
+    bajaForm.value.id_ubicacion = Number(found.id_ubicacion)
+    bajaForm.value.maxDisponible = Number(found.cantidad_fisica)
+    bajaForm.value.uom = found.uom || 'UN'
+    bajaForm.value.cantidad = Math.min(1, Number(found.cantidad_fisica))
+  }
+}
+
+const abrirModalBajaDesdeFila = (e) => {
+  bajaError.value = ''
+  bajaForm.value = {
+    existenciaKey: `${e.id_producto}-${e.id_ubicacion}`,
+    id_producto: Number(e.id_producto),
+    id_ubicacion: Number(e.id_ubicacion),
+    cantidad: 1,
+    maxDisponible: Number(e.cantidad_fisica),
+    uom: e.uom || 'UN',
+    motivo_baja: 'DANO_OPERACIONAL',
+    observaciones: ''
+  }
+  showBajaModal.value = true
+}
+
+const cargarExistenciasYBajas = async () => {
+  try {
+    const [resEx, resBajas] = await Promise.all([
+      apiAxios.get('/inventario/existencias'),
+      apiAxios.get('/inventario/bajas')
+    ])
+    const dataEx = resEx.data?.data || resEx.data
+    if (Array.isArray(dataEx)) existencias.value = dataEx
+    const dataBajas = resBajas.data?.data || resBajas.data
+    if (Array.isArray(dataBajas)) bajasLog.value = dataBajas
+  } catch (err) {
+    console.error('Error cargando existencias y bajas:', err)
+  }
+}
+
+const confirmarBajaStock = async () => {
+  bajaError.value = ''
+  guardandoBaja.value = true
+  try {
+    await apiAxios.post('/inventario/bajas', {
+      id_producto: bajaForm.value.id_producto,
+      id_ubicacion: bajaForm.value.id_ubicacion,
+      cantidad: bajaForm.value.cantidad,
+      motivo_baja: bajaForm.value.motivo_baja,
+      observaciones: bajaForm.value.observaciones
+    })
+    showBajaModal.value = false
+    await cargarExistenciasYBajas()
+    activeTab.value = 'bajas'
+  } catch (err) {
+    bajaError.value = err.response?.data?.error || err.message || 'Error al registrar la rebaja de stock'
+  } finally {
+    guardandoBaja.value = false
+  }
+}
 
 const filteredExistencias = computed(() => {
   let list = existencias.value
@@ -250,13 +415,5 @@ const totalValorizado = computed(() => {
   }, 0)
 })
 
-onMounted(async () => {
-  try {
-    const res = await apiAxios.get('/inventario/existencias')
-    const data = res.data?.data || res.data
-    if (Array.isArray(data)) {
-      existencias.value = data
-    }
-  } catch (err) {}
-})
+onMounted(cargarExistenciasYBajas)
 </script>

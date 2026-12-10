@@ -588,3 +588,12 @@ Para migrar la planilla `Inventario actualizado de bodega al 08-07-2026.xlsx` (2
 
 > *Especificación canónica aprobada y sincronizada con la Maqueta Web `maqueta_inventario_gsp.html` en conformidad con la Constitución Spec-Driven de Grúas San Pablo.*  
 > *Sustituye en su totalidad las versiones previas de Spec 48, Spec 17 y Spec 18.*
+
+
+---
+
+## Actualización v3.1 (2026-12-10): Flujo Real de Rebajas Físicas y Trazabilidad Inmutable (`BOD-01`, `BOD-02`)
+- **Endpoints Oficiales:**
+  - `POST /api/inventario/bajas`: Descuenta atómicamente `tinv_stock` (`estado_stock = 'LIBRE'`) e inserta asiento inmutable en `tinv_movimiento` (`tipo_movimiento = 'BAJA_INVENTARIO'`, `documento_tipo = 'ACTA_BAJA'`, `documento_folio = 'BAJA-YYMM-XXXX'`), registrando `id_usuario`, `usuario_registro`, `cantidad` (negativa), `fecha_movimiento`, `motivo_baja` (`DANO_OPERACIONAL`, `VENCIMIENTO`, `OBSOLESCENCIA`, `MERMA_EXTRAVIO`, `CONSUMO_INTERNO_TALLER`, `AJUSTE_DIFERENCIA`) y `observaciones`.
+  - `GET /api/inventario/bajas`: Lista la bitácora real desde `tinv_movimiento` con `JOIN tinv_producto`, `JOIN tinv_ubicacion` y `LEFT JOIN tsec_users`.
+- **UI (`ExistenciasYBajasView.vue`):** Erradicación de `bajasLog` mockeado, implementación de modal centrado de rebaja física por existencia/casillero y bitácora auditable con usuario, cantidad, fecha, motivo y detalle.

@@ -1636,3 +1636,16 @@ Actualmente la visita a terreno se puede crear desde el comercial. Esto no es co
 
 
 
+* [x] **136. `[REQ-1184]` [Inventario WMS & Taller Mantenimiento — Mejoras Integrales 13 Puntos] Fix Crítico Error Stock en Rebajas/Despachos, Trazabilidad Proveedores/Compras/Kardex, Conexión Solicitud-Entrega OT, Edición Ítems, Pautas KM, Horómetros Manuales, Reasignación Mecánico y Certificados Operabilidad [Backend, Web & PWA / DEV / IMPLEMENTADO EN CÓDIGO - 10-Dic-2026]:**
+  - **1. Bodega (`WP-01`, `WP-02`, `WP-03` — Specs `48`, `87`, `90`, `91`, `92`, `93`):**
+    - Fix crítico en `GET /api/inventario/existencias` (`inventarioController.js`, `inventarioModel.js` & `DespachoConsumoView.vue`) aplicando filtro estricto por `id_producto` y `solo_con_stock` para erradicar el falso `STOCK_INSUFICIENTE`.
+    - Flujo real de rebajas físicas (`POST /api/inventario/bajas`, `GET /api/inventario/bajas` y modal en `ExistenciasYBajasView.vue`) con registro de usuario, cantidad, fecha y motivo, erradicando `bajasLog` mockeado.
+    - Maestro de proveedores con memoria automática (`tcmp_proveedor`, `GET/POST /api/compras/proveedores` y autocompletado en `ComprasOcView.vue` y `RecepcionMaterialesView.vue`).
+    - Trazabilidad completa de compras (N° factura, proveedor, fecha, valor unitario del momento vs PMP), alta/ingreso con proveedor desde Maestro (`ProductosView.vue`) e historial completo de movimientos sin tope ciego de 150.
+  - **2. Taller (`WP-04` a `WP-09` — Specs `67`, `79`, `95`, `96`, `97`):**
+    - Conexión solicitud ↔ entrega de repuestos (`tmnt_ot_repuesto` con `fecha_solicitud`, `fecha_entrega`, `id_user_solicita`, `id_user_entrega`, `historial_entregas`, estado `PARCIAL` y separación estricta de `Solicitado` vs `Entregado` en `MantenimientoView.vue`, `TallerOtDetalleView.vue` y `DespachoConsumoView.vue`).
+    - Edición (`PUT`) y eliminación (`DELETE`) de ítems de OT (actividades, repuestos, HH y servicios externos) en `MantenimientoView.vue` y `TallerOtDetalleView.vue`.
+    - Pautas preventivas por kilómetros (`PMK10000`, `PMK20000`, `PMK40000`, `PMK80000`) además de horas en `MantenimientoView.vue` y `mantenimientoModel.js`.
+    - Actualización manual de horómetros y odómetros por Jefes de Taller (`PUT /api/mantenimiento/equipo/:id/medidores`, `tmnt_equipo_medidor_log`) desde Radar de Flota y Hoja de Vida.
+    - Inclusión de `Observación de Asignación / Instrucciones Técnicas` en OT PDF impresa (`#printable-pauta-ot`) y cambio de mecánico con motivo obligatorio (`tmnt_ot_asignacion_log`).
+    - Base completa de Certificados de Mantención y Operabilidad (`tmnt_certificado_operabilidad`, endpoints y modales en `MantenimientoView.vue` y `HojaVidaEquipoView.vue`; pendiente ajuste visual contra muestra del cliente).

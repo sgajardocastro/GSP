@@ -53,6 +53,8 @@ router.post('/productos', authOrFallback, (req, res) => inventarioController.cre
 // 3. EXISTENCIAS & STOCK
 // =============================================================================
 router.get('/existencias', authOrFallback, (req, res) => inventarioController.getExistencias(req, res));
+router.get('/bajas', authOrFallback, (req, res) => inventarioController.getBajas(req, res));
+router.post('/bajas', authOrFallback, (req, res) => inventarioController.crearBaja(req, res));
 router.get('/alertas/reposicion', authOrFallback, (req, res) => inventarioController.getAlertasReposicion(req, res));
 router.get('/alertas/quiebres', authOrFallback, (req, res) => inventarioController.getAlertasReposicion(req, res));
 

@@ -124,3 +124,11 @@ Permite a pañol recibir materiales no utilizados en faena o taller (ej. metros 
 3. **Atomicidad Transaccional:** Todo despacho desde Bodega WMS debe disminuir el stock físico en `tinv_stock`, insertar una fila `SALIDA_OT` en `tinv_movimiento` e imputar el insumo en `tmnt_ot_repuesto`.
 4. **Trazabilidad de Devolución:** Toda devolución debe reintegrar el stock físico a la ubicación seleccionada, registrar `DEVOLUCION_OT` en Kardex y rebajar el costo total acumulado de la OT.
 5. **Zero Compile Errors:** Compilación limpia de Vite (`npm run build:dev`) y respuesta HTTP 200 OK en `https://servidor.leanglobal.cl/lg-gsp-dev/#/inventario/despacho`.
+
+
+---
+
+## 5. Actualización v1.1 (2026-12-10): Filtrado Determinista de Existencias por Producto en Despacho (`BOD-01`)
+- **Causa Raíz Resuelta:** `GET /api/inventario/existencias` en `inventarioController.js` e `inventarioModel.js` no aplicaba `req.query.id_producto`, devolviendo ubicaciones de otros productos y provocando falsos errores `STOCK_INSUFICIENTE` al despachar o rebajar.
+- **Contrato Backend:** `getExistencias(empresaId, filtros)` acepta `id_producto` y `solo_con_stock` (`true` filtra `s.cantidad_fisica > 0`).
+- **Contrato Frontend (`DespachoConsumoView.vue`):** `seleccionarProductoDespacho` y `abrirModalDespachoLinea` envían `{ id_producto, estado_stock: 'LIBRE', solo_con_stock: true }`, validan defensivamente `Number(e.id_producto) === Number(prodId)` y mapean estrictamente `id_ubicacion: Number(e.id_ubicacion)`.

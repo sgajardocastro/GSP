@@ -774,13 +774,26 @@
               </div>
               <div class="font-bold text-white text-xs">{{ rep.descripcion_material }}</div>
               <div class="text-slate-400 text-[11px] font-mono">
-                {{ Number(rep.cantidad || 0).toLocaleString('es-CL', { maximumFractionDigits: 2 }) }} {{ rep.unidad_medida }} · ${{ Number(rep.costo_unitario || 0).toLocaleString('es-CL') }} c/u
+                <span v-if="rep.cantidad_solicitada > 0" class="text-amber-300">Sol: {{ rep.cantidad_solicitada }}</span>
+                <span v-if="rep.cantidad_solicitada > 0"> · </span>
+                <span class="text-emerald-300">Ent: {{ rep.cantidad_entregada ?? (rep.origen_insumo === 'COMPRA_DIRECTA' ? rep.cantidad : 0) }} {{ rep.unidad_medida }}</span>
+              </div>
+              <div v-if="rep.fecha_solicitud || rep.fecha_entrega" class="text-[10px] text-slate-400">
+                <span v-if="rep.fecha_solicitud">Sol: {{ new Date(rep.fecha_solicitud).toLocaleString('es-CL', { dateStyle: 'short', timeStyle: 'short' }) }}</span>
+                <span v-if="rep.fecha_entrega"> · Ent: {{ new Date(rep.fecha_entrega).toLocaleString('es-CL', { dateStyle: 'short', timeStyle: 'short' }) }}</span>
               </div>
             </div>
-            <div class="text-right">
+            <div class="text-right space-y-1">
               <div class="font-mono text-emerald-400 font-bold">
                 ${{ Number(rep.costo_total || 0).toLocaleString('es-CL') }}
               </div>
+              <button
+                v-if="otDetalle?.ot?.estado !== 'CERRADA' && otDetalle?.ot?.estado !== 'ANULADA' && (rep.estado === 'SOLICITADO' || rep.origen_insumo === 'COMPRA_DIRECTA')"
+                @click="eliminarMaterialPwa(rep)"
+                class="px-2 py-0.5 rounded bg-rose-500/20 text-rose-300 border border-rose-500/30 text-[10px] font-bold"
+              >
+                Eliminar
+              </button>
             </div>
           </div>
         </div>
@@ -1852,6 +1865,16 @@ const formatFechaCorta = (isoStr) => {
     const d = new Date(isoStr)
     return d.toLocaleDateString('es-CL', { day: '2-digit', month: '2-digit', year: 'numeric' })
   } catch { return '' }
+}
+
+const eliminarMaterialPwa = async (rep) => {
+  if (!confirm(`¿Eliminar "${rep.descripcion_material}" de la OT?`)) return
+  try {
+    await api.delete(`/mantenimiento/materiales/${rep.id_ot_repuesto}`)
+    await cargarDetalleOt()
+  } catch (err) {
+    alert(err.response?.data?.error || 'No se pudo eliminar el ítem')
+  }
 }
 
 const cargarDetalleOt = async () => {

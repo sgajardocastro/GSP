@@ -82,3 +82,21 @@ Actualizar la tabla de OTs con las siguientes columnas:
     5. `sistemas_seguridad_ok`: Sistemas de seguridad operativos (LMI/PAT, fin de carrera / anti-two-block, luces y alarmas).
   - **Evidencias Fotográficas de Salida (`fotos_salida`):** Carga de fotografías de entrega/tablero final persistidas dentro del JSONB `checklist_liberacion` en `tmnt_ot_cierre`.
   - **Estado Resultante del Activo, Diagnóstico/Observación Final y Firma PIN FES (4 dígitos).**
+
+
+---
+
+## 4. Actualización v1.1 (2026-12-10): Edición y Eliminación Controlada de Ítems en OT (`TAL-02`)
+- **Rutas `PUT` en `mantenimientoRoutes.js`:** `/actividades/:idActividad`, `/materiales/:idRepuesto`, `/hh/:idHh`, `/servicios-externos/:idServicioExt` (complementando los `DELETE` existentes).
+- **Reglas en `tmnt_ot_repuesto`:**
+  - `COMPRA_DIRECTA` o `BODEGA_WMS` en estado `SOLICITADO`: edición y eliminación directa sin tocar Kardex.
+  - `BODEGA_WMS` con `cantidad_entregada > 0`: `PUT` solo permite ajustar `cantidad_solicitada >= cantidad_entregada`; `DELETE` reintegra stock a `tinv_stock` y registra `DEVOLUCION_OT` en `tinv_movimiento`.
+  - OTs `CERRADA` o `ANULADA` permanecen inmutables (`HTTP 422`).
+- **UI (`MantenimientoView.vue` y `TallerOtDetalleView.vue`):** Columna `Acciones` con `[Editar]` y `[Eliminar]` en actividades, repuestos, HH y servicios externos.
+
+---
+
+## 5. Actualización v1.2 (2026-12-10): Cambio de Asignación de Mecánico con Registro y Motivo (`TAL-07`)
+- **Tabla `tmnt_ot_asignacion_log`:** Registra `id_ot`, `id_tecnico_anterior`, `nombre_tecnico_anterior`, `id_tecnico_nuevo`, `nombre_tecnico_nuevo`, `id_user_reasigna`, `nombre_user_reasigna`, `motivo` (obligatorio) y `fecha_cambio`.
+- **Endpoint:** `PUT /api/mantenimiento/ots/:id/reasignar-mecanico`.
+- **UI (`MantenimientoView.vue`):** Botón `[Cambiar]` junto al mecánico en el header del modal de OT, abriendo modal con selector de nuevo mecánico, motivo obligatorio e historial de reasignaciones.

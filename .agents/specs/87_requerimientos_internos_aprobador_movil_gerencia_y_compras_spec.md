@@ -168,3 +168,14 @@ Para cumplir el compromiso de cerrar el módulo de adquisiciones esta semana:
      * **Semáforo Match de 3 Vías:** `① OC Autorizada` + `② Recepción Bodega WMS (tinv_recepcion)` + `③ Factura Compra DTE en Laudus`.
      * **Ficha Lista para Laudus:** Despliega `Empresa Holding (RUT)`, `Proveedor (RUT)`, `Cuenta Contable Laudus (Código + Nombre)`, `Centro de Costo Laudus`, `Monto Neto / IVA / Total`, botón `[ 📋 Copiar Imputación ]` y exportación **`[ 📥 Exportar Sábana Laudus (.xlsx) ]`**.
      * **Registro de Factura DTE y Folio Laudus (`POST /api/compras/ordenes/:id_oc/sincronizar-its-laudus`):** Captura de `folio_laudus_oc`, `folio_dte_factura_compra`, `fecha_factura_dte`, `codigo_cuenta_laudus` y `centro_costo_laudus`, cambiando el estado a `FACTURADA_LAUDUS` e inyectando el costo neto en el ITS si tiene OT vinculada.
+
+
+---
+
+### 4.3.1. Maestro Persistente de Proveedores con Memoria Automática (`tcmp_proveedor`) — Actualización 2026-12-10 (`BOD-03`)
+- **Tabla Canónica:** `tcmp_proveedor` (`id_proveedor`, `id_empresa`, `rut_proveedor`, `rut_normalizado` UNIQUE, `razon_social`, `giro`, `contacto_nombre`, `email`, `telefono`, `direccion`, `condicion_pago_default`, `ultima_compra_at`).
+- **Endpoints:**
+  - `GET /api/compras/proveedores?q=`: Búsqueda predictiva por RUT o Razón Social ordenada por `ultima_compra_at DESC`.
+  - `POST /api/compras/proveedores`: Upsert explícito de proveedor por `rut_normalizado`.
+- **Memoria Automática:** `comprasModel.crearOrden` ejecuta `upsertProveedor` dentro de la misma transacción y vincula `id_empresa_proveedor` en `tcmp_orden_compra`.
+- **Frontend (`ComprasOcView.vue`):** Autocompletado en vivo en el modal de emisión de OC y sugerencia en Solicitud de Pedido; al seleccionar o digitar un RUT conocido, precarga Razón Social, Contacto, Email, Teléfono y Condición de Pago.

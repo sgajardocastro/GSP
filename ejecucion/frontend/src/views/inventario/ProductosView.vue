@@ -455,43 +455,99 @@
             </div>
           </div>
 
-          <!-- TAB 3: KARDEX TRAZABILIDAD -->
+          <!-- TAB 3: KARDEX TRAZABILIDAD (HISTORIAL COMPLETO INGRESOS Y SALIDAS) -->
           <div v-if="activeModalTab === 'kardex'" class="space-y-3">
-            <div v-if="loadingKardex" class="p-8 text-center text-xs text-slate-400">
-              Cargando movimientos Kardex desde la base de datos...
+            <!-- Totales y Filtros -->
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-2 text-xs">
+              <div class="bg-emerald-500/10 border border-emerald-500/20 rounded-xl p-2.5 flex justify-between items-center">
+                <span class="text-emerald-300 font-bold uppercase text-[10px]">Total Ingresos</span>
+                <span class="font-mono font-black text-emerald-400">+{{ totalIngresosKardex }} {{ selectedProduct.uom || 'UN' }}</span>
+              </div>
+              <div class="bg-amber-500/10 border border-amber-500/20 rounded-xl p-2.5 flex justify-between items-center">
+                <span class="text-amber-300 font-bold uppercase text-[10px]">Total Salidas / Bajas</span>
+                <span class="font-mono font-black text-amber-400">-{{ totalSalidasKardex }} {{ selectedProduct.uom || 'UN' }}</span>
+              </div>
+              <div class="bg-slate-950 border border-slate-800 rounded-xl p-2.5 flex justify-between items-center">
+                <span class="text-slate-400 font-bold uppercase text-[10px]">Movimientos Registrados</span>
+                <span class="font-mono font-black text-white">{{ kardexFiltradoProducto.length }}</span>
+              </div>
             </div>
-            <div v-else-if="kardexList.length > 0" class="rounded-xl border border-slate-800 overflow-hidden">
+
+            <div class="flex flex-wrap gap-2 items-center bg-slate-950/60 p-2.5 rounded-xl border border-slate-800 text-xs">
+              <div class="flex rounded-lg overflow-hidden border border-slate-700">
+                <button
+                  v-for="fl in [{k:'TODOS',l:'Todos'},{k:'INGRESOS',l:'Ingresos (+)'},{k:'SALIDAS',l:'Salidas (-)'}]"
+                  :key="fl.k"
+                  @click="filtroKardexFlujo = fl.k"
+                  :class="['px-2.5 py-1 text-[10px] font-bold uppercase', filtroKardexFlujo === fl.k ? 'bg-amber-500 text-slate-950' : 'bg-slate-900 text-slate-400 hover:text-white']"
+                >
+                  {{ fl.l }}
+                </button>
+              </div>
+              <input
+                v-model="filtroKardexBusqueda"
+                type="text"
+                placeholder="Filtrar por factura, proveedor, OT o motivo..."
+                class="flex-1 min-w-[180px] bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1 text-xs text-white focus:border-amber-500 outline-none"
+              />
+              <input v-model="filtroKardexDesde" type="date" class="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-white font-mono" title="Desde" />
+              <input v-model="filtroKardexHasta" type="date" class="bg-slate-900 border border-slate-700 rounded-lg px-2 py-1 text-[11px] text-white font-mono" title="Hasta" />
+            </div>
+
+            <div v-if="loadingKardex" class="p-8 text-center text-xs text-slate-400">
+              Cargando historial completo de movimientos desde la base de datos...
+            </div>
+            <div v-else-if="kardexFiltradoProducto.length > 0" class="rounded-xl border border-slate-800 overflow-x-auto max-h-[38vh]">
               <table class="w-full text-left border-collapse text-xs">
-                <thead>
-                  <tr class="bg-slate-950 text-slate-400 border-b border-slate-800 font-mono uppercase text-[11px]">
-                    <th class="p-3">Fecha</th>
-                    <th class="p-3">Tipo Operación</th>
-                    <th class="p-3">Documento / Folio</th>
-                    <th class="p-3 text-right">Cantidad</th>
-                    <th class="p-3 text-right">Saldo</th>
-                    <th class="p-3">Observaciones</th>
+                <thead class="sticky top-0 bg-slate-950 z-10">
+                  <tr class="text-slate-400 border-b border-slate-800 font-mono uppercase text-[10px]">
+                    <th class="p-2.5">Fecha</th>
+                    <th class="p-2.5">Tipo Operación</th>
+                    <th class="p-2.5">Factura / Doc / Folio</th>
+                    <th class="p-2.5">Proveedor / Destino OT</th>
+                    <th class="p-2.5 text-right">Valor Unit. Momento</th>
+                    <th class="p-2.5 text-right">Cantidad</th>
+                    <th class="p-2.5 text-right">Saldo</th>
+                    <th class="p-2.5">Usuario & Observaciones</th>
                   </tr>
                 </thead>
                 <tbody class="divide-y divide-slate-800/80 font-mono">
-                  <tr v-for="k in kardexList" :key="k.id_movimiento || k.id" class="hover:bg-slate-800/40">
-                    <td class="p-3 text-slate-400">{{ k.fecha_movimiento ? new Date(k.fecha_movimiento).toLocaleString('es-CL', { dateStyle: 'short', timeStyle: 'short' }) : '—' }}</td>
-                    <td class="p-3">
-                      <span :class="['px-2 py-0.5 rounded text-[10px] font-bold uppercase', k.tipo_movimiento?.includes('RECEPCION') || k.tipo_movimiento?.includes('ENTRADA') ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' : k.tipo_movimiento?.includes('SALIDA') ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30' : 'bg-slate-800 text-slate-300']">
+                  <tr v-for="k in kardexFiltradoProducto" :key="k.id_movimiento || k.id" class="hover:bg-slate-800/40">
+                    <td class="p-2.5 text-slate-400 whitespace-nowrap">{{ k.fecha_movimiento ? new Date(k.fecha_movimiento).toLocaleString('es-CL', { dateStyle: 'short', timeStyle: 'short' }) : '—' }}</td>
+                    <td class="p-2.5 whitespace-nowrap">
+                      <span :class="['px-2 py-0.5 rounded text-[10px] font-bold uppercase', Number(k.cantidad) >= 0 ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' : 'bg-amber-500/20 text-amber-400 border border-amber-500/30']">
                         {{ k.tipo_movimiento }}
                       </span>
                     </td>
-                    <td class="p-3 text-white font-bold">{{ k.documento_folio || k.documento_tipo || '—' }}</td>
-                    <td class="p-3 text-right font-black" :class="Number(k.cantidad) >= 0 ? 'text-emerald-400' : 'text-rose-400'">
+                    <td class="p-2.5 text-white font-bold whitespace-nowrap">
+                      <div v-if="k.numero_factura" class="text-emerald-400">FACT {{ k.numero_factura }}</div>
+                      <div class="text-[11px]">{{ k.documento_folio || k.documento_tipo || '—' }}</div>
+                    </td>
+                    <td class="p-2.5 font-sans text-slate-200">
+                      <div v-if="k.proveedor_nombre" class="font-bold text-white">{{ k.proveedor_nombre }}</div>
+                      <div v-if="k.rut_proveedor" class="text-[10px] text-slate-400 font-mono">{{ k.rut_proveedor }}</div>
+                      <span v-if="!k.proveedor_nombre" class="text-slate-500 text-[11px]">{{ k.ubicacion_codigo || '—' }}</span>
+                    </td>
+                    <td class="p-2.5 text-right whitespace-nowrap">
+                      <div class="text-amber-300 font-bold">${{ Math.round(Number(k.costo_unitario_compra || k.costo_unitario_pmp || 0)).toLocaleString('es-CL') }}</div>
+                      <div v-if="k.costo_unitario_compra && Number(k.costo_unitario_compra) !== Number(k.costo_unitario_pmp)" class="text-[9px] text-slate-400">
+                        PMP: ${{ Math.round(Number(k.costo_unitario_pmp || 0)).toLocaleString('es-CL') }}
+                      </div>
+                    </td>
+                    <td class="p-2.5 text-right font-black whitespace-nowrap" :class="Number(k.cantidad) >= 0 ? 'text-emerald-400' : 'text-rose-400'">
                       {{ Number(k.cantidad) >= 0 ? '+' : '' }}{{ k.cantidad }}
                     </td>
-                    <td class="p-3 text-right text-slate-200 font-bold">{{ k.stock_posterior || k.saldo || '—' }}</td>
-                    <td class="p-3 text-slate-400 truncate max-w-xs">{{ k.observaciones || 'Sin observaciones' }}</td>
+                    <td class="p-2.5 text-right text-slate-200 font-bold">{{ k.stock_posterior ?? k.saldo ?? '—' }}</td>
+                    <td class="p-2.5 font-sans text-slate-300 max-w-xs">
+                      <div class="text-[10px] text-slate-400 font-bold">{{ k.usuario_registro || 'Sistema' }} <span v-if="k.motivo_baja" class="text-rose-400">· {{ k.motivo_baja }}</span></div>
+                      <div class="truncate text-[11px]" :title="k.observaciones">{{ k.observaciones || 'Sin observaciones' }}</div>
+                    </td>
                   </tr>
                 </tbody>
               </table>
             </div>
             <div v-else class="p-8 text-center text-xs text-slate-500 italic bg-slate-950/60 rounded-xl border border-slate-800">
-              No registra movimientos recientes en Kardex.
+              No registra movimientos con los filtros seleccionados.
             </div>
           </div>
 
@@ -516,13 +572,21 @@
         </div>
 
         <!-- Footer Modal con Acciones -->
-        <div class="p-4 border-t border-slate-800 bg-slate-950/80 flex items-center justify-between">
-          <button
-            @click="imprimirEtiquetaRepuesto(selectedProduct)"
-            class="bg-amber-500 hover:bg-amber-400 text-slate-950 font-black px-4 py-2 rounded-xl text-xs uppercase tracking-wider flex items-center gap-2 shadow-lg shadow-amber-500/20 transition-all"
-          >
-            <Tag class="w-4 h-4" /> Imprimir Etiqueta SKU Adhesiva (50×30 mm)
-          </button>
+        <div class="p-4 border-t border-slate-800 bg-slate-950/80 flex items-center justify-between gap-2 flex-wrap">
+          <div class="flex items-center gap-2">
+            <button
+              @click="imprimirEtiquetaRepuesto(selectedProduct)"
+              class="bg-amber-500 hover:bg-amber-400 text-slate-950 font-black px-4 py-2 rounded-xl text-xs uppercase tracking-wider flex items-center gap-2 shadow-lg shadow-amber-500/20 transition-all"
+            >
+              <Tag class="w-4 h-4" /> Imprimir Etiqueta SKU Adhesiva (50×30 mm)
+            </button>
+            <button
+              @click="abrirModalIngresoDesdeMaestro"
+              class="bg-emerald-500/15 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/30 font-black px-4 py-2 rounded-xl text-xs uppercase tracking-wider flex items-center gap-1.5 transition-all"
+            >
+              <Plus class="w-4 h-4" /> Registrar Ingreso / Compra
+            </button>
+          </div>
           <button
             @click="cerrarModal"
             class="bg-slate-800 hover:bg-slate-700 text-slate-300 px-5 py-2 rounded-xl text-xs font-bold transition-all"
@@ -532,6 +596,141 @@
         </div>
       </div>
     </div>
+
+    <!-- MODAL NUEVO PRODUCTO CON INGRESO INICIAL Y PROVEEDOR -->
+    <div v-if="showNuevoModal" class="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4" @click.self="showNuevoModal = false">
+      <div class="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-2xl p-6 space-y-4 shadow-2xl max-h-[90vh] overflow-y-auto">
+        <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+          <h3 class="text-sm font-black uppercase text-white tracking-wider">Nuevo Producto en Maestro de Existencias</h3>
+          <button @click="showNuevoModal = false" class="text-slate-400 hover:text-white">✕</button>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+          <div class="md:col-span-2">
+            <label class="block text-slate-400 font-bold uppercase mb-1">Nombre del Repuesto / Producto *</label>
+            <input v-model="nuevoProdForm.nombre" type="text" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white" />
+          </div>
+          <div>
+            <label class="block text-slate-400 font-bold uppercase mb-1">Familia *</label>
+            <select v-model="nuevoProdForm.familia" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white">
+              <option value="Filtros">Filtros</option>
+              <option value="Aceites y Lubricantes">Aceites y Lubricantes</option>
+              <option value="Repuestos Taller Mecánico">Repuestos Taller Mecánico</option>
+              <option value="Repuestos Eléctricos">Repuestos Eléctricos</option>
+              <option value="Material de Desgaste">Material de Desgaste</option>
+              <option value="Neumaticos">Neumáticos</option>
+              <option value="Herramientas">Herramientas</option>
+              <option value="EPP">EPP</option>
+              <option value="Materiales Varios">Materiales Varios</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-slate-400 font-bold uppercase mb-1">Unidad de Medida</label>
+            <select v-model="nuevoProdForm.unidad_medida_base" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-mono">
+              <option value="UN">UN</option>
+              <option value="L">L</option>
+              <option value="kg">kg</option>
+              <option value="m">m</option>
+              <option value="PAR">PAR</option>
+              <option value="JUEGO">JUEGO</option>
+            </select>
+          </div>
+          <div class="md:col-span-2 pt-2 border-t border-slate-800">
+            <div class="text-[11px] font-black uppercase text-emerald-400 mb-2">Ingreso Inicial & Trazabilidad de Proveedor (Opcional)</div>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div>
+                <label class="block text-slate-400 font-bold uppercase mb-1">Stock Inicial</label>
+                <input v-model.number="nuevoProdForm.stock_inicial" type="number" min="0" step="any" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-mono" />
+              </div>
+              <div>
+                <label class="block text-slate-400 font-bold uppercase mb-1">Casillero Destino</label>
+                <select v-model="nuevoProdForm.id_ubicacion" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-mono">
+                  <option v-for="u in ubicacionesMaestro" :key="u.id_ubicacion" :value="u.id_ubicacion">{{ u.codigo }}</option>
+                </select>
+              </div>
+              <div>
+                <label class="block text-slate-400 font-bold uppercase mb-1">Proveedor (con memoria)</label>
+                <input v-model="nuevoProdForm.proveedor_o_origen" list="proveedores-maestro-dl" @change="onSelectProveedorDatalist(nuevoProdForm)" type="text" placeholder="Nombre o Razón Social" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white" />
+              </div>
+              <div>
+                <label class="block text-slate-400 font-bold uppercase mb-1">RUT Proveedor</label>
+                <input v-model="nuevoProdForm.rut_proveedor" type="text" placeholder="Ej: 76.543.210-K" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-mono" />
+              </div>
+              <div>
+                <label class="block text-slate-400 font-bold uppercase mb-1">N° Factura / DTE</label>
+                <input v-model="nuevoProdForm.numero_factura" type="text" placeholder="Ej: 45120" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-mono" />
+              </div>
+              <div>
+                <label class="block text-slate-400 font-bold uppercase mb-1">Valor Unitario Compra ($ CLP)</label>
+                <input v-model.number="nuevoProdForm.costo_unitario_compra" type="number" min="0" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-mono" />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="flex justify-end gap-2 pt-3 border-t border-slate-800">
+          <button @click="showNuevoModal = false" class="px-4 py-2 text-xs font-bold text-slate-400 hover:text-white">Cancelar</button>
+          <button @click="guardarNuevoProducto" :disabled="guardandoMaestro || !nuevoProdForm.nombre.trim()" class="px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs uppercase">
+            {{ guardandoMaestro ? 'Guardando...' : 'Crear Producto' }}
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL INGRESO / COMPRA DESDE MAESTRO DE EXISTENCIAS (REGISTRA PROVEEDOR) -->
+    <div v-if="showIngresoMaestroModal && selectedProduct" class="fixed inset-0 z-[60] bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4" @click.self="showIngresoMaestroModal = false">
+      <div class="bg-slate-900 border border-emerald-500/40 rounded-2xl w-full max-w-xl p-6 space-y-4 shadow-2xl">
+        <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+          <div>
+            <h3 class="text-sm font-black uppercase text-white">Registrar Ingreso / Compra al Maestro</h3>
+            <p class="text-[11px] text-amber-400 font-mono">{{ selectedProduct.sku }} · {{ selectedProduct.nombre }}</p>
+          </div>
+          <button @click="showIngresoMaestroModal = false" class="text-slate-400 hover:text-white">✕</button>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+          <div>
+            <label class="block text-slate-400 font-bold uppercase mb-1">Proveedor *</label>
+            <input v-model="ingresoMaestroForm.proveedor_o_origen" list="proveedores-maestro-dl" @change="onSelectProveedorDatalist(ingresoMaestroForm)" type="text" placeholder="Razón Social Proveedor" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white" />
+          </div>
+          <div>
+            <label class="block text-slate-400 font-bold uppercase mb-1">RUT Proveedor</label>
+            <input v-model="ingresoMaestroForm.rut_proveedor" type="text" placeholder="76.543.210-K" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-mono" />
+          </div>
+          <div>
+            <label class="block text-slate-400 font-bold uppercase mb-1">N° Factura / Documento *</label>
+            <input v-model="ingresoMaestroForm.numero_factura" type="text" placeholder="Ej: 98412" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-mono" />
+          </div>
+          <div>
+            <label class="block text-slate-400 font-bold uppercase mb-1">Fecha Compra</label>
+            <input v-model="ingresoMaestroForm.fecha_documento" type="date" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-mono" />
+          </div>
+          <div>
+            <label class="block text-slate-400 font-bold uppercase mb-1">Cantidad a Ingresar *</label>
+            <input v-model.number="ingresoMaestroForm.cantidad" type="number" min="0.01" step="any" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-mono" />
+          </div>
+          <div>
+            <label class="block text-slate-400 font-bold uppercase mb-1">Valor Unitario Neto ($ CLP) *</label>
+            <input v-model.number="ingresoMaestroForm.costo_unitario" type="number" min="0" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-mono" />
+          </div>
+          <div class="md:col-span-2">
+            <label class="block text-slate-400 font-bold uppercase mb-1">Casillero Destino *</label>
+            <select v-model="ingresoMaestroForm.id_ubicacion" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-mono">
+              <option v-for="u in ubicacionesMaestro" :key="u.id_ubicacion" :value="u.id_ubicacion">{{ u.codigo }}</option>
+            </select>
+          </div>
+        </div>
+        <div class="flex justify-end gap-2 pt-3 border-t border-slate-800">
+          <button @click="showIngresoMaestroModal = false" class="px-4 py-2 text-xs font-bold text-slate-400 hover:text-white">Cancelar</button>
+          <button @click="confirmarIngresoDesdeMaestro" :disabled="guardandoMaestro || !ingresoMaestroForm.proveedor_o_origen.trim() || ingresoMaestroForm.cantidad <= 0" class="px-5 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs uppercase">
+            {{ guardandoMaestro ? 'Registrando...' : 'Confirmar Ingreso con Proveedor' }}
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <datalist id="proveedores-maestro-dl">
+      <option v-for="prov in proveedoresMaestro" :key="prov.id_proveedor" :value="prov.razon_social">{{ prov.rut_proveedor }}</option>
+    </datalist>
   </div>
 </template>
 
@@ -568,6 +767,71 @@ const selectedProduct = ref(null)
 const activeModalTab = ref('general')
 const kardexList = ref([])
 const loadingKardex = ref(false)
+const filtroKardexFlujo = ref('TODOS')
+const filtroKardexBusqueda = ref('')
+const filtroKardexDesde = ref('')
+const filtroKardexHasta = ref('')
+const showIngresoMaestroModal = ref(false)
+const guardandoMaestro = ref(false)
+const ubicacionesMaestro = ref([])
+const proveedoresMaestro = ref([])
+
+const nuevoProdForm = ref({
+  nombre: '',
+  familia: 'Repuestos Taller Mecánico',
+  unidad_medida_base: 'UN',
+  stock_inicial: 0,
+  id_ubicacion: 1,
+  proveedor_o_origen: '',
+  rut_proveedor: '',
+  numero_factura: '',
+  costo_unitario_compra: 0
+})
+
+const ingresoMaestroForm = ref({
+  proveedor_o_origen: '',
+  rut_proveedor: '',
+  numero_factura: '',
+  fecha_documento: new Date().toISOString().slice(0, 10),
+  cantidad: 1,
+  costo_unitario: 0,
+  id_ubicacion: 1
+})
+
+const kardexFiltradoProducto = computed(() => {
+  let list = kardexList.value
+  if (filtroKardexFlujo.value === 'INGRESOS') list = list.filter(k => Number(k.cantidad) > 0)
+  if (filtroKardexFlujo.value === 'SALIDAS') list = list.filter(k => Number(k.cantidad) < 0)
+  if (filtroKardexDesde.value) {
+    list = list.filter(k => k.fecha_movimiento && k.fecha_movimiento.slice(0, 10) >= filtroKardexDesde.value)
+  }
+  if (filtroKardexHasta.value) {
+    list = list.filter(k => k.fecha_movimiento && k.fecha_movimiento.slice(0, 10) <= filtroKardexHasta.value)
+  }
+  if (filtroKardexBusqueda.value.trim()) {
+    const q = filtroKardexBusqueda.value.toLowerCase()
+    list = list.filter(k =>
+      (k.documento_folio || '').toLowerCase().includes(q) ||
+      (k.numero_factura || '').toLowerCase().includes(q) ||
+      (k.proveedor_nombre || '').toLowerCase().includes(q) ||
+      (k.observaciones || '').toLowerCase().includes(q) ||
+      (k.motivo_baja || '').toLowerCase().includes(q)
+    )
+  }
+  return list
+})
+
+const totalIngresosKardex = computed(() =>
+  kardexFiltradoProducto.value.filter(k => Number(k.cantidad) > 0).reduce((a, k) => a + Number(k.cantidad || 0), 0)
+)
+const totalSalidasKardex = computed(() =>
+  kardexFiltradoProducto.value.filter(k => Number(k.cantidad) < 0).reduce((a, k) => a + Math.abs(Number(k.cantidad || 0)), 0)
+)
+
+const onSelectProveedorDatalist = (targetForm) => {
+  const match = proveedoresMaestro.value.find(p => p.razon_social === targetForm.proveedor_o_origen)
+  if (match) targetForm.rut_proveedor = match.rut_proveedor || ''
+}
 
 // Formateador numérico humano
 const formatCantidad = (cant, uom = 'UN') => {
@@ -647,16 +911,93 @@ const openProductModal = async (p) => {
   activeModalTab.value = 'general'
   showExpedienteModal.value = true
   kardexList.value = []
+  filtroKardexFlujo.value = 'TODOS'
+  filtroKardexBusqueda.value = ''
+  filtroKardexDesde.value = ''
+  filtroKardexHasta.value = ''
   loadingKardex.value = true
 
   try {
     const idProd = p.id_producto || p.id
-    const res = await apiAxios.get('/inventario/kardex', { params: { id_producto: idProd, limit: 30 } })
+    const res = await apiAxios.get('/inventario/kardex', { params: { id_producto: idProd } })
     kardexList.value = res.data?.data || res.data?.movimientos || []
   } catch (err) {
     console.error('Error cargando Kardex del producto:', err)
   } finally {
     loadingKardex.value = false
+  }
+}
+
+const abrirModalIngresoDesdeMaestro = () => {
+  ingresoMaestroForm.value = {
+    proveedor_o_origen: '',
+    rut_proveedor: '',
+    numero_factura: '',
+    fecha_documento: new Date().toISOString().slice(0, 10),
+    cantidad: 1,
+    costo_unitario: Number(selectedProduct.value?.pmp || selectedProduct.value?.costo_pmp_vigente || 0),
+    id_ubicacion: ubicacionesMaestro.value[0]?.id_ubicacion || 1
+  }
+  showIngresoMaestroModal.value = true
+}
+
+const confirmarIngresoDesdeMaestro = async () => {
+  if (!selectedProduct.value) return
+  guardandoMaestro.value = true
+  try {
+    const idProd = selectedProduct.value.id_producto || selectedProduct.value.id
+    await apiAxios.post('/inventario/recepciones', {
+      tipo_ingreso: 'COMPRA',
+      proveedor_o_origen: ingresoMaestroForm.value.proveedor_o_origen,
+      rut_proveedor: ingresoMaestroForm.value.rut_proveedor || null,
+      numero_factura: ingresoMaestroForm.value.numero_factura || null,
+      documento_referencia: ingresoMaestroForm.value.numero_factura ? `FACT-${ingresoMaestroForm.value.numero_factura}` : 'INGRESO-MAESTRO',
+      fecha_documento: ingresoMaestroForm.value.fecha_documento || null,
+      observaciones: `Ingreso directo desde Maestro de Existencias (${ingresoMaestroForm.value.proveedor_o_origen})`,
+      lineas: [{
+        id_producto: idProd,
+        cantidad_recibida: Number(ingresoMaestroForm.value.cantidad),
+        factor_conversion: 1,
+        costo_unitario_moneda: Number(ingresoMaestroForm.value.costo_unitario),
+        id_ubicacion_destino: ingresoMaestroForm.value.id_ubicacion
+      }]
+    })
+    showIngresoMaestroModal.value = false
+    await loadProductos()
+    const res = await apiAxios.get('/inventario/kardex', { params: { id_producto: idProd } })
+    kardexList.value = res.data?.data || []
+    activeModalTab.value = 'kardex'
+  } catch (err) {
+    alert(err.response?.data?.error || err.message || 'Error al registrar ingreso')
+  } finally {
+    guardandoMaestro.value = false
+  }
+}
+
+const guardarNuevoProducto = async () => {
+  guardandoMaestro.value = true
+  try {
+    await apiAxios.post('/inventario/productos', {
+      ...nuevoProdForm.value,
+      costo_pmp_vigente: Number(nuevoProdForm.value.costo_unitario_compra || 0)
+    })
+    showNuevoModal.value = false
+    nuevoProdForm.value = {
+      nombre: '',
+      familia: 'Repuestos Taller Mecánico',
+      unidad_medida_base: 'UN',
+      stock_inicial: 0,
+      id_ubicacion: ubicacionesMaestro.value[0]?.id_ubicacion || 1,
+      proveedor_o_origen: '',
+      rut_proveedor: '',
+      numero_factura: '',
+      costo_unitario_compra: 0
+    }
+    await loadProductos()
+  } catch (err) {
+    alert(err.response?.data?.error || err.message || 'Error al crear producto')
+  } finally {
+    guardandoMaestro.value = false
   }
 }
 
@@ -762,11 +1103,20 @@ const imprimirEtiquetaRepuesto = (item) => {
 // Carga de catálogo real
 const loadProductos = async () => {
   try {
-    const res = await apiAxios.get('/inventario/productos')
-    const data = res.data?.data || res.data
-    if (Array.isArray(data)) {
-      productos.value = data
+    const [resProd, resUbic, resProv] = await Promise.all([
+      apiAxios.get('/inventario/productos'),
+      apiAxios.get('/inventario/ubicaciones'),
+      apiAxios.get('/compras/proveedores').catch(() => ({ data: { data: [] } }))
+    ])
+    const data = resProd.data?.data || resProd.data
+    if (Array.isArray(data)) productos.value = data
+    const uData = resUbic.data?.data || resUbic.data
+    if (Array.isArray(uData)) {
+      ubicacionesMaestro.value = uData
+      if (uData.length) nuevoProdForm.value.id_ubicacion = uData[0].id_ubicacion
     }
+    const pData = resProv.data?.data || []
+    if (Array.isArray(pData)) proveedoresMaestro.value = pData
   } catch (err) {
     console.error('Error cargando catálogo maestro:', err)
   }

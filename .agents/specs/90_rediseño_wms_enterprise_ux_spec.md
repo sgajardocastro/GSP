@@ -107,3 +107,9 @@ Al hacer clic sobre cualquier repuesto —ya sea en la columna de la celda del r
 4. **CA-04 (Expediente 360°):** Al hacer clic en un repuesto (en rack o en tabla), se despliega el modal con su historial Kardex completo (recepciones, salidas a OTs y traspasos).
 5. **CA-05 (Higiene Numérica):** En ninguna vista se renderiza `0.0000 UN` ni `7.0000 UN`.
 6. **CA-06 (Compilación y Despliegue):** `npm run build:dev` finaliza con 0 errores y despliegue exitoso en DEV con HTTP 200 OK.
+
+
+---
+
+## 5. Actualización v1.1 (2026-12-10): Trazabilidad de Rebajas en Existencias (`BOD-02`)
+- `ExistenciasYBajasView.vue` incorpora acción directa `[ Rebajar Stock ]` por fila con stock libre `> 0` y modal conectado a `POST /api/inventario/bajas` / `GET /api/inventario/bajas`, eliminando datos estáticos y mostrando responsable, cantidad, fecha y motivo en la pestaña *Bitácora de Bajas & Desincorporaciones*.
