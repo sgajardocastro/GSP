@@ -267,6 +267,7 @@ const controlVivoController = {
         FROM tpry_proyecto p
         LEFT JOIN tpar_empresas clt ON p.id_empresa_cliente = clt.id_empresa
         WHERE p.id_proyecto_estado IN (4, 5, 6, 7, 8)
+          AND COALESCE(p.archivado_biblioteca, false) = false
           AND (
             -- 1. Dentro de la ventana de fechas planificadas
             $1 BETWEEN COALESCE(p.fecha_plan_ini::date, NULLIF(p.json_field->'ejecucion_v1'->>'fecha_salida_plan', '')::date, CURRENT_DATE - interval '14 days')

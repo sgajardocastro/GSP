@@ -2,6 +2,21 @@
 
 Este archivo contiene el historial detallado de versiones y mejoras liberadas en los ambientes del Ecosistema GSP (Web, PWA y Backend).
 
+## [Portal Web GSP y Backend API] - Versión `2.0.29` (Frontend) / `2.0.32` (Backend) (DEV) - Exclusión Estricta de Biblioteca/Desestimadas en Seguimiento Comercial y Matriz PMO + Separación/Botón Etapa de Cotización (`SPEC-016 §30`, `SPEC-038 §13 INV-EDP-23`)
+- **Ambiente:** `dev` (SOLO DEV — rama `feature/etapa2a-vinculo-cotizador`)
+- **Fecha de Despliegue:** 2026-12-10
+- **Ruta de Despliegue:** `/var/www/html/lg-gsp-dev`, `/home/nodeadmin/proyectos/lean-services-gsp` (PM2 ID 10) y esquema PostgreSQL `sch_leangsp`
+- **Requerimiento Backlog:** `REQ-1234` (`SPEC-016 §30`, `SPEC-038 §13 INV-EDP-23`)
+- **Especificación Técnica:**
+  - **[Specs Maestras (`.agents/specs/16_crm_gestor_oportunidades_spec.md` §30, `38_liquidacion_edp_y_facturacion_spec.md` §13)]**: Documentación E2E de la exclusión estricta de `archivado_biblioteca = true` y estados desestimados (`99` / `6` con motivo) en Seguimiento Comercial y Matriz PMO, junto con la separación de Etapa de Cotización (`1, 2`) respecto del flujo principal EDP (`>= 3`).
+  - **[Backend (`estadoPagoController.js`, `proyectoModel.js`, `proyectosController.js`, `reportDiarioController.js`, `controlVivoController.js`)]**:
+    - `getPerspectivaContabilidad`: exclusión estricta de `id_proyecto_estado >= 99` y desestimadas (`motivo_desestimacion` / `razon_no_asignada`); soporte de `incluir_archivados=false` filtrando `archivado_biblioteca = true` antes de procesos y KPIs; exposición del arreglo separado `cotizaciones[]` y `kpis_cotizaciones` para estados `1` y `2` con RBAC por cartera.
+    - `proyectoModel.getProyectos` / `proyectosController.getProyectos`: soporte opcional de `excluir_archivados` y `excluir_no_ganadas` preservando `Documentos.vue` y modal de No Ganadas.
+    - `getPendientesAnalista` y `getControlVivoDia`: exclusión estricta de `archivado_biblioteca = true`, `id_proyecto_estado >= 99` y desestimadas en todas las sub-vistas y KPIs de Matriz PMO.
+  - **[Frontend (`MatrizSeguimientoComercial.vue`, `Torre.vue`)]**:
+    - `MatrizSeguimientoComercial.vue`: solicita `incluir_archivados=false`, excluye estrictamente `archivado_biblioteca` y estados `<3` o `>=99` de Seguimiento Comercial y Matriz PMO (reemplazando el toggle de archivados por acceso directo `📚 Biblioteca REF ↗` hacia `/documentos?dim=biblioteca`), e incorpora el botón/pestaña **`📝 Etapa de Cotización`** con KPIs y tabla independientes del flujo EDP.
+    - `Torre.vue`: exclusión estricta de `archivado_biblioteca` en Kanban, `proyectosActivosPMO` y `kpisGantt`, soporte de `?etapa=cotizacion` y refresco unificado ante `@archivado`.
+
 ## [Portal Web GSP y Backend API] - Versión 2.0.28 (Frontend) / 2.0.31 (Backend) (DEV) - Biblioteca & Estándar REF 4 Hitos, Detalle Archivados, RBAC Estricto y Desbloqueo `260015` (`SPEC-038 §13.4`, `SPEC-044 §7`, `SPEC-046 §14`)
 - **Ambiente:** `dev` (SOLO DEV — rama `feature/etapa2a-vinculo-cotizador`)
 - **Fecha de Despliegue:** 2026-12-10

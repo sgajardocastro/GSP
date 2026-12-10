@@ -158,7 +158,11 @@ module.exports = {
         };
       }
 
-      const proyectos = await proyecto.getProyectos(id_empresa, scope);
+      const options = {
+        excluir_archivados: String(req.query?.excluir_archivados || '').toLowerCase() === 'true',
+        excluir_no_ganadas: String(req.query?.excluir_no_ganadas || '').toLowerCase() === 'true'
+      };
+      const proyectos = await proyecto.getProyectos(id_empresa, scope, options);
       return res.status(200).json({ 
         message: "Proyectos obtenidos correctamente", 
         proyectos,

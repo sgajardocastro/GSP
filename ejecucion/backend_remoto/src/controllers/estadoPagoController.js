@@ -4924,9 +4924,10 @@ exports.eliminarFacturaDteEDP = async (req, res) => {
 // 12. Perspectiva Contabilidad: Embudo Financiero E2E, Matriz de Calce por Proceso, Horas Personal y Ventas por Equipo (Spec 100 / REQ-1069)
 exports.getPerspectivaContabilidad = async (req, res) => {
   try {
-    const { id_empresa, _id_empresa, fecha_desde, fecha_hasta } = req.query;
+    const { id_empresa, _id_empresa, fecha_desde, fecha_hasta, incluir_archivados } = req.query;
     const rawEmp = id_empresa !== undefined && id_empresa !== '' ? id_empresa : _id_empresa;
     const empFilter = (rawEmp && rawEmp !== 'TODAS' && Number(rawEmp) > 0) ? Number(rawEmp) : null;
+    const excluirArchivados = String(incluir_archivados || '').trim().toLowerCase() === 'false';
 
     // Resolver perfil RBAC del solicitante (REQ-1216)
     const solicitanteRbac = await resolverUsuarioSolicitantePdf(req, db);
@@ -4978,6 +4979,10 @@ exports.getPerspectivaContabilidad = async (req, res) => {
         LIMIT 1
       ) its ON TRUE
       WHERE p.id_proyecto_estado >= 3
+        AND p.id_proyecto_estado < 99
+        AND COALESCE(NULLIF(TRIM(p.json_field->>'motivo_desestimacion'), ''), '') = ''
+        AND COALESCE(NULLIF(TRIM(p.json_field->'crm_v1'->>'motivo_desestimacion'), ''), '') = ''
+        AND COALESCE(NULLIF(TRIM(p.json_field->'crm_v1'->>'razon_no_asignada'), ''), '') = ''
       ORDER BY p.id_proyecto DESC;
     `);
 
@@ -5482,13 +5487,14 @@ exports.getPerspectivaContabilidad = async (req, res) => {
       const crmV1 = jf.crm_v1 || {};
       const codi = String(p.codi_proyecto || '');
 
-      // Excluir movimientos internos
+      // Excluir movimientos internos y archivados en Biblioteca cuando se solicita exclusión estricta (Seguimiento Comercial / Matriz PMO)
       const esInterno = Boolean(
         crmV1.es_requerimiento_interno ||
         jf.es_interno ||
         codi.startsWith('INT-')
       );
       if (esInterno) continue;
+      if (excluirArchivados && Boolean(p.archivado_biblioteca)) continue;
 
       const empId = Number(p.id_empresa || crmV1.id_empresa_emisora || 9);
       if (empFilter && empFilter !== empId) {
@@ -7398,6 +7404,112 @@ exports.getPerspectivaContabilidad = async (req, res) => {
     const baseExigibleFacturar = Math.max(kpiDevengadoNeto, kpiEmitidoEdpNeto);
     const brechaPorFacturarNeto = Math.max(0, baseExigibleFacturar - kpiFacturadoNeto);
 
+    // 7. Requerimientos en Etapa de Cotización / Preventa (id_proyecto_estado IN (1, 2)) separados del flujo EDP (REQ-1234)
+    const cotRes = await db.query(`
+      SELECT
+        p.id_proyecto,
+        p.codi_proyecto,
+        p.nombre_proyecto,
+        p.id_proyecto_estado,
+        p.id_empresa,
+        p.id_usuario_creacion,
+        p.fecha_creacion,
+        p.fecha_plan_ini,
+        p.fecha_plan_fin,
+        p.json_field,
+        COALESCE(clt.razon_social, clt.name_empresa, p.json_field->'crm_v1'->>'cliente_nombre', p.json_field->>'cliente_nombre', 'Cliente Comercial') AS cliente_nombre,
+        COALESCE(clt.rut_empresa, p.json_field->'crm_v1'->>'cliente_rut', '') AS cliente_rut,
+        COALESCE(u_crea.email, '') AS creador_email,
+        COALESCE(NULLIF(TRIM(COALESCE(u_crea.name_frst, '') || ' ' || COALESCE(u_crea.apellido_pat, '')), ''), u_crea.email, 'Comercial GSP') AS creador_nombre
+      FROM tpry_proyecto p
+      LEFT JOIN tpar_empresas clt ON p.id_empresa_cliente = clt.id_empresa
+      LEFT JOIN tsec_users u_crea ON p.id_usuario_creacion = u_crea.id_user
+      WHERE p.id_proyecto_estado IN (1, 2)
+        AND COALESCE(p.archivado_biblioteca, false) = false
+        AND COALESCE(NULLIF(TRIM(p.json_field->>'motivo_desestimacion'), ''), '') = ''
+        AND COALESCE(NULLIF(TRIM(p.json_field->'crm_v1'->>'motivo_desestimacion'), ''), '') = ''
+        AND COALESCE(NULLIF(TRIM(p.json_field->'crm_v1'->>'razon_no_asignada'), ''), '') = ''
+      ORDER BY p.id_proyecto DESC;
+    `).catch(() => ({ rows: [] }));
+
+    const cotizaciones = [];
+    let cotRegistradasCount = 0;
+    let cotCotizandoCount = 0;
+    let cotEnviadasCount = 0;
+    let cotPendientesEnvioCount = 0;
+    let cotMontoNetoTotal = 0;
+
+    for (const c of (cotRes.rows || [])) {
+      const jfC = typeof c.json_field === 'string' ? (() => { try { return JSON.parse(c.json_field || '{}'); } catch (_) { return {}; } })() : (c.json_field || {});
+      const crmC = jfC.crm_v1 || {};
+      const codC = String(c.codi_proyecto || '');
+      const esInternoC = Boolean(crmC.es_requerimiento_interno || jfC.es_interno || codC.startsWith('INT-'));
+      if (esInternoC) continue;
+
+      const empIdC = Number(c.id_empresa || crmC.id_empresa_emisora || 9);
+      if (empFilter && empFilter !== empIdC) continue;
+
+      const idVendedorC = Number(crmC.id_vendedor || c.id_usuario_creacion || 0) || null;
+      const vendedorEmailC = String(crmC.vendedor_email || c.creador_email || '').trim().toLowerCase();
+      if (esComercialRestringido) {
+        const esMiCarteraC =
+          Number(c.id_usuario_creacion) === uidSolicitante ||
+          (idVendedorC && idVendedorC === uidSolicitante) ||
+          (emailSolicitante && vendedorEmailC && vendedorEmailC === emailSolicitante);
+        if (!esMiCarteraC) continue;
+      }
+
+      const fechaRefC = c.fecha_plan_ini || c.fecha_creacion;
+      if (fecha_desde && fechaRefC && new Date(fechaRefC) < new Date(fecha_desde)) continue;
+      if (fecha_hasta && fechaRefC && new Date(fechaRefC) > new Date(fecha_hasta + 'T23:59:59')) continue;
+
+      const lineasC = Array.isArray(crmC.lineas_servicio) ? crmC.lineas_servicio : (Array.isArray(jfC.lines) ? jfC.lines : []);
+      let montoCotNeto = 0;
+      for (const l of lineasC) {
+        if (l && l.is_linea_base !== false) {
+          montoCotNeto += calcularSubtotalNodo(l);
+        }
+      }
+      montoCotNeto = montoCotNeto > 0 ? Math.round(montoCotNeto) : Math.round(Number(crmC.totales?.neto || crmC.total_neto || jfC.totales?.neto || 0));
+
+      const histC = Array.isArray(crmC.cotizaciones_historicas) ? crmC.cotizaciones_historicas : [];
+      const enviadaC = histC.some(h => (Array.isArray(h?.eventos_envio) && h.eventos_envio.length > 0) || Boolean(h?.evento_envio));
+      const ultimoEnvioObj = histC
+        .flatMap(h => Array.isArray(h?.eventos_envio) ? h.eventos_envio : (h?.evento_envio ? [h.evento_envio] : []))
+        .filter(Boolean)
+        .sort((a, b) => String(b.fecha_envio || '').localeCompare(String(a.fecha_envio || '')))[0] || null;
+
+      if (Number(c.id_proyecto_estado) === 1) cotRegistradasCount += 1;
+      else cotCotizandoCount += 1;
+      if (enviadaC) cotEnviadasCount += 1;
+      else cotPendientesEnvioCount += 1;
+      cotMontoNetoTotal += montoCotNeto;
+
+      cotizaciones.push({
+        id_proyecto: c.id_proyecto,
+        codi_proyecto: codC || `COT-${c.id_proyecto}`,
+        nombre_proyecto: c.nombre_proyecto || crmC.obra_nombre || 'Oportunidad Comercial',
+        obra_nombre: crmC.obra_nombre || jfC.obra_nombre || c.nombre_proyecto || 'Por definir',
+        id_proyecto_estado: Number(c.id_proyecto_estado),
+        estado_label: Number(c.id_proyecto_estado) === 1 ? 'Oportunidad Registrada' : 'En Cotización',
+        id_empresa: empIdC,
+        empresa_emisora: EMPRESAS_HOLDING[empIdC] || 'Grúas San Pablo',
+        cliente_nombre: c.cliente_nombre,
+        cliente_rut: c.cliente_rut,
+        id_vendedor: idVendedorC,
+        vendedor_nombre: crmC.vendedor_nombre || jfC.vendedor_nombre || c.creador_nombre || 'Comercial GSP',
+        vendedor_email: vendedorEmailC,
+        familia_servicio: crmC.familia_servicio || lineasC[0]?.subcategoria || lineasC[0]?.tipo || 'Por definir',
+        fecha_creacion: c.fecha_creacion ? new Date(c.fecha_creacion).toISOString().split('T')[0] : null,
+        fecha_inicio: c.fecha_plan_ini ? new Date(c.fecha_plan_ini).toISOString().split('T')[0] : null,
+        fecha_termino: c.fecha_plan_fin ? new Date(c.fecha_plan_fin).toISOString().split('T')[0] : null,
+        monto_cotizado_neto: montoCotNeto,
+        versiones_count: histC.length,
+        cotizacion_enviada: enviadaC,
+        ultima_fecha_envio: ultimoEnvioObj?.fecha_envio ? String(ultimoEnvioObj.fecha_envio).slice(0, 10) : null
+      });
+    }
+
     return res.status(200).json({
       success: true,
       data: {
@@ -7420,6 +7532,15 @@ exports.getPerspectivaContabilidad = async (req, res) => {
           brecha_por_facturar_neto: brechaPorFacturarNeto
         },
         procesos,
+        cotizaciones,
+        kpis_cotizaciones: {
+          total_count: cotizaciones.length,
+          registradas_count: cotRegistradasCount,
+          cotizando_count: cotCotizandoCount,
+          enviadas_count: cotEnviadasCount,
+          pendientes_envio_count: cotPendientesEnvioCount,
+          monto_cotizado_neto: cotMontoNetoTotal
+        },
         horas_personal: esSoloComercialOAdmCom
           ? { resumen_trabajadores: [], detalle_jornadas: [] }
           : { resumen_trabajadores: resumenTrabajadores, detalle_jornadas: detalleJornadasPersonal },

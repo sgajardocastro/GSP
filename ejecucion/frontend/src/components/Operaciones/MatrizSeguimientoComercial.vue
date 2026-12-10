@@ -8,8 +8,30 @@
             {{ embeddedPmo ? 'Matriz Ejecutiva O2C & Cierre 4 Pilares' : 'Seguimiento Comercial (Order-to-Cash)' }}
           </span>
           <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-blue-500/15 text-blue-300 border border-blue-500/30">
-            {{ procesosFiltrados.length }} OTs
+            {{ modoEtapa === 'COTIZACION' ? `${cotizacionesFiltradas.length} Cot.` : `${procesosFiltrados.length} OTs` }}
           </span>
+        </div>
+
+        <!-- Selector de Etapa en Vista Comercial: Ejecución/EDP vs Etapa de Cotización (REQ-1234) -->
+        <div v-if="!embeddedPmo" class="flex items-center bg-[#070b14] p-0.5 rounded-lg border border-white/10 text-[11px]">
+          <button
+            @click="cambiarModoEtapa('EJECUCION_EDP')"
+            class="px-2.5 py-1 rounded-md font-bold transition-all cursor-pointer flex items-center gap-1.5"
+            :class="modoEtapa === 'EJECUCION_EDP' ? 'bg-indigo-600 text-white shadow' : 'text-slate-400 hover:text-white'"
+            title="Flujo principal de Servicios en Ejecución, Estados de Pago (EDP) y Facturación"
+          >
+            <span>💼</span>
+            <span>Ejecución & EDP ({{ procesosBase.length }})</span>
+          </button>
+          <button
+            @click="cambiarModoEtapa('COTIZACION')"
+            class="px-2.5 py-1 rounded-md font-bold transition-all cursor-pointer flex items-center gap-1.5"
+            :class="modoEtapa === 'COTIZACION' ? 'bg-amber-500 text-slate-950 font-black shadow' : 'text-amber-300/90 hover:text-white'"
+            title="Requerimientos en Etapa de Cotización / Preventa (separados del flujo EDP)"
+          >
+            <span>📝</span>
+            <span>Etapa de Cotización ({{ cotizacionesBase.length }})</span>
+          </button>
         </div>
 
         <!-- Buscador Omnibox -->
@@ -66,15 +88,21 @@
         </div>
 
         <button
-          @click="toggleMostrarArchivados"
-          class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold border transition-all cursor-pointer flex items-center gap-1.5"
-          :class="mostrarArchivados
-            ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
-            : 'bg-[#070b14] text-slate-400 border-white/10 hover:text-white'"
-          title="Mostrar u ocultar procesos ya certificados REF 4/4 y archivados en Biblioteca"
+          v-if="!embeddedPmo"
+          @click="irANuevaCotizacion"
+          class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-indigo-600/20 hover:bg-indigo-600 text-indigo-300 hover:text-white border border-indigo-500/30 transition-all cursor-pointer"
+          title="Crear nueva oportunidad / cotización en CRM"
+        >
+          + Nueva Cotización
+        </button>
+
+        <button
+          @click="router.push({ path: '/documentos', query: { dim: 'biblioteca' } })"
+          class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-[#070b14] text-emerald-300 border border-emerald-500/30 hover:bg-emerald-500/15 transition-all cursor-pointer flex items-center gap-1.5"
+          title="Consultar procesos certificados REF 4/4 archivados en Biblioteca"
         >
           <span>📚</span>
-          <span>Archivados ({{ totalArchivadosBiblioteca }} · {{ formatCLP(totalArchivadosNeto) }})</span>
+          <span>Biblioteca REF ↗</span>
         </button>
 
         <button
@@ -88,6 +116,158 @@
       </div>
     </div>
 
+    <!-- VISTA DEDICADA: ETAPA DE COTIZACIÓN / PREVENTA (SEPARADA DE EDP) -->
+    <template v-if="modoEtapa === 'COTIZACION' && !embeddedPmo">
+      <div class="grid grid-cols-2 md:grid-cols-4 gap-2.5">
+        <button
+          @click="filtroEstadoCot = 'TODOS'"
+          class="text-left p-3 rounded-xl border transition-all cursor-pointer"
+          :class="filtroEstadoCot === 'TODOS' ? 'bg-amber-950/50 border-amber-400 ring-1 ring-amber-400/40' : 'bg-[#0f1629] border-white/10 hover:border-amber-500/40'"
+        >
+          <div class="flex items-center justify-between text-[10px] font-bold uppercase text-amber-300">
+            <span>📝 Total en Cotización</span>
+            <span class="font-mono bg-amber-500/15 px-1.5 py-0.5 rounded">{{ cotizacionesBase.length }}</span>
+          </div>
+          <div class="mt-1 text-base font-black font-mono text-white">{{ formatCLP(kpisCotizacion.montoTotal) }}</div>
+          <div class="text-[10px] text-slate-400 mt-0.5">Pipeline Preventa activo</div>
+        </button>
+
+        <button
+          @click="filtroEstadoCot = filtroEstadoCot === '1' ? 'TODOS' : '1'"
+          class="text-left p-3 rounded-xl border transition-all cursor-pointer"
+          :class="filtroEstadoCot === '1' ? 'bg-indigo-950/60 border-indigo-400 ring-1 ring-indigo-400/40' : 'bg-[#0f1629] border-white/10 hover:border-indigo-500/40'"
+        >
+          <div class="flex items-center justify-between text-[10px] font-bold uppercase text-indigo-300">
+            <span>🌱 Oportunidad Registrada</span>
+            <span class="font-mono bg-indigo-500/15 px-1.5 py-0.5 rounded">{{ kpisCotizacion.registradasCount }}</span>
+          </div>
+          <div class="mt-1 text-base font-black font-mono text-white">{{ formatCLP(kpisCotizacion.registradasMonto) }}</div>
+          <div class="text-[10px] text-slate-400 mt-0.5">Estado 1 · Levantamiento</div>
+        </button>
+
+        <button
+          @click="filtroEstadoCot = filtroEstadoCot === '2' ? 'TODOS' : '2'"
+          class="text-left p-3 rounded-xl border transition-all cursor-pointer"
+          :class="filtroEstadoCot === '2' ? 'bg-blue-950/60 border-blue-400 ring-1 ring-blue-400/40' : 'bg-[#0f1629] border-white/10 hover:border-blue-500/40'"
+        >
+          <div class="flex items-center justify-between text-[10px] font-bold uppercase text-blue-300">
+            <span>📄 En Cotización</span>
+            <span class="font-mono bg-blue-500/15 px-1.5 py-0.5 rounded">{{ kpisCotizacion.cotizandoCount }}</span>
+          </div>
+          <div class="mt-1 text-base font-black font-mono text-white">{{ formatCLP(kpisCotizacion.cotizandoMonto) }}</div>
+          <div class="text-[10px] text-slate-400 mt-0.5">Estado 2 · Propuesta comercial</div>
+        </button>
+
+        <button
+          @click="filtroEstadoCot = filtroEstadoCot === 'PENDIENTE_ENVIO' ? 'TODOS' : 'PENDIENTE_ENVIO'"
+          class="text-left p-3 rounded-xl border transition-all cursor-pointer"
+          :class="filtroEstadoCot === 'PENDIENTE_ENVIO' ? 'bg-emerald-950/60 border-emerald-400 ring-1 ring-emerald-400/40' : 'bg-[#0f1629] border-white/10 hover:border-emerald-500/40'"
+        >
+          <div class="flex items-center justify-between text-[10px] font-bold uppercase text-emerald-300">
+            <span>📩 Enviadas / Pendientes</span>
+            <span class="font-mono bg-emerald-500/15 px-1.5 py-0.5 rounded">{{ kpisCotizacion.enviadasCount }} / {{ kpisCotizacion.pendientesEnvioCount }}</span>
+          </div>
+          <div class="mt-1 text-base font-black font-mono text-white">{{ kpisCotizacion.pendientesEnvioCount }} sin enviar</div>
+          <div class="text-[10px] text-slate-400 mt-0.5">Seguimiento de envío al cliente</div>
+        </button>
+      </div>
+
+      <div class="bg-[#0f1629] border border-white/10 rounded-xl overflow-hidden shadow-xl">
+        <div v-if="cargando" class="p-12 text-center text-slate-400 text-xs">
+          ⏳ Cargando requerimientos en Etapa de Cotización...
+        </div>
+        <div v-else class="overflow-x-auto max-h-[calc(100vh-340px)]">
+          <table class="w-full text-left text-xs border-collapse">
+            <thead class="bg-[#070b14] text-slate-400 uppercase text-[10px] tracking-wider font-bold border-b border-white/10 sticky top-0 z-10 select-none">
+              <tr>
+                <th class="py-2.5 px-3">1. Código / Cliente / Obra</th>
+                <th class="py-2.5 px-3">2. Creación & Ventana Planificada</th>
+                <th class="py-2.5 px-3 text-center">3. Estado Preventa</th>
+                <th class="py-2.5 px-3">4. Servicio / Familia</th>
+                <th class="py-2.5 px-3 text-right">5. Monto Cotizado ($)</th>
+                <th class="py-2.5 px-3 text-center">6. Envío Cliente</th>
+                <th class="py-2.5 px-3 text-right">7. Acciones</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-white/5 text-slate-300">
+              <tr v-for="c in cotizacionesFiltradas" :key="c.id_proyecto" class="hover:bg-white/5 transition-colors">
+                <td class="py-2.5 px-3 max-w-[260px]">
+                  <div class="flex items-center gap-1.5">
+                    <span class="font-mono font-bold text-amber-300 text-xs">{{ c.codi_proyecto }}</span>
+                    <span class="text-[9px] px-1.5 py-0.2 rounded bg-white/5 text-slate-400 font-bold">{{ c.empresa_emisora }}</span>
+                  </div>
+                  <div class="font-bold text-white text-xs truncate" :title="c.cliente_nombre">{{ c.cliente_nombre }}</div>
+                  <div class="text-[10px] text-slate-400 truncate" :title="c.obra_nombre">{{ c.obra_nombre }}</div>
+                  <div v-if="puedeVerTodosEjecutivos" class="text-[10px] text-cyan-300/90 mt-0.5 truncate">
+                    👤 {{ c.vendedor_nombre }}
+                  </div>
+                </td>
+                <td class="py-2.5 px-3 whitespace-nowrap text-[11px] font-mono">
+                  <div class="text-slate-300">Creada: {{ formatFecha(c.fecha_creacion) }}</div>
+                  <div class="text-[10px] text-slate-500">Plan: {{ formatFecha(c.fecha_inicio) }} ➔ {{ formatFecha(c.fecha_termino) }}</div>
+                </td>
+                <td class="py-2.5 px-3 text-center whitespace-nowrap">
+                  <span
+                    class="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded border"
+                    :class="c.id_proyecto_estado === 1
+                      ? 'bg-indigo-500/15 text-indigo-300 border-indigo-500/30'
+                      : 'bg-blue-500/15 text-blue-300 border-blue-500/30'"
+                  >
+                    {{ c.id_proyecto_estado === 1 ? '🌱 Oportunidad (1)' : '📄 Cotizando (2)' }}
+                  </span>
+                </td>
+                <td class="py-2.5 px-3 text-[11px] text-slate-300 max-w-[180px] truncate" :title="c.familia_servicio">
+                  {{ c.familia_servicio }}
+                </td>
+                <td class="py-2.5 px-3 text-right whitespace-nowrap font-mono font-bold text-white">
+                  {{ formatCLP(c.monto_cotizado_neto) }}
+                </td>
+                <td class="py-2.5 px-3 text-center whitespace-nowrap">
+                  <span
+                    v-if="c.cotizacion_enviada"
+                    class="text-[10px] font-bold px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
+                  >
+                    📩 Enviada {{ c.ultima_fecha_envio ? formatFecha(c.ultima_fecha_envio) : '' }}
+                  </span>
+                  <span
+                    v-else
+                    class="text-[10px] font-bold px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30"
+                  >
+                    ⏳ Pendiente Envío
+                  </span>
+                </td>
+                <td class="py-2.5 px-3 text-right whitespace-nowrap">
+                  <div class="flex items-center justify-end gap-1.5">
+                    <button
+                      v-if="c.versiones_count > 0"
+                      @click="abrirUrlPdf(`/api/operaciones/edp/proyecto/${c.id_proyecto}/cotizacion-pdf`)"
+                      class="px-2 py-1 rounded bg-white/5 hover:bg-white/15 text-slate-300 text-[10px] font-bold border border-white/10 cursor-pointer"
+                      title="Ver PDF Cotización"
+                    >
+                      📄 Cot
+                    </button>
+                    <button
+                      @click="abrirEnCrmCotizacion(c)"
+                      class="px-2.5 py-1 rounded bg-indigo-600/20 hover:bg-indigo-600 text-indigo-300 hover:text-white text-[10px] font-bold border border-indigo-500/30 cursor-pointer transition-colors"
+                    >
+                      Abrir CRM ➔
+                    </button>
+                  </div>
+                </td>
+              </tr>
+              <tr v-if="cotizacionesFiltradas.length === 0">
+                <td colspan="7" class="text-center py-12 text-slate-500 italic">
+                  No se encontraron requerimientos en Etapa de Cotización para los filtros seleccionados.
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </template>
+
+    <!-- FLUJO PRINCIPAL: SERVICIOS EN EJECUCIÓN & ESTADOS DE PAGO (O2C) -->
+    <template v-else>
     <!-- Cinta Superior de 6 KPIs Clicables (Task Buckets O2C) -->
     <div class="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-2.5">
       <!-- KPI 1: En Ejecución -->
@@ -177,34 +357,20 @@
           <span class="font-mono bg-cyan-500/15 px-1.5 py-0.5 rounded">{{ kpisO2c.listosBibliotecaCount }} 4/4</span>
         </div>
         <div class="mt-1 text-base font-black font-mono text-white">{{ formatCLP(kpisO2c.facturadoNeto) }}</div>
-        <div class="text-[10px] text-emerald-300 mt-0.5 font-bold truncate" :title="mostrarArchivados && kpisO2c.facturadoArchivadosNeto > 0 ? `Activos: ${formatCLP(kpisO2c.facturadoActivosNeto)} + Biblioteca: ${formatCLP(kpisO2c.facturadoArchivadosNeto)}` : ''">
-          <template v-if="mostrarArchivados && totalArchivadosBiblioteca > 0">
-            📚 {{ kpisO2c.listosBibliotecaCount }} listos · {{ kpisO2c.archivadosCount }} en Biblioteca ({{ formatCLP(kpisO2c.facturadoArchivadosNeto) }})
-          </template>
-          <template v-else>
-            📚 {{ kpisO2c.listosBibliotecaCount }} listos para Biblioteca
-          </template>
+        <div class="text-[10px] text-emerald-300 mt-0.5 font-bold truncate">
+          📚 {{ kpisO2c.listosBibliotecaCount }} listos para Biblioteca
         </div>
       </button>
     </div>
 
-    <!-- Chip indicador de filtro bucket activo / acceso rápido detalle Archivados -->
-    <div v-if="bucketActivo !== 'TODOS' || mostrarArchivados" class="flex flex-wrap items-center gap-2 text-xs">
-      <template v-if="bucketActivo !== 'TODOS'">
-        <span class="text-slate-400">Filtro KPI activo:</span>
-        <span class="px-2.5 py-0.5 rounded-full bg-blue-500/20 text-blue-300 border border-blue-500/40 font-bold">
-          {{ bucketActivo === 'ARCHIVADOS' ? '📚 SOLO ARCHIVADOS EN BIBLIOTECA' : bucketActivo }}
-        </span>
-        <button @click="bucketActivo = 'TODOS'" class="text-slate-400 hover:text-white underline cursor-pointer">
-          Limpiar filtro KPI
-        </button>
-      </template>
-      <button
-        v-if="totalArchivadosBiblioteca > 0 && bucketActivo !== 'ARCHIVADOS'"
-        @click="verDetalleArchivados"
-        class="px-2.5 py-0.5 rounded-full bg-emerald-500/15 hover:bg-emerald-500/30 text-emerald-300 border border-emerald-500/30 font-bold cursor-pointer transition-colors"
-      >
-        📚 Ver detalle de Archivados ({{ totalArchivadosBiblioteca }} · {{ formatCLP(totalArchivadosNeto) }})
+    <!-- Chip indicador de filtro bucket activo -->
+    <div v-if="bucketActivo !== 'TODOS'" class="flex flex-wrap items-center gap-2 text-xs">
+      <span class="text-slate-400">Filtro KPI activo:</span>
+      <span class="px-2.5 py-0.5 rounded-full bg-blue-500/20 text-blue-300 border border-blue-500/40 font-bold">
+        {{ bucketActivo }}
+      </span>
+      <button @click="bucketActivo = 'TODOS'" class="text-slate-400 hover:text-white underline cursor-pointer">
+        Limpiar filtro KPI
       </button>
     </div>
 
@@ -511,6 +677,7 @@
         </table>
       </div>
     </div>
+    </template>
 
     <!-- Modal 1: Subir OC Cliente (Multipart FormData, Cero Base64) -->
     <div v-if="modalOc.visible" class="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
@@ -634,20 +801,46 @@ import { navStore } from '../../stores/navStore'
 const router = useRouter()
 
 const props = defineProps({
-  embeddedPmo: { type: Boolean, default: false }
+  embeddedPmo: { type: Boolean, default: false },
+  initialEtapa: { type: String, default: 'ejecucion' }
 })
 
 const emit = defineEmits(['archivado'])
 
 const cargando = ref(false)
 const procesosRaw = ref([])
+const cotizacionesRaw = ref([])
+const modoEtapa = ref(props.initialEtapa === 'cotizacion' && !props.embeddedPmo ? 'COTIZACION' : 'EJECUCION_EDP')
+const filtroEstadoCot = ref('TODOS')
 const busqueda = ref('')
 const filtroEjecutivo = ref('TODOS')
 const presetFecha = ref('TODAS')
 const fechaDesde = ref('')
 const fechaHasta = ref('')
-const mostrarArchivados = ref(false)
 const bucketActivo = ref('TODOS')
+
+watch(() => props.initialEtapa, (val) => {
+  if (props.embeddedPmo) {
+    modoEtapa.value = 'EJECUCION_EDP'
+    return
+  }
+  modoEtapa.value = val === 'cotizacion' ? 'COTIZACION' : 'EJECUCION_EDP'
+})
+
+const cambiarModoEtapa = (nuevoModo) => {
+  modoEtapa.value = nuevoModo
+  bucketActivo.value = 'TODOS'
+  filtroEstadoCot.value = 'TODOS'
+}
+
+const irANuevaCotizacion = () => {
+  router.push({ name: 'crm' })
+}
+
+const abrirEnCrmCotizacion = (c) => {
+  if (!c?.id_proyecto) return
+  router.push({ name: 'crm', query: { id_proyecto: c.id_proyecto, subtab: 'comercial' } })
+}
 
 const currentUser = computed(() => {
   try {
@@ -703,12 +896,15 @@ const esAutorizadoBorrador = computed(() => !esComercialPuro.value)
 const cargarDatos = async () => {
   cargando.value = true
   try {
-    const params = {}
+    const params = {
+      incluir_archivados: 'false'
+    }
     if (navStore.activeEmpresa && Number(navStore.activeEmpresa) > 0) {
       params.id_empresa = Number(navStore.activeEmpresa)
     }
     const { data } = await apiAxios.get('/operaciones/edp/perspectiva-contabilidad', { params })
     procesosRaw.value = Array.isArray(data?.data?.procesos) ? data.data.procesos : []
+    cotizacionesRaw.value = Array.isArray(data?.data?.cotizaciones) ? data.data.cotizaciones : []
   } catch (err) {
     console.error('[MatrizSeguimientoComercial] Error cargando datos:', err)
   } finally {
@@ -747,15 +943,24 @@ const listaEjecutivos = computed(() => {
   for (const p of procesosRaw.value) {
     if (p.vendedor_nombre) set.add(p.vendedor_nombre)
   }
+  for (const c of cotizacionesRaw.value) {
+    if (c.vendedor_nombre) set.add(c.vendedor_nombre)
+  }
   return Array.from(set).sort()
 })
 
-const totalArchivadosBiblioteca = computed(() => procesosRaw.value.filter(p => Boolean(p.archivado_biblioteca)).length)
-const totalArchivadosNeto = computed(() => procesosRaw.value.filter(p => Boolean(p.archivado_biblioteca)).reduce((a, p) => a + Number(p.monto_facturado_neto || 0), 0))
+const esRegistroExcluidoSeguimiento = (p) => {
+  if (!p) return true
+  if (Boolean(p.archivado_biblioteca)) return true
+  const st = Number(p.id_proyecto_estado || 0)
+  if (st < 3 || st >= 99) return true
+  if (st === 6 && (p.motivo_desestimacion || p.razon_no_asignada)) return true
+  return false
+}
 
 const procesosBase = computed(() => {
   return procesosRaw.value.filter(p => {
-    if (!mostrarArchivados.value && p.archivado_biblioteca) return false
+    if (esRegistroExcluidoSeguimiento(p)) return false
     if (puedeVerTodosEjecutivos.value && filtroEjecutivo.value !== 'TODOS' && p.vendedor_nombre !== filtroEjecutivo.value) return false
     if (fechaDesde.value && p.fecha_inicio && p.fecha_inicio < fechaDesde.value) return false
     if (fechaHasta.value && p.fecha_inicio && p.fecha_inicio > fechaHasta.value) return false
@@ -778,6 +983,47 @@ const procesosBase = computed(() => {
   })
 })
 
+const cotizacionesBase = computed(() => {
+  return cotizacionesRaw.value.filter(c => {
+    if (!c || Boolean(c.archivado_biblioteca)) return false
+    const st = Number(c.id_proyecto_estado || 0)
+    if (![1, 2].includes(st)) return false
+    if (puedeVerTodosEjecutivos.value && filtroEjecutivo.value !== 'TODOS' && c.vendedor_nombre !== filtroEjecutivo.value) return false
+    const fRef = c.fecha_inicio || c.fecha_creacion
+    if (fechaDesde.value && fRef && fRef < fechaDesde.value) return false
+    if (fechaHasta.value && fRef && fRef > fechaHasta.value) return false
+    if (busqueda.value.trim()) {
+      const q = busqueda.value.trim().toLowerCase()
+      const texto = [c.codi_proyecto, c.cliente_nombre, c.obra_nombre, c.vendedor_nombre, c.familia_servicio]
+        .filter(Boolean).join(' ').toLowerCase()
+      if (!texto.includes(q)) return false
+    }
+    return true
+  })
+})
+
+const cotizacionesFiltradas = computed(() => {
+  if (filtroEstadoCot.value === 'TODOS') return cotizacionesBase.value
+  if (filtroEstadoCot.value === 'PENDIENTE_ENVIO') return cotizacionesBase.value.filter(c => !c.cotizacion_enviada)
+  return cotizacionesBase.value.filter(c => String(c.id_proyecto_estado) === filtroEstadoCot.value)
+})
+
+const kpisCotizacion = computed(() => {
+  const base = cotizacionesBase.value
+  const reg = base.filter(c => Number(c.id_proyecto_estado) === 1)
+  const cot = base.filter(c => Number(c.id_proyecto_estado) === 2)
+  const env = base.filter(c => c.cotizacion_enviada)
+  return {
+    montoTotal: base.reduce((a, c) => a + Number(c.monto_cotizado_neto || 0), 0),
+    registradasCount: reg.length,
+    registradasMonto: reg.reduce((a, c) => a + Number(c.monto_cotizado_neto || 0), 0),
+    cotizandoCount: cot.length,
+    cotizandoMonto: cot.reduce((a, c) => a + Number(c.monto_cotizado_neto || 0), 0),
+    enviadasCount: env.length,
+    pendientesEnvioCount: base.length - env.length
+  }
+})
+
 const matchBucket = (p, bucket) => {
   if (bucket === 'EN_EJECUCION') return p.fase_operativa !== 'TERMINADA' && !p.facturado
   if (bucket === 'SIN_EDP') return p.fase_operativa === 'TERMINADA' && !p.edp_visado_alguno && p.edp_estado !== 'CERRADO_INTERNO'
@@ -785,7 +1031,6 @@ const matchBucket = (p, bucket) => {
   if (bucket === 'FALTA_OC') return p.requiere_oc_hes && !p.tiene_oc && !p.facturado
   if (bucket === 'LISTO_FACTURAR') return p.habilitado_facturar && p.saldo_pendiente_facturar > 0
   if (bucket === 'LISTOS_BIBLIOTECA') return Boolean(p.pilares_biblioteca?.listo_archivar) && !p.archivado_biblioteca
-  if (bucket === 'ARCHIVADOS') return Boolean(p.archivado_biblioteca)
   return true
 }
 
@@ -824,28 +1069,9 @@ const kpisO2c = computed(() => {
     listosFacturarCount: listosFac.length,
     listosFacturarNeto: listosFac.reduce((a, p) => a + Number(p.saldo_pendiente_facturar || 0), 0),
     facturadoNeto: base.reduce((a, p) => a + Number(p.monto_facturado_neto || 0), 0),
-    facturadoActivosNeto: base.filter(p => !p.archivado_biblioteca).reduce((a, p) => a + Number(p.monto_facturado_neto || 0), 0),
-    facturadoArchivadosNeto: base.filter(p => Boolean(p.archivado_biblioteca)).reduce((a, p) => a + Number(p.monto_facturado_neto || 0), 0),
-    archivadosCount: base.filter(p => Boolean(p.archivado_biblioteca)).length,
     listosBibliotecaCount: listosBib.length
   }
 })
-
-const toggleMostrarArchivados = () => {
-  mostrarArchivados.value = !mostrarArchivados.value
-  if (mostrarArchivados.value) {
-    if (bucketActivo.value !== 'TODOS') {
-      bucketActivo.value = 'ARCHIVADOS'
-    }
-  } else if (bucketActivo.value === 'ARCHIVADOS') {
-    bucketActivo.value = 'TODOS'
-  }
-}
-
-const verDetalleArchivados = () => {
-  mostrarArchivados.value = true
-  bucketActivo.value = 'ARCHIVADOS'
-}
 
 const irABibliotecaProyecto = (p) => {
   if (!p?.id_proyecto) return

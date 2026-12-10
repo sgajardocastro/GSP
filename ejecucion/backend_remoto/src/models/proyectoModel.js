@@ -26,7 +26,7 @@ class ProyectoModel {
   }
 
   // Obtener todos los proyectos
-  async getProyectos(id_empresa = null, scope = null) {
+  async getProyectos(id_empresa = null, scope = null, options = {}) {
     let query = `
       SELECT 
         p.*,
@@ -107,6 +107,15 @@ class ProyectoModel {
       values.push(Number(scope.id_user));
       const pIdx = values.length;
       conditions.push(`(p.id_usuario_creacion = $${pIdx} OR (COALESCE(p.json_field->'crm_v1'->>'id_vendedor', '') ~ '^[0-9]+$' AND (p.json_field->'crm_v1'->>'id_vendedor')::int = $${pIdx}))`);
+    }
+
+    if (options && options.excluir_archivados === true) {
+      conditions.push(`COALESCE(p.archivado_biblioteca, false) = false`);
+    }
+    if (options && options.excluir_no_ganadas === true) {
+      conditions.push(`p.id_proyecto_estado < 99`);
+      conditions.push(`COALESCE(NULLIF(TRIM(p.json_field->>'motivo_desestimacion'), ''), '') = ''`);
+      conditions.push(`COALESCE(NULLIF(TRIM(p.json_field->'crm_v1'->>'razon_no_asignada'), ''), '') = ''`);
     }
 
     if (conditions.length > 0) {

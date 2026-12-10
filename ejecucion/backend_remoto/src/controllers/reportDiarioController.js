@@ -2384,6 +2384,10 @@ const reportDiarioController = {
         ) its_rel ON TRUE
         WHERE COALESCE(ra.estado_reporte, '') != 'ANULADO'
           AND (ra.token_report IS NULL OR ra.token_report NOT LIKE 'FLT-%')
+          AND COALESCE(p.archivado_biblioteca, false) = false
+          AND COALESCE(p.id_proyecto_estado, 1) < 99
+          AND COALESCE(NULLIF(TRIM(p.json_field->>'motivo_desestimacion'), ''), '') = ''
+          AND COALESCE(NULLIF(TRIM(p.json_field->'crm_v1'->>'razon_no_asignada'), ''), '') = ''
         ORDER BY 
           CASE WHEN ra.estado_reporte IN ('PENDIENTE_VALIDACION', 'CERRADO_POR_DEFECTO') THEN 0 ELSE 1 END,
           ra.fecha_reporte DESC,
@@ -2453,6 +2457,11 @@ const reportDiarioController = {
           AND COALESCE(ra.estado_reporte, '') != 'ANULADO'
           AND (ra.token_report IS NULL OR ra.token_report NOT LIKE 'FLT-%')
         WHERE p.id_proyecto_estado >= 4
+          AND p.id_proyecto_estado < 99
+          AND COALESCE(p.archivado_biblioteca, false) = false
+          AND COALESCE(NULLIF(TRIM(p.json_field->>'motivo_desestimacion'), ''), '') = ''
+          AND COALESCE(NULLIF(TRIM(p.json_field->'crm_v1'->>'motivo_desestimacion'), ''), '') = ''
+          AND COALESCE(NULLIF(TRIM(p.json_field->'crm_v1'->>'razon_no_asignada'), ''), '') = ''
           AND (
             UPPER(COALESCE(its.estado_its, '')) IN ('CONCLUIDO', 'APROBADO', 'EN_REVISION_OPERACIONES', 'EN_REVISION_CONTABILIDAD')
             OR p.id_proyecto_estado >= 6

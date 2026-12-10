@@ -151,7 +151,7 @@
     <!-- VISTA 0: SEGUIMIENTO COMERCIAL (ORDER-TO-CASH)                           -->
     <!-- ========================================================================= -->
     <div v-if="activeView === 'comercial'" class="mt-0.5 space-y-2 animate-fadeIn">
-      <MatrizSeguimientoComercial @archivado="cargarProyectos" />
+      <MatrizSeguimientoComercial :initial-etapa="etapaComercialQuery" @archivado="onProyectoArchivado" />
     </div>
 
     <!-- ========================================================================= -->
@@ -1608,7 +1608,7 @@
 
       <!-- Sub-vista 4: Matriz Ejecutiva O2C & Cierre 4 Pilares (Reemplaza antigua Matriz de Hitos) -->
       <div v-else-if="pmoVistaSecundaria === 'matriz_hitos'">
-        <MatrizSeguimientoComercial :embedded-pmo="true" @archivado="cargarProyectos" />
+        <MatrizSeguimientoComercial :embedded-pmo="true" @archivado="onProyectoArchivado" />
       </div>
     </div>
 
@@ -2296,16 +2296,17 @@ const cargarProyectos = async () => {
       )
     }
 
-    todosLosProyectos.value = proyectos
+    const proyectosActivosKanban = proyectos.filter(p => !Boolean(p.archivado_biblioteca))
+    todosLosProyectos.value = proyectosActivosKanban
 
     // Columna 1: Requerimiento Registrado / Preventa Comercial
-    preventa.value       = proyectos.filter(p => [1, 2].includes(Number(p.id_proyecto_estado)))
+    preventa.value       = proyectosActivosKanban.filter(p => [1, 2].includes(Number(p.id_proyecto_estado)))
     
     // Columna 2: En Verificación Operaciones (Validación Diff)
-    verificacion.value   = proyectos.filter(p => Number(p.id_proyecto_estado) === 3)
+    verificacion.value   = proyectosActivosKanban.filter(p => Number(p.id_proyecto_estado) === 3)
 
     // Columna 3: En Asignación Recursos OT (Flota y Tripulación)
-    asignados.value      = proyectos.filter(p => Number(p.id_proyecto_estado) === 4)
+    asignados.value      = proyectosActivosKanban.filter(p => Number(p.id_proyecto_estado) === 4)
 
     // Helper para determinar si un proyecto en estado 5 ya tiene equipos autorizados o en faena
     const estaEnFaena = (p) => {
@@ -2322,14 +2323,14 @@ const cargarProyectos = async () => {
     }
 
     // Columna 4: En Preparación Operaciones (Patio, Checklists y Acreditaciones)
-    desplazamiento.value = proyectos.filter(p => {
+    desplazamiento.value = proyectosActivosKanban.filter(p => {
       const st = Number(p.id_proyecto_estado)
       if (st !== 5 || esFinalizadoOperacional(p)) return false
       return !estaEnFaena(p)
     })
 
     // Columna 5: En Ejecución / Faena (Ruta, Izaje y Reports) - Operaciones activas
-    maniobra.value = proyectos.filter(p => {
+    maniobra.value = proyectosActivosKanban.filter(p => {
       const st = Number(p.id_proyecto_estado)
       if (esFinalizadoOperacional(p)) return false
       if (st >= 99 || (st === 6 && p.motivo_desestimacion)) return false
@@ -2340,7 +2341,7 @@ const cargarProyectos = async () => {
     })
 
     // Columna 6: Finalizado / Contabilidad (ITS en Revisión Contabilidad, Concluido, EDP, Facturación)
-    completados.value    = proyectos.filter(p => esFinalizadoOperacional(p))
+    completados.value    = proyectosActivosKanban.filter(p => esFinalizadoOperacional(p))
 
     // No Asignadas / Desestimadas
     noAsignadas.value    = proyectos.filter(p => Number(p.id_proyecto_estado) === 99 || (Number(p.id_proyecto_estado) === 6 && p.motivo_desestimacion))
@@ -2857,10 +2858,15 @@ const filtroPMO = ref('')
 
 const proyectosActivosPMO = computed(() => {
   return todosLosProyectos.value.filter(p => {
+    if (Boolean(p.archivado_biblioteca)) return false
     const st = Number(p.id_proyecto_estado)
     return st < 99 && st !== 6 && st > 0
   })
 })
+
+const onProyectoArchivado = async () => {
+  await Promise.allSettled([cargarProyectos(), cargarPendientesAnalista()])
+}
 
 const proyectosFiltradosPMO = computed(() => {
   const query = (filtroPMO.value || '').trim().toLowerCase()
@@ -4082,6 +4088,7 @@ const kpisGantt = computed(() => {
   const hastaStr = dias[dias.length - 1]?.fechaStr || '9999-12-31'
   const otsSet = new Set()
   for (const p of todosLosProyectos.value) {
+    if (Boolean(p.archivado_biblioteca)) continue
     const st = Number(p.id_proyecto_estado)
     if (st >= 99 || (st === 6 && p.motivo_desestimacion) || st < 3) continue
     const rawIni = (p.fecha_plan_ini || p.fecha_real_ini || p.fecha_creacion || '').slice(0, 10)
@@ -5095,6 +5102,11 @@ const totalLevantadasKardex = computed(() => {
   return columnasKardex3D.value.reduce((acc, col) => acc + col.levantadasCount, 0)
 })
 
+
+const etapaComercialQuery = computed(() => {
+  const et = String(route.query.etapa || '').trim().toLowerCase()
+  return et === 'cotizacion' ? 'cotizacion' : 'ejecucion'
+})
 
 const atenderDeepLinkQuery = async () => {
   const viewParam = String(route.query.view || '').trim().toLowerCase()

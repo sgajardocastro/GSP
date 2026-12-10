@@ -1387,3 +1387,18 @@ Para permitir la validación operativa en el ambiente de desarrollo (`DEV`) junt
 ### 29.5. Invariantes de Identidad de Línea y Roundtrip de Unidades (`REQ-1229`)
 - **`INV-CRM-UID-01`:** Toda línea comercial creada o hidratada posee un identificador único estable `_uid` (formato `lin-<timestamp36>-<rand>` para líneas nuevas o `lin-<id_proyecto>-<idx>` para líneas históricas sin `_uid`). Ninguna edición comercial ni operativa puede eliminar `_uid`, y `_mergeAsignacionesOperativas` en `proyectoModel.js` aplica Prioridad 0 por `_uid` antes del fallback por índice `[idx]`.
 - **`INV-CRM-ROUNDTRIP-01`:** Abrir una oportunidad existente en `GestorOportunidades.vue` y volver a guardarla sin editar líneas es una operación 100% idempotente para todas las unidades canónicas: `Horas Diarias Minimas`, `Horas Mes Minimas`, `Hora Efectiva`, `Valor Fijo`, `Valor Fijo Diario`, `Valor Fijo Mensual`, `TRASLADO IDA`, `TRASLADO RETORNO` y `TRASLADO IDA/VUELTA`. Queda prohibido degradar `Valor Fijo Diario`, `Valor Fijo Mensual` u `Hora Efectiva` a `Valor Fijo` cantidad `1`, así como inventar `× 8 hrs/día` o `× 180 hrs/mes` en tarifas fijas periódicas.
+
+---
+
+## 30. Separación de Etapa de Cotización vs. Flujo EDP y Exclusión Estricta de Biblioteca/Desestimadas en Vista Comercial (`REQ-1234` — 10-Dic-2026)
+
+1. **Origen de Negocio:** Minutas `2026-12-03` (§2.9) y `2026-12-09` (§2.1).
+2. **Separación Estricta de Pipelines en Vista Comercial (`MatrizSeguimientoComercial.vue` / `Torre.vue`):**
+   - La vista **Seguimiento Comercial** (`activeView = 'comercial'`) mantiene por defecto el flujo principal **Servicios en Ejecución & EDP** (`id_proyecto_estado >= 3 AND id_proyecto_estado < 99`, excluyendo desestimadas `6` con `motivo_desestimacion`/`razon_no_asignada`, internas `INT-` y procesos enviados a Biblioteca `archivado_biblioteca = true`).
+   - Se habilita un **botón/pestaña dedicado `📝 Etapa de Cotización`** (soportado además vía `?view=comercial&etapa=cotizacion`) que despliega de forma aislada los requerimientos en **Preventa / Cotización (`id_proyecto_estado IN (1, 2)`)**, excluyendo `99` (No Ganadas), desestimadas, internas y `archivado_biblioteca = true`.
+   - **5 Eslabones E2E:**
+     - **Eslabón 1 (UI):** Conmutador `💼 Servicios en Ejecución & EDP` vs. `📝 Etapa de Cotización` con KPIs propios (`Oportunidad (1)`, `Cotizando (2)`, `Enviadas`, `Pendientes de Envío`, `Monto Total Cotizado Neto`), buscador, filtro de ejecutivo/fechas, botón `+ Nueva Cotización`, acceso `Abrir en CRM` (`/crm?id_proyecto=...&subtab=comercial`) y `Ver PDF Cotización`.
+     - **Eslabón 2 (API):** `GET /api/operaciones/edp/perspectiva-contabilidad` expone el nodo independiente `cotizaciones[]` y `kpis_cotizaciones` con el mismo scope RBAC (`esComercialRestringido`) y filtro de empresa/fechas, sin mezclarlos jamás en `procesos[]` ni en `kpis` de EDP/Contabilidad.
+     - **Eslabón 3 (BD):** Lectura sobre `tpry_proyecto` (`id_proyecto_estado IN (1, 2)`, `COALESCE(archivado_biblioteca, false) = false`) + `tpar_empresas` + `tsec_users`.
+     - **Eslabón 4 (Consola Web):** Renderizado limpio en `MatrizSeguimientoComercial.vue` sin contaminar los 6 task-buckets O2C de Estados de Pago.
+     - **Eslabón 5 (PDF):** Acceso directo 1-clic a `/api/operaciones/edp/proyecto/:id/cotizacion-pdf`.
