@@ -294,7 +294,9 @@ class TequEquipoModel {
                 FROM tequ_categoria c
                 LEFT JOIN tequ_subcategoria s ON c.id_categoria = s.id_categoria
                 WHERE c.id_empresa = $1 OR c.id_empresa = 0
-                ORDER BY c.nombre_categoria, s.nombre_subcategoria
+                ORDER BY c.nombre_categoria,
+                         COALESCE(NULLIF(regexp_replace(s.nombre_subcategoria, '[^0-9]', '', 'g'), ''), '0')::int,
+                         s.nombre_subcategoria
             `;
             const { rows } = await this.pool.query(sql, [idEmpresa]);
             return rows;

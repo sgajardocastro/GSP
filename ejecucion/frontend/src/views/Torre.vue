@@ -2827,8 +2827,14 @@ const coincideBusqueda = (p, query) => {
   const orig = (getOrigenInterno(p) || '').toLowerCase()
   const dest = (getDestinoInterno(p) || '').toLowerCase()
   
-  const grua = (p.json_field?.ejecucion_v1?.patente_grua || '').toLowerCase()
-  const operador = (p.json_field?.ejecucion_v1?.operador_nombre || '').toLowerCase()
+  const patentesRel = Array.isArray(p.equipos_asignados)
+    ? p.equipos_asignados.map(e => `${e?.patente || ''} ${e?.modelo || ''} ${e?.marca || ''}`).join(' ').toLowerCase()
+    : ''
+  const personasRel = Array.isArray(p.personas_asignadas)
+    ? p.personas_asignadas.map(per => per?.nombre_completo || '').join(' ').toLowerCase()
+    : ''
+  const grua = [patentesRel, p.json_field?.ejecucion_v1?.patente_grua].filter(Boolean).join(' ').toLowerCase()
+  const operador = [personasRel, p.json_field?.ejecucion_v1?.operador_nombre].filter(Boolean).join(' ').toLowerCase()
 
   return cod.includes(q) || idPry.includes(q) || codMaestro.includes(q) || nLic.includes(q) ||
          clt.includes(q) || contacto.includes(q) ||
@@ -2874,8 +2880,14 @@ const proyectosFiltradosPMO = computed(() => {
     const cod = (p.codi_proyecto || '').toLowerCase()
     const clt = (p.nombre_cliente || '').toLowerCase()
     const proy = (p.nombre_proyecto || '').toLowerCase()
-    const eq = (p.json_field?.ejecucion_v1?.patente_grua || '').toLowerCase()
-    return cod.includes(query) || clt.includes(query) || proy.includes(query) || eq.includes(query)
+    const patentesRel = Array.isArray(p.equipos_asignados)
+      ? p.equipos_asignados.map(e => `${e?.patente || ''} ${e?.modelo || ''}`).join(' ').toLowerCase()
+      : ''
+    const personasRel = Array.isArray(p.personas_asignadas)
+      ? p.personas_asignadas.map(per => per?.nombre_completo || '').join(' ').toLowerCase()
+      : ''
+    const eq = [patentesRel, p.json_field?.ejecucion_v1?.patente_grua].filter(Boolean).join(' ').toLowerCase()
+    return cod.includes(query) || clt.includes(query) || proy.includes(query) || eq.includes(query) || personasRel.includes(query)
   })
 })
 
@@ -2960,9 +2972,45 @@ const getHitoAsignacion = (p) => {
   const liq = getLiquidacionProyecto(p.id_proyecto)
   const repList = getReportsProyecto(p.id_proyecto)
 
-  // 1. Obtener desde reportes reales emitidos en faena
-  let grua = repList[0]?.equipo_patente || null
-  let operador = repList[0]?.operador_nombre || null
+  // 1. Priorizar SSOT relacional (equipos_asignados / personas_asignadas) y reportes reales en faena
+  const relEquipos = Array.isArray(p.equipos_asignados)
+    ? p.equipos_asignados.filter(e => e && (e.patente || e.id_equipo || e.modelo))
+    : []
+  const patentesRel = []
+  if (relEquipos.length > 0) {
+    const ordenadoEq = [...relEquipos].sort((a, b) => {
+      const aP = (a.seccion_asignacion === 'PRINCIPAL' || a.genera_report_diario) ? 0 : 1
+      const bP = (b.seccion_asignacion === 'PRINCIPAL' || b.genera_report_diario) ? 0 : 1
+      return aP - bP
+    })
+    ordenadoEq.forEach(e => {
+      const pat = e.patente || (e.id_equipo && flotaEquiposMaster.value.find(m => Number(m.id_equipo) === Number(e.id_equipo))?.patente) || e.modelo
+      if (pat && !patentesRel.includes(pat)) patentesRel.push(pat)
+    })
+  }
+
+  const relPersonas = Array.isArray(p.personas_asignadas)
+    ? p.personas_asignadas.filter(per => per && (per.nombre_completo || per.id_user))
+    : []
+  const nombresRel = []
+  if (relPersonas.length > 0) {
+    const ordenadoPer = [...relPersonas].sort((a, b) => {
+      const score = (per) => {
+        const r = String(per.rol_asignado || '').toLowerCase()
+        if (/operador|chofer|conductor/.test(r)) return 0
+        if (/rigger/.test(r)) return 1
+        return 2
+      }
+      return score(a) - score(b)
+    })
+    ordenadoPer.forEach(per => {
+      const nom = per.nombre_completo || (per.id_user && mapaUsuarios.value.has(Number(per.id_user)) ? mapaUsuarios.value.get(Number(per.id_user)) : null)
+      if (nom && !nombresRel.includes(nom)) nombresRel.push(nom)
+    })
+  }
+
+  let grua = patentesRel.length > 0 ? patentesRel.join(' · ') : (repList[0]?.equipo_patente || null)
+  let operador = nombresRel.length > 0 ? nombresRel.join(' · ') : (repList[0]?.operador_nombre || null)
 
   // 2. Si no viene en reports, buscar por id_equipo en flota master
   if (!grua) {

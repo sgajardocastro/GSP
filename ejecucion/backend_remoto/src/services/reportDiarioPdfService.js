@@ -102,8 +102,12 @@ function esBorradorReportObsoleto(fileRow = {}, pdfBuffer = null, reporte = null
   const nomOrig = String(fileRow?.name_doc_orig || '').trim();
   const nomInt = String(fileRow?.name_doc_interno || '').trim();
   const autorizadoExplicito = Boolean(options?.autorizadoExplicito);
+  const esArchivoSistemaReport =
+    tipoDoc === 'REPORT_DIARIO' ||
+    /^Report_Diario_/i.test(nomOrig) ||
+    /^Report_Diario_/i.test(nomInt);
 
-  if (reporte?.id_doc_pdf && fileRow?.id_doc && Number(fileRow.id_doc) === Number(reporte.id_doc_pdf)) {
+  if (reporte?.id_doc_pdf && fileRow?.id_doc && Number(fileRow.id_doc) === Number(reporte.id_doc_pdf) && esArchivoSistemaReport) {
     console.warn('[ANTI-DRAFT-LOCK] Anexo bloqueado por bucle recursivo (id_doc_pdf activo):', {
       id_doc: fileRow?.id_doc || null,
       nombre: nomOrig || nomInt || 'sin_nombre',
@@ -965,7 +969,15 @@ async function resolverAnexosDelReporte(data) {
       if (fRes.rows.length > 0) {
         const fRow = fRes.rows[0];
         const esAutorizadoExp = idsAutorizadosExplicito.has(Number(idDoc));
-        if (rep.id_doc_pdf && Number(fRow.id_doc) === Number(rep.id_doc_pdf)) {
+        const tipoRow = String(fRow.tipo_doc || '').toUpperCase();
+        const nomOrigRow = String(fRow.name_doc_orig || '').trim();
+        const nomIntRow = String(fRow.name_doc_interno || '').trim();
+        const esArchivoSistemaReport =
+          tipoRow === 'REPORT_DIARIO' ||
+          /^Report_Diario_/i.test(nomOrigRow) ||
+          /^Report_Diario_/i.test(nomIntRow);
+
+        if (rep.id_doc_pdf && Number(fRow.id_doc) === Number(rep.id_doc_pdf) && esArchivoSistemaReport) {
           console.warn('[ANTI-DRAFT-LOCK] Anexo bloqueado por bucle recursivo (id_doc_pdf activo):', {
             id_doc: fRow.id_doc,
             nombre: fRow.name_doc_orig || fRow.name_doc_interno,

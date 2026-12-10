@@ -305,16 +305,26 @@
             <div class="flex items-center gap-1.5 overflow-x-auto py-0.5">
               <button 
                 v-for="eq in s.equipos" 
-                :key="eq.id_equipo"
-                @click.stop="seleccionarEquipo(s.id_proyecto, eq.id_equipo)"
-                class="px-2 py-1 rounded text-[10px] font-mono font-bold border transition-all flex items-center gap-1.5 shrink-0"
-                :class="getEquipoActivo(s).id_equipo === eq.id_equipo 
+                :key="getEquipoKey(eq)"
+                @click.stop="seleccionarEquipo(s.id_proyecto, eq)"
+                class="px-2 py-1 rounded text-[10px] font-mono font-bold border transition-all flex items-center gap-1 shrink-0 cursor-pointer"
+                :class="getEquipoKey(getEquipoActivo(s)) === getEquipoKey(eq) 
                   ? 'bg-blue-600/30 border-blue-400 text-white shadow-sm ring-1 ring-blue-500/50' 
                   : 'bg-white/5 border-white/10 text-slate-300 hover:bg-white/10'"
                 :title="`${eq.patente || ''} - ${eq.modelo || ''} (${eq.operador || 'Sin operador'})`"
               >
                 <span>{{ eq.es_equipo_faena ? '🚜' : '🚛' }}</span>
                 <span class="truncate max-w-[85px]">{{ eq.patente || eq.modelo }}</span>
+                <span
+                  v-if="getEtiquetaTramoCorta(eq)"
+                  class="px-1 py-0 rounded text-[8.5px] font-bold uppercase"
+                  :class="eq.modalidad_traslado === 'SOLO_IDA' ? 'bg-amber-500/20 text-amber-300' : (eq.modalidad_traslado === 'SOLO_RETORNO' ? 'bg-cyan-500/20 text-cyan-300' : 'bg-blue-500/20 text-blue-300')"
+                >
+                  {{ getEtiquetaTramoCorta(eq) }}
+                </span>
+                <span v-if="formatNombreCorto(eq.operador)" class="text-[9px] text-amber-300/90 font-normal truncate max-w-[75px]">
+                  {{ formatNombreCorto(eq.operador) }}
+                </span>
                 <span 
                   class="w-2 h-2 rounded-full shrink-0"
                   :class="getPuntoClaseSemaforo(eq.estado_equipo)"
@@ -329,10 +339,10 @@
               <span class="flex items-center gap-1">
                 <span>🗓️</span>
                 <strong class="text-slate-300">Ribbon de Jornadas</strong>
-                <span class="text-slate-500">({{ getEquipoActivo(s).dias_totales || s.dias_totales }} días):</span>
+                <span class="text-slate-500">({{ s.dias_totales || getEquipoActivo(s).dias_totales }} días):</span>
               </span>
               <span class="text-[9px] text-cyan-400 font-bold font-mono">
-                Día seleccionado: {{ getDiaSeleccionado(s) }} de {{ getEquipoActivo(s).dias_totales || s.dias_totales }}
+                Día seleccionado: {{ getDiaSeleccionado(s) }} de {{ s.dias_totales || getEquipoActivo(s).dias_totales }}
               </span>
             </div>
 
@@ -351,13 +361,16 @@
                         : 'ring-2 ring-cyan-400 border-cyan-400 bg-cyan-950/50 text-white shadow-md')
                     : d.es_laboral === false
                     ? 'bg-red-950/80 text-red-200 border-red-500/80 hover:bg-red-900/85'
-                    : getClaseFranjaDia(d, s)
+                    : getClaseFranjaDia(d, s),
+                  d.en_tramo_equipo === false ? 'opacity-65' : ''
                 ]"
                 :title="d.es_laboral === false
                   ? `${d.motivo_no_laboral || 'Fin de Semana / Feriado'} (${d.fecha}) — NO LABORAL. Usa el botón [+] de la esquina para habilitarlo como laboral.`
-                  : (d.bloqueado_por_edp
-                      ? `Día ${d.dia} (${d.fecha}) — Protegido por Estado de Pago ${d.numero_edp || ('#' + d.id_edp)} (${d.estado_edp || 'EMITIDO'}). Clic para ver/editar horas.`
-                      : `Día ${d.dia} (${d.fecha}) — Clic para ver/editar horas. ${(d.id_reporte_avance || d.tiene_report) ? 'Usa la [✕] para anular report y marcar sin servicio.' : 'Usa la [✕] de la esquina para marcar como No Laboral.'}`)"
+                  : (d.en_tramo_equipo === false
+                      ? `Día ${d.dia} (${d.fecha}) — Fuera del tramo de este equipo.${getVehiculosEnFecha(s, d.fecha).length ? ' Opera: ' + getVehiculosEnFecha(s, d.fecha).join(', ') + ' (clic para cambiar).' : ''}`
+                      : (d.bloqueado_por_edp
+                          ? `Día ${d.dia} (${d.fecha}) — Protegido por Estado de Pago ${d.numero_edp || ('#' + d.id_edp)} (${d.estado_edp || 'EMITIDO'}). Clic para ver/editar horas.`
+                          : `Día ${d.dia} (${d.fecha}) — Clic para ver/editar horas. ${(d.id_reporte_avance || d.tiene_report) ? 'Usa la [✕] para anular report y marcar sin servicio.' : 'Usa la [✕] de la esquina para marcar como No Laboral.'}`))"
               >
                 <!-- Botón esquina independiente: [+] para pasar a Laboral | [🔒] Bloqueado por EDP | [✕] para pasar a No Laboral / Anular Report -->
                 <span
@@ -950,15 +963,26 @@
             <div class="flex items-center gap-1.5 overflow-x-auto py-0.5">
               <button 
                 v-for="eq in servicioSeleccionado.equipos" 
-                :key="'drw-'+eq.id_equipo"
-                @click="seleccionarEquipo(servicioSeleccionado.id_proyecto, eq.id_equipo)"
-                class="px-2.5 py-1.5 rounded-lg text-xs font-mono font-bold border transition-all flex items-center gap-1.5 shrink-0"
-                :class="getEquipoActivo(servicioSeleccionado).id_equipo === eq.id_equipo 
+                :key="'drw-' + getEquipoKey(eq)"
+                @click="seleccionarEquipo(servicioSeleccionado.id_proyecto, eq)"
+                class="px-2.5 py-1.5 rounded-lg text-xs font-mono font-bold border transition-all flex items-center gap-1.5 shrink-0 cursor-pointer"
+                :class="getEquipoKey(getEquipoActivo(servicioSeleccionado)) === getEquipoKey(eq) 
                   ? 'bg-blue-600/30 border-blue-400 text-white shadow-sm ring-1 ring-blue-500/50' 
                   : 'bg-white/5 border-white/10 text-slate-300 hover:bg-white/10'"
+                :title="`${eq.patente || ''} - ${eq.modelo || ''} (${eq.operador || 'Sin operador'})`"
               >
                 <span>{{ eq.es_equipo_faena ? '🚜' : '🚛' }}</span>
                 <span>{{ eq.patente || eq.modelo }}</span>
+                <span
+                  v-if="getEtiquetaTramoCorta(eq)"
+                  class="px-1 py-0 rounded text-[9px] font-bold uppercase"
+                  :class="eq.modalidad_traslado === 'SOLO_IDA' ? 'bg-amber-500/20 text-amber-300' : (eq.modalidad_traslado === 'SOLO_RETORNO' ? 'bg-cyan-500/20 text-cyan-300' : 'bg-blue-500/20 text-blue-300')"
+                >
+                  {{ getEtiquetaTramoCorta(eq) }}
+                </span>
+                <span v-if="formatNombreCorto(eq.operador)" class="text-[10px] text-amber-300/90 font-normal">
+                  {{ formatNombreCorto(eq.operador) }}
+                </span>
                 <span 
                   class="w-2 h-2 rounded-full shrink-0"
                   :class="getPuntoClaseSemaforo(eq.estado_equipo)"
@@ -1442,23 +1466,84 @@ const cargandoReport = ref(false)
 const drawerAbierto = ref(false)
 const servicioSeleccionado = ref(null)
 
-// Selección interactiva de Equipo por OT (para OTs con flota múltiple)
-const selectedEquipoIdByOt = ref({})
+// Selección interactiva de Equipo por OT (para OTs con flota múltiple / multi-tramo)
+const selectedEquipoByOt = ref({})
 
-const seleccionarEquipo = (idProyecto, idEquipo) => {
+const getEquipoKey = (eq) => {
+  if (!eq || typeof eq !== 'object') return ''
+  return eq?.uid_equipo_pmo || (eq?.id_rel_equipo ? 'rel-' + eq.id_rel_equipo : 'eq-' + (eq?.id_equipo ?? 0))
+}
+
+const formatNombreCorto = (nombre) => {
+  if (!nombre) return ''
+  const clean = String(nombre).trim()
+  if (!clean || /sin asignar|sin operador/i.test(clean)) return ''
+  const partes = clean.split(/\s+/).filter(Boolean)
+  if (partes.length === 1) return partes[0]
+  return `${partes[0]} ${partes[1][0]}.`
+}
+
+const getEtiquetaTramoCorta = (eq) => {
+  if (!eq || eq.es_equipo_faena) return ''
+  const mod = String(eq.modalidad_traslado || '').toUpperCase()
+  if (mod === 'SOLO_IDA') return 'Ida'
+  if (mod === 'SOLO_RETORNO') return 'Ret'
+  if (mod === 'IDA_VUELTA') return 'Trasl'
+  return ''
+}
+
+const getVehiculosEnFecha = (s, fecha) => {
+  if (!s || !Array.isArray(s.equipos) || !fecha) return []
+  const activoKey = getEquipoKey(getEquipoActivo(s))
+  return s.equipos
+    .filter(eq => getEquipoKey(eq) !== activoKey && Array.isArray(eq.franja_multidia) && eq.franja_multidia.some(f => f.fecha === fecha && f.en_tramo_equipo !== false))
+    .map(eq => `${eq.patente || eq.modelo || 'Equipo'}${eq.operador ? ' (' + formatNombreCorto(eq.operador) + ')' : ''}`)
+}
+
+const seleccionarEquipo = (idProyecto, eqOrKey) => {
   if (!idProyecto) return
-  selectedEquipoIdByOt.value[idProyecto] = idEquipo
+  const servicio = servicios.value.find(srv => srv.id_proyecto === idProyecto) ||
+    (servicioSeleccionado.value?.id_proyecto === idProyecto ? servicioSeleccionado.value : null)
+  const fechaRef = selectedFechaByOt.value[idProyecto] || (servicio ? getJornadaSeleccionada(servicio)?.fecha : null)
+
+  let targetEq = null
+  if (eqOrKey && typeof eqOrKey === 'object') {
+    targetEq = eqOrKey
+  } else if (servicio?.equipos) {
+    targetEq = servicio.equipos.find(e =>
+      getEquipoKey(e) === String(eqOrKey) || String(e.id_equipo) === String(eqOrKey)
+    ) || null
+  }
+
+  const key = targetEq ? getEquipoKey(targetEq) : String(eqOrKey)
+  selectedEquipoByOt.value = { ...selectedEquipoByOt.value, [idProyecto]: key }
+
+  if (targetEq && Array.isArray(targetEq.franja_multidia) && targetEq.franja_multidia.length > 0) {
+    const slotActual = fechaRef ? targetEq.franja_multidia.find(f => f.fecha === fechaRef) : null
+    if (!slotActual || slotActual.en_tramo_equipo === false) {
+      const primerDiaActivo = targetEq.franja_multidia.find(d => d.es_laboral !== false && d.en_tramo_equipo !== false) ||
+        targetEq.franja_multidia.find(d => d.en_tramo_equipo !== false)
+      if (primerDiaActivo?.fecha) {
+        selectedFechaByOt.value = { ...selectedFechaByOt.value, [idProyecto]: primerDiaActivo.fecha }
+        if (primerDiaActivo.dia) {
+          selectedDiaByOt.value = { ...selectedDiaByOt.value, [idProyecto]: Number(primerDiaActivo.dia) }
+        }
+      }
+    }
+  }
 }
 
 const getEquipoActivo = (s) => {
   if (!s) return {}
   if (!s.equipos || s.equipos.length === 0) return s
-  const selectedId = selectedEquipoIdByOt.value[s.id_proyecto]
-  if (selectedId) {
-    const found = s.equipos.find(e => e.id_equipo === selectedId)
+  const selectedKey = selectedEquipoByOt.value[s.id_proyecto]
+  if (selectedKey) {
+    const found = s.equipos.find(e =>
+      getEquipoKey(e) === String(selectedKey) || String(e.id_equipo) === String(selectedKey)
+    )
     if (found) return found
   }
-  return s.equipos[0]
+  return s.equipos.find(e => e.seccion_asignacion === 'PRINCIPAL' || e.es_equipo_faena) || s.equipos[0]
 }
 
 // REQ-1012 / SPEC-066: Navegación Multi-Día en Ribbon Horizontal
@@ -1470,6 +1555,26 @@ const seleccionarDia = async (s, d) => {
   if (s && s.id_proyecto) {
     if (d.fecha) {
       selectedFechaByOt.value = { ...selectedFechaByOt.value, [s.id_proyecto]: d.fecha }
+      const eqActual = getEquipoActivo(s)
+      const slotActual = Array.isArray(eqActual?.franja_multidia)
+        ? eqActual.franja_multidia.find(f => f.fecha === d.fecha)
+        : null
+      if (slotActual && slotActual.en_tramo_equipo === false && Array.isArray(s.equipos) && s.equipos.length > 1) {
+        const cubreFecha = (eq) =>
+          getEquipoKey(eq) !== getEquipoKey(eqActual) &&
+          Array.isArray(eq.franja_multidia) &&
+          eq.franja_multidia.some(f => f.fecha === d.fecha && f.en_tramo_equipo !== false)
+        const eqAlterno = s.equipos.find(eq => (eq.seccion_asignacion === 'PRINCIPAL' || eq.es_equipo_faena) && cubreFecha(eq)) ||
+          s.equipos.find(cubreFecha)
+        if (eqAlterno) {
+          selectedEquipoByOt.value = { ...selectedEquipoByOt.value, [s.id_proyecto]: getEquipoKey(eqAlterno) }
+          const slotAlterno = eqAlterno.franja_multidia.find(f => f.fecha === d.fecha)
+          if (slotAlterno?.dia) {
+            selectedDiaByOt.value = { ...selectedDiaByOt.value, [s.id_proyecto]: Number(slotAlterno.dia) }
+            return
+          }
+        }
+      }
     }
     if (d.dia) {
       selectedDiaByOt.value = { ...selectedDiaByOt.value, [s.id_proyecto]: Number(d.dia) }
@@ -1990,20 +2095,31 @@ const serviciosFiltrados = computed(() => {
         return true
       }
 
-      // Coincidencia en cualquiera de los equipos y operadores de la flota
+      // Coincidencia en cualquiera de los equipos y operadores/choferes de la flota
       if (s.equipos && s.equipos.length > 0) {
-        const matchFlota = s.equipos.some(eq => 
-          (eq.patente && eq.patente.toLowerCase().includes(q)) ||
-          (eq.modelo && eq.modelo.toLowerCase().includes(q)) ||
-          (eq.nombre_completo && eq.nombre_completo.toLowerCase().includes(q)) ||
-          (eq.operador && eq.operador.toLowerCase().includes(q))
+        const qNorm = q.replace(/[^a-z0-9]/g, '')
+        const matchStr = (v) => {
+          if (!v) return false
+          const low = String(v).toLowerCase()
+          if (low.includes(q)) return true
+          return qNorm.length >= 3 && low.replace(/[^a-z0-9]/g, '').includes(qNorm)
+        }
+        const matchFlota = s.equipos.some(eq =>
+          matchStr(eq.patente) ||
+          matchStr(eq.modelo) ||
+          matchStr(eq.marca) ||
+          matchStr(eq.nombre_completo) ||
+          matchStr(eq.operador) ||
+          matchStr(eq.chofer) ||
+          (Array.isArray(eq.franja_multidia) && eq.franja_multidia.some(fd => matchStr(fd.operador)))
         )
         if (matchFlota) return true
       }
 
       return (
         (s.equipo_principal && s.equipo_principal.toLowerCase().includes(q)) ||
-        (s.operador && s.operador.toLowerCase().includes(q))
+        (s.operador && s.operador.toLowerCase().includes(q)) ||
+        (s.rigger && s.rigger.toLowerCase().includes(q))
       )
     })
   }

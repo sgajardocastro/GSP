@@ -410,24 +410,84 @@ const guardarAsignacionOperativa = async (req, res) => {
             }
         }
 
-        const equiposAuxiliaresResueltos = [];
+        const cleanNoBase64 = (v) => {
+            if (typeof v !== 'string') return v;
+            if (/^\s*data:/i.test(v) || /data:[^;,\s]+;base64/i.test(v)) return null;
+            return v;
+        };
+
+        const auxConEquipo = [];
+        const auxBorradorSinEquipo = [];
         for (const eqA of equipos_auxiliares) {
-            const rawId = typeof eqA === 'object' && eqA !== null ? eqA.id_equipo : eqA;
-            const hint = typeof eqA === 'object' && eqA !== null ? (eqA.patente || eqA.modelo || eqA.descripcion || eqA.subcategoria) : '';
-            const eqId = await resolverIdEquipoValido(client, rawId, hint);
-            if (eqId) {
-                equiposAuxiliaresResueltos.push(typeof eqA === 'object' && eqA !== null ? { ...eqA, id_equipo: eqId } : { id_equipo: eqId });
+            const isObj = typeof eqA === 'object' && eqA !== null;
+            const rawId = isObj ? eqA.id_equipo : eqA;
+            const hasExplicitEqId = Number(rawId) > 0;
+            const hint = isObj ? (eqA.patente || eqA.modelo || '') : '';
+            const eqId = (hasExplicitEqId || (rawId && String(rawId).trim() !== '') || (hint && String(hint).trim() !== ''))
+                ? await resolverIdEquipoValido(client, rawId, hint)
+                : null;
+
+            if (Number(eqId) > 0) {
+                auxConEquipo.push(isObj ? { ...eqA, id_equipo: Number(eqId) } : { id_equipo: Number(eqId) });
+            } else if (isObj) {
+                const horasParsed = (eqA.horas_plan !== '' && eqA.horas_plan !== null && eqA.horas_plan !== undefined && !Number.isNaN(Number(eqA.horas_plan)))
+                    ? Number(eqA.horas_plan)
+                    : null;
+                const draftItem = {
+                    descripcion: cleanNoBase64(eqA.descripcion || eqA.rol_equipo || null),
+                    rol_equipo: cleanNoBase64(eqA.rol_equipo || eqA.descripcion || null),
+                    chofer_id: Number(eqA.chofer_id) > 0 ? Number(eqA.chofer_id) : null,
+                    fecha_plan_ini: cleanNoBase64(eqA.fecha_plan_ini || null),
+                    fecha_plan_fin: cleanNoBase64(eqA.fecha_plan_fin || null),
+                    horas_plan: horasParsed,
+                    modalidad_traslado: cleanNoBase64(eqA.modalidad_traslado) || 'IDA_VUELTA',
+                    tipo: cleanNoBase64(eqA.tipo) || 'TRASLADOS',
+                    subcategoria: cleanNoBase64(eqA.subcategoria || null),
+                    uid_linea_comercial: cleanNoBase64(eqA.uid_linea_comercial || eqA._uid || null),
+                    unidad: cleanNoBase64(eqA.unidad || null),
+                    cantidad: eqA.cantidad ?? 1,
+                    valorUnitario: eqA.valorUnitario ?? eqA.valor_unitario ?? null,
+                    is_linea_base: Boolean(eqA.is_linea_base)
+                };
+                const tieneDatosConfigurados = Boolean(
+                    draftItem.descripcion ||
+                    draftItem.rol_equipo ||
+                    draftItem.chofer_id ||
+                    draftItem.fecha_plan_ini ||
+                    draftItem.fecha_plan_fin ||
+                    draftItem.horas_plan !== null ||
+                    draftItem.subcategoria ||
+                    draftItem.uid_linea_comercial ||
+                    draftItem.valorUnitario !== null
+                );
+                if (tieneDatosConfigurados) {
+                    auxBorradorSinEquipo.push(draftItem);
+                }
             }
         }
 
         // 1. Obtener asignaciones previas para respetar candado de hechos consumados
-        const prevEquiposRes = await client.query(`SELECT id_rel_equipo, id_equipo, uid_linea_comercial, rol_nodo, fecha_plan_ini, fecha_plan_fin FROM tpry_rel_equipo WHERE id_proyecto = $1 AND COALESCE(estado_real, 'PROGRAMADO') = 'PROGRAMADO'`, [idPry]);
-        const prevPersonasRes = await client.query(`SELECT id_rel_persona, id_user, id_equipo, orden_turno, fecha_plan_ini, fecha_plan_fin FROM tpry_rel_persona WHERE id_proyecto = $1 AND COALESCE(estado_real, 'PROGRAMADO') = 'PROGRAMADO'`, [idPry]);
+        const prevEquiposRes = await client.query(
+            `SELECT id_rel_equipo, id_equipo, seccion_asignacion, estado_real, activo, uid_linea_comercial, rol_nodo, fecha_plan_ini, fecha_plan_fin, horas_plan, json_field
+             FROM tpry_rel_equipo
+             WHERE id_proyecto = $1
+               AND COALESCE(estado_real, 'PROGRAMADO') NOT IN ('CANCELADO', 'REEMPLAZADO')
+               AND COALESCE(activo, true) = true`,
+            [idPry]
+        );
+        const prevPersonasRes = await client.query(
+            `SELECT id_rel_persona, id_user, id_equipo, rol_asignado, orden_turno, estado_real, activo, fecha_plan_ini, fecha_plan_fin, horas_plan, json_field
+             FROM tpry_rel_persona
+             WHERE id_proyecto = $1
+               AND COALESCE(estado_real, 'PROGRAMADO') NOT IN ('CANCELADO', 'REEMPLAZADO')
+               AND COALESCE(activo, true) = true`,
+            [idPry]
+        );
 
         // Conjunto de IDs entrantes válidos
         const incomingEqIds = new Set([
             ...equiposPrincipalesResueltos.map(e => e.id_equipo),
-            ...equiposAuxiliaresResueltos.map(e => e.id_equipo)
+            ...auxConEquipo.map(e => e.id_equipo)
         ]);
 
         const incomingPersonasMap = new Map(); // key: `${id_user}_${id_equipo || 0}_${orden_turno}`
@@ -484,21 +544,7 @@ const guardarAsignacionOperativa = async (req, res) => {
             }
         }
 
-        // Recorrer equipos auxiliares y sus choferes
-        for (const eqA of equiposAuxiliaresResueltos) {
-            const eqId = eqA.id_equipo;
-            if (!eqId) continue;
-            const eqAFIni = normalizarFechaPlan(eqA.fecha_plan_ini, fIniDefecto, '08:00:00');
-            const eqAFFin = normalizarFechaPlan(eqA.fecha_plan_fin, fFinDefecto, '18:00:00');
-            const chId = parseInt(eqA.chofer_id, 10);
-            if (chId) {
-                incomingPersonasMap.set(`${chId}_${eqId}_1_CHOFER`, {
-                    id_user: chId, id_equipo: eqId, rol_asignado: 'Chofer Transporte', orden_turno: 1,
-                    fecha_plan_ini: eqAFIni,
-                    fecha_plan_fin: eqAFFin
-                });
-            }
-        }
+        // Choferes de equipos auxiliares NO se pre-registran aquí; se registran en el Paso 4 con el relEquipoId real y orden_turno incremental.
 
         // Recorrer especialistas de terreno
         for (const esp of especialistas) {
@@ -525,6 +571,7 @@ const guardarAsignacionOperativa = async (req, res) => {
         let maxFechaCorteRelevoYMD = null;
         const corteRelevoPorUidLinea = new Map();
         for (const pEq of prevEquiposRes.rows) {
+            if (pEq.seccion_asignacion === 'TRASLADO_AUXILIAR') continue;
             if (!incomingEqIds.has(pEq.id_equipo)) {
                 const hasTrip = await client.query(`SELECT 1 FROM tequ_log_desplazamiento WHERE id_proyecto = $1 AND id_equipo = $2 LIMIT 1`, [idPry, pEq.id_equipo]);
                 const maxRepRes = await client.query(
@@ -618,7 +665,8 @@ const guardarAsignacionOperativa = async (req, res) => {
 
         for (const pPer of prevPersonasRes.rows) {
             const matchedIncoming = Array.from(incomingPersonasMap.values()).some(inP => inP.id_user === pPer.id_user && (inP.id_equipo || null) === (pPer.id_equipo || null));
-            if (!matchedIncoming) {
+            const matchedAuxChofer = auxConEquipo.some(a => Number(a.chofer_id) === Number(pPer.id_user) && Number(a.id_equipo) === Number(pPer.id_equipo));
+            if (!matchedIncoming && !matchedAuxChofer) {
                 const hasTrip = await client.query(`SELECT 1 FROM tequ_log_desplazamiento WHERE id_proyecto = $1 AND id_user_chofer = $2 LIMIT 1`, [idPry, pPer.id_user]);
                 const maxRepPerRes = await client.query(
                     `SELECT MAX(to_char(fecha_reporte, 'YYYY-MM-DD')) AS max_fecha
@@ -652,7 +700,7 @@ const guardarAsignacionOperativa = async (req, res) => {
         for (const eqP of equiposPrincipalesResueltos) {
             const eqId = eqP.id_equipo;
             if (!eqId) continue;
-            const rol = eqP.descripcion || eqP.subcategoria || eqP.tipo || 'Grúa Principal';
+            const rol = String(eqP.descripcion || eqP.subcategoria || eqP.tipo || 'Grúa Principal').trim().slice(0, 255);
             const fIni = normalizarFechaPlan(eqP.fecha_plan_ini, fIniDefecto, '08:00:00');
             const fFin = normalizarFechaPlan(eqP.fecha_plan_fin, fFinDefecto, '18:00:00');
 
@@ -688,66 +736,208 @@ const guardarAsignacionOperativa = async (req, res) => {
             }
         }
 
-        // 4. Insertar o actualizar equipos auxiliares
-        for (const eqA of equiposAuxiliaresResueltos) {
-            const eqId = eqA.id_equipo;
-            if (!eqId) continue;
-            const rol = eqA.descripcion || eqA.subcategoria || eqA.tipo || 'Vehículo Traslado Auxiliar';
-            const fIni = normalizarFechaPlan(eqA.fecha_plan_ini, fIniDefecto, '08:00:00');
-            const fFin = normalizarFechaPlan(eqA.fecha_plan_fin, fFinDefecto, '18:00:00');
+        // 4. Insertar o actualizar equipos auxiliares (soporte multi-tramo con id_rel_equipo único por tramo y registro diferido de chofer)
+        const auxCountByEqId = new Map();
+        for (const aux of auxConEquipo) {
+            const eqIdNum = Number(aux.id_equipo);
+            if (eqIdNum > 0) auxCountByEqId.set(eqIdNum, (auxCountByEqId.get(eqIdNum) || 0) + 1);
+        }
+        const choferTurnoCounter = new Map();
 
-            let relId = eqA.id_rel_equipo ? parseInt(eqA.id_rel_equipo, 10) : null;
-            if (!relId || !prevEquiposRes.rows.some(r => r.id_rel_equipo === relId)) {
-                const match = prevEquiposRes.rows.find(r => r.id_equipo === eqId && !usedRelEquipoIds.has(r.id_rel_equipo));
-                if (match) relId = match.id_rel_equipo;
+        for (const aux of auxConEquipo) {
+            const eqId = Number(aux.id_equipo);
+            if (!eqId) continue;
+            const rol = (cleanNoBase64(aux.descripcion || aux.rol_equipo || aux.subcategoria || aux.tipo) || 'Vehículo Traslado Auxiliar').trim().slice(0, 255);
+            const fIni = normalizarFechaPlan(aux.fecha_plan_ini, fIniDefecto, '08:00:00');
+            const fFin = normalizarFechaPlan(aux.fecha_plan_fin, fFinDefecto, '18:00:00');
+            const fIniYmd = formatFechaYMD(fIni);
+
+            let prevRel = null;
+            if (Number(aux.id_rel_equipo) > 0) {
+                prevRel = prevEquiposRes.rows.find(r =>
+                    Number(r.id_rel_equipo) === Number(aux.id_rel_equipo) &&
+                    !usedRelEquipoIds.has(r.id_rel_equipo)
+                ) || null;
+            } else {
+                const tramosEsteEq = auxCountByEqId.get(eqId) || 0;
+                prevRel = prevEquiposRes.rows.find(r =>
+                    !usedRelEquipoIds.has(r.id_rel_equipo) &&
+                    r.seccion_asignacion === 'TRASLADO_AUXILIAR' &&
+                    Number(r.id_equipo) === eqId &&
+                    fIniYmd && formatFechaYMD(r.fecha_plan_ini) === fIniYmd
+                ) || null;
+                if (!prevRel && tramosEsteEq === 1) {
+                    prevRel = prevEquiposRes.rows.find(r =>
+                        !usedRelEquipoIds.has(r.id_rel_equipo) &&
+                        r.seccion_asignacion === 'TRASLADO_AUXILIAR' &&
+                        Number(r.id_equipo) === eqId
+                    ) || null;
+                }
             }
 
-            if (relId && prevEquiposRes.rows.some(r => r.id_rel_equipo === relId)) {
-                usedRelEquipoIds.add(relId);
-                await client.query(`
-                    UPDATE tpry_rel_equipo 
-                    SET rol_equipo = $1, seccion_asignacion = 'TRASLADO_AUXILIAR', genera_report_diario = false,
-                        rol_nodo = 'APOYO_OPERATIVO',
-                        fecha_plan_ini = $2, fecha_plan_fin = $3,
-                        estado_real = 'PROGRAMADO', fecha_actualizacion = NOW()
-                    WHERE id_rel_equipo = $4;
-                `, [rol, fIni, fFin, relId]);
+            const horasPlanAux = (aux.horas_plan !== '' && aux.horas_plan !== null && aux.horas_plan !== undefined && !Number.isNaN(Number(aux.horas_plan)))
+                ? Number(aux.horas_plan)
+                : null;
+
+            const prevJfObj = (prevRel?.json_field && typeof prevRel.json_field === 'object' && !Array.isArray(prevRel.json_field))
+                ? prevRel.json_field
+                : {};
+            const uidLineaAuxRaw = cleanNoBase64(aux.uid_linea_comercial || aux._uid) || null;
+            const uidLineaAuxCol = uidLineaAuxRaw ? String(uidLineaAuxRaw).trim().slice(0, 80) : null;
+            const rolNodoAux = aux.rol_nodo ? String(aux.rol_nodo).trim().slice(0, 30) : 'APOYO_OPERATIVO';
+
+            const jsonFieldAux = {
+                ...prevJfObj,
+                modalidad_traslado: cleanNoBase64(aux.modalidad_traslado) || 'IDA_VUELTA',
+                tipo: cleanNoBase64(aux.tipo) || 'TRASLADOS',
+                subcategoria: cleanNoBase64(aux.subcategoria) || null,
+                uid_linea_comercial: uidLineaAuxRaw,
+                unidad: cleanNoBase64(aux.unidad) || null,
+                cantidad: aux.cantidad ?? 1,
+                valor_unitario: aux.valorUnitario ?? aux.valor_unitario ?? null,
+                is_linea_base: Boolean(aux.is_linea_base),
+                chofer_id: Number(aux.chofer_id) > 0 ? Number(aux.chofer_id) : null
+            };
+
+            let relEquipoId = null;
+            if (prevRel) {
+                const estadoRealAux = (prevRel.estado_real && !['CANCELADO', 'REEMPLAZADO'].includes(String(prevRel.estado_real).toUpperCase()))
+                    ? prevRel.estado_real
+                    : 'PROGRAMADO';
+                const upd = await client.query(`
+                    UPDATE tpry_rel_equipo
+                    SET id_equipo = $1,
+                        rol_equipo = $2,
+                        seccion_asignacion = 'TRASLADO_AUXILIAR',
+                        genera_report_diario = false,
+                        rol_nodo = $9,
+                        uid_linea_comercial = COALESCE($10, uid_linea_comercial),
+                        fecha_plan_ini = $3,
+                        fecha_plan_fin = $4,
+                        horas_plan = $5,
+                        json_field = $6::jsonb,
+                        activo = true,
+                        estado_real = $7,
+                        fecha_actualizacion = NOW()
+                    WHERE id_rel_equipo = $8
+                    RETURNING id_rel_equipo;
+                `, [eqId, rol, fIni, fFin, horasPlanAux, JSON.stringify(jsonFieldAux), estadoRealAux, prevRel.id_rel_equipo, rolNodoAux, uidLineaAuxCol]);
+                relEquipoId = upd.rows[0]?.id_rel_equipo || prevRel.id_rel_equipo;
             } else {
                 const ins = await client.query(`
-                    INSERT INTO tpry_rel_equipo (id_proyecto, id_equipo, rol_equipo, seccion_asignacion, genera_report_diario, fecha_plan_ini, fecha_plan_fin, estado_real, id_user_creacion, rol_nodo)
-                    VALUES ($1, $2, $3, 'TRASLADO_AUXILIAR', false, $4, $5, 'PROGRAMADO', $6, 'APOYO_OPERATIVO')
+                    INSERT INTO tpry_rel_equipo (
+                        id_proyecto, id_equipo, rol_equipo, seccion_asignacion, genera_report_diario,
+                        fecha_plan_ini, fecha_plan_fin, horas_plan, json_field, activo, estado_real, id_user_creacion,
+                        uid_linea_comercial, rol_nodo
+                    )
+                    VALUES ($1, $2, $3, 'TRASLADO_AUXILIAR', false, $4, $5, $6, $7::jsonb, true, 'PROGRAMADO', $8, $9, $10)
                     RETURNING id_rel_equipo;
-                `, [idPry, eqId, rol, fIni, fFin, userId]);
-                if (ins.rows[0]) usedRelEquipoIds.add(ins.rows[0].id_rel_equipo);
+                `, [idPry, eqId, rol, fIni, fFin, horasPlanAux, JSON.stringify(jsonFieldAux), userId, uidLineaAuxCol, rolNodoAux]);
+                relEquipoId = ins.rows[0]?.id_rel_equipo || null;
+            }
+            if (relEquipoId) usedRelEquipoIds.add(relEquipoId);
+
+            const chId = parseInt(aux.chofer_id, 10);
+            if (chId > 0 && relEquipoId) {
+                const chKey = `${chId}_${eqId}`;
+                const turnoChofer = (choferTurnoCounter.get(chKey) || 0) + 1;
+                choferTurnoCounter.set(chKey, turnoChofer);
+                incomingPersonasMap.set(`${chId}_${eqId}_${turnoChofer}_CHOFER`, {
+                    id_user: chId,
+                    id_equipo: eqId,
+                    rol_asignado: 'Chofer Transporte',
+                    orden_turno: turnoChofer,
+                    fecha_plan_ini: fIni,
+                    fecha_plan_fin: fFin,
+                    horas_plan: horasPlanAux,
+                    json_field: {
+                        id_rel_equipo: relEquipoId,
+                        modalidad_traslado: jsonFieldAux.modalidad_traslado
+                    }
+                });
+            }
+        }
+
+        // Limpieza de equipos auxiliares dados de baja (incluso si otra fila del mismo id_equipo sigue activa en otro tramo)
+        for (const prevEq of prevEquiposRes.rows) {
+            if (
+                prevEq.seccion_asignacion === 'TRASLADO_AUXILIAR' &&
+                prevEq.activo !== false &&
+                !usedRelEquipoIds.has(prevEq.id_rel_equipo)
+            ) {
+                await client.query(`
+                    UPDATE tpry_rel_equipo
+                    SET activo = false,
+                        estado_real = 'CANCELADO',
+                        fecha_actualizacion = NOW()
+                    WHERE id_rel_equipo = $1
+                `, [prevEq.id_rel_equipo]);
             }
         }
 
         // 5. Insertar o actualizar personas asignadas
         const usedRelPersonaIds = new Set();
         for (const per of incomingPersonasMap.values()) {
-            let relPerId = null;
-            const match = prevPersonasRes.rows.find(r => 
-                Number(r.id_user) === Number(per.id_user) && 
-                (r.id_equipo ? Number(r.id_equipo) : null) === (per.id_equipo ? Number(per.id_equipo) : null) &&
-                Number(r.orden_turno || 1) === Number(per.orden_turno || 1) &&
-                !usedRelPersonaIds.has(r.id_rel_persona)
-            );
-            if (match) relPerId = match.id_rel_persona;
+            const rolUpper = String(per.rol_asignado || '').toUpperCase();
+            const esChoferPer = rolUpper.includes('CHOFER') || rolUpper.includes('CONDUCTOR');
+            let match = null;
+
+            if (esChoferPer && per.json_field?.id_rel_equipo) {
+                match = prevPersonasRes.rows.find(r =>
+                    !usedRelPersonaIds.has(r.id_rel_persona) &&
+                    Number(r.id_user) === Number(per.id_user) &&
+                    r.json_field &&
+                    Number(r.json_field.id_rel_equipo) === Number(per.json_field.id_rel_equipo) &&
+                    (String(r.rol_asignado || '').toUpperCase().includes('CHOFER') || String(r.rol_asignado || '').toUpperCase().includes('CONDUCTOR'))
+                ) || null;
+            }
+
+            if (!match) {
+                match = prevPersonasRes.rows.find(r =>
+                    Number(r.id_user) === Number(per.id_user) &&
+                    (r.id_equipo ? Number(r.id_equipo) : null) === (per.id_equipo ? Number(per.id_equipo) : null) &&
+                    String(r.rol_asignado || '').toUpperCase() === rolUpper &&
+                    Number(r.orden_turno || 1) === Number(per.orden_turno || 1) &&
+                    !usedRelPersonaIds.has(r.id_rel_persona)
+                ) || null;
+            }
+
+            if (!match && esChoferPer) {
+                match = prevPersonasRes.rows.find(r =>
+                    Number(r.id_user) === Number(per.id_user) &&
+                    (r.id_equipo ? Number(r.id_equipo) : null) === (per.id_equipo ? Number(per.id_equipo) : null) &&
+                    (String(r.rol_asignado || '').toUpperCase().includes('CHOFER') || String(r.rol_asignado || '').toUpperCase().includes('CONDUCTOR')) &&
+                    Number(r.orden_turno || 1) === Number(per.orden_turno || 1) &&
+                    !usedRelPersonaIds.has(r.id_rel_persona)
+                ) || null;
+            }
+
+            const relPerId = match ? match.id_rel_persona : null;
+            const horasPlanPer = (per.horas_plan !== undefined && per.horas_plan !== null && !Number.isNaN(Number(per.horas_plan)))
+                ? Number(per.horas_plan)
+                : null;
+            const prevPerJf = (match?.json_field && typeof match.json_field === 'object' && !Array.isArray(match.json_field))
+                ? match.json_field
+                : {};
+            const perJfMerged = (per.json_field && typeof per.json_field === 'object' && !Array.isArray(per.json_field))
+                ? { ...prevPerJf, ...per.json_field }
+                : prevPerJf;
 
             if (relPerId) {
                 usedRelPersonaIds.add(relPerId);
                 await client.query(`
                     UPDATE tpry_rel_persona 
-                    SET rol_asignado = $1, fecha_plan_ini = $2, fecha_plan_fin = $3,
+                    SET rol_asignado = $1, orden_turno = $2, fecha_plan_ini = $3, fecha_plan_fin = $4,
+                        horas_plan = $5, json_field = $6::jsonb, activo = true,
                         estado_real = 'PROGRAMADO', fecha_actualizacion = NOW()
-                    WHERE id_rel_persona = $4;
-                `, [per.rol_asignado, per.fecha_plan_ini, per.fecha_plan_fin, relPerId]);
+                    WHERE id_rel_persona = $7;
+                `, [per.rol_asignado ? String(per.rol_asignado).trim().slice(0, 255) : 'Operador', per.orden_turno || 1, per.fecha_plan_ini, per.fecha_plan_fin, horasPlanPer, JSON.stringify(perJfMerged), relPerId]);
             } else {
                 const ins = await client.query(`
-                    INSERT INTO tpry_rel_persona (id_proyecto, id_user, id_equipo, rol_asignado, orden_turno, fecha_plan_ini, fecha_plan_fin, estado_real, id_user_creacion)
-                    VALUES ($1, $2, $3, $4, $5, $6, $7, 'PROGRAMADO', $8)
+                    INSERT INTO tpry_rel_persona (id_proyecto, id_user, id_equipo, rol_asignado, orden_turno, fecha_plan_ini, fecha_plan_fin, horas_plan, json_field, activo, estado_real, id_user_creacion)
+                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, true, 'PROGRAMADO', $10)
                     RETURNING id_rel_persona;
-                `, [idPry, per.id_user, per.id_equipo, per.rol_asignado, per.orden_turno, per.fecha_plan_ini, per.fecha_plan_fin, userId]);
+                `, [idPry, per.id_user, per.id_equipo, per.rol_asignado ? String(per.rol_asignado).trim().slice(0, 255) : 'Operador', per.orden_turno, per.fecha_plan_ini, per.fecha_plan_fin, horasPlanPer, JSON.stringify(perJfMerged), userId]);
                 if (ins.rows[0]) usedRelPersonaIds.add(ins.rows[0].id_rel_persona);
             }
         }
@@ -775,19 +965,34 @@ const guardarAsignacionOperativa = async (req, res) => {
             `, [idPry]);
         }
 
-        // 7. Purga definitiva de claves operativas zombis de json_field.ejecucion_v1 (SSOT Relacional)
-        await client.query(`
-            UPDATE tpry_proyecto
-            SET json_field = jsonb_set(
-                COALESCE(json_field, '{}'::jsonb),
-                '{ejecucion_v1}',
-                (COALESCE(json_field->'ejecucion_v1', '{}'::jsonb) 
-                 - 'operador_id' - 'rigger_id' - 'chofer_id' - 'equipo_id' 
-                 - 'tripulacion_asignada' - 'equipos_extra' - 'especialistas_terreno')
-                || '{"asignacion_confirmada": true}'::jsonb
-            )
-            WHERE id_proyecto = $1;
-        `, [idPry]);
+        // 7. Purga definitiva de claves operativas zombis de json_field.ejecucion_v1 (SSOT Relacional) y persistencia de borradores ligeros sin equipo
+        if (auxBorradorSinEquipo.length > 0) {
+            await client.query(`
+                UPDATE tpry_proyecto
+                SET json_field = jsonb_set(
+                    COALESCE(json_field, '{}'::jsonb),
+                    '{ejecucion_v1}',
+                    (COALESCE(json_field->'ejecucion_v1', '{}'::jsonb) 
+                     - 'operador_id' - 'rigger_id' - 'chofer_id' - 'equipo_id' 
+                     - 'tripulacion_asignada' - 'equipos_extra' - 'especialistas_terreno')
+                    || jsonb_build_object('asignacion_confirmada', true, 'equipos_extra_borrador', $2::jsonb)
+                )
+                WHERE id_proyecto = $1;
+            `, [idPry, JSON.stringify(auxBorradorSinEquipo)]);
+        } else {
+            await client.query(`
+                UPDATE tpry_proyecto
+                SET json_field = jsonb_set(
+                    COALESCE(json_field, '{}'::jsonb),
+                    '{ejecucion_v1}',
+                    (COALESCE(json_field->'ejecucion_v1', '{}'::jsonb) 
+                     - 'operador_id' - 'rigger_id' - 'chofer_id' - 'equipo_id' 
+                     - 'tripulacion_asignada' - 'equipos_extra' - 'especialistas_terreno' - 'equipos_extra_borrador')
+                    || '{"asignacion_confirmada": true}'::jsonb
+                )
+                WHERE id_proyecto = $1;
+            `, [idPry]);
+        }
 
         // 8. Sincronizar cabecera tpry_proyecto.fecha_plan_ini/fin desde asignaciones activas (SSOT Relacional)
         const rangoEqRes = await client.query(`
@@ -854,17 +1059,22 @@ async function _obtenerResumenAsignacionesInterno(idPry, dbClient) {
 
     const [eqRes, perRes, tripsRes, repRes, proyRes] = await Promise.all([
         client.query(`
-            SELECT re.*, e.patente, e.modelo, e.tipo_equipo, e.marca
+            SELECT re.*, e.patente, e.modelo, e.tipo_equipo, e.marca,
+                   COALESCE(NULLIF(TRIM(COALESCE(e.marca, '') || ' ' || COALESCE(e.modelo, '')), ''), e.modelo, e.tipo_equipo, 'Equipo') AS equipo_nombre
             FROM tpry_rel_equipo re
             JOIN tequ_equipo e ON re.id_equipo = e.id_equipo
-            WHERE re.id_proyecto = $1 AND COALESCE(re.estado_real, 'PROGRAMADO') NOT IN ('CANCELADO', 'REEMPLAZADO')
+            WHERE re.id_proyecto = $1
+              AND COALESCE(re.estado_real, 'PROGRAMADO') NOT IN ('CANCELADO', 'REEMPLAZADO')
+              AND COALESCE(re.activo, true) = true
             ORDER BY re.seccion_asignacion ASC, re.id_rel_equipo ASC
         `, [idPry]),
         client.query(`
             SELECT rp.*, u.name_frst, u.apellido_pat, u.email, u.name_frst || ' ' || u.apellido_pat as nombre_completo
             FROM tpry_rel_persona rp
             JOIN tsec_users u ON rp.id_user = u.id_user
-            WHERE rp.id_proyecto = $1 AND COALESCE(rp.estado_real, 'PROGRAMADO') NOT IN ('CANCELADO', 'REEMPLAZADO')
+            WHERE rp.id_proyecto = $1
+              AND COALESCE(rp.estado_real, 'PROGRAMADO') NOT IN ('CANCELADO', 'REEMPLAZADO')
+              AND COALESCE(rp.activo, true) = true
             ORDER BY rp.orden_turno ASC, rp.id_rel_persona ASC
         `, [idPry]),
         client.query(`SELECT DISTINCT id_equipo, id_user_chofer, estado_trayecto FROM tequ_log_desplazamiento WHERE id_proyecto = $1`, [idPry]),
@@ -999,31 +1209,84 @@ async function _obtenerResumenAsignacionesInterno(idPry, dbClient) {
         };
     });
 
-    const equipos_auxiliares = eqAuxiliaresRows.map(eq => {
-        const idEqNum = Number(eq.id_equipo);
-        const chofer = personas.find(p => Number(p.id_equipo) === idEqNum && (
-            String(p.rol_asignado).toUpperCase().includes('CHOFER') || 
-            String(p.rol_asignado).toUpperCase().includes('CONDUCTOR') || 
-            String(p.rol_asignado).toUpperCase().includes('OPERADOR')
-        ));
-        if (chofer && chofer.id_user) {
-            assignedUserIds.add(Number(chofer.id_user));
+    const usedChoferRelPersonaIds = new Set();
+    const esChoferActivo = (p) => {
+        if (p.activo === false) return false;
+        const rU = String(p.rol_asignado || '').toUpperCase();
+        return rU.includes('CHOFER') || rU.includes('CONDUCTOR');
+    };
+
+    const equiposAuxiliaresConEq = eqAuxiliaresRows.map(e => {
+        const idEqNum = Number(e.id_equipo);
+        const eJf = (e.json_field && typeof e.json_field === 'object' && !Array.isArray(e.json_field)) ? e.json_field : {};
+        const eIniYmd = formatFechaYMD(e.fecha_plan_ini);
+
+        let choferMatch = personas.find(p =>
+            !usedChoferRelPersonaIds.has(p.id_rel_persona) &&
+            esChoferActivo(p) &&
+            p.json_field &&
+            Number(p.json_field.id_rel_equipo) === Number(e.id_rel_equipo)
+        ) || null;
+
+        if (!choferMatch) {
+            choferMatch = personas.find(p =>
+                !usedChoferRelPersonaIds.has(p.id_rel_persona) &&
+                esChoferActivo(p) &&
+                Number(p.id_equipo) === idEqNum &&
+                eIniYmd && formatFechaYMD(p.fecha_plan_ini) === eIniYmd
+            ) || null;
         }
+
+        if (!choferMatch) {
+            choferMatch = personas.find(p =>
+                !usedChoferRelPersonaIds.has(p.id_rel_persona) &&
+                esChoferActivo(p) &&
+                Number(p.id_equipo) === idEqNum
+            ) || null;
+        }
+
+        if (choferMatch) {
+            usedChoferRelPersonaIds.add(choferMatch.id_rel_persona);
+            if (choferMatch.id_user) assignedUserIds.add(Number(choferMatch.id_user));
+        }
+
         return {
-            id_rel_equipo: eq.id_rel_equipo,
-            id_equipo: eq.id_equipo,
-            uid_linea_comercial: eq.uid_linea_comercial || null,
-            rol_nodo: eq.rol_nodo || 'APOYO_OPERATIVO',
-            patente: eq.patente,
-            modelo: eq.modelo,
-            rol_equipo: eq.rol_equipo,
-            chofer_id: (chofer && chofer.id_user) || null,
-            chofer_nombre: (chofer && chofer.nombre_completo) || null,
-            fecha_plan_ini: formatFechaYMD(eq.fecha_plan_ini),
-            fecha_plan_fin: formatFechaYMD(eq.fecha_plan_fin),
+            id_rel_equipo: e.id_rel_equipo,
+            id_equipo: e.id_equipo,
+            rol_nodo: e.rol_nodo || 'APOYO_OPERATIVO',
+            patente: e.patente,
+            equipo_nombre: e.equipo_nombre || e.modelo || e.tipo_equipo || null,
+            modelo: e.modelo,
+            rol_equipo: e.rol_equipo,
+            descripcion: e.rol_equipo,
+            fecha_plan_ini: formatFechaYMD(e.fecha_plan_ini),
+            fecha_plan_fin: formatFechaYMD(e.fecha_plan_fin),
+            horas_plan: (e.horas_plan !== null && e.horas_plan !== undefined)
+                ? Number(e.horas_plan)
+                : (choferMatch?.horas_plan != null ? Number(choferMatch.horas_plan) : null),
+            chofer_id: choferMatch ? choferMatch.id_user : (eJf.chofer_id || null),
+            chofer_nombre: choferMatch ? choferMatch.nombre_completo : null,
+            modalidad_traslado: eJf.modalidad_traslado || 'IDA_VUELTA',
+            tipo: eJf.tipo || 'TRASLADOS',
+            subcategoria: eJf.subcategoria || null,
+            uid_linea_comercial: e.uid_linea_comercial || eJf.uid_linea_comercial || null,
+            unidad: eJf.unidad || null,
+            cantidad: eJf.cantidad ?? 1,
+            valorUnitario: eJf.valor_unitario ?? null,
+            is_linea_base: Boolean(eJf.is_linea_base),
             tiene_viaje_ejecutado: tripEqSet.has(idEqNum)
         };
     });
+
+    const equiposAuxiliaresBorrador = Array.isArray(ejecucionV1.equipos_extra_borrador)
+        ? ejecucionV1.equipos_extra_borrador.map(b => ({
+            ...b,
+            id_rel_equipo: null,
+            id_equipo: null
+        }))
+        : [];
+
+    const equipos_auxiliares = [...equiposAuxiliaresConEq, ...equiposAuxiliaresBorrador];
 
     // Especialistas de Terreno (Sección 3): Excluye rigurosamente a cualquier personal ya asignado a flota
     const especialistas = personas.filter(p => {

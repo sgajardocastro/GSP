@@ -2,6 +2,31 @@
 
 Este archivo contiene el historial detallado de versiones y mejoras liberadas en los ambientes del Ecosistema GSP (Web, PWA y Backend).
 
+## [Portal Web GSP y Backend API] - Versión `2.0.19-p7` (HOTFIX AISLADO PROD + FORWARD-PORT DEV) - Flota Completa Multi-Tramo y Ribbon de 3 Días en Tarjeta PMO `Control Operativo en Vivo` (`SPEC-022 §11` & `SPEC-088 §6.10`)
+- **Ambiente:** `prod` (línea base aislada `prod-v2.0.19` + `p1..p6`, sin arrastrar `Etapa 1`/`Etapa 2A` de DEV) & forward-port a `dev`
+- **Fecha de Despliegue:** 2026-12-09
+- **Ruta de Despliegue:** `/var/www/html/lg-gsp-prod`, `/home/nodeadmin/proyectos/lean-services-gsp-prod` (PM2 ID 13) y esquema PostgreSQL `sch_leangsp_prod`
+- **Requerimiento Backlog:** `REQ-1231` (`SPEC-022 §11`, `SPEC-088 §6.10` — Caso Testigo `GSP-2612-00132` Surlat Industrial)
+- **Especificación Técnica:**
+  - **[Backend (`controlVivoController.js`)]**: Exposición íntegra en `s.equipos` de todos los vehículos y tramos activos (`PRINCIPAL` + `TRASLADO_AUXILIAR`, sin amputar equipos de fechas anteriores/posteriores a `fechaConsulta`), resolución 1:1 de chofer por `id_rel_equipo`, expansión del `Ribbon de Jornadas` al rango operativo completo de la OT (`07/12` al `09/12` = 3 días), desacoplamiento de `esEquipoFaena` para camiones plataforma auxiliares y evaluación aislada de `candado_activo` únicamente contra los días propios de cada grúa.
+  - **[Frontend (`ControlOperativoVivo.vue`)]**: Barra `Flota Asignada (N equipos)` mostrando patente, tramo (`Ida` / `Ret`) y conductor corto, selección por `uid_equipo_pmo`, sincronización automática día $\leftrightarrow$ vehículo/conductor al navegar el Ribbon de 3 días y búsqueda por todas las patentes/choferes.
+
+## [Portal Web GSP y Backend API] - Versión `2.0.19-p6` (HOTFIX AISLADO PROD + FORWARD-PORT DEV) - Persistencia Multi-Tramo de Traslados/Retornos en OT, Campo `Horas Traslado` y Propagación Multipatente/Choferes a Matriz PMO y Contabilidad/RRHH (`SPEC-022 §11` & `SPEC-105 §9`)
+- **Ambiente:** `prod` (desplegado desde línea base aislada `prod-v2.0.19` + `p1..p5`, sin arrastrar `Etapa 1`/`Etapa 2A` de DEV) & forward-port a `dev`
+- **Fecha de Despliegue:** 2026-12-09
+- **Ruta de Despliegue:** `/var/www/html/lg-gsp-prod`, `/home/nodeadmin/proyectos/lean-services-gsp-prod` (PM2 ID 13) y esquema PostgreSQL `sch_leangsp_prod`
+- **Requerimiento Backlog:** `REQ-1231` (`SPEC-022 §11`, `SPEC-105 §9` — Caso Testigo `GSP-2612-00132` Surlat Industrial, Puntos 16 y 17)
+- **Especificación Técnica:**
+  - **[Specs Maestras (`.agents/specs/22_asignacion_recursos_db_spec.md` §11, `.agents/specs/105_reportes_contabilidad_horas_combustible_y_bodega_spec.md` §9)]**:
+    - Formalización de los 5 Eslabones E2E para tramos auxiliares `IDA_VUELTA`, `SOLO_IDA` y `SOLO_RETORNO`, captura explícita de `horas_plan` por Operaciones (cero fallbacks inventados), visibilidad multipatente PMO y motor jerárquico de horas/fechas/patente de Choferes de Transporte.
+  - **[Backend (`asignacionRecursosController.js`, `estadoPagoController.js`)]**:
+    - `guardarAsignacionOperativa` y `_obtenerResumenAsignacionesInterno`: identidad por `id_rel_equipo` en `TRASLADO_AUXILIAR` (permitiendo múltiples tramos sobre un mismo camión/chofer sin colapso), persistencia de `horas_plan` y `json_field` (`modalidad_traslado`, `tipo`, `subcategoria`, `uid_linea_comercial`, `unidad`, `cantidad`, `valor_unitario`, `is_linea_base`, `chofer_id`), registro de choferes con `orden_turno` secuencial y `json_field.id_rel_equipo`, y preservación de borradores sin patente en `ejecucion_v1.equipos_extra_borrador`.
+    - `getPerspectivaContabilidad`: exposición de `equipos_patentes`, `equipos_asignados_resumen` y `personas_asignadas_resumen` para Matriz PMO; selección de `id_equipo`, `orden_turno`, `fecha_plan_ini`, `fecha_plan_fin`, `horas_plan` y `json_field` en `personasPorProyecto`; inclusión de `TRASLADO_AUXILIAR` y `PLATAFORMA` en `equiposTransporte`; y resolución por SSOT Relacional (patente exacta del chofer, fecha real según `modalidad_traslado` y `horas_plan` digitadas) cuando no exista viaje GPS válido con `fecha_salida_patio`.
+  - **[Frontend (`GestorOportunidades.vue`, `MatrizSeguimientoComercial.vue`, `Torre.vue`)]**:
+    - Input `Horas Traslado` (`horas_plan`), botones `+ Tramo Retorno` y `+ Agregar Camión / Tramo`, helpers `buildEquiposAuxiliaresPayload` e `hydrateEquiposExtraFromApi` en los 3 flujos de guardado y carga `/resumen`, blindaje anti-sobrescritura en `sincronizarTrasladosComerciales` y `propagarFechasPlanificadas`, y visualización/búsqueda de todas las patentes activas y choferes en Matriz PMO y Kanban.
+  - **[Datafix (`sch_leangsp_prod`)]**:
+    - Normalización de metadatos relacionales en `id_proyecto = 228` (`GSP-2612-00132`: `KDYS.90-1` `SOLO_IDA` `07/12` Hardy Cares; `DRCX. 62- 6` `SOLO_RETORNO` `09/12` Eduardo Mesas, con `horas_plan = NULL` para digitación de Operaciones) y enlace transversal `id_rel_equipo` en asignaciones activas de `Chofer Transporte`.
+
 ## [Portal Web GSP y Backend API] - Versión 2.0.26 (PREPARADA EN RAMA `feature/etapa2a-vinculo-cotizador` PARA DEPLOY DEV) - Etapa 2A: Roundtrip Idempotente Cotizador CRM (`2A.1`) + Vínculo Relacional `uid_linea_comercial` <-> Patente (`2A.2`)
 - **Ambiente:** `dev` (SOLO DEV — preparada localmente en rama `feature/etapa2a-vinculo-cotizador` para despliegue tras validación de Etapa 1; sin pase a PROD)
 - **Fecha de Preparación:** 2026-12-09
@@ -34,6 +59,34 @@ Este archivo contiene el historial detallado de versiones y mejoras liberadas en
     - `GestorOportunidades.vue` (Sub-tab 6): `esOtValorFijoReports` y KPI `📋 Horas Operadas (RRHH)` + badge `Valor Fijo` en celda `FACTURABLES`.
   - **[Datafix `sch_leangsp`]**:
     - Saneamiento de reports activos `VALOR_FIJO` con `horas_facturables > 0` (excluyendo EDPs `FACTURADO_CONFORME`), con respaldo JSON y preservación íntegra de `horas_operadas`.
+
+## [Backend API & BD — Asignación Operativa OT] - Versión 2.0.29 (DEV) / Patch `2.0.19-p6` (PROD) - Ampliación `VARCHAR(255)` en `rol_equipo` / `rol_asignado` y Guard Transaccional (`SPEC-022 §3`)
+- **Ambiente:** `prod` & `dev`
+- **Fecha de Despliegue:** 2026-12-09
+- **Ruta de Despliegue:** `/home/nodeadmin/proyectos/lean-services-gsp-prod` (PM2 ID 13) y `/home/nodeadmin/proyectos/lean-services-gsp` (PM2 ID 10)
+- **Requerimientos Asociados:** `REQ-1231` (`SPEC-022 §3`)
+- **Especificación Técnica:**
+  - **[BD (`tpry_rel_equipo`, `tpry_rel_persona`)]**: `ALTER TABLE` ampliando `rol_equipo`, `rol_asignado` y `turnos_plan` a `VARCHAR(255)` para evitar fallos `22001` en descripciones largas (`GSP-2611-00072`).
+  - **[Backend (`asignacionRecursosController.js`)]**: Sanitización `.slice(0, 255)` en `guardarAsignacionOperativa`.
+
+## [Backend API & Catálogo BD] - Versión 2.0.28 (DEV) / Patch `2.0.19-p5` (PROD) - Subcategorías Grúas Telescópicas `500 TON` a `1500 TON` (`SPEC-022 §10`)
+- **Ambiente:** `prod` & `dev`
+- **Fecha de Despliegue:** 2026-12-09
+- **Ruta de Despliegue:** `/home/nodeadmin/proyectos/lean-services-gsp-prod` (PM2 ID 13) y `/home/nodeadmin/proyectos/lean-services-gsp` (PM2 ID 10)
+- **Requerimientos Asociados:** `REQ-1229` (`SPEC-022 §10`)
+- **Especificación Técnica:**
+  - **[BD (`tequ_subcategoria`, `tpar_tarifa_operador`)]**: Inserción de `GRUA 500 TON` hasta `GRUA 1500 TON` bajo `GRUAS TELESCOPICAS` (`id_categoria = 40`) y referencia operador `$20.000/hr` (ref. `400 TON`).
+  - **[Backend (`tequEquipoModel.js`, `tarifasOperadorService.js`)]**: Ordenamiento numérico ascendente por tonelaje en `getCategorias` y registro explícito `500`–`1500 TON` en `TARIFAS_MAESTRAS_OPERADOR`.
+
+## [Backend API — PDF Report Diario & Anexos] - Versión 2.0.27 (DEV) / Patch `2.0.19-p4` (PROD) - Inclusión Garantizada de Adjuntos Físicos en Report, Kanban y EDP (`SPEC-088 §6.9`)
+- **Ambiente:** `prod` & `dev` *(Parche quirúrgico aislado en `PROD` sobre `reportDiarioPdfService.js` y `controlVivoController.js`)*
+- **Fecha de Despliegue:** 2026-12-09
+- **Ruta de Despliegue:** `/home/nodeadmin/proyectos/lean-services-gsp-prod` (PM2 ID 13) y `/home/nodeadmin/proyectos/lean-services-gsp` (PM2 ID 10)
+- **Requerimientos Asociados:** `REQ-1228` (`SPEC-088 §6.9`)
+- **Especificación Técnica:**
+  - **[Backend (`controlVivoController.js`)]**: Se elimina la escritura del adjunto crudo dentro de `tedp_reporte_avance.id_doc_pdf` (`COALESCE(id_doc_pdf, $1)`); al adjuntar un respaldo se registra en `docs_incluidos_pdf` y se invalida `id_doc_pdf = NULL` para recompilar el PDF oficial completo.
+  - **[Backend (`reportDiarioPdfService.js`)]**: Se restringe el bloqueo `MISMO_ID_DOC_PDF_ACTIVO` exclusivamente a `REPORT_DIARIO` / `Report_Diario_*`, evitando descartar fotos y PDFs adjuntos (`DOCUMENTO_JORNADA`).
+  - **[Datafix `sch_leangsp_prod`]**: Regeneración de `id_doc_pdf` multipágina para los 42 reports de diciembre afectados (incluido `#380` `GSP-2612-00125`).
 
 ## [Backend API — Acreditación y Credenciales QR] - Versión 2.0.24 (DEV) / Patch `2.0.19-p3` (PROD) - Resolución de Credenciales QR Públicas `/trabajador/:rut` (`SPEC-022 §9`)
 - **Ambiente:** `prod` & `dev`

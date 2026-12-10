@@ -5027,14 +5027,20 @@ exports.getPerspectivaContabilidad = async (req, res) => {
     const equiposRelPorProyecto = new Map();
     try {
       const eqRelAllRes = await db.query(`
-        SELECT re.*,
+        SELECT re.id_rel_equipo, re.id_proyecto, re.id_equipo, re.rol_equipo, re.estado_real, re.seccion_asignacion,
+               re.uid_linea_comercial, re.rol_nodo,
+               re.fecha_plan_ini::text AS fecha_plan_ini,
+               re.fecha_plan_fin::text AS fecha_plan_fin,
+               re.horas_plan,
+               re.json_field,
                to_char(re.fecha_plan_ini AT TIME ZONE 'America/Santiago', 'YYYY-MM-DD') AS fecha_ini_cl,
                to_char(re.fecha_plan_fin AT TIME ZONE 'America/Santiago', 'YYYY-MM-DD') AS fecha_fin_cl,
-               e.patente, e.tipo_equipo, e.modelo
+               eq.patente, eq.tipo_equipo, eq.modelo
         FROM tpry_rel_equipo re
-        LEFT JOIN tequ_equipo e ON re.id_equipo = e.id_equipo
+        LEFT JOIN tequ_equipo eq ON re.id_equipo = eq.id_equipo
         WHERE COALESCE(re.activo, true) = true
-        ORDER BY re.fecha_plan_ini ASC NULLS LAST, re.id_rel_equipo ASC;
+          AND COALESCE(re.estado_real, 'PROGRAMADO') NOT IN ('CANCELADO', 'REEMPLAZADO')
+        ORDER BY CASE WHEN re.seccion_asignacion = 'PRINCIPAL' THEN 0 ELSE 1 END, re.id_rel_equipo ASC;
       `);
       for (const row of eqRelAllRes.rows) {
         if (!equiposRelPorProyecto.has(row.id_proyecto)) {
@@ -5047,7 +5053,11 @@ exports.getPerspectivaContabilidad = async (req, res) => {
     const personasPorProyecto = new Map();
     try {
       const perRelAllRes = await db.query(`
-        SELECT rp.id_proyecto, rp.id_user, rp.rol_asignado, rp.estado_real,
+        SELECT rp.id_rel_persona, rp.id_proyecto, rp.id_user, rp.id_equipo, rp.orden_turno,
+               rp.rol_asignado, rp.estado_real,
+               rp.fecha_plan_ini::text AS fecha_plan_ini,
+               rp.fecha_plan_fin::text AS fecha_plan_fin,
+               rp.horas_plan, rp.json_field,
                TRIM(COALESCE(u.name_frst, '') || ' ' || COALESCE(u.name_sec, '') || ' ' || COALESCE(u.apellido_pat, '') || ' ' || COALESCE(u.apellido_mat, '')) AS nombre_completo,
                COALESCE(u.rut, '') AS rut,
                COALESCE(u.json_data->>'cargo', rp.rol_asignado, 'OPERADOR') AS cargo
@@ -5062,7 +5072,16 @@ exports.getPerspectivaContabilidad = async (req, res) => {
           personasPorProyecto.set(row.id_proyecto, []);
         }
         personasPorProyecto.get(row.id_proyecto).push({
+          id_rel_persona: row.id_rel_persona,
+          id_proyecto: row.id_proyecto,
           id_user: row.id_user,
+          id_equipo: row.id_equipo,
+          orden_turno: row.orden_turno,
+          rol_asignado: row.rol_asignado,
+          fecha_plan_ini: row.fecha_plan_ini,
+          fecha_plan_fin: row.fecha_plan_fin,
+          horas_plan: row.horas_plan,
+          json_field: row.json_field,
           nombre_completo: String(row.nombre_completo || '').replace(/\s+/g, ' ').trim(),
           rut: row.rut || '',
           cargo: String(row.cargo || 'OPERADOR').toUpperCase(),
@@ -5182,7 +5201,9 @@ exports.getPerspectivaContabilidad = async (req, res) => {
         COALESCE(e.tipo_equipo, 'GRUA') AS tipo_equipo,
         0 AS capacidad_ton
       FROM tpry_rel_equipo re
-      INNER JOIN tequ_equipo e ON re.id_equipo = e.id_equipo;
+      INNER JOIN tequ_equipo e ON re.id_equipo = e.id_equipo
+      WHERE COALESCE(re.activo, true) = true
+        AND COALESCE(re.estado_real, 'PROGRAMADO') NOT IN ('CANCELADO', 'REEMPLAZADO');
     `).catch(() => ({ rows: [] }));
 
     // 4. Obtener costos de viáticos / alimentación / pensiones en ITS por proyecto
@@ -5852,6 +5873,7 @@ exports.getPerspectivaContabilidad = async (req, res) => {
       const ocArchivoRaw = jf.oc_v1?.archivo_url || jf.oc_v1?.archivo?.url || ordenesCompra[0]?.archivo_url || ordenesCompra[0]?.archivo?.url || (ordenesCompra[0]?.archivo?.id_doc ? `/api/archivo/ver/${ordenesCompra[0].archivo.id_doc}` : null) || (jf.oc_v1?.archivo?.id_doc ? `/api/archivo/ver/${jf.oc_v1.archivo.id_doc}` : null);
 
       const eqRelLista = equiposRelPorProyecto.get(p.id_proyecto) || [];
+      const personasLista = personasPorProyecto.get(p.id_proyecto) || [];
       const equipoPrincipalPatente = eqRelLista[0]?.patente || repsProyecto[0]?.equipo_patente || 'S/P';
       const opTerminadaFlag = Boolean(
         Number(p.id_proyecto_estado) >= 6 ||
@@ -5919,7 +5941,7 @@ exports.getPerspectivaContabilidad = async (req, res) => {
         nombre_proyecto: p.nombre_proyecto || obraNombre,
         obra_nombre: obraNombre,
         obra_direccion: crmV1.obra_direccion || jf.obra_direccion || crmV1.direccion_faena || obraNombre || '',
-        tripulacion_ot: personasPorProyecto.get(p.id_proyecto) || [],
+        tripulacion_ot: personasLista,
         id_proyecto_estado: p.id_proyecto_estado,
         id_empresa: empId,
         empresa_emisora: empresaCorto,
@@ -5930,6 +5952,27 @@ exports.getPerspectivaContabilidad = async (req, res) => {
         vendedor_nombre: vendedorNombre,
         vendedor_email: vendedorEmailPry,
         equipo_principal_patente: equipoPrincipalPatente,
+        equipos_patentes: Array.from(new Set(eqRelLista.map(e => e.patente).filter(Boolean))),
+        equipos_asignados_resumen: eqRelLista.map(e => ({
+          id_rel_equipo: e.id_rel_equipo,
+          id_equipo: e.id_equipo,
+          patente: e.patente,
+          seccion_asignacion: e.seccion_asignacion,
+          rol_equipo: e.rol_equipo,
+          modalidad_traslado: e.json_field?.modalidad_traslado || null,
+          fecha_plan_ini: e.fecha_plan_ini ? String(e.fecha_plan_ini).slice(0, 10) : null,
+          fecha_plan_fin: e.fecha_plan_fin ? String(e.fecha_plan_fin).slice(0, 10) : null,
+          horas_plan: e.horas_plan != null ? Number(e.horas_plan) : null
+        })),
+        personas_asignadas_resumen: personasLista.map(pe => ({
+          id_user: pe.id_user,
+          nombre: pe.nombre_completo || pe.nombre,
+          rol_asignado: pe.rol_asignado,
+          id_equipo: pe.id_equipo,
+          fecha_plan_ini: pe.fecha_plan_ini ? String(pe.fecha_plan_ini).slice(0, 10) : null,
+          fecha_plan_fin: pe.fecha_plan_fin ? String(pe.fecha_plan_fin).slice(0, 10) : null,
+          horas_plan: pe.horas_plan != null ? Number(pe.horas_plan) : null
+        })),
         fase_operativa: faseOperativa,
         distancia_km: distanciaKm,
         fecha_inicio: p.fecha_plan_ini ? new Date(p.fecha_plan_ini).toISOString().split('T')[0] : (primerReportFecha || (p.fecha_creacion ? new Date(p.fecha_creacion).toISOString().split('T')[0] : null)),
@@ -6634,52 +6677,122 @@ exports.getPerspectivaContabilidad = async (req, res) => {
       });
       const equiposRelPry = equiposRelPorProyecto.get(p.id_proyecto) || [];
       const equiposTransporte = equiposRelPry.filter(eq => {
-        const t = String(eq.tipo_equipo || eq.modelo || '').toUpperCase();
-        return t.includes('TRACTO') || t.includes('CAMA BAJA') || t.includes('RAMPLA') || t.includes('CAMION') || t.includes('TRANSPORTE') || t.includes('ESCOLTA');
+        if (eq.seccion_asignacion === 'TRASLADO_AUXILIAR') return true;
+        const t = String(eq.tipo_equipo || eq.modelo || eq.rol_equipo || '').toUpperCase();
+        return t.includes('TRACTO') || t.includes('CAMION') || t.includes('CAMIÓN') || t.includes('CAMA') || t.includes('PLATAFORMA') || t.includes('RAMPLA') || t.includes('APOYO') || t.includes('TRANSPORTE') || t.includes('ESCOLTA');
       });
+
+      const usedViajeGpsIds = new Set();
 
       for (const chof of choferesAsignados) {
         // Verificar si ya fue registrado en los reports de izaje de esta OT
         const yaRegistradoEnReps = repsFiltradosPry.some(r => Number(r.id_user_operador) === Number(chof.id_user));
         if (yaRegistradoEnReps) continue;
 
-        // Buscar viajes registrados en tequ_log_desplazamiento para este chófer en este proyecto
-        const viajesChofer = despProyecto.filter(d => Number(d.id_user_chofer) === Number(chof.id_user));
+        const relEqChofer = (chof.json_field?.id_rel_equipo
+          ? equiposRelPry.find(eq => Number(eq.id_rel_equipo) === Number(chof.json_field.id_rel_equipo))
+          : null)
+          || (chof.id_equipo ? equiposRelPry.find(eq => Number(eq.id_equipo) === Number(chof.id_equipo)) : null);
+
+        const fIni = String(chof.fecha_plan_ini || relEqChofer?.fecha_plan_ini || '').slice(0, 10);
+        const fFin = String(chof.fecha_plan_fin || relEqChofer?.fecha_plan_fin || fIni).slice(0, 10);
+        const multiTramoMismoChofer = choferesAsignados.filter(c => Number(c.id_user) === Number(chof.id_user)).length > 1;
+
+        // Buscar viajes GPS válidos (con fecha_salida_patio != null y horas calculadas > 0)
+        const viajesGpsValidos = despProyecto.filter(v => {
+          if (Number(v.id_user_chofer) !== Number(chof.id_user)) return false;
+          if (v.fecha_salida_patio == null || calcularHorasFleteViaje(v) <= 0) return false;
+          if (usedViajeGpsIds.has(v.id_log_desplazamiento)) return false;
+          if (multiTramoMismoChofer && /^\d{4}-\d{2}-\d{2}$/.test(fIni)) {
+            const fV = v.fecha_viaje_fmt || (v.fecha_registro ? formatFechaHoraCl(v.fecha_registro).slice(0, 10) : '');
+            if (fV && (fV < fIni || (fFin && fV > fFin))) return false;
+          }
+          return true;
+        });
 
         const jornadasChofer = [];
-        if (viajesChofer.length > 0) {
-          for (const v of viajesChofer) {
+        if (viajesGpsValidos.length > 0) {
+          for (const v of viajesGpsValidos) {
+            usedViajeGpsIds.add(v.id_log_desplazamiento);
             const fViaje = v.fecha_viaje_fmt || (v.fecha_registro ? formatFechaHoraCl(v.fecha_registro).slice(0, 10) : '');
             if (fecha_desde && fViaje && fViaje < fecha_desde) continue;
             if (fecha_hasta && fViaje && fViaje > fecha_hasta) continue;
-            jornadasChofer.push({ viaje: v, fecha: fViaje });
-          }
-        } else if (repsFiltradosPry.length > 0) {
-          // Si no hay log de viaje específico, asociar el chófer a las fechas de servicio de la faena
-          const fechasUnicas = [...new Set(repsFiltradosPry.map(r => r.fecha_reporte_fmt).filter(Boolean))];
-          for (const f of fechasUnicas) {
-            jornadasChofer.push({ viaje: null, fecha: f });
+
+            const eqViajeRel = (v.id_equipo ? equiposRelPry.find(eq => Number(eq.id_equipo) === Number(v.id_equipo)) : null)
+              || (chof.id_equipo ? equiposRelPry.find(eq => Number(eq.id_equipo) === Number(chof.id_equipo)) : null);
+            const patenteViaje = eqViajeRel?.patente || v.patente || '-';
+            const vehiculoViaje = eqViajeRel?.tipo_equipo || 'TRACTOCAMION';
+            const modeloViaje = eqViajeRel?.modelo || eqViajeRel?.rol_equipo || 'TRACTO / CAMA BAJA';
+
+            jornadasChofer.push({
+              viaje: v,
+              fecha: fViaje,
+              horas: calcularHorasFleteViaje(v),
+              patente: patenteViaje,
+              vehiculo: vehiculoViaje,
+              modelo: modeloViaje
+            });
           }
         } else {
-          // Si el proyecto no tiene reports pero está activo en el período
-          const fPry = p.fecha_creacion ? new Date(p.fecha_creacion).toISOString().slice(0, 10) : (fecha_desde || '');
-          if (!fecha_desde || !fPry || (fPry >= fecha_desde && (!fecha_hasta || fPry <= fecha_hasta))) {
-            jornadasChofer.push({ viaje: null, fecha: fPry });
+          // Prioridad 2 SSOT Relacional (sin GPS válido): usar tramo y horas_plan reales sin clonar fechas de grúa ni inventar pisos
+          const patenteRel = relEqChofer?.patente || '-';
+          const vehiculoRel = relEqChofer?.tipo_equipo || 'TRACTOCAMION';
+          const modeloRel = relEqChofer?.modelo || relEqChofer?.rol_equipo || 'TRACTO / CAMA BAJA';
+          const modalidad = chof.json_field?.modalidad_traslado || relEqChofer?.json_field?.modalidad_traslado || 'IDA_VUELTA';
+
+          let fechasTramo = [];
+          if (modalidad === 'SOLO_IDA') {
+            fechasTramo = [fIni].filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d));
+          } else if (modalidad === 'SOLO_RETORNO') {
+            const fRet = fFin || fIni;
+            fechasTramo = [fRet].filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d));
+          } else {
+            if (/^\d{4}-\d{2}-\d{2}$/.test(fIni) && /^\d{4}-\d{2}-\d{2}$/.test(fFin) && fFin >= fIni) {
+              if (fFin === fIni) {
+                fechasTramo = [fIni];
+              } else {
+                const [y1, m1, d1] = fIni.split('-').map(Number);
+                const [y2, m2, d2] = fFin.split('-').map(Number);
+                const startMs = Date.UTC(y1, m1 - 1, d1);
+                const endMs = Date.UTC(y2, m2 - 1, d2);
+                const diffDays = Math.floor((endMs - startMs) / 86400000);
+                for (let i = 0; i <= Math.min(diffDays, 30); i++) {
+                  fechasTramo.push(new Date(startMs + i * 86400000).toISOString().slice(0, 10));
+                }
+              }
+            } else if (/^\d{4}-\d{2}-\d{2}$/.test(fIni)) {
+              fechasTramo = [fIni];
+            }
+          }
+
+          const hPlanRaw = (chof.horas_plan !== null && chof.horas_plan !== undefined)
+            ? Number(chof.horas_plan)
+            : ((relEqChofer?.horas_plan !== null && relEqChofer?.horas_plan !== undefined) ? Number(relEqChofer.horas_plan) : 0);
+          const hPlan = Number.isFinite(hPlanRaw) ? hPlanRaw : 0;
+
+          for (const fTramo of fechasTramo) {
+            if (fecha_desde && fTramo < fecha_desde) continue;
+            if (fecha_hasta && fTramo > fecha_hasta) continue;
+            jornadasChofer.push({
+              viaje: null,
+              fecha: fTramo,
+              horas: hPlan,
+              patente: patenteRel,
+              vehiculo: vehiculoRel,
+              modelo: modeloRel
+            });
           }
         }
-
-        const eqTracto = equiposTransporte.find(eq => eq.patente) || equiposTransporte[0] || null;
-        const patenteChofer = eqTracto?.patente || 'S/P';
-        const vehiculoChofer = eqTracto?.tipo_equipo || 'TRACTOCAMION';
-        const modeloChofer = eqTracto?.modelo || 'TRACTO / CAMA BAJA';
 
         for (const jc of jornadasChofer) {
           const v = jc.viaje;
           const fechaJornada = jc.fecha;
-          const hrsViaje = v ? calcularHorasFleteViaje(v) : 8.0;
-          const hrsFleteChofer = hrsViaje > 0 ? hrsViaje : 8.0;
-          const viaticoChoferDia = 15000;
-          const horasRealesChoferStr = v ? (formatHhMmSsFromMs(hrsFleteChofer * 3600000)) : '08:00:00';
+          const hrsFleteChofer = Number(jc.horas || 0);
+          const patenteChofer = jc.patente || '-';
+          const vehiculoChofer = jc.vehiculo || 'TRACTOCAMION';
+          const modeloChofer = jc.modelo || 'TRACTO / CAMA BAJA';
+          const viaticoChoferDia = hrsFleteChofer > 0 ? 15000 : 0;
+          const horasRealesChoferStr = formatHhMmSsFromMs(hrsFleteChofer * 3600000);
           const chofKey = `OP-${chof.id_user}`;
 
           if (!mapaTrabajadores.has(chofKey)) {
@@ -6752,8 +6865,8 @@ exports.getPerspectivaContabilidad = async (req, res) => {
             its_validado_label: itsValidadoFlag ? 'SÍ' : 'NO',
             validado_fes: true,
             codigo_fes: null,
-            hora_inicio: v?.fecha_salida_patio ? formatHoraCl(v.fecha_salida_patio) : '08:00',
-            hora_termino: v?.fecha_llegada_patio ? formatHoraCl(v.fecha_llegada_patio) : '18:00',
+            hora_inicio: v?.fecha_salida_patio ? formatHoraCl(v.fecha_salida_patio) : '',
+            hora_termino: v?.fecha_llegada_patio ? formatHoraCl(v.fecha_llegada_patio) : '',
             estado_its: p.estado_its || 'SIN_ITS',
             trabajador: chof.nombre_completo,
             rut: chof.rut || 'S/R',

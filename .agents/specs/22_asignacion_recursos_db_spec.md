@@ -100,10 +100,10 @@ CREATE TABLE tpry_rel_persona (
     id_rel_persona SERIAL PRIMARY KEY,
     id_proyecto INT NOT NULL,
     id_user INT NOT NULL,
-    rol_asignado VARCHAR(100),
+    rol_asignado VARCHAR(255),
     fecha_plan_ini TIMESTAMP WITH TIME ZONE NOT NULL,
     fecha_plan_fin TIMESTAMP WITH TIME ZONE NOT NULL,
-    turnos_plan VARCHAR(100),
+    turnos_plan VARCHAR(255),
     horas_plan NUMERIC(8,2),
     fecha_real_ini TIMESTAMP WITH TIME ZONE,
     fecha_real_fin TIMESTAMP WITH TIME ZONE,
@@ -135,10 +135,10 @@ CREATE TABLE tpry_rel_equipo (
     id_rel_equipo SERIAL PRIMARY KEY,
     id_proyecto INT NOT NULL,
     id_equipo INT NOT NULL,
-    rol_equipo VARCHAR(100),
+    rol_equipo VARCHAR(255),
     fecha_plan_ini TIMESTAMP WITH TIME ZONE NOT NULL,
     fecha_plan_fin TIMESTAMP WITH TIME ZONE NOT NULL,
-    turnos_plan VARCHAR(100),
+    turnos_plan VARCHAR(255),
     horas_plan NUMERIC(8,2),
     fecha_real_ini TIMESTAMP WITH TIME ZONE,
     fecha_real_fin TIMESTAMP WITH TIME ZONE,
@@ -348,3 +348,73 @@ Cuando Operaciones o Patio decide sustituir una máquina o trabajador por averí
    - **API (`asignacionRecursosController.js`):** Acepta, persiste y retorna `uid_linea_comercial` y `rol_nodo` en `getAsignacionesEquipo`, `crearAsignacionEquipo`, `guardarAsignacionOperativa` y `_obtenerResumenAsignacionesInterno`.
    - **Persistencia (`tpry_rel_equipo`):** Columnas `uid_linea_comercial`, `rol_nodo` e índice compuesto por proyecto y línea comercial.
    - **Consola Web & PDF:** Reports, Control en Vivo, ITS y EDP resuelven tarifa y piso mínimo por `uid_linea_comercial` sin cruzar máquinas ni tarifas.
+
+
+---
+
+## 10. Catálogo Extendido de Subcategorías de Grúas Telescópicas (`40 TON` – `1500 TON`) (`REQ-1229`)
+
+1. **Catálogo Paramétrico (`tequ_categoria = 40` `'GRUAS TELESCOPICAS'`):**
+   - El maestro `tequ_subcategoria` incorpora la escala extendida de alto tonelaje hasta `1500 TON` (`GRUA 500 TON`, `GRUA 600 TON`, `GRUA 700 TON`, `GRUA 800 TON`, `GRUA 900 TON`, `GRUA 1000 TON`, `GRUA 1100 TON`, `GRUA 1200 TON`, `GRUA 1300 TON`, `GRUA 1400 TON`, `GRUA 1500 TON`), con `estado = 'Activo'`.
+   - `tequEquipoModel.getCategorias` ordena las subcategorías numéricamente por tonelaje ascendente (`40 TON` $\to$ `1500 TON`) para asegurar despliegue natural en Cotizador Comercial (`GestorOportunidades.vue`), Ficha de Equipos (`ModalCrearEditarEquipo.vue`) y Asignación de Recursos.
+
+2. **Tabulador Operador de Referencia (`tpar_tarifa_operador` / `tarifasOperadorService.js`):**
+   - Para el rango `500 TON` – `1500 TON`, se registra como tarifa de operador de referencia el tramo superior vigente de `400 TON` (`$20.000/hr`), manteniendo la tarificación comercial libre a cargo del Ejecutivo Comercial en la cotización.
+
+---
+
+## 11. Sección Estructural: Persistencia Multi-Tramo de Equipos Auxiliares/Traslados (Ida/Retorno), Horas de Traslado y Visibilidad Multipatente PMO (`REQ-1231`)
+
+1. **Propósito de Negocio:**
+   - Garantizar que una Orden de Trabajo (OT) soporte múltiples tramos independientes de equipos auxiliares y de traslado (ej. `IDA_VUELTA`, `SOLO_IDA`, `SOLO_RETORNO`), incluso utilizando un mismo camión y/o chofer en fechas distintas, capturando las horas de traslado digitadas por Operaciones sin fallbacks artificiales y propagando todas las patentes y tripulaciones activas hacia PMO, PDF OT y Contabilidad/RRHH (`SPEC-105`).
+
+2. **Los 5 Eslabones E2E Obligatorios (`REQ-1231`):**
+
+   - **Eslabón 1 — Captura en UI (`GestorOportunidades.vue` — Sección 2: Equipos de Apoyo y Traslado):**
+     - **Soporte Multi-Tramo Independiente:** En la Sección 2 de asignación operativa, cada equipo auxiliar/traslado representa un tramo independiente con modalidad explícita (`IDA_VUELTA`, `SOLO_IDA`, `SOLO_RETORNO`), permitiendo registrar más de un tramo sobre un mismo camión y/o chofer en fechas distintas (por ejemplo, tramo de ida al inicio de la faena y tramo de retorno al término).
+     - **Botones de Acción Explícitos:** Se habilitan los controles **`+ Tramo Retorno`** y **`+ Agregar Camión / Tramo`** para crear o desdoblar tramos auxiliares independientes sin sobreescribir registros previos.
+     - **Campo Numérico Explícito `Horas Traslado` (`horas_plan`):** Input numérico digitado por el rol autorizado de Operaciones/Programación (RBAC). Si Operaciones no digita un valor, el campo permanece explícitamente en `NULL` (**cero fallbacks inventados**, prohibido autocompletar pisos comerciales como `8.0`).
+     - **Validaciones Bloqueantes:** `fecha_plan_fin >= fecha_plan_ini` por tramo; `horas_plan >= 0` cuando se informe un valor numérico.
+     - **Inmutabilidad de Fechas y Tramos Existentes:** Las funciones `propagarFechasPlanificadas()` y `sincronizarTrasladosComerciales()` tienen estrictamente prohibido sobreescribir o destruir fechas, modalidades, `horas_plan` o tramos ya configurados por Operaciones sobre auxiliares existentes.
+
+   - **Eslabón 2 — Contrato API (`PUT /api/proyectos/:id/asignaciones/operativa` y `GET /api/proyectos/:id/asignaciones/resumen`):**
+     - Tanto el payload de escritura (`PUT /api/proyectos/:id/asignaciones/operativa`) como la respuesta de lectura (`GET /api/proyectos/:id/asignaciones/resumen`) envían y retornan por cada equipo auxiliar la estructura completa:
+       - `id_rel_equipo` (identificador único del tramo en `tpry_rel_equipo`)
+       - `id_equipo`
+       - `chofer_id`
+       - `rol_equipo` / `descripcion`
+       - `fecha_plan_ini`
+       - `fecha_plan_fin`
+       - `horas_plan` (`number | null`, preservando `null` si no fue digitado)
+       - `modalidad_traslado` (`'IDA_VUELTA' | 'SOLO_IDA' | 'SOLO_RETORNO'`)
+       - `tipo`
+       - `subcategoria`
+       - `uid_linea_comercial`
+       - `unidad`
+       - `cantidad`
+       - `valorUnitario`
+       - `is_linea_base` (`boolean`)
+     - **Preservación de Borradores Sin Patente:** Los tramos auxiliares aún en planificación sin patente física seleccionada se preservan en `tpry_proyecto.json_field.ejecucion_v1.equipos_extra_borrador` conteniendo exclusivamente metadatos ligeros de planificación (**prohibido almacenar cadenas Base64 o binarios**, en cumplimiento estricto del Estándar `LG-Storage`).
+
+   - **Eslabón 3 — Persistencia Relacional PostgreSQL (sin prefijos de esquema):**
+     - **Tabla `tpry_rel_equipo` (`seccion_asignacion = 'TRASLADO_AUXILIAR'`):**
+       - Cada tramo auxiliar posee identidad única por su clave primaria `id_rel_equipo` (permitiendo múltiples filas activas para el mismo `(id_proyecto, id_equipo)` en tramos y fechas distintas).
+       - Persistencia tipada en columnas relacionales: `fecha_plan_ini`, `fecha_plan_fin`, `horas_plan` (`NUMERIC(8,2)`, `NULL` si no fue digitado), `rol_equipo`, `seccion_asignacion = 'TRASLADO_AUXILIAR'`, `uid_linea_comercial`, `estado_real`.
+       - Persistencia complementaria en `json_field` (`JSONB`):
+         `{ "modalidad_traslado": "...", "tipo": "...", "subcategoria": "...", "uid_linea_comercial": "...", "unidad": "...", "cantidad": ..., "valor_unitario": ..., "is_linea_base": true|false, "chofer_id": ... }`.
+     - **Tabla `tpry_rel_persona` (`rol_asignado = 'Chofer Transporte'`):**
+       - Persistencia de un registro por tramo asignado al chofer con `orden_turno` secuencial por `(id_user, id_equipo)` para distinguir múltiples traslados del mismo conductor y camión en la misma OT.
+       - Persistencia de `id_equipo`, `fecha_plan_ini`, `fecha_plan_fin` y `horas_plan` (`NUMERIC(8,2)`).
+       - Persistencia en `json_field` (`JSONB`): `{ "id_rel_equipo": <int>, "modalidad_traslado": "<modalidad>" }`, garantizando el vínculo 1:1 entre el chofer y su tramo físico en `tpry_rel_equipo`.
+     - Todas las sentencias SQL omiten prefijos de esquema (`sch_leangsp.` prohibido).
+
+   - **Eslabón 4 — Visualización Interna en Consola Web PMO (`Torre.vue`, `MatrizSeguimientoComercial.vue` y `ControlOperativoVivo.vue`):**
+     - **Tablero Kanban y Matriz PMO (`Torre.vue` y `MatrizSeguimientoComercial.vue`):** El listado de proyectos y consultas operativas exponen el arreglo completo **`equipos_patentes`**, incluyendo TODAS las patentes activas (`PRINCIPAL` + `TRASLADO_AUXILIAR`, excluyendo `estado_real IN ('CANCELADO', 'REEMPLAZADO')`), junto con la dotación completa en **`personas_asignadas_resumen`** (Operadores, Riggers y Choferes de Transporte con sus respectivos tramos). Ambas vistas despliegan y permiten filtrar/buscar por cualquiera de las patentes activas y tripulantes asignados a la OT.
+     - **Tarjeta PMO en Control Operativo en Vivo (`ControlOperativoVivo.vue` + `GET /api/operaciones/control-vivo` en `controlVivoController.js`):**
+       - `s.equipos` expone **TODOS** los vehículos y tramos activos (`activo = true`, `COALESCE(estado_real, 'PROGRAMADO') NOT IN ('CANCELADO', 'REEMPLAZADO')`) provenientes de `tpry_rel_equipo`, ordenados con `PRINCIPAL` primero y luego `TRASLADO_AUXILIAR` por fecha/`id_rel_equipo`, **sin descartar** equipos asignados a días anteriores o posteriores a `fechaConsulta` dentro de la misma OT.
+       - Cuando un mismo `id_equipo` ejecuta múltiples tramos separados (filas distintas de `id_rel_equipo`, por ejemplo Ida `07/12` y Retorno `09/12`), cada entrada preserva su identidad única `id_rel_equipo`, su `modalidad_traslado` (`SOLO_IDA`, `SOLO_RETORNO`, `IDA_VUELTA`), su rango `[fecha_ini_cl, fecha_fin_cl]` y su chofer exacto resuelto mediante `tpry_rel_persona.json_field.id_rel_equipo`.
+       - El **`Ribbon de Jornadas`** de la tarjeta PMO abarca el rango operativo completo de la OT (`MIN(fecha_ini_cl)` a `MAX(fecha_fin_cl)` de `tpry_rel_equipo` unido con `[fecha_salida_plan, fecha_fin_plan]`), mientras que el candado de reports diarios (`candado_activo`) de cada grúa (`es_equipo_faena = true`) se evalúa **exclusivamente** contra los días propios de operación de esa grúa (sin exigir reports falsos ni generar alertas rojas en días exclusivos de traslado auxiliar).
+
+   - **Eslabón 5 — Salida Documental / Reportabilidad (PDF OT y Motor de Horas Contabilidad/RRHH):**
+     - **PDF Oficial de Orden de Trabajo (OT):** Imprime el desglose íntegro de todos los equipos auxiliares y tramos de traslado (`IDA_VUELTA`, `SOLO_IDA`, `SOLO_RETORNO`) con su patente, chofer asignado, rango de fechas del tramo y `horas_plan`.
+     - **Motor de Horas Contabilidad / RRHH (`SPEC-105`):** `getPerspectivaContabilidad` y la exportación Excel RRHH consumen los tramos desde `tpry_rel_equipo` y `tpry_rel_persona` (`id_rel_equipo`, `id_equipo`, `orden_turno`, `fecha_plan_ini`, `fecha_plan_fin`, `horas_plan`, `modalidad_traslado`) para imputar exactamente la patente, fecha de traslado y horas planificadas a cada Chofer de Transporte cuando no exista telemetría PWA de desplazamiento.

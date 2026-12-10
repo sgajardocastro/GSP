@@ -60,22 +60,24 @@ async function main() {
     return JSON.parse((res.stdout || '[]').trim() || '[]');
   }
 
-  async function callApi(method, path, body = null) {
-    const tmpBody = `/tmp/qa_req1207_body_${Date.now()}.json`;
+  async function callApi(method, pathUrl, body = null) {
+    const tmpLocal = path.join(__dirname, `tmp_body_${Date.now()}.json`);
+    const tmpRemote = `/tmp/qa_req1207_body_${Date.now()}.json`;
     let curlCmd = '';
     if (body) {
-      const b64 = Buffer.from(JSON.stringify(body)).toString('base64');
-      await ssh.execCommand(`echo "${b64}" | base64 -d > ${tmpBody}`);
-      curlCmd = `curl -s -w "\\n%{http_code}" -X ${method} -H "Authorization: Bearer ${token}" -H "Content-Type: application/json" -d @${tmpBody} "http://127.0.0.1:3006${path}" && rm -f ${tmpBody}`;
+      fs.writeFileSync(tmpLocal, JSON.stringify(body), 'utf8');
+      await ssh.putFile(tmpLocal, tmpRemote);
+      fs.unlinkSync(tmpLocal);
+      curlCmd = `curl -s -w "\\n%{http_code}" -X ${method} -H "Authorization: Bearer ${token}" -H "Content-Type: application/json" -d @${tmpRemote} "http://127.0.0.1:3006${pathUrl}" && rm -f ${tmpRemote}`;
     } else {
-      curlCmd = `curl -s -w "\\n%{http_code}" -X ${method} -H "Authorization: Bearer ${token}" "http://127.0.0.1:3006${path}"`;
+      curlCmd = `curl -s -w "\\n%{http_code}" -X ${method} -H "Authorization: Bearer ${token}" "http://127.0.0.1:3006${pathUrl}"`;
     }
     const res = await ssh.execCommand(curlCmd);
     const lines = res.stdout.trim().split('\n');
     const httpCode = parseInt(lines[lines.length - 1], 10);
     const rawBody = lines.slice(0, lines.length - 1).join('\n');
     if (httpCode < 200 || httpCode >= 300) {
-      throw new Error(`Error API ${method} ${path} [HTTP ${httpCode}]: ${rawBody || res.stderr}`);
+      throw new Error(`Error API ${method} ${pathUrl} [HTTP ${httpCode}]: ${rawBody || res.stderr}`);
     }
     return JSON.parse(rawBody);
   }
@@ -187,7 +189,7 @@ async function main() {
 
   const respGuardar = await callApi('POST', '/api/operaciones/its/guardar', payloadGuardar);
   assert(respGuardar.success === true, `Fallo guardar ITS: ${JSON.stringify(respGuardar)}`);
-  const idItsSaved = respGuardar.data?.id_its;
+  const idItsSaved = respGuardar.id_its || respGuardar.data?.id_its;
   console.log(`ITS Guardado con éxito. id_its = ${idItsSaved}`);
 
   // 3. Verificación de Caja Blanca en Base de Datos sch_leangsp
@@ -278,7 +280,7 @@ async function main() {
   console.log('✓ Sumatorias $0 Costo GSP y $2.800.000 Mandante presentes');
 
   // d) Resumen Financiero B
-  assert(pdfText.includes('Pensiones y Alojamiento (Cargo GSP):') || pdfText.includes('Pensiones y Alojamiento:'), 'Falta fila de pensiones en Cuadro B');
+  assert(pdfText.includes('Pensiones y Alojamiento (Cargo GSP)') || pdfText.includes('Pensiones y Alojamiento:'), 'Falta fila de pensiones en Cuadro B');
   assert(pdfText.includes('Pensiones a Reembolsar Mandante') || pdfText.includes('reembolsar mandante') || pdfText.includes('Pensiones a Reembolsar Mandante (OC-994)'), 'Falta sub-fila ↳ Pensiones a Reembolsar Mandante');
   console.log('✓ Fila y sub-fila de reembolso en Resumen Financiero B verificadas');
 

@@ -266,8 +266,19 @@
                 >
                   ⚙️ En Preparación
                 </span>
-                <div class="text-[10px] text-slate-400 font-mono mt-1">
-                  {{ p.equipo_principal_patente || 'S/P' }} · {{ p.horas_facturables || 0 }}h ({{ p.total_reports || 0 }} rep)
+                <div class="text-[10px] text-slate-400 font-mono mt-1 flex items-center flex-wrap gap-1" :title="getTooltipRecursos(p)">
+                  <template v-if="getPatentesProceso(p).length > 0">
+                    <span class="text-slate-300 font-semibold">{{ getPatentesProceso(p)[0] }}</span>
+                    <span
+                      v-for="(patExtra, pIdx) in getPatentesProceso(p).slice(1)"
+                      :key="'pat-ex-' + p.id_proyecto + '-' + pIdx"
+                      class="px-1 py-0 rounded bg-slate-800 text-slate-300 border border-white/10 text-[9px]"
+                    >
+                      {{ patExtra }}
+                    </span>
+                  </template>
+                  <span v-else>S/P</span>
+                  <span>· {{ p.horas_facturables || 0 }}h ({{ p.total_reports || 0 }} rep)</span>
                 </div>
               </td>
 
@@ -711,7 +722,9 @@ const procesosBase = computed(() => {
         p.vendedor_nombre,
         p.numero_oc,
         p.factura_numero,
-        ...(p.edps_folios || [])
+        ...(p.edps_folios || []),
+        ...(Array.isArray(p.equipos_patentes) && p.equipos_patentes.length ? p.equipos_patentes : [p.equipo_principal_patente]),
+        ...((p.personas_asignadas_resumen || []).map(x => x.nombre))
       ].filter(Boolean).join(' ').toLowerCase()
       if (!texto.includes(q)) return false
     }
@@ -798,6 +811,24 @@ const getAgingBadge = (p) => {
     }
   }
   return null
+}
+
+const getPatentesProceso = (p) => {
+  if (Array.isArray(p?.equipos_patentes) && p.equipos_patentes.length > 0) {
+    return p.equipos_patentes.filter(Boolean)
+  }
+  return p?.equipo_principal_patente ? [p.equipo_principal_patente] : []
+}
+
+const getTooltipRecursos = (p) => {
+  const partes = []
+  if (Array.isArray(p?.equipos_asignados_resumen) && p.equipos_asignados_resumen.length > 0) {
+    partes.push('Equipos: ' + p.equipos_asignados_resumen.map(e => `${e.patente || 'S/P'}${e.rol ? ' (' + e.rol + ')' : ''}`).join(', '))
+  }
+  if (Array.isArray(p?.personas_asignadas_resumen) && p.personas_asignadas_resumen.length > 0) {
+    partes.push('Personal: ' + p.personas_asignadas_resumen.map(x => `${x.nombre || ''}${x.rol ? ' (' + x.rol + ')' : ''}`).join(', '))
+  }
+  return partes.join(' | ')
 }
 
 const formatCLP = (val) => '$' + Math.round(Number(val || 0)).toLocaleString('es-CL')

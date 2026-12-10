@@ -23,6 +23,17 @@ const TARIFAS_MAESTRAS_OPERADOR = [
   { id: 14, equipo: 'GRUAS TELESCOPICAS 250 TON', toneladas: 250, valor_hora: 13000 },
   { id: 19, equipo: 'GRUA TELESCOPICA 300 TON', toneladas: 300, valor_hora: 13000 },
   { id: 15, equipo: 'GRUAS TELESCOPICAS 400 TON', toneladas: 400, valor_hora: 20000 },
+  { id: 20, equipo: 'GRUAS TELESCOPICAS 500 TON', toneladas: 500, valor_hora: 20000 },
+  { id: 21, equipo: 'GRUAS TELESCOPICAS 600 TON', toneladas: 600, valor_hora: 20000 },
+  { id: 22, equipo: 'GRUAS TELESCOPICAS 700 TON', toneladas: 700, valor_hora: 20000 },
+  { id: 23, equipo: 'GRUAS TELESCOPICAS 800 TON', toneladas: 800, valor_hora: 20000 },
+  { id: 24, equipo: 'GRUAS TELESCOPICAS 900 TON', toneladas: 900, valor_hora: 20000 },
+  { id: 25, equipo: 'GRUAS TELESCOPICAS 1000 TON', toneladas: 1000, valor_hora: 20000 },
+  { id: 26, equipo: 'GRUAS TELESCOPICAS 1100 TON', toneladas: 1100, valor_hora: 20000 },
+  { id: 27, equipo: 'GRUAS TELESCOPICAS 1200 TON', toneladas: 1200, valor_hora: 20000 },
+  { id: 28, equipo: 'GRUAS TELESCOPICAS 1300 TON', toneladas: 1300, valor_hora: 20000 },
+  { id: 29, equipo: 'GRUAS TELESCOPICAS 1400 TON', toneladas: 1400, valor_hora: 20000 },
+  { id: 30, equipo: 'GRUAS TELESCOPICAS 1500 TON', toneladas: 1500, valor_hora: 20000 },
   { id: 16, equipo: 'CAMION PLUMA', toneladas: 0, valor_hora: 3500 },
   { id: 17, equipo: 'MANIPULADOR TELESCÓPICO', toneladas: 0, valor_hora: 3000 },
   { id: 18, equipo: 'GRUA HORQUILLA', toneladas: 0, valor_hora: 3000 }
@@ -94,7 +105,7 @@ function extraerTonelaje(tipo_equipo, capacidad_ton) {
   }
 
   // Buscar número aislado de tonelaje común
-  const matchNum = str.match(/\b(400|300|250|220|160|150|120|100|90|80|75|70|60|55|50|40)\b/);
+  const matchNum = str.match(/\b(1500|1400|1300|1200|1100|1000|900|800|700|600|500|400|300|250|220|160|150|120|100|90|80|75|70|60|55|50|40)\b/);
   if (matchNum) {
     const val = parseFloat(matchNum[1]);
     if (!isNaN(val) && val > 0) return val;

@@ -1,8 +1,8 @@
 # 📑 ESPECIFICACIÓN TÉCNICA Y FUNCIONAL CANÓNICA: REPORTES OPERATIVO-CONTABLES EN PERSPECTIVA CONTABILIDAD (HORAS OPERADORES CON REPORT VALIDADO FES, ANEXOS RH LG-STORAGE, COMBUSTIBLE, BODEGA Y SÁBANA GENERAL COMPLETA)
 
 - **ID Especificación:** `SPEC-105`
-- **Requerimientos Backlog:** `REQ-1080`, `REQ-1081`, `REQ-1094`, `REQ-1193`, `REQ-1194`, `REQ-1205`, `REQ-1210` (P0-2)
-- **Versión:** `v2.2`
+- **Requerimientos Backlog:** `REQ-1080`, `REQ-1081`, `REQ-1094`, `REQ-1193`, `REQ-1194`, `REQ-1205`, `REQ-1210` (P0-2), `REQ-1231`
+- **Versión:** `v2.3`
 - **Ambientes de Despliegue:** `DEV` (`sch_leangsp`) y `PROD` (`sch_leangsp_prod`)
 - **Fecha:** 2026-12-02
 - **Estado:** APROBADO E IMPLEMENTACIÓN EN CURSO (DEV)
@@ -212,7 +212,7 @@ Al solicitar la eliminación de un anexo de contrato:
 
 | Método | Endpoint | Descripción | Requerimiento |
 |---|---|---|---|
-| `GET` | `/api/operaciones/edp/perspectiva-contabilidad` | Retorna los 5 submenús contables con filtrado `desde-hasta`, soporte de horas reales visadas con firma FES, completitud relacional de dotación (riggers y chóferes desde `tpry_rel_persona`), fórmula de horas viático y exclusión de anulados | `REQ-1080`, `REQ-1081`, `REQ-1194`, `REQ-1205` |
+| `GET` | `/api/operaciones/edp/perspectiva-contabilidad` | Retorna los 5 submenús contables con filtrado `desde-hasta`, soporte de horas reales visadas con firma FES, completitud relacional de dotación (riggers y chóferes de transporte multi-tramo desde `tpry_rel_persona` y `tpry_rel_equipo`), fórmula de horas viático y exclusión de anulados | `REQ-1080`, `REQ-1081`, `REQ-1194`, `REQ-1205`, `REQ-1231` |
 | `GET` | `/api/operaciones/edp/anexos-contrato` | Lista los anexos de contrato por cambio de obra emitidos, cruzando metadatos y Biblioteca de Personas | `REQ-1094`, `REQ-1193` |
 | `POST` | `/api/operaciones/edp/anexos-contrato` | Genera y compila el PDF de anexo bajo `LG-Storage`, con auto-recuperación de secuencias `23505` y sanitización de RUT | `REQ-1094`, `REQ-1193` |
 | `DELETE` | `/api/operaciones/edp/anexos-contrato/:id_cert` | Elimina el certificado, archivo en `tfmg_file` y archivos físicos en disco | `REQ-1094`, `REQ-1193` |
@@ -270,3 +270,47 @@ Al solicitar la eliminación de un anexo de contrato:
    - Los reports que aún permanecen libres (`ra.id_edp IS NULL`) o asociados a un EDP sin factura (`BORRADOR` / `EN_CONTABILIDAD`) muestran `factura_nro = ''` y `facturado = 'N'` (`esta = 'V'` o `'P'`), erradicando la contaminación de folios de meses anteriores sobre jornadas nuevas en curso.
 4. **Exportación Excel Multi-EDP (`GSP_Contabilidad_Procesos_{fecha}.xlsx`):**
    - Incorpora hoja secundaria **`Detalle_EDPs_y_DTEs`** con `1` fila por cada Estado de Pago emitido y sus facturas DTE asociadas, preservando intacta la hoja principal `Avance_Procesos`.
+
+---
+
+## 9. Motor de Horas de Choferes de Transporte en `getPerspectivaContabilidad` y Excel RRHH (`REQ-1231` — Ref. `SPEC-022 §11`)
+
+1. **Objetivo Estructural:**
+   - Garantizar que los Choferes de Transporte asignados a tramos auxiliares/traslados (`IDA_VUELTA`, `SOLO_IDA`, `SOLO_RETORNO`) reciban en `getPerspectivaContabilidad` (`GET /api/operaciones/edp/perspectiva-contabilidad`) y en la exportación Excel RRHH (`Horas_Operadores_Revision_Omar_{rango}.xlsx` / `Planilla SERVICIOS`) la **patente exacta de su camión**, la **fecha real de su tramo de traslado** y las **horas reales o planificadas por Operaciones**, tanto cuando operan con telemetría PWA activa como cuando los viajes se cierran administrativamente sin telemetría de patio.
+
+2. **Los 5 Eslabones E2E Obligatorios (`REQ-1231`):**
+
+   - **Eslabón 1 — Captura en UI (`GestorOportunidades.vue` — Sección 2 & `PerspectivaContabilidad.vue`):**
+     - Operaciones/Programación digita explícitamente el campo **`Horas Traslado`** (`horas_plan`), modalidad (`IDA_VUELTA`, `SOLO_IDA`, `SOLO_RETORNO`), fechas del tramo (`fecha_plan_ini`, `fecha_plan_fin`), camión y chofer en Sección 2 de `GestorOportunidades.vue` (ver `SPEC-022 §11`).
+     - En `PerspectivaContabilidad.vue`, Contabilidad/RRHH consulta el Submenú `2. Horas Operadores` y ejecuta la descarga `Excel Revisión Omar / RRHH` y `Planilla SERVICIOS` filtrando por rango `desde` – `hasta`.
+
+   - **Eslabón 2 — Contrato API (`GET /api/operaciones/edp/perspectiva-contabilidad`):**
+     - El endpoint retorna en `detalleJornadasPersonal` y `hojaServicios` los registros correspondientes a cada tramo de Chofer de Transporte junto a operadores y riggers, exponiendo patente resuelta del camión asignado al tramo, fecha efectiva del tramo, `horas_maq` / `horas_traslado`, tarifa horaria y estado de validación.
+
+   - **Eslabón 3 — Persistencia y Consulta Relacional PostgreSQL (sin prefijos de esquema):**
+     - **Inclusión en `equiposTransporte` (`tpry_rel_equipo` + `tequ_equipo` + `tequ_subcategoria`):**
+       - Se incluyen explícitamente todos los equipos asignados con `re.seccion_asignacion = 'TRASLADO_AUXILIAR'` y/o subcategorías de transporte/apoyo (`TRACTO`, `CAMION`, `CAMA`, `PLATAFORMA`, `RAMPLA`, `APOYO`).
+       - Se excluyen estrictamente registros inactivos: `COALESCE(re.estado_real, 'PROGRAMADO') NOT IN ('CANCELADO', 'REEMPLAZADO')`.
+     - **Selección Obligatoria en `tpry_rel_persona` (`rp`):**
+       - La consulta relacional sobre `tpry_rel_persona` selecciona obligatoriamente:
+         `rp.id_rel_persona`, `rp.id_equipo`, `rp.orden_turno`, `rp.fecha_plan_ini`, `rp.fecha_plan_fin`, `rp.horas_plan`, `rp.json_field`.
+       - Todas las consultas SQL operan sin prefijo de esquema (`search_path` activo del ambiente).
+     - **Motor de Resolución Jerárquica de Choferes de Transporte (2 Prioridades Deterministas):**
+       - **Prioridad 1 — Telemetría PWA Válida (`tequ_log_desplazamiento`):**
+         - Aplica cuando existe registro en `tequ_log_desplazamiento` asociado al viaje del chofer/equipo con `fecha_salida_patio IS NOT NULL` y horas reales `> 0`. Se utilizan la patente, fecha y horas reales de desplazamiento registradas por la PWA en terreno.
+       - **Prioridad 2 — SSOT Relacional (cuando la PWA está pausada o el viaje fue cerrado administrativamente sin `fecha_salida_patio`):**
+         - **Resolución Exacta de Patente del Chofer:** Se resuelve exclusivamente siguiendo la cadena relacional:
+           `chof.json_field.id_rel_equipo` $\to$ `tpry_rel_equipo.id_equipo` (o fallback directo `chof.id_equipo`) $\to$ `tequ_equipo.patente`.
+           **PROHIBICIÓN ABSOLUTA:** Queda terminantemente prohibido asignar `equiposTransporte[0]` por defecto a todos los choferes de una OT.
+         - **Resolución Exacta de Fechas del Traslado:** Se deriva de `[chof.fecha_plan_ini, chof.fecha_plan_fin]` según `modalidad_traslado` (`chof.json_field.modalidad_traslado ?? relEquipo.json_field.modalidad_traslado`):
+           - `SOLO_IDA` $\to$ `chof.fecha_plan_ini`
+           - `SOLO_RETORNO` $\to$ `chof.fecha_plan_fin`
+           - `IDA_VUELTA` $\to$ rango del tramo `[chof.fecha_plan_ini, chof.fecha_plan_fin]`
+           - **PROHIBICIÓN ABSOLUTA:** Queda terminantemente prohibido clonar la fecha del report diario (`tedp_reporte_avance.fecha_reporte`) de la grúa principal sobre los tramos de Chofer de Transporte.
+         - **Resolución de `horas_traslado`:** Se toma estrictamente desde `chof.horas_plan ?? relEquipo.horas_plan` digitadas por Operaciones (`0` si ambos son `NULL`). **PROHIBICIÓN ABSOLUTA:** Queda prohibido inventar pisos falsos (ej. `8.0`, `horas_facturables`) cuando Operaciones dejó `horas_plan` en `NULL`.
+
+   - **Eslabón 4 — Visualización Interna en Consola Web (`PerspectivaContabilidad.vue`):**
+     - En Submenú `2. Horas Operadores`, cada tramo del Chofer de Transporte se visualiza con su patente propia (nunca cruzada con la de otro camión), fecha exacta según su `modalidad_traslado` y `horas_traslado` consistentes con Prioridad 1 o Prioridad 2, respetando el filtro de rango `desde` – `hasta`.
+
+   - **Eslabón 5 — Salida Documental y Exportación Excel RRHH (`Horas_Operadores_Revision_Omar_{rango}.xlsx` y `Planilla SERVICIOS`):**
+     - En la pestaña individual de cada Chofer de Transporte dentro de `Horas_Operadores_Revision_Omar_{rango}.xlsx`, en `Consolidado General` y en `Planilla SERVICIOS`, cada tramo genera su fila ordenada cronológicamente con la patente del equipo auxiliar correspondiente, la fecha efectiva del tramo (`SOLO_IDA`, `SOLO_RETORNO`, `IDA_VUELTA`), las `horas_traslado` exactas (`0` si `horas_plan IS NULL` sin telemetría) y el recálculo automático `=I{row}*E{row}` para revisión de Gerencia y liquidación de RRHH.
