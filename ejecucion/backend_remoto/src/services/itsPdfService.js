@@ -1207,11 +1207,14 @@ function buildItsHtml(data) {
   let historialRechazosHtml = '';
   if (historialEventos.length > 0) {
     const histRows = historialEventos.map((ev, idx) => {
-      const esRechazo = ev.aprueba_rechaza === 'RECHAZA';
-      const badgeBg = esRechazo ? '#fee2e2' : '#dcfce7';
-      const badgeColor = esRechazo ? '#b91c1c' : '#15803d';
-      const badgeBorder = esRechazo ? '#fca5a5' : '#86efac';
-      const badgeText = esRechazo ? 'DEVOLUCIÓN / RECHAZO' : 'APROBADO / FIRMA';
+      const esReversa = ev.aprueba_rechaza === 'REVERSA';
+      const esRechazo = ev.aprueba_rechaza === 'RECHAZA' || esReversa;
+      const badgeBg = esReversa ? '#fef3c7' : (esRechazo ? '#fee2e2' : '#dcfce7');
+      const badgeColor = esReversa ? '#b45309' : (esRechazo ? '#b91c1c' : '#15803d');
+      const badgeBorder = esReversa ? '#f59e0b' : (esRechazo ? '#fca5a5' : '#86efac');
+      const badgeText = esReversa
+        ? 'REVERSA ADMIN (FES)'
+        : (esRechazo ? 'DEVOLUCIÓN / RECHAZO' : 'APROBADO / FIRMA');
       const obsText = ev.observaciones || ev.motivo_rechazo || '—';
 
       return `

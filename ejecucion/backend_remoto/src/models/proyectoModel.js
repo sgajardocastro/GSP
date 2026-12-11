@@ -11,6 +11,7 @@ const {
   registrarShadowDiff
 } = require("../services/clasificadorLineasComercialesService");
 const { obtenerMatrizManiobraProyecto } = require("../services/visitaManiobraService");
+const { registrarHitoProceso, mapearHitoPorTransicionEstado } = require("../services/biDataWarehouseService");
 
 function esLineaRiggerFantasma(l) {
   if (!l || typeof l !== 'object') return false;
@@ -517,6 +518,13 @@ class ProyectoModel {
     try {
       const { rows, rowCount } = await this.pool.query(query, values);
       if (!rowCount) throw new Error("No se pudo crear el proyecto");
+      await registrarHitoProceso(this.pool, {
+        id_proyecto: rows[0].id_proyecto,
+        codigo_hito: 'OPORTUNIDAD_CREADA',
+        estado_anterior: null,
+        estado_nuevo: rows[0].id_proyecto_estado || 1,
+        id_user: final_user_creacion
+      });
       return rows[0];
     } catch (error) {
       throw new Error(`Error al crear proyecto: ${error.message}`);
@@ -610,6 +618,7 @@ class ProyectoModel {
 
     let json_field_processed = json_field;
     let nuevoPisoMinimoParaReports = null;
+    let cotizacionFueEnviadaEnEsteUpdate = false;
     if (json_field_processed) {
       let isStr = typeof json_field_processed === 'string';
       let parsed = isStr ? null : json_field_processed;
@@ -730,6 +739,7 @@ class ProyectoModel {
 
           const versionRecienEnviada = Number(parsed.crm_v1.cotizacion_recien_enviada_version || 0);
           const fueRecienEnviada = Boolean(versionRecienEnviada > 0 || enviosAumentaron);
+          if (fueRecienEnviada) cotizacionFueEnviadaEnEsteUpdate = true;
           delete parsed.crm_v1.cotizacion_recien_enviada_version;
 
           const requiereRiggerActivo = Boolean((parsed.crm_v1 && parsed.crm_v1.requiere_rigger) || (parsed.crm_v1 && parsed.crm_v1.requiereRigger));
@@ -1059,6 +1069,26 @@ class ProyectoModel {
     try {
       const { rows, rowCount } = await this.pool.query(query, values);
       if (!rowCount) return null;
+      const nuevoEstadoPersistido = Number(rows[0].id_proyecto_estado || estadoDB);
+      if (cotizacionFueEnviadaEnEsteUpdate) {
+        await registrarHitoProceso(this.pool, {
+          id_proyecto,
+          codigo_hito: 'COTIZACION_ENVIADA',
+          estado_anterior: estadoDB,
+          estado_nuevo: nuevoEstadoPersistido,
+          id_user: id_user_modificacion
+        });
+      }
+      const codigoTransicion = mapearHitoPorTransicionEstado(estadoDB, nuevoEstadoPersistido);
+      if (codigoTransicion) {
+        await registrarHitoProceso(this.pool, {
+          id_proyecto,
+          codigo_hito: codigoTransicion,
+          estado_anterior: estadoDB,
+          estado_nuevo: nuevoEstadoPersistido,
+          id_user: id_user_modificacion
+        });
+      }
       if (nuevoPisoMinimoParaReports && nuevoPisoMinimoParaReports > 0) {
         try {
           await this.pool.query(

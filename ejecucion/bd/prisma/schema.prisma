@@ -1173,3 +1173,29 @@ model tmnt_certificado_operabilidad {
   @@index([tipo_certificado, fecha_emision(sort: Desc)], map: "idx_tmnt_cert_op_tipo")
 }
 
+model tcfg_reversa_documento_log {
+  id_reversa             BigInt   @id @default(autoincrement())
+  tipo_documento         String   @db.VarChar(30)
+  id_proyecto            Int
+  id_its                 BigInt?
+  id_edp                 BigInt?
+  folio_documento        String   @db.VarChar(80)
+  nivel_reversa          String   @db.VarChar(40)
+  estado_anterior        String   @db.VarChar(40)
+  estado_nuevo           String   @db.VarChar(40)
+  motivo                 String
+  id_user_ejecutor       Int
+  nombre_ejecutor        String   @db.VarChar(180)
+  email_ejecutor         String?  @db.VarChar(180)
+  codigo_fes_reversa     String   @db.VarChar(100)
+  snapshot_firmas_prev   Json     @default("{}")
+  notificacion_correo_ok Boolean  @default(false)
+  destinatarios_correo   String?
+  created_at             DateTime @default(now()) @db.Timestamptz(6)
+
+  @@index([id_proyecto, created_at(sort: Desc)], map: "idx_tcfg_reversa_doc_proy")
+  @@index([id_its, created_at(sort: Desc)], map: "idx_tcfg_reversa_doc_its")
+  @@index([id_edp, created_at(sort: Desc)], map: "idx_tcfg_reversa_doc_edp")
+}
+
+

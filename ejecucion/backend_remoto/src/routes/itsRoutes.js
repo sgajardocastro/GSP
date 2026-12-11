@@ -13,6 +13,10 @@ router.get('/transicion/planillas/activas', itsController.obtenerPlanillasActiva
 router.get('/transicion/planillas/historial', itsController.obtenerHistorialPlanillas);
 router.post('/transicion/planillas/subir', itsController.subirPlanillaPersistente);
 
+// 0.1 Reversión controlada y auditable de ITS concluido (DEV-17 / SPEC-046 §15 — SOLO ADMIN + PIN FES)
+router.post('/reversar', itsController.reversarITS);
+router.post('/:id_proyecto/reversar', itsController.reversarITS);
+
 // 1. Obtener contexto completo del ITS (Cabecera, Jornadas y Costos)
 router.get('/proyecto/:id_proyecto', itsController.getITS);
 router.get('/:id_proyecto', itsController.getITS);

@@ -5530,11 +5530,31 @@ const reportDiarioController = {
           }
         : null;
 
+      let historialReversasEdp = [];
+      try {
+        const revEdpRes = await db.query(
+          `SELECT id_reversa, tipo_documento, id_proyecto, id_its, id_edp, folio_documento,
+                  nivel_reversa, estado_anterior, estado_nuevo, motivo, id_user_ejecutor,
+                  nombre_ejecutor, email_ejecutor, codigo_fes_reversa, snapshot_firmas_prev,
+                  notificacion_correo_ok, destinatarios_correo, created_at
+           FROM tcfg_reversa_documento_log
+           WHERE id_proyecto = $1
+             AND tipo_documento IN ('EDP', 'EDP_DTE')
+             AND ($2::bigint IS NULL OR id_edp = $2::bigint OR id_edp IS NULL)
+           ORDER BY created_at DESC`,
+          [proyecto.id_proyecto, edpActivo?.id_edp ? Number(edpActivo.id_edp) : null]
+        );
+        historialReversasEdp = revEdpRes.rows || [];
+      } catch (revEdpErr) {
+        console.warn('[EDP] Advertencia consultando historial_reversas:', revEdpErr.message);
+      }
+
       res.json({
         success: true,
         data: {
           id_proyecto: proyecto.id_proyecto,
           id_edp: edpActivo?.id_edp || null,
+          historial_reversas: historialReversasEdp,
           numero_edp: edpActivo?.numero_edp || null,
           correlativo_edp: edpActivo?.correlativo_edp || null,
           tipo_emision: edpActivo?.tipo_emision || liquidacion.modo_edp || null,

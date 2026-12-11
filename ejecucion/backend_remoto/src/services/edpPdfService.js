@@ -321,7 +321,7 @@ function buildEdpHtml(data) {
     const subtituloTxt = String(it.subtitulo || '').trim();
     const mostrarSubtitulo = Boolean(subtituloTxt && subtituloTxt.toUpperCase() !== conceptoTxt.toUpperCase());
     const unidadTxt = String(it.unidad_cobro || it.unidad || 'GL').trim();
-    const esUnidadHora = unidadTxt.toUpperCase().includes('HORA');
+    const esUnidadHora = unidadTxt.toUpperCase().includes('HORA') || unidadTxt.toUpperCase().includes('HRS');
     const cantRaw = it.cantidad !== undefined && it.cantidad !== null ? String(it.cantidad).trim() : '1';
     const cantParsed = parseFloat(cantRaw.replace(',', '.'));
     let cantDisplay = '1';

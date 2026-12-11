@@ -376,6 +376,67 @@
               </div>
             </div>
           </div>
+
+          <!-- DEV-17 / SPEC-038 §16: Barra de Reversión Controlada EDP (SOLO ADMIN) -->
+          <div
+            v-if="puedeReversarEdpAdmin"
+            class="bg-amber-950/25 border border-amber-500/35 rounded-xl p-3 flex flex-wrap items-center justify-between gap-3 text-xs font-mono"
+          >
+            <div class="space-y-0.5">
+              <div class="font-bold text-amber-300 uppercase text-[10.5px] flex items-center gap-1.5">
+                <span>🛡️</span>
+                <span>Control Administrativo FES — Reversión Gobernada de EDP</span>
+              </div>
+              <p class="text-[11px] text-slate-300 font-sans">
+                <template v-if="tieneCandadoTributarioDte">
+                  <strong class="text-rose-300">Candado Tributario Activo:</strong> Este EDP posee Factura(s) DTE asociada(s). Para reversar el EDP, desvincule primero la factura en la tabla inferior con PIN FES.
+                </template>
+                <template v-else>
+                  Permite devolver este EDP de forma auditable con Motivo obligatorio y PIN FES sin perder el respaldo de firmas previas.
+                </template>
+              </p>
+            </div>
+            <button
+              type="button"
+              @click="abrirModalReversaEdp"
+              class="px-3.5 py-2 rounded-lg bg-amber-500/20 hover:bg-amber-500 text-amber-200 hover:text-slate-950 border border-amber-500/50 text-xs font-black uppercase tracking-wider flex items-center gap-1.5 transition-all cursor-pointer shadow"
+            >
+              <span>⏪</span>
+              <span>Reversar EDP</span>
+            </button>
+          </div>
+
+          <!-- DEV-17: Historial Auditable de Reversiones FES (Uso Interno) -->
+          <div
+            v-if="historialReversasEdp.length > 0"
+            class="bg-[#070c18] border border-amber-500/30 rounded-xl p-3.5 space-y-2 text-xs font-mono"
+          >
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-[10.5px] font-black uppercase tracking-wider text-amber-400 flex items-center gap-1.5">
+                <span>📜</span>
+                <span>Historial Auditable de Reversiones FES — Uso Interno ({{ historialReversasEdp.length }})</span>
+              </span>
+            </div>
+            <div class="space-y-2 max-h-44 overflow-y-auto pr-1">
+              <div
+                v-for="rev in historialReversasEdp"
+                :key="rev.id_reversa"
+                class="bg-amber-950/20 border border-amber-500/25 rounded-lg p-2.5 space-y-1"
+              >
+                <div class="flex flex-wrap items-center justify-between gap-2 text-[10.5px]">
+                  <span class="font-bold text-amber-300">
+                    [{{ rev.tipo_documento }}] {{ rev.folio_documento }} · {{ rev.estado_anterior }} ➔ {{ rev.estado_nuevo }}
+                  </span>
+                  <span class="text-slate-400">{{ formatearFechaHora(rev.created_at) }}</span>
+                </div>
+                <div class="text-white font-sans text-[11px]">{{ rev.motivo }}</div>
+                <div class="flex flex-wrap items-center justify-between gap-2 text-[10px] text-slate-400">
+                  <span>Ejecutor: <strong class="text-slate-200">{{ rev.nombre_ejecutor }}</strong></span>
+                  <span class="text-cyan-400">{{ rev.codigo_fes_reversa }}</span>
+                </div>
+              </div>
+            </div>
+          </div>
         </div>
 
         <!-- BANNER DE GOBERNANZA: TESORERÍA (PAMELA) Y ADMINISTRACIÓN (SERGIO GAJARDO) / MODO SOLO LECTURA KANBAN -->
@@ -824,6 +885,7 @@
                     <input 
                       v-if="modoAjusteTesoreria"
                       v-model="l.unidad"
+                      @input="marcarTarifaEditada(l)"
                       type="text"
                       class="w-24 bg-[#080d1a] border border-white/20 rounded px-1.5 py-1 text-slate-300 text-xs text-center outline-none"
                     />
@@ -1360,7 +1422,7 @@
                         <th class="py-1.5 px-2 text-right">Neto</th>
                         <th class="py-1.5 px-2 text-right">Total Bruto</th>
                         <th class="py-1.5 px-2 text-center">PDF</th>
-                        <th v-if="!esFacturado && !soloLectura" class="py-1.5 px-2 text-center">Acción</th>
+                        <th v-if="(!esFacturado && !soloLectura) || esSoloAdminReversa" class="py-1.5 px-2 text-center">Acción</th>
                       </tr>
                     </thead>
                     <tbody class="divide-y divide-white/5 text-slate-200">
@@ -1384,9 +1446,19 @@
                           </a>
                           <span v-else class="text-slate-600">—</span>
                         </td>
-                        <td v-if="!esFacturado && !soloLectura" class="py-2 px-2 text-center whitespace-nowrap">
+                        <td v-if="(!esFacturado && !soloLectura) || esSoloAdminReversa" class="py-2 px-2 text-center whitespace-nowrap">
                           <button
-                            v-if="dte.id_factura_dte"
+                            v-if="dte.id_factura_dte && esFacturado && esSoloAdminReversa"
+                            type="button"
+                            @click="abrirModalDesvincularDteFes(dte)"
+                            :disabled="eliminandoDteId === dte.id_factura_dte"
+                            class="px-2 py-0.5 rounded bg-amber-950/70 hover:bg-amber-500 text-amber-200 hover:text-slate-950 border border-amber-500/50 text-[10px] font-bold transition-colors cursor-pointer disabled:opacity-50"
+                            title="Desvincular factura DTE con motivo / Nota de Crédito y PIN FES (Solo Administrador)"
+                          >
+                            {{ eliminandoDteId === dte.id_factura_dte ? '...' : '🔓 Desvincular (FES)' }}
+                          </button>
+                          <button
+                            v-else-if="dte.id_factura_dte && !esFacturado && !soloLectura"
                             type="button"
                             @click="eliminarFacturaDte(dte)"
                             :disabled="eliminandoDteId === dte.id_factura_dte"
@@ -1551,6 +1623,18 @@
           {{ esInformativo ? 'Dossier referencial de avance para mandante — Sin efecto tributario ni bloqueo de jornadas.' : 'Documento válido para tramitación de HES y Facturación Electrónica.' }}
         </div>
         <div class="flex items-center gap-3">
+          <!-- DEV-17 / SPEC-038 §16: Botón Reversar EDP (SOLO ADMIN) -->
+          <button
+            v-if="puedeReversarEdpAdmin"
+            type="button"
+            @click="abrirModalReversaEdp"
+            class="px-3.5 py-2 rounded-lg bg-amber-500/20 hover:bg-amber-500 text-amber-200 hover:text-slate-950 text-xs font-black border border-amber-500/50 transition-all flex items-center gap-1.5 cursor-pointer shadow-sm"
+            :title="tieneCandadoTributarioDte ? 'Candado Tributario Activo: desvincule primero la Factura DTE' : 'Reversión Controlada de EDP con PIN FES (Solo Administrador)'"
+          >
+            <span>⏪</span>
+            <span>Reversar EDP</span>
+          </button>
+
           <!-- Botón Anular Borrador / EDP Informativo (SPEC-139 / SPEC-141) -->
           <button
             v-if="puedeAnularBorrador"
@@ -2001,6 +2085,239 @@
       </div>
     </Teleport>
 
+    <!-- SUBMODAL DEV-17: REVERSIÓN CONTROLADA DE EDP (FES ADMIN) -->
+    <div
+      v-if="modalReversaEdpAbierto"
+      class="fixed inset-0 z-[10060] flex items-center justify-center bg-black/85 backdrop-blur-sm p-4"
+    >
+      <div class="bg-[#0b1021] border border-amber-500/50 rounded-2xl w-full max-w-lg overflow-hidden shadow-2xl p-6 space-y-4 text-slate-200 font-mono">
+        <div class="flex justify-between items-start border-b border-white/10 pb-3">
+          <div class="flex items-center gap-2.5">
+            <span class="text-2xl">⏪</span>
+            <div>
+              <h4 class="text-sm font-black text-amber-300 uppercase tracking-wider">Reversión Controlada de EDP (FES Admin)</h4>
+              <p class="text-[11px] text-slate-400 mt-0.5">
+                {{ edpData?.numero_edp || edpData?.edp_activo?.numero_edp || 'EDP' }} · {{ edpData?.proyecto?.codi_proyecto || 'OT' }} — {{ edpData?.proyecto?.cliente_nombre || 'Mandante' }}
+              </p>
+            </div>
+          </div>
+          <button type="button" @click="modalReversaEdpAbierto = false" class="text-slate-400 hover:text-white text-xl font-bold cursor-pointer">✕</button>
+        </div>
+
+        <!-- Candado Tributario Estricto si hay DTE activo -->
+        <div
+          v-if="tieneCandadoTributarioDte"
+          class="bg-rose-950/60 border border-rose-500/50 rounded-xl p-4 space-y-2 text-xs text-rose-100 font-sans"
+        >
+          <div class="font-bold text-rose-300 uppercase font-mono text-[11px] flex items-center gap-1.5">
+            <span>🔒</span>
+            <span>Candado Tributario Estricto — Factura DTE Asociada</span>
+          </div>
+          <p>
+            No es posible reversar un Estado de Pago mientras tenga <strong>Factura(s) DTE</strong> asociadas ({{ facturasEdp.length || 1 }} DTE: #{{ folioFacturaGuardada }}).
+          </p>
+          <p class="text-[11px] text-rose-200/90">
+            Cierre esta ventana y utilice primero el botón <strong>🔓 Desvincular (FES)</strong> en la tabla <em>Facturas DTE Cargadas en este EDP</em> (previa verificación contable / Nota de Crédito).
+          </p>
+          <div class="pt-2 flex justify-end">
+            <button
+              type="button"
+              @click="irATablaFacturasParaDesvincular"
+              class="px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 font-mono font-black text-xs cursor-pointer"
+            >
+              Ir a Tabla de Facturas DTE
+            </button>
+          </div>
+        </div>
+
+        <template v-else>
+          <!-- Selector de Nivel según si posee Firma 2 de Contabilidad -->
+          <div class="space-y-2 text-xs">
+            <label class="block text-amber-300 font-bold uppercase tracking-wider text-[10px]">
+              Nivel de Reversión del Estado de Pago
+            </label>
+
+            <label
+              v-if="edpPoseeFirma2"
+              class="flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer transition-colors"
+              :class="formReversaEdp.modo_reversa === 'QUITAR_APROBACION_CONTA' ? 'bg-cyan-950/35 border-cyan-500/50 text-cyan-100' : 'bg-slate-900/60 border-white/10 text-slate-300'"
+            >
+              <input
+                type="radio"
+                value="QUITAR_APROBACION_CONTA"
+                v-model="formReversaEdp.modo_reversa"
+                class="mt-0.5 accent-cyan-500"
+              />
+              <div class="font-sans">
+                <div class="font-bold text-xs font-mono">Quitar solo Aprobación de Contabilidad (➔ EN_CONTABILIDAD)</div>
+                <div class="text-[11px] text-slate-400 mt-0.5">
+                  Retira únicamente la Firma 2 de Contabilidad y conserva intacta la Firma 1 de Control de Gestión.
+                </div>
+              </div>
+            </label>
+
+            <label
+              class="flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer transition-colors"
+              :class="formReversaEdp.modo_reversa === 'A_BORRADOR' ? 'bg-amber-950/35 border-amber-500/50 text-amber-100' : 'bg-slate-900/60 border-white/10 text-slate-300'"
+            >
+              <input
+                type="radio"
+                value="A_BORRADOR"
+                v-model="formReversaEdp.modo_reversa"
+                class="mt-0.5 accent-amber-500"
+              />
+              <div class="font-sans">
+                <div class="font-bold text-xs font-mono">Devolver Completo a BORRADOR (Control de Gestión)</div>
+                <div class="text-[11px] text-slate-400 mt-0.5">
+                  Reabre el EDP en <strong>BORRADOR</strong> para que Control de Gestión edite tarifas/fechas/jornadas o lo anule liberando los Reports.
+                </div>
+              </div>
+            </label>
+          </div>
+
+          <div class="space-y-1.5 text-xs">
+            <label class="block text-amber-300 font-bold uppercase tracking-wider text-[10px]">
+              Motivo de la Reversión (Obligatorio — mín. 10 caracteres) *
+            </label>
+            <textarea
+              v-model="formReversaEdp.motivo"
+              rows="3"
+              placeholder="Ej: Corrección de tarifa o días incluidos antes de facturar en Laudus..."
+              class="w-full bg-slate-950 border border-white/15 focus:border-amber-400 rounded-xl p-2.5 text-xs text-white outline-none resize-none font-sans"
+            ></textarea>
+          </div>
+
+          <div class="space-y-1.5">
+            <label class="block text-amber-300 font-bold uppercase tracking-wider text-[10px] text-center">
+              PIN FES Administrador (4 dígitos) *
+            </label>
+            <div class="flex justify-center gap-2.5">
+              <input
+                v-for="i in 4"
+                :key="'rev-edp-pin-' + i"
+                :ref="el => pinInputsReversaEdp[i - 1] = el"
+                v-model="pinDigitsReversaEdp[i - 1]"
+                type="password"
+                inputmode="numeric"
+                maxlength="1"
+                @input="onPinReversaEdpInput(i - 1, $event)"
+                @keydown.backspace="onPinReversaEdpBackspace(i - 1, $event)"
+                @keyup.enter="confirmarReversaEdp"
+                class="w-11 h-12 bg-slate-950 border border-amber-500/40 focus:border-amber-400 rounded-lg text-center text-xl font-black text-white outline-none"
+              />
+            </div>
+          </div>
+
+          <div v-if="errorReversaEdp" class="bg-rose-950/60 border border-rose-500/50 rounded-lg p-2.5 text-xs text-rose-200 text-center font-sans">
+            {{ errorReversaEdp }}
+          </div>
+
+          <div class="flex items-center justify-end gap-3 pt-2 border-t border-white/10">
+            <button
+              type="button"
+              @click="modalReversaEdpAbierto = false"
+              :disabled="ejecutandoReversaEdp"
+              class="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold cursor-pointer"
+            >
+              Cancelar
+            </button>
+            <button
+              type="button"
+              @click="confirmarReversaEdp"
+              :disabled="ejecutandoReversaEdp || String(formReversaEdp.motivo || '').trim().length < 10 || pinDigitsReversaEdp.join('').length < 4"
+              class="px-5 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black uppercase tracking-wider cursor-pointer disabled:opacity-40 flex items-center gap-1.5 shadow-lg"
+            >
+              <span>⏪</span>
+              <span>{{ ejecutandoReversaEdp ? 'Reversando...' : 'Confirmar Reversa EDP' }}</span>
+            </button>
+          </div>
+        </template>
+      </div>
+    </div>
+
+    <!-- SUBMODAL DEV-17: DESVINCULAR FACTURA DTE EN EDP CERRADO (FES ADMIN) -->
+    <div
+      v-if="modalDesvinculoDteAbierto"
+      class="fixed inset-0 z-[10070] flex items-center justify-center bg-black/85 backdrop-blur-sm p-4"
+    >
+      <div class="bg-[#0b1021] border border-amber-500/50 rounded-2xl w-full max-w-lg overflow-hidden shadow-2xl p-6 space-y-4 text-slate-200 font-mono">
+        <div class="flex justify-between items-start border-b border-white/10 pb-3">
+          <div class="flex items-center gap-2.5">
+            <span class="text-2xl">🔓</span>
+            <div>
+              <h4 class="text-sm font-black text-amber-300 uppercase tracking-wider">Desvincular Factura DTE (FES Admin)</h4>
+              <p class="text-[11px] text-slate-400 mt-0.5">
+                Factura DTE #{{ dteObjetivoDesvinculo?.folio_dte || 'S/N' }} · Neto {{ formatMoneda(dteObjetivoDesvinculo?.monto_neto) }}
+              </p>
+            </div>
+          </div>
+          <button type="button" @click="modalDesvinculoDteAbierto = false" class="text-slate-400 hover:text-white text-xl font-bold cursor-pointer">✕</button>
+        </div>
+
+        <div class="bg-amber-950/30 border border-amber-500/30 rounded-xl p-3 text-[11px] text-amber-100 font-sans space-y-1">
+          <div>• Esta acción desvincula la Factura DTE de un EDP ya cerrado por Contabilidad (ej. factura errónea o anulada mediante Nota de Crédito).</div>
+          <div>• Quedará registrada en el historial forense y se notificará por correo a Control de Gestión y Contabilidad.</div>
+        </div>
+
+        <div class="space-y-1.5 text-xs">
+          <label class="block text-amber-300 font-bold uppercase tracking-wider text-[10px]">
+            Motivo / N° Nota de Crédito (Obligatorio — mín. 10 caracteres) *
+          </label>
+          <textarea
+            v-model="motivoDesvinculoDte"
+            rows="3"
+            placeholder="Ej: Anulada con Nota de Crédito N° 1452 por error en razón social / tarifa..."
+            class="w-full bg-slate-950 border border-white/15 focus:border-amber-400 rounded-xl p-2.5 text-xs text-white outline-none resize-none font-sans"
+          ></textarea>
+        </div>
+
+        <div class="space-y-1.5">
+          <label class="block text-amber-300 font-bold uppercase tracking-wider text-[10px] text-center">
+            PIN FES Administrador (4 dígitos) *
+          </label>
+          <div class="flex justify-center gap-2.5">
+            <input
+              v-for="i in 4"
+              :key="'desv-dte-pin-' + i"
+              :ref="el => pinInputsDesvinculoDte[i - 1] = el"
+              v-model="pinDigitsDesvinculoDte[i - 1]"
+              type="password"
+              inputmode="numeric"
+              maxlength="1"
+              @input="onPinDesvinculoDteInput(i - 1, $event)"
+              @keydown.backspace="onPinDesvinculoDteBackspace(i - 1, $event)"
+              @keyup.enter="confirmarDesvinculoDteFes"
+              class="w-11 h-12 bg-slate-950 border border-amber-500/40 focus:border-amber-400 rounded-lg text-center text-xl font-black text-white outline-none"
+            />
+          </div>
+        </div>
+
+        <div v-if="errorDesvinculoDte" class="bg-rose-950/60 border border-rose-500/50 rounded-lg p-2.5 text-xs text-rose-200 text-center font-sans">
+          {{ errorDesvinculoDte }}
+        </div>
+
+        <div class="flex items-center justify-end gap-3 pt-2 border-t border-white/10">
+          <button
+            type="button"
+            @click="modalDesvinculoDteAbierto = false"
+            :disabled="ejecutandoDesvinculoDte"
+            class="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold cursor-pointer"
+          >
+            Cancelar
+          </button>
+          <button
+            type="button"
+            @click="confirmarDesvinculoDteFes"
+            :disabled="ejecutandoDesvinculoDte || String(motivoDesvinculoDte || '').trim().length < 10 || pinDigitsDesvinculoDte.join('').length < 4"
+            class="px-5 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black uppercase tracking-wider cursor-pointer disabled:opacity-40 flex items-center gap-1.5 shadow-lg"
+          >
+            <span>🔓</span>
+            <span>{{ ejecutandoDesvinculoDte ? 'Desvinculando...' : 'Desvincular DTE con PIN FES' }}</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
   </div>
 </template>
 
@@ -2222,6 +2539,23 @@ const currentUser = computed(() => {
   } catch {
     return {}
   }
+})
+
+// DEV-17 / SPEC-038 §16: RBAC estricto SOLO ADMIN para Reversión Controlada de EDP y Desvínculo DTE cerrado
+const ADMIN_ROLES_STRICT_EDP = new Set(['ADMIN', 'SUPER_ADMIN', 'ADMINISTRADOR', 'GSP_ADMIN'])
+const esSoloAdminReversa = computed(() => {
+  const u = currentUser.value || {}
+  if (Number(u.id_rol) === 1) return true
+  const rolesArr = Array.isArray(u.roles) ? u.roles : []
+  if (rolesArr.some(r => Number(r?.id_rol ?? r) === 1)) return true
+  const candidatos = [
+    u.name_rol,
+    u.rol,
+    ...rolesArr.map(r => r?.name_rol || r?.codi_rol || r?.name || r)
+  ]
+    .filter(Boolean)
+    .map(r => String(r).trim().toUpperCase())
+  return candidatos.some(rn => ADMIN_ROLES_STRICT_EDP.has(rn))
 })
 
 // Validación de rol Administrador (Sergio Gajardo / Admin) (Spec 59 / REQ-037)
@@ -2577,6 +2911,15 @@ const calcularSubtotalLinea = (linea) => {
   }
 
   const cant = Number(linea.cantidad ?? 1)
+  // SPEC-038 INV-EDP-22 (ampliada, DEV-23): edición manual de unidad horaria (incl. mínimas diarias/mensuales) -> cantidad × tarifa
+  const esEdicionManualLinea = Boolean(
+    linea._tarifaEditada || modoAjusteTesoreria.value ||
+    props.edpData?.edicion_manual_lineas || props.edpData?.edp_activo?.edicion_manual_lineas
+  )
+  const esUnidadHoraria = unidad.includes('HORA') || unidad.includes('HRS')
+  if (esEdicionManualLinea && esUnidadHoraria && !unidad.includes('MENSUAL') && !unidad.includes('DIARIO') && !unidad.includes('TRASLADO') && !unidad.includes('FLETE') && !unidad.includes('FIJO') && !unidad.includes('ALZADA')) {
+    return Math.round(valUnit * cant)
+  }
   if (unidad.includes('MES') || unidad.includes('MENSUAL')) {
     return Math.round(valUnit * cant)
   } else if (unidad.includes('DIARIO') || unidad.includes('DIA') || unidad.includes('JORNADA')) {
@@ -3901,6 +4244,188 @@ const procesarFirmaComercial = async () => {
 
 const cerrar = () => {
   emit('close')
+}
+
+// DEV-17: Estado y acciones de Reversión Controlada de EDP y Desvínculo DTE (SOLO ADMIN + PIN FES)
+const puedeReversarEdpAdmin = computed(() => {
+  if (!esSoloAdminReversa.value || !idEdpActivo.value) return false
+  const est = String(estadoEdpActual.value || '').trim().toUpperCase()
+  return !['BORRADOR', 'ANULADO', ''].includes(est)
+})
+
+const edpPoseeFirma2 = computed(() => {
+  const activo = props.edpData?.edp_activo || props.edpData || {}
+  return Boolean(
+    flujoEdp.value?.firma_2_contabilidad ||
+    activo?.id_user_firma_2 ||
+    activo?.firma_2_contabilidad
+  )
+})
+
+const tieneCandadoTributarioDte = computed(() => {
+  if (facturasEdp.value.length > 0) return true
+  const activo = props.edpData?.edp_activo || props.edpData || {}
+  const folioHist = String(activo?.folio_factura_erp || '').trim()
+  return estadoEdpActual.value === 'FACTURADO_CONFORME' && Boolean(folioHist && folioHist.toUpperCase() !== 'SERVICIO INTERNO')
+})
+
+const historialReversasEdp = computed(() => {
+  return Array.isArray(props.edpData?.historial_reversas) ? props.edpData.historial_reversas : []
+})
+
+const modalReversaEdpAbierto = ref(false)
+const ejecutandoReversaEdp = ref(false)
+const errorReversaEdp = ref('')
+const formReversaEdp = ref({
+  modo_reversa: 'A_BORRADOR',
+  motivo: ''
+})
+const pinDigitsReversaEdp = ref(['', '', '', ''])
+const pinInputsReversaEdp = ref([])
+
+const abrirModalReversaEdp = () => {
+  errorReversaEdp.value = ''
+  formReversaEdp.value = {
+    modo_reversa: edpPoseeFirma2.value ? 'QUITAR_APROBACION_CONTA' : 'A_BORRADOR',
+    motivo: ''
+  }
+  pinDigitsReversaEdp.value = ['', '', '', '']
+  modalReversaEdpAbierto.value = true
+}
+
+const irATablaFacturasParaDesvincular = () => {
+  modalReversaEdpAbierto.value = false
+  const el = document.getElementById('bloque-factura-laudus-edp')
+  if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+}
+
+const onPinReversaEdpInput = (index, event) => {
+  const val = String(event?.target?.value || '').replace(/\D/g, '')
+  pinDigitsReversaEdp.value[index] = val ? val[val.length - 1] : ''
+  if (val && index < 3) {
+    pinInputsReversaEdp.value[index + 1]?.focus()
+  }
+}
+
+const onPinReversaEdpBackspace = (index) => {
+  if (!pinDigitsReversaEdp.value[index] && index > 0) {
+    pinInputsReversaEdp.value[index - 1]?.focus()
+  }
+}
+
+const confirmarReversaEdp = async () => {
+  const idEdp = idEdpActivo.value
+  const motivo = String(formReversaEdp.value.motivo || '').trim()
+  const pin = pinDigitsReversaEdp.value.join('')
+  if (!idEdp) return
+  if (motivo.length < 10) {
+    errorReversaEdp.value = 'Debe ingresar un motivo obligatorio (mínimo 10 caracteres).'
+    return
+  }
+  if (!/^\d{4}$/.test(pin)) {
+    errorReversaEdp.value = 'Debe ingresar los 4 dígitos de su PIN FES.'
+    return
+  }
+
+  try {
+    ejecutandoReversaEdp.value = true
+    errorReversaEdp.value = ''
+    const pass_fes = await sha256Hex(pin)
+    const { data } = await apiAxios.post(`/operaciones/edp/${idEdp}/reversar`, {
+      modo_reversa: edpPoseeFirma2.value ? formReversaEdp.value.modo_reversa : 'A_BORRADOR',
+      motivo,
+      pass_fes
+    })
+
+    if (data?.success) {
+      modalReversaEdpAbierto.value = false
+      pinDigitsReversaEdp.value = ['', '', '', '']
+      pdfPreviewTimestampEdp.value = Date.now()
+      alert(`✅ ${data.message}\nCódigo FES: ${data.data?.codigo_fes_reversa || 'OK'}`)
+      emit('edp-actualizado')
+    } else {
+      errorReversaEdp.value = data?.message || 'No fue posible reversar el EDP.'
+    }
+  } catch (err) {
+    console.error('Error al reversar EDP:', err)
+    errorReversaEdp.value = err.response?.data?.message || err.message || 'Error al reversar el Estado de Pago.'
+  } finally {
+    ejecutandoReversaEdp.value = false
+  }
+}
+
+const modalDesvinculoDteAbierto = ref(false)
+const dteObjetivoDesvinculo = ref(null)
+const motivoDesvinculoDte = ref('')
+const pinDigitsDesvinculoDte = ref(['', '', '', ''])
+const pinInputsDesvinculoDte = ref([])
+const ejecutandoDesvinculoDte = ref(false)
+const errorDesvinculoDte = ref('')
+
+const abrirModalDesvincularDteFes = (dte) => {
+  dteObjetivoDesvinculo.value = dte
+  motivoDesvinculoDte.value = ''
+  pinDigitsDesvinculoDte.value = ['', '', '', '']
+  errorDesvinculoDte.value = ''
+  modalDesvinculoDteAbierto.value = true
+}
+
+const onPinDesvinculoDteInput = (index, event) => {
+  const val = String(event?.target?.value || '').replace(/\D/g, '')
+  pinDigitsDesvinculoDte.value[index] = val ? val[val.length - 1] : ''
+  if (val && index < 3) {
+    pinInputsDesvinculoDte.value[index + 1]?.focus()
+  }
+}
+
+const onPinDesvinculoDteBackspace = (index) => {
+  if (!pinDigitsDesvinculoDte.value[index] && index > 0) {
+    pinInputsDesvinculoDte.value[index - 1]?.focus()
+  }
+}
+
+const confirmarDesvinculoDteFes = async () => {
+  const idEdp = idEdpActivo.value
+  const dte = dteObjetivoDesvinculo.value
+  const motivo = String(motivoDesvinculoDte.value || '').trim()
+  const pin = pinDigitsDesvinculoDte.value.join('')
+  if (!idEdp || !dte?.id_factura_dte) return
+  if (motivo.length < 10) {
+    errorDesvinculoDte.value = 'Debe indicar el motivo o N° de Nota de Crédito (mínimo 10 caracteres).'
+    return
+  }
+  if (!/^\d{4}$/.test(pin)) {
+    errorDesvinculoDte.value = 'Debe ingresar los 4 dígitos de su PIN FES.'
+    return
+  }
+
+  try {
+    ejecutandoDesvinculoDte.value = true
+    eliminandoDteId.value = dte.id_factura_dte
+    errorDesvinculoDte.value = ''
+    const pass_fes = await sha256Hex(pin)
+    const { data } = await apiAxios.delete(`/operaciones/edp/${idEdp}/dte/${dte.id_factura_dte}`, {
+      data: {
+        motivo,
+        pass_fes
+      }
+    })
+
+    if (data?.success) {
+      modalDesvinculoDteAbierto.value = false
+      pinDigitsDesvinculoDte.value = ['', '', '', '']
+      alert(`✅ ${data.message || `Factura DTE #${dte.folio_dte} desvinculada correctamente.`}`)
+      emit('edp-actualizado')
+    } else {
+      errorDesvinculoDte.value = data?.message || 'No fue posible desvincular la factura DTE.'
+    }
+  } catch (err) {
+    console.error('Error al desvincular Factura DTE FES:', err)
+    errorDesvinculoDte.value = err.response?.data?.message || err.message || 'Error al desvincular la Factura DTE.'
+  } finally {
+    ejecutandoDesvinculoDte.value = false
+    eliminandoDteId.value = null
+  }
 }
 
 const formatMoneda = (val) => {

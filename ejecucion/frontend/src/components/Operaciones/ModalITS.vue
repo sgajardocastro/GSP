@@ -131,6 +131,18 @@
             </button>
           </template>
 
+          <!-- BOTÓN REVERSAR ITS A CORRECCIÓN (DEV-17 / SPEC-046 §15 — SOLO ADMIN) -->
+          <button
+            v-if="itsPuedeReversarse"
+            type="button"
+            @click="abrirModalReversaIts"
+            class="px-3.5 py-2 rounded-lg bg-amber-600/20 hover:bg-amber-600 text-amber-200 hover:text-slate-950 text-xs font-black border border-amber-500/50 shadow flex items-center gap-1.5 transition-all cursor-pointer"
+            title="Reabrir ITS Concluido a Corrección con PIN FES (Solo Administrador)"
+          >
+            <span>⏪</span>
+            <span>Reversar ITS a Corrección</span>
+          </button>
+
           <!-- BOTÓN PRINCIPAL: PREVISUALIZAR ITS EN GRANDE -->
           <button 
             type="button"
@@ -348,6 +360,43 @@
             </div>
             <div v-else class="pt-3 border-t border-white/10 text-center text-xs font-mono text-slate-500">
               🔒 Modo Inspección: Usted no cuenta con rol de firma asignado para este paso.
+            </div>
+
+            <!-- DEV-17: Acción Reversar ITS a Corrección + Historial de Reversiones (SOLO ADMIN) -->
+            <div v-if="itsPuedeReversarse" class="pt-3 border-t border-amber-500/25 space-y-2">
+              <button
+                type="button"
+                @click="abrirModalReversaIts"
+                class="w-full py-2.5 rounded-xl bg-amber-500/20 hover:bg-amber-500 text-amber-200 hover:text-slate-950 border border-amber-500/50 text-xs font-black font-mono flex items-center justify-center gap-2 cursor-pointer transition-all shadow-lg"
+              >
+                <span>⏪</span>
+                <span>Reversar ITS a Corrección (FES Admin)</span>
+              </button>
+              <p class="text-[10.5px] text-slate-400 font-mono text-center">
+                Reabre el ITS a Control de Gestión conservando las 3 firmas históricas FES.
+              </p>
+            </div>
+
+            <div v-if="flujoData?.historial_reversas?.length > 0" class="pt-3 border-t border-white/10 space-y-2 text-[11px] font-mono">
+              <div class="text-[10px] font-black uppercase tracking-wider text-amber-400 flex items-center gap-1.5">
+                <span>📜</span>
+                <span>Historial Auditable de Reversiones ({{ flujoData.historial_reversas.length }})</span>
+              </div>
+              <div
+                v-for="rev in flujoData.historial_reversas"
+                :key="rev.id_reversa"
+                class="bg-amber-950/30 border border-amber-500/30 rounded-lg p-2.5 space-y-1 text-slate-200"
+              >
+                <div class="flex items-center justify-between gap-2 text-[10px]">
+                  <span class="font-bold text-amber-300">{{ rev.estado_anterior }} ➔ {{ rev.estado_nuevo }}</span>
+                  <span class="text-slate-400">{{ formatearFechaHoraReversaIts(rev.created_at) }}</span>
+                </div>
+                <div class="text-[10.5px] text-white">{{ rev.motivo }}</div>
+                <div class="text-[9.5px] text-slate-400 flex flex-wrap justify-between gap-1">
+                  <span>Admin: <strong class="text-slate-200">{{ rev.nombre_ejecutor }}</strong></span>
+                  <span class="text-cyan-400">{{ rev.codigo_fes_reversa }}</span>
+                </div>
+              </div>
             </div>
           </div>
         </aside>
@@ -2043,6 +2092,15 @@
               <p class="text-[11px] text-slate-400">
                 {{ pasoPendienteActual ? `Pendiente de firma por ${pasoPendienteActual.rol_autorizado || 'el rol asignado'}.` : 'El ITS se encuentra formalizado o en un estado no editable.' }}
               </p>
+              <button
+                v-if="itsPuedeReversarse"
+                type="button"
+                @click="abrirModalReversaIts"
+                class="mt-2 w-full py-2.5 rounded-xl bg-amber-500/20 hover:bg-amber-500 text-amber-200 hover:text-slate-950 border border-amber-500/50 text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 cursor-pointer transition-all"
+              >
+                <span>⏪</span>
+                <span>Reversar ITS a Corrección</span>
+              </button>
             </div>
 
           </div>
@@ -2060,6 +2118,146 @@
 
         </aside>
 
+      </div>
+    </div>
+  </Teleport>
+
+  <!-- SUBMODAL DEV-17: REVERSIÓN CONTROLADA DE ITS (FES ADMIN) -->
+  <Teleport to="body">
+    <div
+      v-if="mostrarModalReversaIts"
+      class="fixed inset-0 z-[10050] flex items-center justify-center bg-black/85 backdrop-blur-sm p-4"
+    >
+      <div class="bg-[#0b1021] border border-amber-500/50 rounded-2xl w-full max-w-lg overflow-hidden shadow-2xl p-6 space-y-4 text-slate-200 font-mono">
+        <div class="flex justify-between items-start border-b border-white/10 pb-3">
+          <div class="flex items-center gap-2.5">
+            <span class="text-2xl">⏪</span>
+            <div>
+              <h4 class="text-sm font-black text-amber-300 uppercase tracking-wider">Reversión Controlada de ITS (FES Admin)</h4>
+              <p class="text-[11px] text-slate-400 mt-0.5">
+                {{ its.folio_its || 'ITS' }} · {{ proyecto.codi_proyecto || 'OT' }} — {{ proyecto.cliente_nombre || 'Mandante' }}
+              </p>
+            </div>
+          </div>
+          <button type="button" @click="mostrarModalReversaIts = false" class="text-slate-400 hover:text-white text-xl font-bold cursor-pointer">✕</button>
+        </div>
+
+        <div class="bg-amber-950/30 border border-amber-500/30 rounded-xl p-3 text-[11px] text-amber-100 space-y-1">
+          <div>• El ITS pasará a <strong>EN_CORRECCION</strong> y reiniciará el circuito de firmas (Paso 1 ➔ Paso 2 ➔ Paso 3).</div>
+          <div>• Las 3 firmas FES previas se conservan íntegras en el historial auditable y se notificará por correo a Control de Gestión y Contabilidad.</div>
+        </div>
+
+        <!-- Selector de Alcance (Desacople EDP por defecto) -->
+        <div class="space-y-2 text-xs">
+          <label class="block text-amber-300 font-bold uppercase tracking-wider text-[10px]">
+            Alcance de la Reversión (Relación con Estado de Pago EDP)
+          </label>
+          <label
+            class="flex items-start gap-2.5 p-3 rounded-xl border cursor-pointer transition-colors"
+            :class="!formReversaIts.afectar_edp ? 'bg-emerald-950/30 border-emerald-500/50 text-emerald-100' : 'bg-slate-900/60 border-white/10 text-slate-300'"
+          >
+            <input
+              type="radio"
+              :value="false"
+              v-model="formReversaIts.afectar_edp"
+              class="mt-0.5 accent-emerald-500"
+            />
+            <div>
+              <div class="font-bold text-xs">Solo Costos Internos (Recomendado / Por Defecto)</div>
+              <div class="text-[10.5px] text-slate-400 mt-0.5">
+                Para ajustar viáticos, pensiones, horas chofer, combustible o gastos internos. <strong>Mantiene 100% intacto el EDP</strong>, sus firmas y facturas.
+              </div>
+            </div>
+          </label>
+
+          <label
+            class="flex items-start gap-2.5 p-3 rounded-xl border transition-colors"
+            :class="[
+              flujoData?.resumen_edp_reversa?.bloqueado_por_dte
+                ? 'bg-rose-950/20 border-rose-500/30 opacity-65 cursor-not-allowed'
+                : (formReversaIts.afectar_edp ? 'bg-amber-950/40 border-amber-500/60 text-amber-100 cursor-pointer' : 'bg-slate-900/60 border-white/10 text-slate-300 cursor-pointer')
+            ]"
+          >
+            <input
+              type="radio"
+              :value="true"
+              v-model="formReversaIts.afectar_edp"
+              :disabled="Boolean(flujoData?.resumen_edp_reversa?.bloqueado_por_dte)"
+              class="mt-0.5 accent-amber-500"
+            />
+            <div>
+              <div class="font-bold text-xs">Afecta Monto a Cobrar al Cliente — Reabrir también EDP a Borrador</div>
+              <div class="text-[10.5px] text-slate-400 mt-0.5">
+                Devuelve simultáneamente el EDP activo a <strong>BORRADOR</strong> para recalcular cobros al mandante.
+              </div>
+              <div
+                v-if="flujoData?.resumen_edp_reversa?.bloqueado_por_dte"
+                class="mt-1.5 text-[10.5px] text-rose-300 font-bold"
+              >
+                🔒 Candado Tributario Activo: El EDP tiene Factura DTE emitida. Desvincule primero la factura en la Carátula EDP si necesita modificar el cobro al cliente.
+              </div>
+            </div>
+          </label>
+        </div>
+
+        <!-- Motivo obligatorio -->
+        <div class="space-y-1.5 text-xs">
+          <label class="block text-amber-300 font-bold uppercase tracking-wider text-[10px]">
+            Motivo de la Reversión (Obligatorio — mín. 10 caracteres) *
+          </label>
+          <textarea
+            v-model="formReversaIts.motivo"
+            rows="3"
+            placeholder="Ej: Ajuste de viático / pensión mal imputado en jornada del operador..."
+            class="w-full bg-slate-950 border border-white/15 focus:border-amber-400 rounded-xl p-2.5 text-xs text-white outline-none resize-none"
+          ></textarea>
+        </div>
+
+        <!-- PIN FES 4 dígitos -->
+        <div class="space-y-1.5">
+          <label class="block text-amber-300 font-bold uppercase tracking-wider text-[10px] text-center">
+            PIN FES Administrador (4 dígitos) *
+          </label>
+          <div class="flex justify-center gap-2.5">
+            <input
+              v-for="i in 4"
+              :key="'rev-its-pin-' + i"
+              :ref="el => pinInputsReversaIts[i - 1] = el"
+              v-model="pinDigitsReversaIts[i - 1]"
+              type="password"
+              inputmode="numeric"
+              maxlength="1"
+              @input="onPinReversaItsInput(i - 1, $event)"
+              @keydown.backspace="onPinReversaItsBackspace(i - 1, $event)"
+              @keyup.enter="confirmarReversaIts"
+              class="w-11 h-12 bg-slate-950 border border-amber-500/40 focus:border-amber-400 rounded-lg text-center text-xl font-black text-white outline-none"
+            />
+          </div>
+        </div>
+
+        <div v-if="errorReversaIts" class="bg-rose-950/60 border border-rose-500/50 rounded-lg p-2.5 text-xs text-rose-200 text-center">
+          {{ errorReversaIts }}
+        </div>
+
+        <div class="flex items-center justify-end gap-3 pt-2 border-t border-white/10">
+          <button
+            type="button"
+            @click="mostrarModalReversaIts = false"
+            :disabled="ejecutandoReversaIts"
+            class="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold cursor-pointer"
+          >
+            Cancelar
+          </button>
+          <button
+            type="button"
+            @click="confirmarReversaIts"
+            :disabled="ejecutandoReversaIts || String(formReversaIts.motivo || '').trim().length < 10 || pinDigitsReversaIts.join('').length < 4"
+            class="px-5 py-2 rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-black uppercase tracking-wider cursor-pointer disabled:opacity-40 flex items-center gap-1.5 shadow-lg"
+          >
+            <span>⏪</span>
+            <span>{{ ejecutandoReversaIts ? 'Reversando...' : 'Confirmar Reversa FES' }}</span>
+          </button>
+        </div>
       </div>
     </div>
   </Teleport>
@@ -2112,7 +2310,9 @@ const flujoData = ref({
   pasos: [],
   motivos_rechazo: [],
   id_flow_step_pendiente: null,
-  puede_firmar: false
+  puede_firmar: false,
+  historial_reversas: [],
+  resumen_edp_reversa: { tiene_edp_activo: false, edps_activos: [], bloqueado_por_dte: false }
 });
 const enviandoFes = ref(false);
 const errorFes = ref(null);
@@ -2440,6 +2640,30 @@ const usuarioActual = computed(() => {
   } catch (e) {
     return null;
   }
+});
+
+// DEV-17 / SPEC-046 §15: RBAC estricto SOLO ADMIN para Reversión Controlada de ITS
+const ADMIN_ROLES_STRICT_ITS = new Set(['ADMIN', 'SUPER_ADMIN', 'ADMINISTRADOR', 'GSP_ADMIN']);
+const esSoloAdminReversa = computed(() => {
+  const u = usuarioActual.value;
+  if (!u) return false;
+  if (Number(u.id_rol) === 1) return true;
+  const rolesArr = Array.isArray(u.roles) ? u.roles : [];
+  if (rolesArr.some(r => Number(r?.id_rol ?? r) === 1)) return true;
+  const candidatos = [
+    u.name_rol,
+    u.rol,
+    ...rolesArr.map(r => r?.name_rol || r?.codi_rol || r?.name || r)
+  ]
+    .filter(Boolean)
+    .map(r => String(r).trim().toUpperCase());
+  return candidatos.some(rn => ADMIN_ROLES_STRICT_ITS.has(rn));
+});
+
+const itsPuedeReversarse = computed(() => {
+  if (!esSoloAdminReversa.value) return false;
+  const est = String(its.value?.estado_its || flujoData.value?.estado_its || '').trim().toUpperCase();
+  return ['CONCLUIDO', 'APROBADO', 'RECIBIDO_CONTABILIDAD'].includes(est);
 });
 
 const pasoPendienteActual = computed(() => {
@@ -4197,6 +4421,104 @@ const esRolSecretaria = computed(() => {
 
 const cerrar = () => {
   emit('close');
+};
+
+// DEV-17: Estado y acciones de Reversión Controlada de ITS (SOLO ADMIN + PIN FES)
+const mostrarModalReversaIts = ref(false);
+const ejecutandoReversaIts = ref(false);
+const errorReversaIts = ref('');
+const formReversaIts = ref({
+  afectar_edp: false,
+  motivo: ''
+});
+const pinDigitsReversaIts = ref(['', '', '', '']);
+const pinInputsReversaIts = ref([]);
+
+const formatearFechaHoraReversaIts = (iso) => {
+  if (!iso) return '---';
+  try {
+    const d = new Date(iso);
+    if (isNaN(d.getTime())) return String(iso);
+    return d.toLocaleString('es-CL', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  } catch {
+    return String(iso);
+  }
+};
+
+const abrirModalReversaIts = async () => {
+  errorReversaIts.value = '';
+  formReversaIts.value = {
+    afectar_edp: false,
+    motivo: ''
+  };
+  pinDigitsReversaIts.value = ['', '', '', ''];
+  await cargarFlujo();
+  mostrarModalReversaIts.value = true;
+};
+
+const onPinReversaItsInput = (index, event) => {
+  const val = String(event?.target?.value || '').replace(/\D/g, '');
+  pinDigitsReversaIts.value[index] = val ? val[val.length - 1] : '';
+  if (val && index < 3) {
+    pinInputsReversaIts.value[index + 1]?.focus();
+  }
+};
+
+const onPinReversaItsBackspace = (index) => {
+  if (!pinDigitsReversaIts.value[index] && index > 0) {
+    pinInputsReversaIts.value[index - 1]?.focus();
+  }
+};
+
+const confirmarReversaIts = async () => {
+  const motivo = String(formReversaIts.value.motivo || '').trim();
+  const pin = pinDigitsReversaIts.value.join('');
+  if (motivo.length < 10) {
+    errorReversaIts.value = 'Debe ingresar un motivo obligatorio (mínimo 10 caracteres).';
+    return;
+  }
+  if (!/^\d{4}$/.test(pin)) {
+    errorReversaIts.value = 'Debe ingresar los 4 dígitos numéricos de su PIN FES.';
+    return;
+  }
+  const idProy = resolvedIdProyecto.value;
+  if (!idProy) {
+    errorReversaIts.value = 'No se pudo identificar el proyecto del ITS.';
+    return;
+  }
+
+  try {
+    ejecutandoReversaIts.value = true;
+    errorReversaIts.value = '';
+    const pass_fes = await hashPinSha256(pin);
+    const res = await api.post(`/operaciones/its/${idProy}/reversar`, {
+      id_its: its.value?.id_its || undefined,
+      motivo,
+      pass_fes,
+      afectar_edp: Boolean(formReversaIts.value.afectar_edp)
+    });
+
+    if (res.data?.success) {
+      mostrarModalReversaIts.value = false;
+      pinDigitsReversaIts.value = ['', '', '', ''];
+      await cargarITS();
+      await cargarFlujo();
+      pdfPreviewTimestamp.value = Date.now();
+      emit('actualizado', {
+        estado_its: 'EN_CORRECCION',
+        afectar_edp: Boolean(formReversaIts.value.afectar_edp),
+        data: res.data.data
+      });
+      alert(`✅ ${res.data.message}\nCódigo FES: ${res.data.data?.codigo_fes_reversa || 'OK'}`);
+    } else {
+      errorReversaIts.value = res.data?.message || 'No fue posible reversar el ITS.';
+    }
+  } catch (err) {
+    console.error('Error al reversar ITS:', err);
+    errorReversaIts.value = err.response?.data?.message || err.message || 'Error interno al reversar el ITS.';
+  } finally {
+    ejecutandoReversaIts.value = false;
+  }
 };
 
 // Watchers

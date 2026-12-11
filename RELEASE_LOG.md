@@ -2,6 +2,17 @@
 
 Este archivo contiene el historial detallado de versiones y mejoras liberadas en los ambientes del Ecosistema GSP (Web, PWA y Backend).
 
+## [Portal Web GSP y Backend API] - Versión `2.0.40` (Frontend) / `2.0.42` (Backend) (DEV) - DEV-17: Reversión Controlada y Auditable de ITS y EDP con Candado Tributario DTE y Trazabilidad FES (`SPEC-046 §15`, `SPEC-038 §16`)
+- **Ambiente:** `dev` (SOLO DEV — rama `feature/etapa2a-vinculo-cotizador`)
+- **Fecha de Despliegue:** 2026-12-11
+- **Ruta de Despliegue:** `/var/www/html/lg-gsp-dev`, `/home/nodeadmin/proyectos/lean-services-gsp` (PM2 ID 10) y esquema PostgreSQL `sch_leangsp`
+- **Requerimiento Backlog:** `REQ-1245` (`DEV-17`) — Reversión Controlada y Auditable de ITS y EDP con Candado Tributario DTE, RBAC Estricto `SOLO ADMIN` y Notificación `SOLO CORREO`
+- **Especificación Técnica:**
+  - **[Specs Maestras (`.agents/specs/46_informe_termino_servicio_its_spec.md` §15, `38_liquidacion_edp_y_facturacion_spec.md` §16)]**: Invariantes `INV-ITS-REV-01..05` e `INV-EDP-25` con 5 eslabones E2E completos.
+  - **[BD DEV (`ejecucion/bd/20261211_dev17_reversa_controlada_its_edp_dev.sql`, `schema.prisma`)]**: Creación idempotente de `sch_leangsp.tcfg_reversa_documento_log` con `snapshot_firmas_prev` JSONB e índices por proyecto, ITS y EDP.
+  - **[Backend (`itsRoutes.js`, `itsController.js`, `itsPdfService.js`, `estadoPagoRoutes.js`, `estadoPagoController.js`, `reportDiarioController.js`)]**: Reversión controlada de ITS concluido a `EN_CORRECCION` (desacople EDP por defecto para costos internos, preservación histórica en `tfes_signatures` con evento `'REVERSA'`, reinicio de pasos `1 ➔ 2 ➔ 3`, candado `ITS_CONCLUIDO_INMUTABLE`); reversión controlada de EDP en 2 niveles (`QUITAR_APROBACION_CONTA` y `A_BORRADOR`) con Candado Tributario Estricto ante DTE activo; desvinculación gobernada de DTE cerrado con motivo/Nota de Crédito + PIN FES; validación JWT criptográfica `SOLO ADMIN` y notificaciones SMTP `SOLO CORREO` (cero WhatsApp).
+  - **[Frontend (`ModalITS.vue`, `ModalCaratulaEDP.vue`, `GestorOportunidades.vue`)]**: Botones y submodales de reversión FES exclusivos para Administrador, desbloqueo reactivo de `:readonly` en Kanban, acción `Desvincular (FES)` sobre facturas DTE de EDPs cerrados e historial auditable de reversiones en consola.
+
 ## [Portal Web GSP y Backend API] - Versión `2.0.39` (Frontend) / `2.0.41` (Backend) (DEV) - DEV-20: Constancias Oficiales de Operatividad y de Mantenimiento (`SPEC-67 §19`, `SPEC-044 §9`, `LG-Storage` + `wkhtmltopdf`)
 - **Ambiente:** `dev` (SOLO DEV — rama `feature/etapa2a-vinculo-cotizador`)
 - **Fecha de Despliegue:** 2026-12-11

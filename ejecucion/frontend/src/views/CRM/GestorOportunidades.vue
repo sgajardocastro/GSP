@@ -3948,7 +3948,7 @@
             :id-proyecto="activeProjectId"
             :readonly="itsEstadoActual === 'CONCLUIDO'"
             @avanzar-edp="pasoCierreActivo = 'edp'"
-            @actualizado="cargarResumenEDP"
+            @actualizado="onItsActualizadoKanban"
           />
         </div>
 
@@ -17978,6 +17978,13 @@ const cargarResumenEDP = async (projId, idEdp = null) => {
   } finally {
     cargandoEDP.value = false
   }
+}
+
+const onItsActualizadoKanban = async (evtPayload = null) => {
+  if (evtPayload && typeof evtPayload === 'object' && evtPayload.estado_its) {
+    itsEstadoActual.value = evtPayload.estado_its
+  }
+  await cargarResumenEDP(activeProjectId.value)
 }
 
 const generarSimulacionFallback = () => {

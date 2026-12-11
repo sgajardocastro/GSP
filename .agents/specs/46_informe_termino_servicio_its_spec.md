@@ -6,7 +6,7 @@
 **Subpestaña Asociada:** Subpestaña 7: `7. Valorización, ITS & Facturación` (Paso 1 del Pipeline Canónico)  
 **Fase de Dominio:** Fases 5 & 6 - Cierre Técnico, Liquidación Interna de Costos y Determinación de Margen (`id_proyecto_estado = 6` exclusivamente al concluir Paso 3 FES, ref. `REQ-1206`)  
 **Estado:** `CANÓNICO VIGENTE`  
-**Última Actualización:** 30 de Noviembre de 2026 (`REQ-1207`: Desglose Contable Dual de Pensiones y Alojamiento en ITS y PDF Oficial — Costo Propio GSP vs. Gasto Reembolsable Mandante `INV-PEN-01..05`; `REQ-1206`: Gobernanza de Cierre Operativo Explícito)  
+**Última Actualización:** 11 de Diciembre de 2026 (`DEV-17` / `REQ-1242`: Reversión Controlada y Auditable de ITS `CONCLUIDO` ➔ `EN_CORRECCION` con Desacople EDP, RBAC Estricto `SOLO ADMIN`, PIN FES y Notificación `SOLO CORREO` — `INV-ITS-REV-01..05`; `REQ-1207`; `REQ-1206`)  
 
 ---
 
@@ -755,3 +755,61 @@ Verificar que ningún registro con pensiones a cargo del mandante tenga inflado 
    - **Backend (`proyectoModel.cerrarOperacionProyecto`):** Si `forzar_cierre_jornadas_abiertas === true` (y el usuario está autorizado), antes de pasar a Estado `6`, marca esas filas `JORNADA_EN_CURSO` sin horas/término como `estado_reporte = 'ANULADO'`, `estado_jornada = 'ANULADO'` (preservando traza de auditoría en `obs_validador` / `ajustes_analista`), evitando el bloqueo permanente `409 JORNADAS_ABIERTAS`.
 2. **Trazabilidad de 3 Firmas FES para Pilar `I` (REF):**
    - El pilar `I` del estándar REF exige `estado_its = 'CONCLUIDO'` respaldado por firma de las 3 partes (`id_user_elaborado`, `id_user_aprobado`, `id_user_recibido` o los 3 pasos `APROBADO` en `tflw_flow_steps` cuando exista `id_flow`).
+
+---
+
+## 15. Reversión Controlada y Auditable de ITS (`DEV-17` / `REQ-1242` — `INV-ITS-REV-01..05`)
+
+- **Estado:** ESPECIFICADO PARA EJECUCIÓN EN `DEV` (Rama `feature/etapa2a-vinculo-cotizador`).
+- **Aprobación de Reglas de Negocio (Jorge Ponce — 10-Dic-2026):**
+  1. **Rol Autorizado para Reversar:** **`SOLO ADMIN`** (exclusivamente perfil Administrador en `tsec_user_roles` / `tsec_roles`; se excluyen Gerencia, Contabilidad, Control de Gestión y Jefatura de Operaciones).
+  2. **Desacople por Defecto con EDP:** **`CONFIRMADO`** (la reversa de ITS mantiene intacto el EDP por defecto cuando el ajuste es solo de costos internos/viáticos).
+  3. **Canal de Notificación Automática:** **`SOLO CORREO`** (exclusivamente correo electrónico SMTP a Control de Gestión y Contabilidad con el motivo; **cero WhatsApp**).
+
+---
+
+### 15.1. Invariantes de Dominio (`INV-ITS-REV`)
+
+- **`INV-ITS-REV-01` (RBAC Estricto `SOLO ADMIN` con JWT Criptográfico):**
+  - Tanto en Frontend (`ModalITS.vue`) como en Backend (`POST /api/operaciones/its/:id_proyecto/reversar`), la acción está restringida única y exclusivamente a usuarios autenticados mediante `authMiddleware.verificarUsuarioJwtRequest(req, client)` que posean en base de datos `id_rol = 1` o `UPPER(TRIM(name_rol)) IN ('ADMIN', 'SUPER_ADMIN', 'ADMINISTRADOR', 'GSP_ADMIN')`.
+  - Queda prohibido confiar en `req.body.id_user`, `x-user-id` o `jwt.decode` sin firma. Cualquier otro perfil autenticado recibe **`HTTP 403 Forbidden` (`code: 'SOLO_ADMIN_AUTORIZADO'`)**.
+- **`INV-ITS-REV-02` (Condición de Estado, Desacople EDP por Defecto y Candado Tributario):**
+  - La reversión controlada aplica únicamente cuando el ITS ya se encuentra cerrado en `UPPER(estado_its) IN ('CONCLUIDO', 'APROBADO', 'RECIBIDO_CONTABILIDAD')` (si aún está en Paso 2 o Paso 3 pendiente, opera la devolución estándar del circuito).
+  - **Modo por Defecto (`afectar_edp = false` — Ajuste de Costos Internos):** Reabre únicamente el ITS a `EN_CORRECCION` (liberando `candado_costos_its` tanto en `ModalITS.vue` como en la Sección 3 RRHH/Viáticos de `ModalVisorReport.vue`) y **mantiene 100% intacto el EDP** (no altera líneas de cobro, firmas FES ni facturas del cliente, ni retrocede `tpry_proyecto.id_proyecto_estado` desde `6` o `7` hacia `5`).
+  - **Modo con Afectación de Cobro (`afectar_edp = true`):** Solo permite reabrir simultáneamente a `BORRADOR` el/los EDP(s) activos `DE_COBRO` de la OT si **ninguno** posee Facturas DTE cargadas en `tedp_factura_dte` (ni folio ERP cerrado en `FACTURADO_CONFORME`). Si existe al menos `1` DTE asociado, el backend rechaza toda la transacción con **`HTTP 409 Conflict` (`code: 'EDP_CON_FACTURA_DTE'`)**.
+  - Si la OT tenía `tpry_proyecto.archivado_biblioteca = true`, al reversar el ITS se actualiza `archivado_biblioteca = false` para que la OT reaparezca en las bandejas activas de Control de Gestión y Contabilidad hasta completar nuevamente los 4 pilares REF.
+- **`INV-ITS-REV-03` (Inmutabilidad Histórica de Firmas FES + Reinicio Limpio 1 ➔ 2 ➔ 3):**
+  - **Prohibición absoluta de `DELETE` sobre `tfes_signatures`:** Las 3 firmas FES previas del circuito concluido permanecen intactas en `tfes_signatures`.
+  - Se inserta un nuevo evento en `tfes_signatures` con `aprueba_rechaza = 'REVERSA'`, `metodo_autenticacion = 'PIN_FES_ADMIN'` y `observaciones = '[REVERSA ADMIN] ' + motivo`, más un registro forense completo en la tabla relacional `tcfg_reversa_documento_log` (con `snapshot_firmas_prev` JSONB).
+  - Se reabre `tflw_flows` (`flow_tmpl_fase = 'EN PROCESO'`, `fecha_cierre = NULL`), se reinician los pasos en `tflw_flow_steps` (Paso `1` ➔ `'PENDIENTE'`, Pasos `2` y `3` ➔ `'EN ESPERA'`, limpiando `st.id_fes = NULL` en los pasos activos sin tocar `tfes_signatures`), y en `tits_informe_termino` se actualiza `estado_its = 'EN_CORRECCION'`, `version = COALESCE(version, 1) + 1`, limpiando las columnas de firmantes activos (`id_user_elaborado = NULL`, `fecha_elaborado = NULL`, `id_user_aprobado = NULL`, `fecha_aprobado = NULL`, `id_user_recibido = NULL`, `fecha_recibido = NULL`, `codigo_validacion_fes = NULL`).
+- **`INV-ITS-REV-04` (Edición Habilitada en `EN_CORRECCION` y Bloqueo Backend en `CONCLUIDO`):**
+  - En `itsController.getITS` (líneas `1567` y `2800`), `EN_CORRECCION` se incluye junto a `BORRADOR` y `BORRADOR_INCREMENTAL` como estado editable abierto (respetando `yaGuardadoEnBD` y `yaGuardoCostosUsuario` para no sobrescribir montos editados por el analista, pero permitiendo reflejar ajustes de RRHH sincronizados desde Report Diario).
+  - En `itsController.guardarITS`, si el ITS en BD se encuentra en `UPPER(estado_its) IN ('CONCLUIDO', 'APROBADO', 'RECIBIDO_CONTABILIDAD')`, rechaza cualquier intento de guardado directo con **`HTTP 409 Conflict` (`code: 'ITS_CONCLUIDO_INMUTABLE'`)**, exigiendo pasar previamente por la reversión controlada FES.
+- **`INV-ITS-REV-05` (Notificación Exclusiva `SOLO CORREO`):**
+  - Tras el `COMMIT` de la reversión, se despacha notificación **exclusivamente por correo electrónico** (`notificacionService.despacharEmailSmtp`, **cero WhatsApp**) a **Control de Gestión** (`id_user = 65` / `controlflota@arriendosanpablo.cl` + elaborador previo) y **Contabilidad** (`id_user = 61` / `mseguel@arriendosanpablo.cl` + receptor previo / roles `6, 33`), con copia (`cc`) al Administrador ejecutor, indicando folio ITS, código OT, cliente, estado anterior ➔ `EN_CORRECCION`, motivo íntegro, código FES de reversa y botón con Deep Link directo.
+
+---
+
+### 15.2. Checklist de los 5 Eslabones E2E (`DEV-17` — Parte ITS)
+
+1. **Eslabón 1 — Captura en UI (`ModalITS.vue` & `GestorOportunidades.vue`):**
+   - En `ModalITS.vue`, definir `esSoloAdminReversa` evaluando estrictamente membresía en `['ADMIN', 'SUPER_ADMIN', 'ADMINISTRADOR', 'GSP_ADMIN']` sobre `usuarioActual.roles` / `name_rol` / `id_rol === 1`.
+   - Cuando `esSoloAdminReversa && ['CONCLUIDO', 'APROBADO', 'RECIBIDO_CONTABILIDAD'].includes(String(its.estado_its || '').toUpperCase())` (**independiente** de `props.readonly`, dado que `GestorOportunidades.vue:3949` pasa `:readonly="itsEstadoActual === 'CONCLUIDO'"`), renderizar el botón **`[ ⏪ Reversar ITS a Corrección ]`** tanto en la barra superior (`<header>`) como en el panel lateral `<aside>` de revisión ejecutiva.
+   - Al pulsarlo, abre submodal **`Reversión Controlada de ITS (FES Admin)`** con:
+     - Selector de alcance (por defecto `afectar_edp = false`: *"Solo Costos Internos — Mantiene intacto el EDP"*; opción secundaria `afectar_edp = true`: *"Afecta cobro al cliente — Reabrir también EDP a Borrador"*, deshabilitada visualmente con alerta roja si `resumen_edp_reversa.bloqueado_por_dte === true`).
+     - Textarea obligatorio **`Motivo de la Reversión`** (mínimo 10 caracteres).
+     - Input de **PIN FES de 4 dígitos** (`/^\d{4}$/`, hasheado en cliente con `hashPinSha256`).
+2. **Eslabón 2 — Contrato API (`itsRoutes.js` & `itsController.js`):**
+   - **`POST /api/operaciones/its/:id_proyecto/reversar`** (y alias `POST /api/operaciones/its/reversar` antes de `/:id_proyecto`):
+     - Request: `{ id_its?, motivo, pass_fes, afectar_edp?: boolean, id_edp?: number }`.
+     - Response `200 OK`: `{ success: true, message, data: { id_its, folio_its, version, estado_anterior, estado_nuevo: 'EN_CORRECCION', codigo_fes_reversa, edps_reversados: [] } }`.
+     - Errores deterministas: `400` (`MOTIVO_OBLIGATORIO` / `PIN_NO_ENROLADO`), `401` (`NO_AUTENTICADO` / `PIN_FES_INCORRECTO`), `403` (`SOLO_ADMIN_AUTORIZADO`), `404` (`ITS_NO_ENCONTRADO`), `409` (`ITS_NO_CONCLUIDO` / `EDP_CON_FACTURA_DTE`).
+   - **`GET /api/operaciones/its/flujo/:id_proyecto`**: enriquece `data` con `historial_reversas` (filas de `tcfg_reversa_documento_log` para ese `id_its`) y `resumen_edp_reversa` (`{ tiene_edp_activo, edps_activos, bloqueado_por_dte }`).
+3. **Eslabón 3 — Persistencia Relacional PostgreSQL (`tcfg_reversa_documento_log`, `tits_informe_termino`, `tflw_flows`, `tflw_flow_steps`, `tfes_signatures`, `tpry_proyecto`):**
+   - Tabla compartida de auditoría `tcfg_reversa_documento_log` (definida en migración `ejecucion/bd/20261211_dev17_reversa_controlada_its_edp_dev.sql` y `SPEC-038 §16.2`). Cero esquemas hardcodeados en consultas SQL dentro de controladores Node.js.
+4. **Eslabón 4 — Visualización Interna en Consola Web (`ModalITS.vue` & `GestorOportunidades.vue`):**
+   - Al completarse la reversión, `ModalITS.vue` recarga `cargarDatosITS()` + `cargarFlujoITS()` y emite `emit('actualizado', { estado_its: 'EN_CORRECCION' })`. En `GestorOportunidades.vue`, el listener `@actualizado` refresca `itsEstadoActual` (cambiando `:readonly` a `false`) y `cargarResumenEDP`, devolviendo de inmediato al usuario a la consola editable en estado `EN_CORRECCION` y mostrando una tarjeta/banner con el historial de reversiones (`historial_reversas`).
+5. **Eslabón 5 — Salida en PDF Oficial ITS (`itsPdfService.js`) y Correo B2B (`notificacionService.js`):**
+   - En `itsPdfService.js` (`buildItsHtml`, líneas `1209-1235`), la tabla `HISTORIAL CRONOLÓGICO DE FIRMAS, OBSERVACIONES Y RECHAZOS (TRAZABILIDAD FES)` reconoce `ev.aprueba_rechaza === 'REVERSA'`, imprimiendo el badge ámbar/rojo **`REVERSA ADMIN (FES)`** junto a las 3 firmas históricas previas, mientras las 3 casillas superiores de firma activa quedan en `⏳ PENDIENTE` hasta completar el nuevo ciclo `1 ➔ 2 ➔ 3`.
+   - Envío de correo SMTP (`SOLO CORREO`) a Control de Gestión y Contabilidad con el motivo y Deep Link directo a `/crm?id_proyecto={id}&subtab=liquidacion&paso=its`.
+

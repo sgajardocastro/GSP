@@ -12,6 +12,7 @@ const { conciliarEdpProyectoCanonica, calcularLiquidacionProyecto, esProyectoRen
 const { getModoClasificador, resolverPrincipalYModalidadOT } = require('../services/clasificadorLineasComercialesService');
 const { decryptToken, verificarUsuarioJwtRequest } = require('../middleware/authMiddleware');
 const { evaluarPilaresREF } = require('../services/refBibliotecaService');
+const { registrarHitoProceso } = require('../services/biDataWarehouseService');
 
 function parseBoolStrict(val, def = false) {
   if (val === undefined || val === null) return def;
@@ -25,6 +26,19 @@ function parseBoolStrict(val, def = false) {
 
 async function resolverUsuarioSolicitantePdf(req, dbConn) {
   return verificarUsuarioJwtRequest(req, dbConn || db, { permitirQueryToken: true });
+}
+
+const ADMIN_ROLE_NAMES_EDP_STRICT = new Set(['ADMIN', 'SUPER_ADMIN', 'ADMINISTRADOR', 'GSP_ADMIN']);
+
+function esUsuarioSoloAdminReversa(authUser) {
+  if (!authUser || !authUser.id_user) return false;
+  if (Array.isArray(authUser.rolesIds) && authUser.rolesIds.some((id) => Number(id) === 1)) {
+    return true;
+  }
+  if (Array.isArray(authUser.rolesNames)) {
+    return authUser.rolesNames.some((rn) => ADMIN_ROLE_NAMES_EDP_STRICT.has(String(rn || '').trim().toUpperCase()));
+  }
+  return false;
 }
 
 exports.registrarPingDesplazamiento = async (req, res) => {
@@ -2109,15 +2123,11 @@ exports.guardarAjustesTesoreria = async (req, res) => {
         const unidadStr = normalizarUnidadDb20(rawUnidad);
         const rawUnidadUp = rawUnidad.toUpperCase();
         const unidadUp = unidadStr.toUpperCase();
-        const esHoraDirecta = (rawUnidadUp.includes('HORA') || unidadUp.includes('HORA')) &&
-          !rawUnidadUp.includes('MINIMA') &&
-          !rawUnidadUp.includes('MÍNIMA') &&
-          !rawUnidadUp.includes('DIARIA') &&
-          !rawUnidadUp.includes('MES') &&
-          !unidadUp.includes('MINIMA') &&
-          !unidadUp.includes('MÍNIMA') &&
-          !unidadUp.includes('DIARIA') &&
-          !unidadUp.includes('MES');
+        // SPEC-038 INV-EDP-22 (ampliada, DEV-23): toda unidad horaria (incl. mínimas diarias/mensuales) = cantidad × valor unitario
+        const esUnidadNoHoraria = (u) => ['TRASLADO', 'FLETE', 'FIJO', 'ALZADA', 'MENSUAL', 'DIARIO'].some(k => u.includes(k));
+        const esHoraDirecta = (rawUnidadUp.includes('HORA') || rawUnidadUp.includes('HRS') || unidadUp.includes('HORA') || unidadUp.includes('HRS')) &&
+          !esUnidadNoHoraria(rawUnidadUp) &&
+          !esUnidadNoHoraria(unidadUp);
         const sub = (esHoraDirecta && cant > 0 && valU > 0)
           ? Math.round(cant * valU)
           : ((l.monto_subtotal !== undefined && l.monto_subtotal !== null && !isNaN(Number(l.monto_subtotal)))
@@ -4085,6 +4095,16 @@ exports.guardarSoporteDocumentalEDP = async (req, res) => {
       jsonField.crm_v1.ordenes_compra = ordenesCompra;
 
       ocRecienRegistrada = ocRegistro;
+      await registrarHitoProceso(db, {
+        id_proyecto,
+        codigo_hito: 'OC_CLIENTE_CARGADA',
+        id_user: effectiveUserId || null,
+        metadatos: {
+          numero_oc: ocRegistro.numero_oc,
+          monto_neto: ocRegistro.monto_neto,
+          asumido_sin_oc: ocRegistro.asumido_sin_oc
+        }
+      });
     }
 
     // 1.5. REQ-1208 / INV-EDP-13: Soporte para Cierre Administrativo por Servicio Interno / Compensación Contable
@@ -4717,13 +4737,70 @@ exports.eliminarFacturaDteEdp = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Estado de Pago no encontrado.' });
     }
     const edp = edpRes.rows[0];
+    const esEdpCerradoConFirma2 = edp.estado_edp === 'FACTURADO_CONFORME' && Boolean(edp.id_user_firma_2 || edp.firma_2_contabilidad);
+    let adminDesvinculoCtx = null;
 
-    // Bloquear únicamente si el EDP ya fue firmado conforme por Contabilidad (id_user_firma_2 cerrado en FACTURADO_CONFORME)
-    if (edp.estado_edp === 'FACTURADO_CONFORME' && Boolean(edp.id_user_firma_2)) {
-      return res.status(403).json({
-        success: false,
-        message: 'No se puede eliminar una Factura DTE de un Estado de Pago ya cerrado y firmado con PIN FES por Contabilidad.'
-      });
+    // DEV-17 / INV-EDP-25: Si el EDP ya está cerrado en FACTURADO_CONFORME con Firma 2 FES,
+    // SOLO ADMIN puede desvincular una Factura DTE (ej. tras Nota de Crédito) exigiendo Motivo + PIN FES.
+    if (esEdpCerradoConFirma2) {
+      const authUser = await verificarUsuarioJwtRequest(req, db);
+      if (!authUser) {
+        return res.status(401).json({
+          success: false,
+          code: 'NO_AUTENTICADO',
+          message: 'Autenticación JWT requerida para desvincular una Factura DTE de un EDP cerrado.'
+        });
+      }
+      if (!esUsuarioSoloAdminReversa(authUser)) {
+        return res.status(403).json({
+          success: false,
+          code: 'SOLO_ADMIN_AUTORIZADO',
+          message: 'No se puede eliminar una Factura DTE de un Estado de Pago ya cerrado y firmado con PIN FES por Contabilidad. Solo un Administrador puede desvincularla con PIN FES.'
+        });
+      }
+
+      const motivoDesv = String(req.body?.motivo || req.query?.motivo || '').trim();
+      const passFesDesv = String(req.body?.pass_fes || req.body?.pass_hash_fes || req.query?.pass_fes || '').trim();
+      if (motivoDesv.length < 10) {
+        return res.status(400).json({
+          success: false,
+          code: 'MOTIVO_OBLIGATORIO',
+          message: 'Debe indicar el motivo o N° de Nota de Crédito (mínimo 10 caracteres) para desvincular la Factura DTE.'
+        });
+      }
+      if (!passFesDesv) {
+        return res.status(401).json({
+          success: false,
+          code: 'PIN_FES_INCORRECTO',
+          message: 'Debe ingresar su PIN FES de 4 dígitos para desvincular la Factura DTE.'
+        });
+      }
+
+      const adminPinRes = await db.query(
+        'SELECT id_user, pass_hash_fes FROM tsec_users WHERE id_user = $1',
+        [authUser.id_user]
+      );
+      const hashEnrolado = adminPinRes.rows[0]?.pass_hash_fes;
+      if (!hashEnrolado) {
+        return res.status(400).json({
+          success: false,
+          code: 'PIN_NO_ENROLADO',
+          message: 'El Administrador no tiene un PIN FES enrolado.'
+        });
+      }
+      if (passFesDesv.toLowerCase() !== String(hashEnrolado).trim().toLowerCase()) {
+        return res.status(401).json({
+          success: false,
+          code: 'PIN_FES_INCORRECTO',
+          message: 'PIN de firma FES incorrecto.'
+        });
+      }
+
+      adminDesvinculoCtx = {
+        authUser,
+        motivo: motivoDesv,
+        codigo_fes: `FES-REV-DTE-${idEdp}-${idFacturaDte}-${authUser.id_user}-${Date.now().toString(36).toUpperCase()}`
+      };
     }
 
     const delRes = await db.query(
@@ -4733,6 +4810,7 @@ exports.eliminarFacturaDteEdp = async (req, res) => {
     if (delRes.rows.length === 0) {
       return res.status(404).json({ success: false, message: 'Factura DTE no encontrada en este Estado de Pago.' });
     }
+    const facturaEliminada = delRes.rows[0];
 
     const remRes = await db.query(
       'SELECT * FROM tedp_factura_dte WHERE id_edp = $1 ORDER BY id_factura_dte ASC',
@@ -4788,9 +4866,119 @@ exports.eliminarFacturaDteEdp = async (req, res) => {
 
     if (nuevoEstadoEdp !== 'FACTURADO_CONFORME') {
       await db.query(
-        'UPDATE tpry_proyecto SET id_proyecto_estado = 6 WHERE id_proyecto = $1 AND id_proyecto_estado = 7',
+        `UPDATE tpry_proyecto
+         SET id_proyecto_estado = CASE WHEN id_proyecto_estado = 7 THEN 6 ELSE id_proyecto_estado END,
+             archivado_biblioteca = false
+         WHERE id_proyecto = $1
+           AND (id_proyecto_estado = 7 OR COALESCE(archivado_biblioteca, false) = true)`,
         [edp.id_proyecto]
       );
+    }
+
+    if (adminDesvinculoCtx) {
+      try {
+        const snapDte = {
+          factura_desvinculada: facturaEliminada,
+          edp_numero: edp.numero_edp,
+          monto_neto_edp: montoNetoEdp,
+          facturas_remanentes_count: facturasRemanentes.length,
+          id_user_firma_1: edp.id_user_firma_1 || null,
+          codigo_fes_1: edp.codigo_fes_1 || null,
+          id_user_firma_2: edp.id_user_firma_2 || null,
+          codigo_fes_2: edp.codigo_fes_2 || null
+        };
+        const logDteIns = await db.query(
+          `INSERT INTO tcfg_reversa_documento_log (
+             tipo_documento, id_proyecto, id_its, id_edp, folio_documento,
+             nivel_reversa, estado_anterior, estado_nuevo, motivo,
+             id_user_ejecutor, nombre_ejecutor, email_ejecutor, codigo_fes_reversa, snapshot_firmas_prev
+           ) VALUES (
+             'EDP_DTE', $1, NULL, $2, $3,
+             'DESVINCULAR_DTE_CERRADO', $4, $5, $6,
+             $7, $8, $9, $10, $11::jsonb
+           ) RETURNING id_reversa`,
+          [
+            edp.id_proyecto,
+            idEdp,
+            `${edp.numero_edp || `EDP-${idEdp}`} / DTE ${facturaEliminada?.folio_dte || idFacturaDte}`,
+            edp.estado_edp || 'FACTURADO_CONFORME',
+            nuevoEstadoEdp,
+            adminDesvinculoCtx.motivo,
+            adminDesvinculoCtx.authUser.id_user,
+            adminDesvinculoCtx.authUser.nombre_usuario,
+            adminDesvinculoCtx.authUser.email || null,
+            adminDesvinculoCtx.codigo_fes,
+            JSON.stringify(snapDte)
+          ]
+        );
+        const idRevDte = logDteIns.rows[0]?.id_reversa;
+
+        const proyInfoRes = await db.query(
+          `SELECT p.codi_proyecto, COALESCE(c.razon_social, c.name_empresa, 'Cliente') AS cliente_nombre
+           FROM tpry_proyecto p
+           LEFT JOIN tpar_empresas c ON p.id_empresa_cliente = c.id_empresa
+           WHERE p.id_proyecto = $1`,
+          [edp.id_proyecto]
+        );
+        const pInfo = proyInfoRes.rows[0] || { codi_proyecto: `OT-${edp.id_proyecto}`, cliente_nombre: 'Cliente' };
+
+        const destDteRes = await db.query(
+          `SELECT DISTINCT LOWER(TRIM(u.email)) AS email
+           FROM tsec_users u
+           LEFT JOIN tsec_user_roles ur ON u.id_user = ur.id_user
+           WHERE COALESCE(u.activo, true) = true
+             AND u.email IS NOT NULL
+             AND u.email LIKE '%@%'
+             AND (
+               u.id_user IN (61, 65, 88, $1, $2)
+               OR ur.id_rol IN (6, 33)
+               OR u.email ILIKE 'controlflota@%'
+               OR u.email ILIKE 'mseguel@%'
+               OR u.email ILIKE 'crain@%'
+             )`,
+          [Number(edp.id_user_firma_1 || 0), Number(edp.id_user_firma_2 || 0)]
+        );
+        const paraSetDte = new Set(['controlflota@arriendosanpablo.cl', 'mseguel@arriendosanpablo.cl']);
+        for (const r of destDteRes.rows || []) {
+          if (r.email && r.email.includes('@')) paraSetDte.add(r.email);
+        }
+        const ccDte = adminDesvinculoCtx.authUser.email && !paraSetDte.has(adminDesvinculoCtx.authUser.email)
+          ? [adminDesvinculoCtx.authUser.email]
+          : [];
+        const deepLinkEdp = notificacionService.construirDeepLink({
+          tipoApp: 'WEB',
+          ruta: 'torre',
+          params: { view: 'contabilidad', id_proyecto: edp.id_proyecto, id_edp: idEdp, accion: 'caratula' }
+        });
+
+        const mailDteRes = await notificacionService.despacharEmailSmtp({
+          para: Array.from(paraSetDte),
+          cc: ccDte,
+          asunto: `[GSP REVERSA FES] Factura DTE ${facturaEliminada?.folio_dte || ''} desvinculada de ${edp.numero_edp} (${pInfo.codi_proyecto})`,
+          titulo: `Factura DTE Desvinculada con PIN FES: ${edp.numero_edp}`,
+          subtitulo: `Ejecutado por Administrador: ${adminDesvinculoCtx.authUser.nombre_usuario}`,
+          contenido: `
+            <p>Se ha desvinculado de forma controlada la Factura DTE <strong>N° ${facturaEliminada?.folio_dte || idFacturaDte}</strong> del Estado de Pago <strong>${edp.numero_edp}</strong> (${pInfo.codi_proyecto} — ${pInfo.cliente_nombre}).</p>
+            <div style="background:#fef3c7; border-left:4px solid #d97706; padding:12px; margin:14px 0; color:#78350f;">
+              <strong>Transición EDP:</strong> ${edp.estado_edp} &rarr; ${nuevoEstadoEdp}<br/>
+              <strong>Código FES:</strong> ${adminDesvinculoCtx.codigo_fes}<br/>
+              <strong>Motivo / Nota de Crédito:</strong> ${adminDesvinculoCtx.motivo}
+            </div>
+            <p>El EDP ahora permite cargar la factura corregida o ejecutar su reversión controlada.</p>
+          `,
+          botonTexto: 'ABRIR CARÁTULA EDP',
+          botonUrl: deepLinkEdp
+        });
+
+        if (idRevDte) {
+          await db.query(
+            'UPDATE tcfg_reversa_documento_log SET notificacion_correo_ok = $1, destinatarios_correo = $2 WHERE id_reversa = $3',
+            [Boolean(mailDteRes?.success), Array.from(paraSetDte).join(', '), idRevDte]
+          ).catch(() => {});
+        }
+      } catch (auditErr) {
+        console.warn('[ELIMINAR_DTE_EDP_REL] Advertencia auditando/notificando desvínculo FES:', auditErr.message);
+      }
     }
 
     const { aprobado_contabilidad, subestado_contabilidad } = calcularSubestadoContabilidadEdp(
@@ -8531,4 +8719,383 @@ exports.eliminarAnexoContratoRH = async (req, res) => {
     });
   }
 };
+
+// ============================================================================
+// 13. Reversión Controlada y Auditable de EDP (DEV-17 / SPEC-038 §16 — INV-EDP-25)
+//     Ruta: POST /api/operaciones/edp/:id_edp/reversar
+// ============================================================================
+exports.reversarEdp = async (req, res) => {
+  const client = await db.connect();
+  let txStarted = false;
+  try {
+    const authUser = await verificarUsuarioJwtRequest(req, client);
+    if (!authUser) {
+      return res.status(401).json({
+        success: false,
+        code: 'NO_AUTENTICADO',
+        message: 'Autenticación JWT requerida para reversar un Estado de Pago.'
+      });
+    }
+    if (!esUsuarioSoloAdminReversa(authUser)) {
+      return res.status(403).json({
+        success: false,
+        code: 'SOLO_ADMIN_AUTORIZADO',
+        message: 'Permiso denegado: únicamente el perfil Administrador está autorizado para reversar un Estado de Pago.'
+      });
+    }
+
+    const idEdp = Number(req.params.id_edp || req.body?.id_edp || 0);
+    const modoReversa = String(req.body?.modo_reversa || 'A_BORRADOR').trim().toUpperCase();
+    const motivoLimpio = String(req.body?.motivo || '').trim();
+    const passFes = String(req.body?.pass_fes || req.body?.pass_hash_fes || '').trim();
+
+    if (!idEdp || Number.isNaN(idEdp) || idEdp <= 0) {
+      return res.status(400).json({ success: false, code: 'EDP_NO_ENCONTRADO', message: 'id_edp inválido.' });
+    }
+    if (!['A_BORRADOR', 'QUITAR_APROBACION_CONTA'].includes(modoReversa)) {
+      return res.status(400).json({
+        success: false,
+        code: 'MODO_REVERSA_INVALIDO',
+        message: 'modo_reversa inválido. Valores permitidos: A_BORRADOR | QUITAR_APROBACION_CONTA.'
+      });
+    }
+    if (motivoLimpio.length < 10) {
+      return res.status(400).json({
+        success: false,
+        code: 'MOTIVO_OBLIGATORIO',
+        message: 'Debe ingresar un motivo obligatorio para la reversión (mínimo 10 caracteres).'
+      });
+    }
+    if (!passFes) {
+      return res.status(401).json({
+        success: false,
+        code: 'PIN_FES_INCORRECTO',
+        message: 'Debe ingresar su PIN FES de 4 dígitos.'
+      });
+    }
+
+    await client.query('BEGIN');
+    txStarted = true;
+
+    const uPinRes = await client.query(
+      'SELECT id_user, pass_hash_fes FROM tsec_users WHERE id_user = $1',
+      [authUser.id_user]
+    );
+    const hashAdmin = uPinRes.rows[0]?.pass_hash_fes;
+    if (!hashAdmin) {
+      await client.query('ROLLBACK');
+      txStarted = false;
+      return res.status(400).json({
+        success: false,
+        code: 'PIN_NO_ENROLADO',
+        message: 'El Administrador no tiene un PIN FES enrolado en el sistema.'
+      });
+    }
+    if (passFes.toLowerCase() !== String(hashAdmin).trim().toLowerCase()) {
+      await client.query('ROLLBACK');
+      txStarted = false;
+      return res.status(401).json({
+        success: false,
+        code: 'PIN_FES_INCORRECTO',
+        message: 'PIN de firma FES incorrecto.'
+      });
+    }
+
+    const edpLockRes = await client.query(
+      'SELECT * FROM tedp_estado_pago WHERE id_edp = $1 FOR UPDATE',
+      [idEdp]
+    );
+    if (edpLockRes.rows.length === 0) {
+      await client.query('ROLLBACK');
+      txStarted = false;
+      return res.status(404).json({
+        success: false,
+        code: 'EDP_NO_ENCONTRADO',
+        message: 'Estado de Pago no encontrado.'
+      });
+    }
+    const edpPrev = edpLockRes.rows[0];
+    const estadoAnterior = String(edpPrev.estado_edp || 'BORRADOR').toUpperCase();
+
+    if (['BORRADOR', 'ANULADO'].includes(estadoAnterior)) {
+      await client.query('ROLLBACK');
+      txStarted = false;
+      return res.status(409).json({
+        success: false,
+        code: 'EDP_YA_EN_BORRADOR',
+        message: `El EDP ${edpPrev.numero_edp} ya se encuentra en estado ${estadoAnterior} y no requiere reversión.`
+      });
+    }
+
+    // Candado Tributario Estricto: CERO reversa si existen Facturas DTE asociadas
+    const dteCntRes = await client.query(
+      'SELECT COUNT(*)::int AS cnt FROM tedp_factura_dte WHERE id_edp = $1',
+      [idEdp]
+    );
+    const totalDtes = Number(dteCntRes.rows[0]?.cnt || 0);
+    const folioErpTrim = String(edpPrev.folio_factura_erp || '').trim();
+    const tieneFolioErpCerrado = estadoAnterior === 'FACTURADO_CONFORME' && Boolean(folioErpTrim && folioErpTrim.toUpperCase() !== 'SERVICIO INTERNO');
+
+    if (totalDtes > 0 || tieneFolioErpCerrado) {
+      await client.query('ROLLBACK');
+      txStarted = false;
+      return res.status(409).json({
+        success: false,
+        code: 'CANDADO_TRIBUTARIO_DTE_ACTIVO',
+        message: `Candado Tributario Activo: el EDP ${edpPrev.numero_edp} tiene Factura(s) DTE asociada(s). Debe desvincular primero la factura (previa verificación contable / Nota de Crédito) antes de reversar el EDP.`
+      });
+    }
+
+    const edpEnriqPrev = await obtenerEdpConFirmantesPorId(client, idEdp);
+    const tieneFirma2 = Boolean(edpPrev.id_user_firma_2 || edpPrev.firma_2_contabilidad);
+
+    if (modoReversa === 'QUITAR_APROBACION_CONTA' && !tieneFirma2) {
+      await client.query('ROLLBACK');
+      txStarted = false;
+      return res.status(409).json({
+        success: false,
+        code: 'EDP_SIN_FIRMA_CONTABILIDAD',
+        message: 'Este EDP aún no posee firma de aprobación de Contabilidad (Firma 2); solo puede reversarse a BORRADOR.'
+      });
+    }
+
+    const snapshotFirmasPrev = {
+      modo_reversa: modoReversa,
+      monto_subtotal_base: Number(edpPrev.monto_subtotal_base || 0),
+      monto_neto: Number(edpPrev.monto_neto || 0),
+      monto_iva: Number(edpPrev.monto_iva || 0),
+      monto_total: Number(edpPrev.monto_total || 0),
+      naturaleza_edp: edpPrev.naturaleza_edp || 'DE_COBRO',
+      firma_1: edpEnriqPrev?.id_user_firma_1
+        ? {
+            id_user: Number(edpEnriqPrev.id_user_firma_1),
+            nombre: `${edpEnriqPrev.u1_name || ''} ${edpEnriqPrev.u1_apellido || ''}`.trim() || edpEnriqPrev.u1_email,
+            rut: edpEnriqPrev.u1_rut || null,
+            email: edpEnriqPrev.u1_email || null,
+            codigo_fes: edpEnriqPrev.codigo_fes_1 || null,
+            fecha_firma: edpEnriqPrev.fecha_firma_1 || null,
+            observaciones: edpEnriqPrev.obs_firma_1 || null
+          }
+        : (edpPrev.firma_1_analista || null),
+      firma_2: edpEnriqPrev?.id_user_firma_2
+        ? {
+            id_user: Number(edpEnriqPrev.id_user_firma_2),
+            nombre: `${edpEnriqPrev.u2_name || ''} ${edpEnriqPrev.u2_apellido || ''}`.trim() || edpEnriqPrev.u2_email,
+            rut: edpEnriqPrev.u2_rut || null,
+            email: edpEnriqPrev.u2_email || null,
+            codigo_fes: edpEnriqPrev.codigo_fes_2 || null,
+            fecha_firma: edpEnriqPrev.fecha_firma_2 || null,
+            observaciones: edpEnriqPrev.obs_firma_2 || null
+          }
+        : (edpPrev.firma_2_contabilidad || null)
+    };
+
+    let estadoNuevo = 'BORRADOR';
+    let nivelReversa = 'EDP_CONTA_A_BORRADOR';
+
+    if (modoReversa === 'QUITAR_APROBACION_CONTA') {
+      estadoNuevo = 'EN_CONTABILIDAD';
+      nivelReversa = 'EDP_QUITAR_APROBACION_CONTA';
+      await client.query(
+        `UPDATE tedp_estado_pago
+         SET estado_edp = 'EN_CONTABILIDAD',
+             paso_actual = 2,
+             id_user_firma_2 = NULL,
+             fecha_firma_2 = NULL,
+             codigo_fes_2 = NULL,
+             obs_firma_2 = NULL,
+             firma_2_contabilidad = NULL,
+             folio_factura_erp = NULL,
+             fecha_facturacion_erp = NULL,
+             archivo_factura_pdf_path = NULL,
+             id_doc_pdf_edp = NULL,
+             flujo_fes_json = NULL
+         WHERE id_edp = $1`,
+        [idEdp]
+      );
+    } else {
+      estadoNuevo = 'BORRADOR';
+      nivelReversa = tieneFirma2 ? 'EDP_APROBADO_A_BORRADOR' : 'EDP_CONTA_A_BORRADOR';
+      await client.query(
+        `UPDATE tedp_estado_pago
+         SET estado_edp = 'BORRADOR',
+             paso_actual = 1,
+             id_user_devolucion = $1,
+             fecha_devolucion = NOW(),
+             motivo_devolucion = $2,
+             id_user_firma_1 = NULL,
+             fecha_firma_1 = NULL,
+             codigo_fes_1 = NULL,
+             obs_firma_1 = NULL,
+             firma_1_analista = NULL,
+             id_user_firma_2 = NULL,
+             fecha_firma_2 = NULL,
+             codigo_fes_2 = NULL,
+             obs_firma_2 = NULL,
+             firma_2_contabilidad = NULL,
+             folio_factura_erp = NULL,
+             fecha_facturacion_erp = NULL,
+             archivo_factura_pdf_path = NULL,
+             id_doc_pdf_edp = NULL,
+             flujo_fes_json = NULL
+         WHERE id_edp = $3`,
+        [authUser.id_user, `[REVERSA ADMIN] ${motivoLimpio}`, idEdp]
+      );
+    }
+
+    await client.query(
+      `UPDATE tpry_proyecto
+       SET id_proyecto_estado = CASE WHEN id_proyecto_estado = 7 THEN 6 ELSE id_proyecto_estado END,
+           archivado_biblioteca = false
+       WHERE id_proyecto = $1
+         AND (id_proyecto_estado = 7 OR COALESCE(archivado_biblioteca, false) = true)`,
+      [edpPrev.id_proyecto]
+    );
+
+    const codigoFesReversa = `FES-REV-EDP-${idEdp}-${authUser.id_user}-${Date.now().toString(36).toUpperCase()}`;
+    const logInsRes = await client.query(
+      `INSERT INTO tcfg_reversa_documento_log (
+         tipo_documento, id_proyecto, id_its, id_edp, folio_documento,
+         nivel_reversa, estado_anterior, estado_nuevo, motivo,
+         id_user_ejecutor, nombre_ejecutor, email_ejecutor, codigo_fes_reversa, snapshot_firmas_prev
+       ) VALUES (
+         'EDP', $1, NULL, $2, $3,
+         $4, $5, $6, $7,
+         $8, $9, $10, $11, $12::jsonb
+       ) RETURNING id_reversa`,
+      [
+        edpPrev.id_proyecto,
+        idEdp,
+        edpPrev.numero_edp || `EDP-${idEdp}`,
+        nivelReversa,
+        estadoAnterior,
+        estadoNuevo,
+        motivoLimpio,
+        authUser.id_user,
+        authUser.nombre_usuario,
+        authUser.email || null,
+        codigoFesReversa,
+        JSON.stringify(snapshotFirmasPrev)
+      ]
+    );
+    const idReversaLog = logInsRes.rows[0]?.id_reversa;
+
+    const proyRes = await client.query(
+      `SELECT p.id_proyecto, p.codi_proyecto, p.nombre_proyecto, p.json_field,
+              COALESCE(c.razon_social, c.name_empresa, 'Cliente') AS cliente_nombre
+       FROM tpry_proyecto p
+       LEFT JOIN tpar_empresas c ON p.id_empresa_cliente = c.id_empresa
+       WHERE p.id_proyecto = $1`,
+      [edpPrev.id_proyecto]
+    );
+    const proyecto = proyRes.rows[0] || { id_proyecto: edpPrev.id_proyecto, codi_proyecto: `OT-${edpPrev.id_proyecto}`, cliente_nombre: 'Cliente', json_field: {} };
+    const jfProy = typeof proyecto.json_field === 'string' ? JSON.parse(proyecto.json_field || '{}') : (proyecto.json_field || {});
+    const requiereOc = Boolean(jfProy?.crm_v1?.requiere_oc_hes || jfProy?.requiere_oc_hes);
+    const ocsArr = Array.isArray(jfProy?.ordenes_compra_cliente) ? jfProy.ordenes_compra_cliente : [];
+    const tieneOc = ocsArr.length > 0 || Boolean(jfProy?.crm_v1?.numero_oc || edpPrev.hes_oc_numero);
+
+    const edpRefrescado = await obtenerEdpConFirmantesPorId(client, idEdp);
+    const flujoRelacional = reconstruirFlujoEdpRelacional(edpRefrescado, { requiereOc, tieneOc, sumaNetoDte: 0, cntDte: 0 });
+
+    const destRes = await client.query(
+      `SELECT DISTINCT LOWER(TRIM(u.email)) AS email
+       FROM tsec_users u
+       LEFT JOIN tsec_user_roles ur ON u.id_user = ur.id_user
+       WHERE COALESCE(u.activo, true) = true
+         AND u.email IS NOT NULL
+         AND u.email LIKE '%@%'
+         AND (
+           u.id_user IN (61, 65, 88, $1, $2)
+           OR ur.id_rol IN (6, 33)
+           OR u.email ILIKE 'controlflota@%'
+           OR u.email ILIKE 'mseguel@%'
+           OR u.email ILIKE 'crain@%'
+         )`,
+      [Number(edpPrev.id_user_firma_1 || 0), Number(edpPrev.id_user_firma_2 || 0)]
+    );
+
+    await client.query('COMMIT');
+    txStarted = false;
+
+    // Notificación exclusiva SOLO CORREO (PROHIBIDO WhatsApp)
+    try {
+      const paraSet = new Set(['controlflota@arriendosanpablo.cl', 'mseguel@arriendosanpablo.cl']);
+      for (const r of destRes.rows || []) {
+        if (r.email && r.email.includes('@')) paraSet.add(r.email);
+      }
+      const ccList = authUser.email && authUser.email.includes('@') && !paraSet.has(authUser.email)
+        ? [authUser.email]
+        : [];
+      const deepLinkUrl = notificacionService.construirDeepLink({
+        tipoApp: 'WEB',
+        ruta: 'torre',
+        params: {
+          view: estadoNuevo === 'BORRADOR' ? 'pmo' : 'contabilidad',
+          id_proyecto: edpPrev.id_proyecto,
+          id_edp: idEdp,
+          accion: 'caratula'
+        }
+      });
+
+      const mailRes = await notificacionService.despacharEmailSmtp({
+        para: Array.from(paraSet),
+        cc: ccList,
+        asunto: `[GSP REVERSA FES] EDP ${edpPrev.numero_edp} reversado a ${estadoNuevo} (${proyecto.codi_proyecto})`,
+        titulo: `Estado de Pago Reversado: ${edpPrev.numero_edp}`,
+        subtitulo: `Ejecutado con PIN FES por Administrador: ${authUser.nombre_usuario}`,
+        contenido: `
+          <p>El Estado de Pago <strong>${edpPrev.numero_edp}</strong> de la OT <strong>${proyecto.codi_proyecto}</strong> (Cliente: <strong>${proyecto.cliente_nombre}</strong>) ha sido reversado de forma controlada.</p>
+          <div style="background:#fef3c7; border-left:4px solid #d97706; padding:12px; margin:14px 0; color:#78350f;">
+            <strong>Transición:</strong> ${estadoAnterior} &rarr; ${estadoNuevo}<br/>
+            <strong>Modo de Reversa:</strong> ${modoReversa === 'QUITAR_APROBACION_CONTA' ? 'Quitar solo aprobación de Contabilidad (conserva Firma 1)' : 'Devolver completo a BORRADOR'}<br/>
+            <strong>Código FES Reversa:</strong> ${codigoFesReversa}<br/>
+            <strong>Motivo:</strong> ${motivoLimpio}
+          </div>
+          <p>${estadoNuevo === 'BORRADOR'
+            ? 'Control de Gestión puede editar líneas, fechas o jornadas del borrador (o anularlo liberando los Reports) y volver a emitirlo.'
+            : 'Contabilidad puede revisar nuevamente el EDP, devolverlo a Control de Gestión o volver a aprobarlo con Firma 2 FES.'}</p>
+        `,
+        botonTexto: 'ABRIR CARÁTULA EDP',
+        botonUrl: deepLinkUrl
+      });
+
+      if (idReversaLog) {
+        await db.query(
+          'UPDATE tcfg_reversa_documento_log SET notificacion_correo_ok = $1, destinatarios_correo = $2 WHERE id_reversa = $3',
+          [Boolean(mailRes?.success), Array.from(paraSet).join(', '), idReversaLog]
+        ).catch(() => {});
+      }
+    } catch (mailErr) {
+      console.warn('[EDP Reversa Mail] Advertencia enviando correo:', mailErr.message);
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: `EDP ${edpPrev.numero_edp} reversado a ${estadoNuevo} exitosamente.`,
+      data: {
+        id_edp: idEdp,
+        numero_edp: edpPrev.numero_edp,
+        estado_anterior: estadoAnterior,
+        estado_nuevo: estadoNuevo,
+        modo_reversa: modoReversa,
+        nivel_reversa: nivelReversa,
+        codigo_fes_reversa: codigoFesReversa,
+        edp_flujo_v1: flujoRelacional
+      }
+    });
+  } catch (error) {
+    if (txStarted) {
+      await client.query('ROLLBACK').catch(() => {});
+    }
+    console.error('[EDP_REVERSA] Error en reversarEdp:', error);
+    return res.status(500).json({
+      success: false,
+      message: 'Error interno al reversar el Estado de Pago',
+      error: error.message
+    });
+  } finally {
+    client.release();
+  }
+};
+
 

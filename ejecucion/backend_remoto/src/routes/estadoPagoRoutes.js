@@ -14,6 +14,7 @@ router.get('/proyectos/:id/reportes-diarios', estadoPagoController.getReportesDi
 router.get('/perspectiva-contabilidad', estadoPagoController.getPerspectivaContabilidad);
 router.post('/emitir-corte', estadoPagoController.emitirCorteEdp);
 router.post('/:id_edp/anular-borrador', estadoPagoController.anularBorradorEdp);
+router.post('/:id_edp/reversar', estadoPagoController.reversarEdp);
 router.post('/', estadoPagoController.crearEstadoPago);
 router.post('/crear', estadoPagoController.crearEstadoPago);
 router.get('/proyecto/:id_proyecto/resumen', reportDiarioController.getResumenEDP);

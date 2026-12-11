@@ -19,8 +19,22 @@ const {
 const MessageModel = require('../models/messageModel');
 const notificacionService = require('../services/notificacionService');
 const viajeModel = require('../models/viajeModel');
+const { verificarUsuarioJwtRequest } = require('../middleware/authMiddleware');
 const crypto = require('crypto');
 const messageModel = new MessageModel();
+
+const ADMIN_ROLE_NAMES_STRICT = new Set(['ADMIN', 'SUPER_ADMIN', 'ADMINISTRADOR', 'GSP_ADMIN']);
+
+function esUsuarioSoloAdmin(authUser) {
+  if (!authUser || !authUser.id_user) return false;
+  if (Array.isArray(authUser.rolesIds) && authUser.rolesIds.some((id) => Number(id) === 1)) {
+    return true;
+  }
+  if (Array.isArray(authUser.rolesNames)) {
+    return authUser.rolesNames.some((rn) => ADMIN_ROLE_NAMES_STRICT.has(String(rn || '').trim().toUpperCase()));
+  }
+  return false;
+}
 
 /**
  * Detecta si una línea comercial corresponde a un Rigger/Personal fantasma con tarifa <= 0
@@ -1563,8 +1577,8 @@ const itsController = {
           else if (catKey === 'movilizacion') costos.movilizacion.push(itemLimpio);
         });
 
-        // Conciliación reactiva para ITS editable (BORRADOR o BORRADOR_INCREMENTAL)
-        if (its.estado_its === 'BORRADOR' || its.estado_its === 'BORRADOR_INCREMENTAL') {
+        // Conciliación reactiva para ITS editable (BORRADOR, BORRADOR_INCREMENTAL o EN_CORRECCION)
+        if (['BORRADOR', 'BORRADOR_INCREMENTAL', 'EN_CORRECCION'].includes(String(its.estado_its || '').toUpperCase())) {
           const yaGuardadoEnBD = Boolean(its.fecha_actualizacion || (jorRes && jorRes.rows && jorRes.rows.length > 0));
           // 1. Asegurar flete pactado desde propuesta comercial CRM solo si no fue establecido o guardado previamente
           if (!yaGuardadoEnBD && valorFletePactado > 0 && (!its.valor_flete_pactado || parseFloat(its.valor_flete_pactado) === 0)) {
@@ -2797,7 +2811,7 @@ const itsController = {
           const jornadasComercialesExistentes = (jornadas || []).filter(
             j => !j.es_oculta && !esJornadaTraslado(j) && j.tipo_servicio !== 'Registro de Viaje'
           );
-          const esItsSellado = Boolean(its.id_its && !['BORRADOR', 'BORRADOR_INCREMENTAL'].includes(String(its.estado_its || '').toUpperCase()));
+          const esItsSellado = Boolean(its.id_its && !['BORRADOR', 'BORRADOR_INCREMENTAL', 'EN_CORRECCION'].includes(String(its.estado_its || '').toUpperCase()));
           const esItsGuardadoEnBD = Boolean(esItsSellado || its.fecha_actualizacion || (Array.isArray(jornadas) && jornadas.length > 0));
           if (its.es_rental && jornadasComercialesExistentes.length === 0) {
             const edpsComerciales = (liquidacion.edps_existentes || []).filter(
@@ -3065,6 +3079,20 @@ const itsController = {
       }
 
       if (idIts) {
+        const curItsStateRes = await client.query(
+          'SELECT estado_its FROM tits_informe_termino WHERE id_its = $1 FOR UPDATE',
+          [idIts]
+        );
+        const curEstadoUpper = String(curItsStateRes.rows[0]?.estado_its || '').toUpperCase();
+        if (['CONCLUIDO', 'APROBADO', 'RECIBIDO_CONTABILIDAD'].includes(curEstadoUpper)) {
+          await client.query('ROLLBACK');
+          return res.status(409).json({
+            success: false,
+            code: 'ITS_CONCLUIDO_INMUTABLE',
+            message: 'El ITS se encuentra cerrado con sus 3 firmas FES. Para modificarlo, un Administrador debe ejecutar primero la Reversión Controlada FES.'
+          });
+        }
+
         await client.query(`
           UPDATE tits_informe_termino SET
             tipo_contexto = $1,
@@ -3476,7 +3504,7 @@ const itsController = {
             f.fecha_firma,
             f.codigo_validacion,
             COALESCE(u.name_frst || ' ' || u.apellido_pat, 'Usuario') AS nombre_usuario,
-            COALESCE(r.name_rol, 'Operaciones') AS rol_nom,
+            CASE WHEN f.aprueba_rechaza = 'REVERSA' THEN 'Administrador' ELSE COALESCE(r.name_rol, 'Operaciones') END AS rol_nom,
             m.motivo_rechazo
           FROM tfes_signatures f
           LEFT JOIN tsec_users u ON f.id_user = u.id_user
@@ -4737,6 +4765,65 @@ const itsController = {
         ORDER BY id_motivo_rechazo ASC;
       `);
 
+      let historialReversas = [];
+      if (its?.id_its) {
+        try {
+          const revRes = await pool.query(
+            `SELECT id_reversa, tipo_documento, id_proyecto, id_its, id_edp, folio_documento,
+                    nivel_reversa, estado_anterior, estado_nuevo, motivo, id_user_ejecutor,
+                    nombre_ejecutor, email_ejecutor, codigo_fes_reversa, snapshot_firmas_prev,
+                    notificacion_correo_ok, destinatarios_correo, created_at
+             FROM tcfg_reversa_documento_log
+             WHERE id_its = $1 AND tipo_documento = 'ITS'
+             ORDER BY created_at DESC`,
+            [its.id_its]
+          );
+          historialReversas = revRes.rows || [];
+        } catch (revErr) {
+          console.warn('[ITS] Advertencia consultando tcfg_reversa_documento_log:', revErr.message);
+        }
+      }
+
+      let resumenEdpReversa = {
+        tiene_edp_activo: false,
+        edps_activos: [],
+        bloqueado_por_dte: false
+      };
+      try {
+        const edpsProyRes = await pool.query(
+          `SELECT e.id_edp, e.numero_edp, e.estado_edp, e.naturaleza_edp, e.monto_neto,
+                  e.folio_factura_erp, e.id_user_firma_1, e.id_user_firma_2,
+                  COALESCE((SELECT COUNT(*) FROM tedp_factura_dte d WHERE d.id_edp = e.id_edp), 0)::int AS dte_count
+           FROM tedp_estado_pago e
+           WHERE e.id_proyecto = $1
+             AND COALESCE(e.estado_edp, '') <> 'ANULADO'
+             AND COALESCE(e.naturaleza_edp, 'DE_COBRO') = 'DE_COBRO'
+           ORDER BY e.correlativo_edp DESC, e.id_edp DESC`,
+          [id_proyecto]
+        );
+        const edpsRows = edpsProyRes.rows || [];
+        const bloqueadoDte = edpsRows.some((e) => {
+          const cnt = Number(e.dte_count || 0);
+          const folioHist = String(e.folio_factura_erp || '').trim();
+          const tieneFolioCerrado = e.estado_edp === 'FACTURADO_CONFORME' && Boolean(folioHist && folioHist.toUpperCase() !== 'SERVICIO INTERNO');
+          return cnt > 0 || tieneFolioCerrado;
+        });
+        resumenEdpReversa = {
+          tiene_edp_activo: edpsRows.length > 0,
+          edps_activos: edpsRows.map((e) => ({
+            id_edp: Number(e.id_edp),
+            numero_edp: e.numero_edp,
+            estado_edp: e.estado_edp,
+            monto_neto: Number(e.monto_neto || 0),
+            dte_count: Number(e.dte_count || 0),
+            folio_factura_erp: e.folio_factura_erp || null
+          })),
+          bloqueado_por_dte: bloqueadoDte
+        };
+      } catch (edpRevErr) {
+        console.warn('[ITS] Advertencia consultando resumen_edp_reversa:', edpRevErr.message);
+      }
+
       return res.status(200).json({
         success: true,
         data: {
@@ -4745,7 +4832,9 @@ const itsController = {
           estado_its: its?.estado_its || 'BORRADOR',
           pasos,
           puede_firmar: puedeFirmar,
-          motivos_rechazo: motivosRes.rows
+          motivos_rechazo: motivosRes.rows,
+          historial_reversas: historialReversas,
+          resumen_edp_reversa: resumenEdpReversa
         }
       });
     } catch (error) {
@@ -5338,6 +5427,527 @@ const itsController = {
   // Fallback compatibilidad previa
   async firmarPasoITS(req, res) {
     return itsController.firmarFesITS(req, res);
+  },
+
+  // 6. Reversión controlada y auditable de ITS Concluido (DEV-17 / SPEC-046 §15 — SOLO ADMIN + PIN FES)
+  async reversarITS(req, res) {
+    const client = await pool.connect();
+    let txStarted = false;
+    try {
+      const authUser = await verificarUsuarioJwtRequest(req, client);
+      if (!authUser) {
+        return res.status(401).json({
+          success: false,
+          code: 'NO_AUTENTICADO',
+          message: 'Autenticación JWT requerida para ejecutar una reversión controlada.'
+        });
+      }
+      if (!esUsuarioSoloAdmin(authUser)) {
+        return res.status(403).json({
+          success: false,
+          code: 'SOLO_ADMIN_AUTORIZADO',
+          message: 'Permiso denegado: únicamente el perfil Administrador está autorizado para reversar un ITS cerrado.'
+        });
+      }
+
+      const idProyectoParam = Number(req.params.id_proyecto || req.body?.id_proyecto || 0);
+      const idItsBody = req.body?.id_its ? Number(req.body.id_its) : null;
+      const motivoLimpio = String(req.body?.motivo || '').trim();
+      const passFes = String(req.body?.pass_fes || req.body?.pass_hash_fes || '').trim();
+      const afectarEdp = Boolean(req.body?.afectar_edp === true || req.body?.afectar_edp === 'true');
+      const idEdpTarget = req.body?.id_edp ? Number(req.body.id_edp) : null;
+
+      if (motivoLimpio.length < 10) {
+        return res.status(400).json({
+          success: false,
+          code: 'MOTIVO_OBLIGATORIO',
+          message: 'Debe ingresar un motivo detallado de reversión (mínimo 10 caracteres).'
+        });
+      }
+      if (!passFes) {
+        return res.status(401).json({
+          success: false,
+          code: 'PIN_FES_INCORRECTO',
+          message: 'Debe ingresar su PIN FES de 4 dígitos para autorizar la reversión.'
+        });
+      }
+
+      await client.query('BEGIN');
+      txStarted = true;
+
+      const userRes = await client.query(
+        'SELECT id_user, name_frst, apellido_pat, email, rut, pass_hash_fes FROM tsec_users WHERE id_user = $1',
+        [authUser.id_user]
+      );
+      if (userRes.rows.length === 0) {
+        await client.query('ROLLBACK');
+        txStarted = false;
+        return res.status(401).json({ success: false, code: 'NO_AUTENTICADO', message: 'Usuario ejecutor no encontrado.' });
+      }
+      const adminRow = userRes.rows[0];
+      if (!adminRow.pass_hash_fes) {
+        await client.query('ROLLBACK');
+        txStarted = false;
+        return res.status(400).json({
+          success: false,
+          code: 'PIN_NO_ENROLADO',
+          message: 'El Administrador no tiene un PIN FES enrolado en el sistema.'
+        });
+      }
+      if (passFes.toLowerCase() !== String(adminRow.pass_hash_fes).trim().toLowerCase()) {
+        await client.query('ROLLBACK');
+        txStarted = false;
+        return res.status(401).json({
+          success: false,
+          code: 'PIN_FES_INCORRECTO',
+          message: 'PIN de firma FES incorrecto.'
+        });
+      }
+
+      let itsQueryRes;
+      if (idItsBody) {
+        itsQueryRes = await client.query(
+          'SELECT * FROM tits_informe_termino WHERE id_its = $1 FOR UPDATE',
+          [idItsBody]
+        );
+      } else if (idProyectoParam > 0) {
+        itsQueryRes = await client.query(
+          'SELECT * FROM tits_informe_termino WHERE id_proyecto = $1 ORDER BY id_its DESC LIMIT 1 FOR UPDATE',
+          [idProyectoParam]
+        );
+      } else {
+        await client.query('ROLLBACK');
+        txStarted = false;
+        return res.status(400).json({ success: false, code: 'ITS_NO_ENCONTRADO', message: 'Debe especificar id_proyecto o id_its.' });
+      }
+
+      if (!itsQueryRes || itsQueryRes.rows.length === 0) {
+        await client.query('ROLLBACK');
+        txStarted = false;
+        return res.status(404).json({
+          success: false,
+          code: 'ITS_NO_ENCONTRADO',
+          message: 'Informe de Término de Servicio (ITS) no encontrado.'
+        });
+      }
+
+      const its = itsQueryRes.rows[0];
+      const idProyecto = Number(its.id_proyecto);
+      const estadoAnterior = String(its.estado_its || '').toUpperCase();
+      if (!['CONCLUIDO', 'APROBADO', 'RECIBIDO_CONTABILIDAD'].includes(estadoAnterior)) {
+        await client.query('ROLLBACK');
+        txStarted = false;
+        return res.status(409).json({
+          success: false,
+          code: 'ITS_NO_CONCLUIDO',
+          message: `La reversión controlada solo aplica a un ITS Concluido (estado actual: ${its.estado_its}).`
+        });
+      }
+
+      const proyRes = await client.query(
+        `SELECT p.id_proyecto, p.codi_proyecto, p.nombre_proyecto, p.id_proyecto_estado,
+                COALESCE(p.archivado_biblioteca, false) AS archivado_biblioteca,
+                COALESCE(clt.razon_social, clt.name_empresa, 'Cliente') AS cliente_nombre
+         FROM tpry_proyecto p
+         LEFT JOIN tpar_empresas clt ON p.id_empresa_cliente = clt.id_empresa
+         WHERE p.id_proyecto = $1
+         FOR UPDATE OF p`,
+        [idProyecto]
+      );
+      const proyecto = proyRes.rows[0] || { id_proyecto: idProyecto, codi_proyecto: `OT-${idProyecto}`, cliente_nombre: 'Cliente' };
+
+      const edpsReversados = [];
+      if (afectarEdp) {
+        const edpsCheckRes = await client.query(
+          `SELECT e.*,
+                  u1.name_frst AS u1_name, u1.apellido_pat AS u1_apellido, u1.email AS u1_email, u1.rut AS u1_rut,
+                  u2.name_frst AS u2_name, u2.apellido_pat AS u2_apellido, u2.email AS u2_email, u2.rut AS u2_rut,
+                  COALESCE((SELECT COUNT(*) FROM tedp_factura_dte d WHERE d.id_edp = e.id_edp), 0)::int AS dte_count
+           FROM tedp_estado_pago e
+           LEFT JOIN tsec_users u1 ON e.id_user_firma_1 = u1.id_user
+           LEFT JOIN tsec_users u2 ON e.id_user_firma_2 = u2.id_user
+           WHERE e.id_proyecto = $1
+             AND COALESCE(e.estado_edp, '') <> 'ANULADO'
+             AND COALESCE(e.naturaleza_edp, 'DE_COBRO') = 'DE_COBRO'
+             AND ($2::bigint IS NULL OR e.id_edp = $2::bigint)
+           ORDER BY e.correlativo_edp DESC, e.id_edp DESC
+           FOR UPDATE OF e`,
+          [idProyecto, idEdpTarget]
+        );
+
+        const edpConDte = edpsCheckRes.rows.find((e) => {
+          const cnt = Number(e.dte_count || 0);
+          const folioHist = String(e.folio_factura_erp || '').trim();
+          const tieneFolioCerrado = e.estado_edp === 'FACTURADO_CONFORME' && Boolean(folioHist && folioHist.toUpperCase() !== 'SERVICIO INTERNO');
+          return cnt > 0 || tieneFolioCerrado;
+        });
+
+        if (edpConDte) {
+          await client.query('ROLLBACK');
+          txStarted = false;
+          return res.status(409).json({
+            success: false,
+            code: 'EDP_CON_FACTURA_DTE',
+            message: `Bloqueo por Candado Tributario: el EDP ${edpConDte.numero_edp} posee Factura DTE asociada. Desvincule primero la factura en el EDP o ejecute la reversa solo para costos internos.`
+          });
+        }
+
+        for (const edpRow of edpsCheckRes.rows) {
+          const estEdpPrev = String(edpRow.estado_edp || 'BORRADOR').toUpperCase();
+          if (estEdpPrev === 'BORRADOR') continue;
+
+          const codigoFesEdp = `FES-REV-EDP-${edpRow.id_edp}-${authUser.id_user}-${Date.now().toString(36).toUpperCase()}`;
+          const snapEdp = {
+            origen: 'CASCADE_REVERSA_ITS',
+            id_its: Number(its.id_its),
+            folio_its: its.folio_its,
+            monto_neto: Number(edpRow.monto_neto || 0),
+            monto_iva: Number(edpRow.monto_iva || 0),
+            monto_total: Number(edpRow.monto_total || 0),
+            firma_1: edpRow.id_user_firma_1
+              ? {
+                  id_user: Number(edpRow.id_user_firma_1),
+                  nombre: `${edpRow.u1_name || ''} ${edpRow.u1_apellido || ''}`.trim() || edpRow.u1_email,
+                  rut: edpRow.u1_rut || null,
+                  email: edpRow.u1_email || null,
+                  codigo_fes: edpRow.codigo_fes_1 || null,
+                  fecha_firma: edpRow.fecha_firma_1 || null,
+                  observaciones: edpRow.obs_firma_1 || null
+                }
+              : (edpRow.firma_1_analista || null),
+            firma_2: edpRow.id_user_firma_2
+              ? {
+                  id_user: Number(edpRow.id_user_firma_2),
+                  nombre: `${edpRow.u2_name || ''} ${edpRow.u2_apellido || ''}`.trim() || edpRow.u2_email,
+                  rut: edpRow.u2_rut || null,
+                  email: edpRow.u2_email || null,
+                  codigo_fes: edpRow.codigo_fes_2 || null,
+                  fecha_firma: edpRow.fecha_firma_2 || null,
+                  observaciones: edpRow.obs_firma_2 || null
+                }
+              : (edpRow.firma_2_contabilidad || null)
+          };
+
+          await client.query(
+            `UPDATE tedp_estado_pago
+             SET estado_edp = 'BORRADOR',
+                 paso_actual = 1,
+                 id_user_devolucion = $1,
+                 fecha_devolucion = NOW(),
+                 motivo_devolucion = $2,
+                 id_user_firma_1 = NULL,
+                 fecha_firma_1 = NULL,
+                 codigo_fes_1 = NULL,
+                 obs_firma_1 = NULL,
+                 firma_1_analista = NULL,
+                 id_user_firma_2 = NULL,
+                 fecha_firma_2 = NULL,
+                 codigo_fes_2 = NULL,
+                 obs_firma_2 = NULL,
+                 firma_2_contabilidad = NULL,
+                 folio_factura_erp = NULL,
+                 fecha_facturacion_erp = NULL,
+                 archivo_factura_pdf_path = NULL,
+                 id_doc_pdf_edp = NULL,
+                 flujo_fes_json = NULL
+             WHERE id_edp = $3`,
+            [authUser.id_user, `[REVERSA ADMIN DESDE ITS] ${motivoLimpio}`, edpRow.id_edp]
+          );
+
+          await client.query(
+            `INSERT INTO tcfg_reversa_documento_log (
+               tipo_documento, id_proyecto, id_its, id_edp, folio_documento,
+               nivel_reversa, estado_anterior, estado_nuevo, motivo,
+               id_user_ejecutor, nombre_ejecutor, email_ejecutor, codigo_fes_reversa, snapshot_firmas_prev
+             ) VALUES ($1, $2, $3, $4, $5, $6, $7, 'BORRADOR', $8, $9, $10, $11, $12, $13::jsonb)`,
+            [
+              'EDP',
+              idProyecto,
+              its.id_its,
+              edpRow.id_edp,
+              edpRow.numero_edp || `EDP-${edpRow.id_edp}`,
+              'ITS_CASCADE_EDP_A_BORRADOR',
+              estEdpPrev,
+              motivoLimpio,
+              authUser.id_user,
+              authUser.nombre_usuario,
+              authUser.email || null,
+              codigoFesEdp,
+              JSON.stringify(snapEdp)
+            ]
+          );
+
+          edpsReversados.push({
+            id_edp: Number(edpRow.id_edp),
+            numero_edp: edpRow.numero_edp,
+            estado_anterior: estEdpPrev,
+            estado_nuevo: 'BORRADOR'
+          });
+        }
+
+        if (edpsReversados.length > 0 && Number(proyecto.id_proyecto_estado) === 7) {
+          await client.query(
+            'UPDATE tpry_proyecto SET id_proyecto_estado = 6 WHERE id_proyecto = $1 AND id_proyecto_estado = 7',
+            [idProyecto]
+          );
+        }
+      }
+
+      // Capturar snapshot inmutable de las firmas FES previas del ITS
+      let firmasPreviasFlow = [];
+      let idFlow = its.id_flow;
+      if (idFlow) {
+        const prevSigRes = await client.query(
+          `SELECT f.id_fes, f.id_flow_stp, f.id_user, f.codigo_validacion, f.fecha_firma,
+                  f.aprueba_rechaza, f.observaciones, f.metodo_autenticacion,
+                  st.flow_tmpl_step_orden AS paso_orden,
+                  COALESCE(u.name_frst || ' ' || u.apellido_pat, u.email) AS nombre_firmante,
+                  u.email AS email_firmante, u.rut AS rut_firmante
+           FROM tfes_signatures f
+           LEFT JOIN tflw_flow_steps st ON f.id_flow_stp = st.id_flow_stp
+           LEFT JOIN tsec_users u ON f.id_user = u.id_user
+           WHERE f.id_flow = $1
+           ORDER BY f.id_fes ASC`,
+          [idFlow]
+        );
+        firmasPreviasFlow = prevSigRes.rows || [];
+      } else {
+        const flowIns = await client.query(
+          `INSERT INTO tflw_flows (id_survey, id_flow_tmpl, flow_tmpl_fase, fecha_creacion, fecha_inicio)
+           VALUES ($1, 90, 'EN PROCESO', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+           RETURNING id_flow`,
+          [its.id_its]
+        );
+        idFlow = flowIns.rows[0].id_flow;
+        const tmplSteps = await client.query(
+          'SELECT * FROM tflw_template_steps WHERE id_flow_tmpl = 90 ORDER BY flow_tmpl_step_orden ASC'
+        );
+        for (const st of tmplSteps.rows) {
+          await client.query(
+            `INSERT INTO tflw_flow_steps (
+               id_flow, id_flow_tmpl_step, flow_tmpl_step_orden, flow_tmpl_step_fase,
+               id_rol, flow_step_event, estado, flag_flow_fin
+             ) VALUES ($1, $2, $3, $4, $5, 'FIRMA_ITS', $6, $7)`,
+            [
+              idFlow,
+              st.id_flow_tmpl_step,
+              st.flow_tmpl_step_orden,
+              st.flow_tmpl_step_fase,
+              st.id_rol,
+              st.flow_tmpl_step_orden === 1 ? 'PENDIENTE' : 'EN ESPERA',
+              st.flag_flow_fin
+            ]
+          );
+        }
+      }
+
+      // Insertar evento REVERSA en tfes_signatures SIN borrar ninguna firma histórica previa
+      const uuidReversaFes = crypto.randomUUID();
+      await client.query(
+        `INSERT INTO tfes_signatures (
+           id_flow_stp, id_flow, id_user, codigo_validacion, observaciones,
+           aprueba_rechaza, metodo_autenticacion, estado_firma, fecha_firma
+         ) VALUES (NULL, $1, $2, $3, $4, 'REVERSA', 'PIN_FES_ADMIN', 'Reversado', CURRENT_TIMESTAMP)`,
+        [idFlow, authUser.id_user, uuidReversaFes, `[REVERSA ADMIN] ${motivoLimpio}`]
+      );
+
+      // Reabrir flujo tflw_flows y reiniciar pasos 1 -> 2 -> 3 en tflw_flow_steps
+      await client.query(
+        `UPDATE tflw_flows
+         SET flow_tmpl_fase = 'EN PROCESO',
+             fecha_cierre = NULL
+         WHERE id_flow = $1`,
+        [idFlow]
+      );
+
+      await client.query(
+        `UPDATE tflw_flow_steps
+         SET estado = CASE WHEN flow_tmpl_step_orden = 1 THEN 'PENDIENTE' ELSE 'EN ESPERA' END,
+             id_fes = NULL,
+             id_motivo_rechazo = NULL,
+             flow_step_obs = CASE WHEN flow_tmpl_step_orden = 1 THEN $2 ELSE NULL END,
+             fecha_event = CURRENT_TIMESTAMP
+         WHERE id_flow = $1`,
+        [idFlow, `[REVERSA ADMIN] ${motivoLimpio}`]
+      );
+
+      const nuevaVersion = Number(its.version || 1) + 1;
+      await client.query(
+        `UPDATE tits_informe_termino
+         SET estado_its = 'EN_CORRECCION',
+             id_flow = $1,
+             version = $2,
+             id_user_elaborado = NULL,
+             fecha_elaborado = NULL,
+             id_user_aprobado = NULL,
+             fecha_aprobado = NULL,
+             id_user_recibido = NULL,
+             fecha_recibido = NULL,
+             codigo_validacion_fes = NULL,
+             fecha_actualizacion = CURRENT_TIMESTAMP
+         WHERE id_its = $3`,
+        [idFlow, nuevaVersion, its.id_its]
+      );
+
+      if (Boolean(proyecto.archivado_biblioteca)) {
+        await client.query(
+          'UPDATE tpry_proyecto SET archivado_biblioteca = false WHERE id_proyecto = $1',
+          [idProyecto]
+        );
+      }
+
+      const codigoFesReversa = `FES-REV-ITS-${its.id_its}-${authUser.id_user}-${Date.now().toString(36).toUpperCase()}`;
+      const snapshotItsPrev = {
+        version_anterior: Number(its.version || 1),
+        version_nueva: nuevaVersion,
+        afectar_edp: afectarEdp,
+        edps_reversados: edpsReversados,
+        uuid_fes_signature: uuidReversaFes,
+        cabecera_firmas_prev: {
+          id_user_elaborado: its.id_user_elaborado || null,
+          fecha_elaborado: its.fecha_elaborado || null,
+          id_user_aprobado: its.id_user_aprobado || null,
+          fecha_aprobado: its.fecha_aprobado || null,
+          id_user_recibido: its.id_user_recibido || null,
+          fecha_recibido: its.fecha_recibido || null,
+          codigo_validacion_fes: its.codigo_validacion_fes || null
+        },
+        totales_prev: {
+          total_ingresos_facturables: Number(its.total_ingresos_facturables || 0),
+          total_costos_operacionales: Number(its.total_costos_operacionales || 0),
+          utilidad_bruta: Number(its.utilidad_bruta || 0),
+          margen_porcentaje: Number(its.margen_porcentaje || 0)
+        },
+        firmas_fes_flow: firmasPreviasFlow
+      };
+
+      const logInsRes = await client.query(
+        `INSERT INTO tcfg_reversa_documento_log (
+           tipo_documento, id_proyecto, id_its, id_edp, folio_documento,
+           nivel_reversa, estado_anterior, estado_nuevo, motivo,
+           id_user_ejecutor, nombre_ejecutor, email_ejecutor, codigo_fes_reversa, snapshot_firmas_prev
+         ) VALUES (
+           'ITS', $1, $2, NULL, $3,
+           $4, $5, 'EN_CORRECCION', $6,
+           $7, $8, $9, $10, $11::jsonb
+         ) RETURNING id_reversa`,
+        [
+          idProyecto,
+          its.id_its,
+          its.folio_its || `ITS-${its.id_its}`,
+          afectarEdp ? 'ITS_A_CORRECCION_CON_EDP' : 'ITS_A_CORRECCION_COSTOS_INTERNOS',
+          estadoAnterior,
+          motivoLimpio,
+          authUser.id_user,
+          authUser.nombre_usuario,
+          authUser.email || null,
+          codigoFesReversa,
+          JSON.stringify(snapshotItsPrev)
+        ]
+      );
+      const idReversaLog = logInsRes.rows[0]?.id_reversa;
+
+      // Resolver destinatarios de correo (Control de Gestión + Contabilidad) antes de cerrar conexión
+      const idsPrevios = [61, 65, 88, its.id_user_elaborado, its.id_user_recibido]
+        .map((n) => Number(n))
+        .filter((n) => !Number.isNaN(n) && n > 0);
+      const destRes = await client.query(
+        `SELECT DISTINCT LOWER(TRIM(u.email)) AS email
+         FROM tsec_users u
+         LEFT JOIN tsec_user_roles ur ON u.id_user = ur.id_user
+         WHERE COALESCE(u.activo, true) = true
+           AND u.email IS NOT NULL
+           AND u.email LIKE '%@%'
+           AND (
+             u.id_user = ANY($1::int[])
+             OR ur.id_rol IN (6, 33)
+             OR u.email ILIKE 'controlflota@%'
+             OR u.email ILIKE 'mseguel@%'
+             OR u.email ILIKE 'crain@%'
+           )`,
+        [idsPrevios]
+      );
+
+      await client.query('COMMIT');
+      txStarted = false;
+
+      // Notificación exclusiva SOLO CORREO (PROHIBIDO WhatsApp)
+      try {
+        const paraSet = new Set([
+          'controlflota@arriendosanpablo.cl',
+          'mseguel@arriendosanpablo.cl'
+        ]);
+        for (const r of destRes.rows || []) {
+          if (r.email && r.email.includes('@')) paraSet.add(r.email);
+        }
+        const ccList = authUser.email && authUser.email.includes('@') && !paraSet.has(authUser.email)
+          ? [authUser.email]
+          : [];
+        const deepLinkIts = notificacionService.construirDeepLink({
+          tipoApp: 'WEB',
+          ruta: 'crm',
+          params: { id_proyecto: idProyecto, subtab: 'liquidacion', paso: 'its' }
+        });
+
+        const mailRes = await notificacionService.despacharEmailSmtp({
+          para: Array.from(paraSet),
+          cc: ccList,
+          asunto: `[GSP REVERSA FES] ITS ${its.folio_its} reabierto a Corrección (${proyecto.codi_proyecto})`,
+          titulo: `ITS Reversado a Corrección: ${its.folio_its}`,
+          subtitulo: `Ejecutado con PIN FES por Administrador: ${authUser.nombre_usuario}`,
+          contenido: `
+            <p>El Informe de Término de Servicio <strong>${its.folio_its}</strong> de la OT <strong>${proyecto.codi_proyecto}</strong> (Cliente: <strong>${proyecto.cliente_nombre}</strong>) ha sido reversado de forma controlada para ajuste y re-firma.</p>
+            <div style="background:#fef3c7; border-left:4px solid #d97706; padding:12px; margin:14px 0; color:#78350f;">
+              <strong>Transición:</strong> ${estadoAnterior} &rarr; EN_CORRECCION (Versión v${nuevaVersion})<br/>
+              <strong>Alcance EDP:</strong> ${afectarEdp ? `Reabrió EDP(s) a BORRADOR (${edpsReversados.map((e) => e.numero_edp).join(', ') || 'Sin EDP activo'})` : 'Solo Costos Internos (EDP intacto)'}<br/>
+              <strong>Código FES Reversa:</strong> ${codigoFesReversa}<br/>
+              <strong>Motivo:</strong> ${motivoLimpio}
+            </div>
+            <p>Control de Gestión puede ingresar a editar los costos/antecedentes del ITS y reiniciar el circuito de 3 firmas FES.</p>
+          `,
+          botonTexto: 'ABRIR ITS EN CORRECCIÓN',
+          botonUrl: deepLinkIts
+        });
+
+        if (idReversaLog) {
+          await pool.query(
+            `UPDATE tcfg_reversa_documento_log
+             SET notificacion_correo_ok = $1,
+                 destinatarios_correo = $2
+             WHERE id_reversa = $3`,
+            [Boolean(mailRes?.success), Array.from(paraSet).join(', '), idReversaLog]
+          ).catch(() => {});
+        }
+      } catch (mailErr) {
+        console.warn('[ITS Reversa Mail] Error enviando notificación correo:', mailErr.message);
+      }
+
+      return res.status(200).json({
+        success: true,
+        message: `ITS ${its.folio_its} reversado a EN_CORRECCION exitosamente.`,
+        data: {
+          id_its: Number(its.id_its),
+          folio_its: its.folio_its,
+          version: nuevaVersion,
+          estado_anterior: estadoAnterior,
+          estado_nuevo: 'EN_CORRECCION',
+          codigo_fes_reversa: codigoFesReversa,
+          edps_reversados: edpsReversados
+        }
+      });
+    } catch (error) {
+      if (txStarted) {
+        await client.query('ROLLBACK').catch(() => {});
+      }
+      console.error('[ITS] Error en reversarITS:', error);
+      return res.status(500).json({
+        success: false,
+        message: 'Error interno al reversar el ITS',
+        error: error.message
+      });
+    } finally {
+      client.release();
+    }
   },
 
   sincronizarLiquidacionReportEnIts

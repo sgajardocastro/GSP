@@ -1,7 +1,7 @@
 # 📐 ESPECIFICACIÓN MAESTRA CANÓNICA UNIFICADA (SPEC-038 v3.0): CICLO INTEGRAL DE ESTADOS DE PAGO (EDP), CONCILIACIÓN MULTI-CORTE, DOSSIER PDF Y FACTURACIÓN DTE LAUDUS
 
 - **Documento Maestro:** `38_liquidacion_edp_y_facturacion_spec.md` (`SPEC-038`)
-- **Versión:** `v3.8.0` (Matriz Ejecutiva de Seguimiento Comercial Order-to-Cash, Despacho de EDP Visado al Mandante y Compuerta 4 Pilares de Archivo en Biblioteca — `INV-EDP-23` / `REQ-1216` — 04 de Diciembre de 2026)
+- **Versión:** `v3.9.0` (Reversión Controlada y Auditable de EDP e ITS con Candado Tributario DTE, RBAC Estricto `SOLO ADMIN`, PIN FES y Notificación `SOLO CORREO` — `INV-EDP-25` / `DEV-17` / `REQ-1242` — 11 de Diciembre de 2026)
 - **Estado:** **ÚNICA FUENTE DE VERDAD VIGENTE DEL DOMINIO EDP & FACTURACIÓN**
 - **Especificaciones Absorbidas y Depreciadas por este Documento:** `SPEC-013`, `SPEC-027` *(sección EDP)*, `SPEC-040`, `SPEC-057` *(secciones 3.5 y 3.6 EDP/Facturación)*, `SPEC-059`, `SPEC-062`, `SPEC-099` *(sección EDP)*, `SPEC-103`, `SPEC-126`, `SPEC-127`, `SPEC-139`, `SPEC-141`.
 - **Esquemas PostgreSQL:** `sch_leangsp` (`DEV`) / `sch_leangsp_prod` (`PROD`)
@@ -1088,6 +1088,7 @@ Anteriormente, `calcularSubtotalLinea` en `ModalCaratulaEDP.vue` agrupaba todas 
    - **Unidad de Piso Mínimo** (`Horas Diarias Minimas`, `Horas Mes Minimas`): conserva intacta la resolución por `horas_aplicadas`, `reports_validados` del equipo o `horas_facturables_totales`.
 2. **Eslabón 2 (API `POST /api/operaciones/edp/ajustes-tesoreria` — `estadoPagoController.js`):**
    - Al persistir `lineas_ajustadas` en `tedp_estado_pago_detalle`, si la unidad es de hora directa (`HORA` sin `MINIMA`/`MÍNIMA`/`DIARIA`/`MES`) y `cant > 0 && valU > 0`, el backend calcula deterministamente `sub = Math.round(cant * valU)` sin confiar ciegamente en un `monto_subtotal` corrupto enviado por clientes cacheados.
+   - **Ampliación DEV-23 (Caso `LDS-2612-00004` / `EDP-199-01`):** En edición manual (`_tarifaEditada === true`, `modoAjusteTesoreria === true` o `edicion_manual_lineas === true`) **toda unidad horaria** (`HORA` / `HRS`, incluidas `Horas Diarias Minimas`, `Hrs Diarias Min.`, `Horas Mes Minimas`, `Hrs Mes Min.`) calcula `monto_subtotal = Math.round(cantidad × valorUnitario)`, excluyendo únicamente `TRASLADO`, `FLETE`, `VALOR FIJO`/`SUMA ALZADA`, `MENSUAL` y `DIARIO` puro. Queda prohibido sustituir la `cantidad` digitada por `horas_aplicadas` o `horas_facturables_totales`. El bloque "Unidad de Piso Mínimo" anterior aplica solo a líneas NO editadas manualmente. El PDF (`edpPdfService.js`) imprime `HORA`/`HRS` como `N.N hrs`.
 3. **Eslabón 3 (BD PostgreSQL):** Persistencia exacta en `tedp_estado_pago_detalle.monto_subtotal` y cuadratura en `tedp_estado_pago` (`monto_subtotal_base`, `monto_neto`, `monto_iva`, `monto_total`).
 4. **Eslabón 4 y 5 (Consola Web y PDF `edpPdfService.js`):** Reflejo 1:1 de `tedp_estado_pago_detalle`.
 
@@ -1301,3 +1302,145 @@ ALTER TABLE tpry_proyecto
   - En `getPerspectivaContabilidad`, cuando `tieneFiltroFecha` está activo (`fecha_desde` y/o `fecha_hasta`), la consulta a `tits_jornada_detalle` (`jornadasPorItsMap`) filtra estrictamente `j.fecha::date` dentro de `[fecha_desde, fecha_hasta]`. Además, si un proyecto entra al período únicamente por emisión de EDP o DTE (`totalReports === 0 && !itsEnPeriodo`), se entrega `itsRow: null` e `itsJornadas: []` a `conciliarEdpProyectoCanonica` (y `itsRow: null` si `!itsEnPeriodo` aunque existan reports en el mes) para impedir que jornadas o ITS de meses previos inflen `montoDevengadoReports` ni el KPI `2. Devengado`.
 - **Verificación Criptográfica Estricta en `resolverUsuarioSolicitantePdf` (`REQ-1241` / `H-02`):**
   - Toda validación de identidad para `?preview_borrador=1`, despacho de EDP y RBAC de `getPerspectivaContabilidad` delega en `authMiddleware.verificarUsuarioJwtRequest(..., { permitirQueryToken: true })` (`decryptToken` + `jwt.verify`), prohibiendo cualquier fallback a `jwt.decode` sin verificación de firma.
+
+---
+
+## 16. KPIs y Gráficos de Barras de Magnitud de Facturación Pendiente en Dashboard Ejecutivo BI (`DEV-19` / `REQ-1242`)
+
+- **Objetivo de Negocio:** Incorporar en el Dashboard Ejecutivo BI (`Dashboard.vue` / `GET /api/operaciones/dashboard/ejecutivo`) la visibilidad directa en magnitudes (`$` CLP Neto y cantidad de OTs) de lo **Pendiente por Facturar**, separado en las dos categorías operativas del reporte Excel de Contabilidad (`GSP_Contabilidad_Procesos_*.xlsx`):
+  1. **`LISTO_FACTURAR` ("Listo para Facturar"):** Servicios adjudicados con saldo pendiente por facturar `> 0` en el rango `[desde, hasta]` que cuentan con Orden de Compra (`tiene_oc = true`) o no requieren OC/HES (`requiere_oc_hes = false`).
+  2. **`ESPERANDO_OC` ("A la Espera de Orden de Compra"):** Servicios adjudicados con saldo pendiente por facturar `> 0` en el rango `[desde, hasta]` cuyo cliente exige OC/HES (`requiere_oc_hes = true`) y aún no registran OC (`tiene_oc = false`).
+- **Invariantes Obligatorios (`INV-EDP-25`):**
+  1. **Obediencia Estricta al Corte Temporal `[desde, hasta]`:** Todo cálculo de pendiente por facturar en `dashboardEjecutivoController.getDashboardEjecutivo` filtra estrictamente por `[desde, hasta]`, `id_empresa` e `incluir_internos`, excluyendo cotizaciones no adjudicadas (`id_proyecto_estado < 3`), proyectos cancelados/desestimados (`>= 99`, `motivo_desestimacion`, `razon_no_asignada`), proyectos archivados en Biblioteca (`archivado_biblioteca = true`) y servicios compensados (`CERRADO_INTERNO`).
+  2. **Lectura SSOT de OC Mandante:** La existencia y obligatoriedad de OC del cliente se evalúa desde `tpry_proyecto.json_field` (`ordenes_compra`, `crm_v1.ordenes_compra`, `oc_v1.numero_oc`, `crm_v1.requiere_oc_hes ?? datos_generales.requiere_oc_hes`), prohibiéndose cruzar con `tcmp_orden_compra` (tabla exclusiva de OCs a proveedores).
+  3. **Representación Visual de Magnitudes (Prohibición de Gráfico de Torta):** En `Dashboard.vue` (Highcharts 12), la apertura de facturación pendiente se representa exclusivamente mediante gráficos de barras/columnas cuantitativas (`column` por categoría global/filtrada y `bar` agrupado por Ejecutivo Comercial), complementados por la tarjeta KPI `4. Pendiente Facturar` en Pulso Global y las columnas `Espera OC` y `Listo Facturar` en la tabla de detalle por ejecutivo.
+
+---
+
+## 16. Reversión Controlada y Auditable de EDP y Desvinculación Gobernada de DTE (`DEV-17` / `REQ-1242` — `INV-EDP-25`)
+
+- **Estado:** ESPECIFICADO PARA EJECUCIÓN EN `DEV` (Rama `feature/etapa2a-vinculo-cotizador`).
+- **Decisiones de Negocio Validadas (Jorge Ponce — 10-Dic-2026):**
+  1. **Perfiles Autorizados para Reversar:** **`SOLO ADMIN`** (exclusivamente perfil Administrador; se excluyen Gerencia, Contabilidad, Control de Gestión y Jefatura de Operaciones).
+  2. **Desacople ITS / EDP:** **`OK`** (reversar ITS por costos internos mantiene intacto el EDP por defecto; ver `SPEC-046 §15`).
+  3. **Notificación Automática:** **`SOLO CORREO`** (correo electrónico SMTP a Control de Gestión y Contabilidad con el motivo; **prohibido despachar WhatsApp**).
+
+---
+
+### 16.1. Invariante `INV-EDP-25`: Reglas de Reversión Controlada de EDP y Candado Tributario Estricto
+
+1. **RBAC Estricto (`SOLO ADMIN` con JWT Criptográfico):**
+   - Solo un usuario autenticado vía `authMiddleware.verificarUsuarioJwtRequest(req, client)` con `id_rol = 1` o `UPPER(TRIM(name_rol)) IN ('ADMIN', 'SUPER_ADMIN', 'ADMINISTRADOR', 'GSP_ADMIN')` en `tsec_user_roles`/`tsec_roles` puede ejecutar:
+     - `POST /api/operaciones/edp/:id_edp/reversar` (`reversarEdp`), y
+     - `DELETE /api/operaciones/edp/:id_edp/dte/:id_factura_dte` cuando el EDP ya estaba cerrado en `FACTURADO_CONFORME` con Firma 2 FES (`eliminarFacturaDteEdp`).
+   - Cualquier otro rol recibe **`HTTP 403 Forbidden` (`code: 'SOLO_ADMIN_AUTORIZADO'`)**.
+2. **Candado Tributario Estricto (Cero Reversa con DTE Activo):**
+   - **Jamás** se puede reversar un EDP mientras posea al menos `1` registro en `tedp_factura_dte` (`COUNT(*) > 0`) o un folio ERP histórico activo en `FACTURADO_CONFORME` (`folio_factura_erp IS NOT NULL AND folio_factura_erp <> 'SERVICIO INTERNO'`). El backend rechaza con **`HTTP 409 Conflict` (`code: 'CANDADO_TRIBUTARIO_DTE_ACTIVO'`)**.
+   - **Prevención de Deadlock tras Nota de Crédito / Factura Errónea:** Si un EDP ya cerrado en `FACTURADO_CONFORME` (con Firma 2 FES) tiene una factura errónea o anulada contablemente con Nota de Crédito, el perfil **`SOLO ADMIN`** dispone en la tabla de Facturas DTE de `ModalCaratulaEDP.vue` de la acción **`[ 🔓 Desvincular DTE (FES) ]`**, que exige **Motivo / N° Nota de Crédito obligatorio (`>= 10` caracteres) + PIN FES**, registra el snapshot completo de la factura en `tcfg_reversa_documento_log` (`tipo_documento = 'EDP_DTE'`, `nivel_reversa = 'DESVINCULAR_DTE_CERRADO'`), elimina el vínculo en `tedp_factura_dte`, retrocede `estado_edp` a `'EN_CONTABILIDAD'` (o `'FACTURACION_PARCIAL'` si quedan otras DTEs), baja `tpry_proyecto.id_proyecto_estado` de `7` a `6`, desmarca `archivado_biblioteca = false` y notifica por correo (`SOLO CORREO`) a Control de Gestión y Contabilidad. Una vez con `0` DTEs, queda habilitada la reversión del EDP (o la carga de la factura corregida).
+3. **Dos Niveles Permitidos de Reversión de EDP (cuando `total_dtes === 0`):**
+   - **Caso 1 — EDP en Contabilidad (solo Firma 1 de Control de Gestión, sin Firma 2, sin DTE; o `EMITIDO_INFORMATIVO`):**
+     - Único destino permitido: **`modo_reversa = 'A_BORRADOR'`** (`nivel_reversa = 'EDP_CONTA_A_BORRADOR'`).
+     - Efecto en `tedp_estado_pago`: `estado_edp = 'BORRADOR'`, `paso_actual = 1`, limpia columnas activas de Firma 1 (`id_user_firma_1 = NULL`, `fecha_firma_1 = NULL`, `codigo_fes_1 = NULL`, `obs_firma_1 = NULL`, `firma_1_analista = NULL`), limpia caché `id_doc_pdf_edp = NULL`, y deja constancia visible en `id_user_devolucion`, `fecha_devolucion = NOW()`, `motivo_devolucion = '[REVERSA ADMIN] ' + motivo`. Los reportes permanecen asignados al borrador para que Control de Gestión edite líneas/fechas/jornadas o lo anule con `anularBorradorEdp` liberando los días.
+   - **Caso 2 — EDP Aprobado por Contabilidad (con `id_user_firma_2 IS NOT NULL` o `firma_2_contabilidad IS NOT NULL`, sin DTE):**
+     - Permite al `ADMIN` elegir explícitamente entre:
+       1. **`modo_reversa = 'QUITAR_APROBACION_CONTA'`** (`nivel_reversa = 'EDP_QUITAR_APROBACION_CONTA'`): Quita únicamente la aprobación de Contabilidad (limpia `id_user_firma_2`, `fecha_firma_2`, `codigo_fes_2`, `obs_firma_2`, `firma_2_contabilidad`, `folio_factura_erp`, `fecha_facturacion_erp`, `archivo_factura_pdf_path`, `id_doc_pdf_edp = NULL`), mantiene intacta la Firma 1 de Control de Gestión y deja el EDP en **`estado_edp = 'EN_CONTABILIDAD'`** (`paso_actual = 2`).
+       2. **`modo_reversa = 'A_BORRADOR'`** (`nivel_reversa = 'EDP_APROBADO_A_BORRADOR'`): Devuelve el EDP completo a **`estado_edp = 'BORRADOR'`** (`paso_actual = 1`), limpiando Firma 1 y Firma 2 activas + `id_doc_pdf_edp = NULL` y registrando `motivo_devolucion = '[REVERSA ADMIN] ' + motivo`.
+4. **Auditoría Forense Inmutable y Preservación de Firmas Previas:**
+   - Antes de limpiar las columnas activas de `tedp_estado_pago`, se persiste obligatoriamente en `tcfg_reversa_documento_log` el objeto `snapshot_firmas_prev` con los datos íntegros de `firma_1` y `firma_2` (ID usuario, nombre, RUT, email, `codigo_fes`, `fecha_firma`, `observaciones`) y los montos (`monto_neto`, `monto_iva`, `monto_total`), garantizando trazabilidad histórica perpetua sin contaminar el PDF comercial cara al cliente mandante (`edpPdfService.js`).
+
+---
+
+### 16.2. Checklist de los 5 Eslabones E2E (`DEV-17` — Parte EDP & Modelo BD Compartido)
+
+#### Eslabón 1 — Captura en UI (`ModalCaratulaEDP.vue`)
+1. Definir `esSoloAdminReversa` evaluando estrictamente membresía exacta en `new Set(['ADMIN', 'SUPER_ADMIN', 'ADMINISTRADOR', 'GSP_ADMIN'])` sobre `currentUser.roles` / `name_rol` / `id_rol === 1` (sin coincidencias parciales `.includes('admin')` ni listas de IDs de Contabilidad/Gerencia).
+2. **Botón `[ ⏪ Reversar EDP ]`** en el footer y cabecera de hitos de `ModalCaratulaEDP.vue`:
+   - Visible únicamente cuando `esSoloAdminReversa && idEdpActivo && !['BORRADOR', 'ANULADO'].includes(estadoEdpActual)`.
+   - Si `facturasEdp.length > 0` (o existe folio ERP cerrado sin desvínculo): al pulsar o pasar el cursor informa el **Candado Tributario** y guía a desvincular primero la(s) Factura(s) DTE en la tabla inferior.
+   - Si `facturasEdp.length === 0`: abre submodal **`Reversión Controlada de EDP (FES Admin)`**:
+     - Si el EDP posee Firma 2 (`Boolean(flujoEdp?.firma_2_contabilidad || edpActivoObj?.id_user_firma_2)`), muestra selector de 2 niveles:
+       - `QUITAR_APROBACION_CONTA`: *"Quitar solo aprobación de Contabilidad (vuelve a EN_CONTABILIDAD conservando Firma 1)"*.
+       - `A_BORRADOR`: *"Devolver completo a BORRADOR para re-emisión o anulación por Control de Gestión"*.
+     - Si el EDP solo posee Firma 1 (`EN_CONTABILIDAD` o `EMITIDO_INFORMATIVO`), fija `modo_reversa = 'A_BORRADOR'`.
+     - Exige **`Motivo de la Reversión`** (`>= 10` caracteres) + **PIN FES de 4 dígitos** (hasheado con `sha256Hex`).
+3. **Desvinculación Gobernada de DTE en EDP Cerrado (`ModalCaratulaEDP.vue`):**
+   - En la tabla `Facturas DTE Cargadas en este EDP` (`L1363` y `L1387`), mostrar la columna `Acción` cuando `(!esFacturado && !soloLectura) || esSoloAdminReversa`.
+   - Si `esFacturado && esSoloAdminReversa`, el botón dice **`🔓 Desvincular (FES)`** y abre submodal que exige **`Motivo / N° Nota de Crédito`** (`>= 10` caracteres) + **PIN FES (4 dígitos)**, enviándolos en `DELETE /api/operaciones/edp/:id_edp/dte/:id_factura_dte` (`data: { motivo, pass_fes }`).
+
+#### Eslabón 2 — Contratos API (`estadoPagoRoutes.js`, `estadoPagoController.js`, `reportDiarioController.js`)
+1. **`POST /api/operaciones/edp/:id_edp/reversar`** (`estadoPagoController.reversarEdp`):
+   - **Request:** `{ "modo_reversa": "A_BORRADOR" | "QUITAR_APROBACION_CONTA", "motivo": "Texto >= 10 chars", "pass_fes": "<sha256_hex_64>" }`.
+   - **Response `200 OK`:** `{ "success": true, "message": "...", "data": { "id_edp": 49, "numero_edp": "EDP-035-01", "estado_anterior": "EN_CONTABILIDAD", "estado_nuevo": "BORRADOR", "modo_reversa": "A_BORRADOR", "codigo_fes_reversa": "FES-REV-EDP-49-...", "edp_flujo_v1": { ... } } }`.
+   - **Errores:** `400` (`MOTIVO_OBLIGATORIO` / `MODO_REVERSA_INVALIDO` / `PIN_NO_ENROLADO`), `401` (`NO_AUTENTICADO` / `PIN_FES_INCORRECTO`), `403` (`SOLO_ADMIN_AUTORIZADO`), `404` (`EDP_NO_ENCONTRADO`), `409` (`CANDADO_TRIBUTARIO_DTE_ACTIVO` / `EDP_YA_EN_BORRADOR` / `EDP_SIN_FIRMA_CONTABILIDAD`).
+2. **`DELETE /api/operaciones/edp/:id_edp/dte/:id_factura_dte`** (`estadoPagoController.eliminarFacturaDteEdp`):
+   - Si `edp.estado_edp === 'FACTURADO_CONFORME' && Boolean(edp.id_user_firma_2)`: exige JWT `SOLO ADMIN` (`403` para cualquier otro rol) + `motivo` (`>= 10` chars) + `pass_fes` válido (`400`/`401`), audita en `tcfg_reversa_documento_log` y despacha correo (`SOLO CORREO`).
+3. **`GET /api/operaciones/edp/proyecto/:id_proyecto/resumen`** (`reportDiarioController.getResumenEDP`):
+   - Incluye `historial_reversas: Array` con los eventos de `tcfg_reversa_documento_log` asociados a `edpActivo.id_edp` (o al `id_proyecto` para `EDP`/`EDP_DTE`).
+
+#### Eslabón 3 — Persistencia Relacional PostgreSQL (`ejecucion/bd/20261211_dev17_reversa_controlada_its_edp_dev.sql` & `schema.prisma`)
+Migración DDL 100% idempotente para `sch_leangsp` (`DEV`):
+```sql
+BEGIN;
+
+CREATE TABLE IF NOT EXISTS sch_leangsp.tcfg_reversa_documento_log (
+  id_reversa             BIGSERIAL PRIMARY KEY,
+  tipo_documento         VARCHAR(30) NOT NULL CHECK (tipo_documento IN ('ITS', 'EDP', 'EDP_DTE')),
+  id_proyecto            INTEGER NOT NULL REFERENCES sch_leangsp.tpry_proyecto(id_proyecto) ON DELETE RESTRICT,
+  id_its                 BIGINT NULL REFERENCES sch_leangsp.tits_informe_termino(id_its) ON DELETE SET NULL,
+  id_edp                 BIGINT NULL REFERENCES sch_leangsp.tedp_estado_pago(id_edp) ON DELETE SET NULL,
+  folio_documento        VARCHAR(80) NOT NULL,
+  nivel_reversa          VARCHAR(40) NOT NULL,
+  estado_anterior        VARCHAR(40) NOT NULL,
+  estado_nuevo           VARCHAR(40) NOT NULL,
+  motivo                 TEXT NOT NULL,
+  id_user_ejecutor       INTEGER NOT NULL REFERENCES sch_leangsp.tsec_users(id_user),
+  nombre_ejecutor        VARCHAR(180) NOT NULL,
+  email_ejecutor         VARCHAR(180) NULL,
+  codigo_fes_reversa     VARCHAR(100) NOT NULL,
+  snapshot_firmas_prev   JSONB NOT NULL DEFAULT '{}'::jsonb,
+  notificacion_correo_ok BOOLEAN NOT NULL DEFAULT false,
+  destinatarios_correo   TEXT NULL,
+  created_at             TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE INDEX IF NOT EXISTS idx_tcfg_reversa_doc_proy
+  ON sch_leangsp.tcfg_reversa_documento_log (id_proyecto, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_tcfg_reversa_doc_its
+  ON sch_leangsp.tcfg_reversa_documento_log (id_its, created_at DESC);
+
+CREATE INDEX IF NOT EXISTS idx_tcfg_reversa_doc_edp
+  ON sch_leangsp.tcfg_reversa_documento_log (id_edp, created_at DESC);
+
+COMMIT;
+```
+*(En el código JavaScript de `itsController.js`, `estadoPagoController.js` y `reportDiarioController.js`, todas las consultas SQL usan estrictamente `tcfg_reversa_documento_log` **sin prefijo de esquema** conforme al Artículo 5 de `AGENTS.md`).*
+
+#### Eslabón 4 — Visualización Interna en Consola Web (`ModalCaratulaEDP.vue`, `GestorOportunidades.vue`, `Torre.vue`, `PerspectivaContabilidad.vue`, `MatrizSeguimientoComercial.vue`)
+- Al volver un EDP a `BORRADOR`, `INV-EDP-12` oculta automáticamente el botón `PDF Oficial` (reactivando el candado `EDP_NO_VISADO`) y habilita de inmediato para Control de Gestión la edición de líneas, fechas, jornadas o el botón `Anular Borrador y Liberar Días`.
+- Al quitar solo la aprobación de Contabilidad (`EN_CONTABILIDAD`), se conserva `PDF Oficial` (porque mantiene Firma 1) y Contabilidad puede volver a revisar, devolver a Control de Gestión o re-aprobar con Firma 2.
+- En `ModalCaratulaEDP.vue`, debajo de las tarjetas de Hito 1 / Hito 2, si `edpData?.historial_reversas?.length > 0`, se renderiza un bloque colapsable/compacto **`📜 Historial Auditable de Reversiones FES (Uso Interno)`** mostrando fecha/hora, administrador ejecutor, transición de estado, código FES, firmas históricas respaldadas y motivo.
+
+#### Eslabón 5 — Salida en Documentos Oficiales PDF y Correo B2B (`SOLO CORREO`)
+- **PDF Oficial EDP (`edpPdfService.js`):** Refleja limpiamente las firmas activas vigentes (`id_user_firma_1`, `id_user_firma_2`) sin exponer notas internas de reversión administrativa al cliente mandante. Si el EDP volvió a `BORRADOR`, `GET /api/operaciones/edp/:id_edp/pdf` queda nuevamente protegido con `HTTP 403 EDP_NO_VISADO` salvo `?preview_borrador=1` para Control de Gestión / Contabilidad (`INV-EDP-12`).
+- **Correo Automático (`notificacionService.despacharEmailSmtp` — `SOLO CORREO`, CERO WhatsApp):**
+  - Se envía a **Control de Gestión** (`controlflota@arriendosanpablo.cl` / `id_user = 65` + firmante Hito 1 previo) y **Contabilidad** (`mseguel@arriendosanpablo.cl` / `id_user = 61`, `crain@arriendosanpablo.cl` / `id_user = 88` + firmante Hito 2 previo), con `cc` al Administrador ejecutor, detallando folio EDP, OT, cliente, transición (`estado_anterior ➔ estado_nuevo`), motivo, código FES de reversa y botón con Deep Link a Torre de Control.
+
+---
+
+### 16.3. Guía de Ejecución Quirúrgica Paso a Paso para Agente Ejecutor (`DEV-17` / `REQ-1242` — Zero Ambiguity)
+
+> **REGLAS INVIOLABLES PARA EL AGENTE EJECUTOR (`LOW` / `FLASH`):**
+> 1. **PROHIBICIÓN ABSOLUTA DE EMOJI:** Jamás escribas el emoji de grúa de construcción en ningún archivo `.vue`, `.js`, `.sql`, `.md`, comentario ni commit.
+> 2. **CERO ESQUEMAS HARDCODEADOS EN JS:** En ningún controlador/modelo `.js` escribas `sch_leangsp.` ni `sch_leangsp_prod.`. El pool resuelve `search_path` automáticamente.
+> 3. **CERO CONFIANZA EN `req.body.id_user` PARA RBAC/PIN:** Resuelve siempre el usuario autenticado con `const { verificarUsuarioJwtRequest } = require('../middleware/authMiddleware');` y valida `pass_hash_fes` contra `usuarioJwt.id_user`.
+> 4. **NOTIFICACIÓN `SOLO CORREO`:** Usa exclusivamente `notificacionService.despacharEmailSmtp(...)`. Queda **prohibido** invocar `despacharWhatsAppHttp` o pasar `'WHATSAPP'` en `canales`.
+> 5. **SOLO AMBIENTE `DEV` y SIN BACKEND LOCAL:** No modifiques `.env.production`, no toques `sch_leangsp_prod`, y **nunca** ejecutes `npm start` / `npm run dev` del backend en Windows local.
+
+| Paquete | Alcance Exacto de Archivos Autorizados | Instrucciones Quirúrgicas Paso a Paso y Verificación Determinista |
+| :--- | :--- | :--- |
+| **`WP-1` (BD DEV)** | `ejecucion/bd/20261211_dev17_reversa_controlada_its_edp_dev.sql` *(nuevo)*,<br>`ejecucion/bd/prisma/schema.prisma` | **1.1:** Crear el archivo SQL idempotente con la tabla `sch_leangsp.tcfg_reversa_documento_log` y sus 3 índices (`SPEC-038 §16.2` Eslabón 3).<br>**1.2:** Agregar el modelo `tcfg_reversa_documento_log` en `ejecucion/bd/prisma/schema.prisma`.<br>**1.3:** Ejecutar la migración únicamente contra la BD `DEV` (`sch_leangsp`) y verificar con `SELECT to_regclass('sch_leangsp.tcfg_reversa_documento_log');` que retorne `'tcfg_reversa_documento_log'`. |
+| **`WP-2` (Backend ITS & EDP)** | `ejecucion/backend_remoto/src/routes/itsRoutes.js`,<br>`ejecucion/backend_remoto/src/controllers/itsController.js`,<br>`ejecucion/backend_remoto/src/services/itsPdfService.js`,<br>`ejecucion/backend_remoto/src/routes/estadoPagoRoutes.js`,<br>`ejecucion/backend_remoto/src/controllers/estadoPagoController.js`,<br>`ejecucion/backend_remoto/src/controllers/reportDiarioController.js` | **2.1 (`itsRoutes.js`):** Antes de `router.get('/:id_proyecto', ...)` (`L18`), registrar `router.post('/reversar', itsController.reversarITS);` y `router.post('/:id_proyecto/reversar', itsController.reversarITS);`.<br>**2.2 (`itsController.js`):**<br>- Importar `{ verificarUsuarioJwtRequest } = require('../middleware/authMiddleware')` y definir helper `esUsuarioSoloAdmin(u)` (`id_rol === 1` o `rolesNames` en `['ADMIN','SUPER_ADMIN','ADMINISTRADOR','GSP_ADMIN']`).<br>- En `getITS` (`L1567` y `L2800`), incluir `'EN_CORRECCION'` junto a `'BORRADOR'` y `'BORRADOR_INCREMENTAL'`.<br>- En `guardarITS` (`L3067`), consultar `estado_its` actual cuando `idIts` existe; si `UPPER(estado_its) IN ('CONCLUIDO','APROBADO','RECIBIDO_CONTABILIDAD')`, hacer `ROLLBACK` y responder `409` (`code: 'ITS_CONCLUIDO_INMUTABLE'`).<br>- En `getFlujoITS` (`L4740`), consultar `tcfg_reversa_documento_log WHERE id_its = $1 ORDER BY created_at DESC` (con `try/catch` seguro) y los EDPs activos `DE_COBRO` de `id_proyecto` con conteo de `tedp_factura_dte`, retornando `historial_reversas` y `resumen_edp_reversa: { tiene_edp_activo, edps_activos, bloqueado_por_dte }`.<br>- Implementar `reversarITS(req, res)` cumpliendo `INV-ITS-REV-01..05` (JWT `SOLO ADMIN`, motivo `>= 10` chars, SHA-256 PIN vs `tsec_users.pass_hash_fes`, desacople EDP por defecto `afectar_edp = false`, candado `409 EDP_CON_FACTURA_DTE` si `afectar_edp = true` con DTE, inserción `'REVERSA'` en `tfes_signatures` sin borrar firmas previas, reapertura de `tflw_flows`/`tflw_flow_steps`, reset de `tits_informe_termino` a `'EN_CORRECCION'` incrementando `version`, `archivado_biblioteca = false`, log en `tcfg_reversa_documento_log` y correo `SOLO CORREO` a Control de Gestión + Contabilidad).<br>**2.3 (`itsPdfService.js`):** En `L1210-1215`, detectar `const esReversa = ev.aprueba_rechaza === 'REVERSA';`, tratarlo con estilo de alerta (`esRechazo = ev.aprueba_rechaza === 'RECHAZA' || esReversa`) y etiqueta `'REVERSA ADMIN (FES)'`.<br>**2.4 (`estadoPagoRoutes.js` & `estadoPagoController.js` & `reportDiarioController.js`):**<br>- En `estadoPagoRoutes.js` (`L16`), registrar `router.post('/:id_edp/reversar', estadoPagoController.reversarEdp);`.<br>- En `estadoPagoController.js`, implementar `exports.reversarEdp` cumpliendo `INV-EDP-25` (JWT `SOLO ADMIN`, motivo `>= 10` chars, PIN FES, candado `409 CANDADO_TRIBUTARIO_DTE_ACTIVO` si hay filas en `tedp_factura_dte` o folio ERP cerrado, soporte de `'QUITAR_APROBACION_CONTA'` ➔ `'EN_CONTABILIDAD'` y `'A_BORRADOR'` ➔ `'BORRADOR'`, baja de `id_proyecto_estado` `7 -> 6`, `archivado_biblioteca = false`, snapshot completo en `tcfg_reversa_documento_log` y correo `SOLO CORREO` a Control de Gestión + Contabilidad).<br>- En `eliminarFacturaDteEdp` (`L4721`), cuando `edp.estado_edp === 'FACTURADO_CONFORME' && Boolean(edp.id_user_firma_2)`, permitirlo **únicamente** si `verificarUsuarioJwtRequest` es `SOLO ADMIN` y provee `motivo` (`>= 10` chars) + `pass_fes` válido (`403`/`400`/`401` en caso contrario), registrando `tipo_documento = 'EDP_DTE'` en `tcfg_reversa_documento_log`, `archivado_biblioteca = false` y correo `SOLO CORREO`.<br>- En `reportDiarioController.getResumenEDP` (`L5560`), consultar `tcfg_reversa_documento_log` para `edpActivo.id_edp` (en `try/catch`) y exponer `historial_reversas` en el JSON de respuesta.<br>**Verificación dura `WP-2`:** `node --check` en los 6 archivos `.js` = `exit 0`; `Select-String "sch_leangsp"` en los 6 archivos = `0` coincidencias; `Select-String "WHATSAPP"` en las funciones nuevas = `0` coincidencias. |
+| **`WP-3` (Frontend Vue 3)** | `ejecucion/frontend/src/components/Operaciones/ModalITS.vue`,<br>`ejecucion/frontend/src/components/Operaciones/ModalCaratulaEDP.vue`,<br>`ejecucion/frontend/src/views/CRM/GestorOportunidades.vue` | **3.1 (`ModalITS.vue`):**<br>- Crear `computed` `esSoloAdminReversa` e `itsPuedeReversarse` (`esSoloAdminReversa && ['CONCLUIDO','APROBADO','RECIBIDO_CONTABILIDAD'].includes(estadoUpper)`, sin depender de `props.readonly`).<br>- Renderizar botón `[ ⏪ Reversar ITS a Corrección ]` en `<header>` y en `<aside>` (bajo tarjeta de ITS formalizado), más bloque compacto de `flujoData.historial_reversas` si tiene registros.<br>- Agregar modal `mostrarModalReversaIts` con selector `afectar_edp` (`false` por defecto; opción `true` bloqueada si `flujoData.resumen_edp_reversa?.bloqueado_por_dte`), `motivo` (`minlength=10`) y 4 cajas `PIN FES`, invocando `POST /operaciones/its/${resolvedIdProyecto}/reversar`, recargando datos/flujo y emitiendo `emit('actualizado', { estado_its: 'EN_CORRECCION' })`.<br>**3.2 (`GestorOportunidades.vue`):**<br>- En el `<ModalITS>` inline (`L3945-3952`), asegurar que `@actualizado` invoque un handler `onItsActualizadoKanban` que actualice `itsEstadoActual.value` (recargando `/operaciones/its/${activeProjectId}` + `cargarResumenEDP`) para que `:readonly="itsEstadoActual === 'CONCLUIDO'"` pase inmediatamente a `false` tras reversar.<br>**3.3 (`ModalCaratulaEDP.vue`):**<br>- Crear `computed` `esSoloAdminReversa` y `puedeReversarEdpAdmin` (`esSoloAdminReversa && idEdpActivo && !['BORRADOR','ANULADO'].includes(estadoEdpActual)`).<br>- Renderizar botón `[ ⏪ Reversar EDP ]` en el footer y en el bloque de Hitos FES, más panel `📜 Historial Auditable de Reversiones FES` cuando `edpData?.historial_reversas?.length > 0`.<br>- Si `facturasEdp.length > 0`, mostrar en el modal de reversa el aviso de **Candado Tributario** bloqueante, y en la tabla de `facturasEdp` (`L1363, L1387`) habilitar para `esSoloAdminReversa` (aun cuando `esFacturado === true`) el botón `🔓 Desvincular (FES)` con submodal de `Motivo / N° Nota de Crédito` + `PIN FES` contra `DELETE /operaciones/edp/${idEdp}/dte/${id_factura_dte}`.<br>- Si `facturasEdp.length === 0`, permitir elegir `QUITAR_APROBACION_CONTA` o `A_BORRADOR` (cuando tiene Firma 2) o `A_BORRADOR` (cuando solo tiene Firma 1), exigir `motivo` (`>= 10` chars) + `PIN FES` (`sha256Hex`), invocar `POST /operaciones/edp/${idEdp}/reversar` y emitir `emit('edp-actualizado')`.<br>**Verificación dura `WP-3`:** `npm run build:dev` en `ejecucion/frontend` = `exit 0` con `0` errores. |
+| **`WP-4` (Release Gate & QA E2E)** | `Gestión/tareas.md`,<br>`ejecucion/frontend/package.json`,<br>`ejecucion/backend_remoto/package.json`,<br>`RELEASE_LOG.md`,<br>`QA/REQ-1242_DEV17_Reversa_Controlada_ITS_EDP_DEV/` | **4.1:** Verificar último `REQ-XXXX` en `Gestión/tareas.md` (asignar siguiente correlativo libre, ej. `REQ-1242`), incrementar versión patch en `package.json` (Frontend y Backend), registrar release en `RELEASE_LOG.md`, desplegar en `DEV` (`PM2 ID 10` + `deploy_web_now.js`) y sincronizar `sch_leangsp.tcfg_backlog` y `tcfg_releases`.<br>**4.2 (Certificación QA Independiente `qa-business-specialist`):**<br>- **`TC-01 (RBAC Estricto SOLO ADMIN):`** Usuarios de Contabilidad (`id_user = 61`), Control de Gestión (`id_user = 65`), Comercial y Operaciones reciben `HTTP 403 SOLO_ADMIN_AUTORIZADO` en `reversarITS`, `reversarEdp` y desvínculo DTE cerrado, y no ven los botones en UI.<br>- **`TC-02 (Reversa ITS Costos Internos — Desacople EDP):`** Admin reversa ITS `CONCLUIDO` con `afectar_edp = false` + motivo + PIN FES ➔ `estado_its = 'EN_CORRECCION'`, `tfes_signatures` conserva las 3 firmas previas + 1 fila `'REVERSA'`, `candado_costos_its` se desbloquea, el EDP asociado permanece intacto y se registra correo SMTP (`0` WhatsApp).<br>- **`TC-03 (Candado Tributario EDP & ITS con DTE):`** Intentar `reversarEdp` (o `reversarITS` con `afectar_edp = true`) sobre un EDP con fila en `tedp_factura_dte` responde `HTTP 409` sin mutar BD.<br>- **`TC-04 (Desvínculo DTE Admin FES + Reversa EDP 2 Niveles):`** Admin desvincula DTE con motivo NC + PIN FES (`0` DTEs restantes), ejecuta Nivel 1 (`QUITAR_APROBACION_CONTA` ➔ `EN_CONTABILIDAD` conservando Firma 1) y luego Nivel 2 (`A_BORRADOR` ➔ `BORRADOR`, bloqueando `PDF Oficial` según `INV-EDP-12`), verificando `tcfg_reversa_documento_log.snapshot_firmas_prev` y registro de correo SMTP (`0` WhatsApp). |
+

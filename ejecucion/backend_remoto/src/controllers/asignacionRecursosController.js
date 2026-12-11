@@ -1,5 +1,6 @@
 const pool = require('../config/postgresPool');
 const { esProyectoRental } = require('../services/motorValorizacionService');
+const { registrarHitoProceso } = require('../services/biDataWarehouseService');
 
 function normalizarFechaPlan(val, defectoStr, horaDefecto = '08:00:00') {
     if (!val) return defectoStr;
@@ -220,6 +221,13 @@ const crearAsignacionPersona = async (req, res) => {
                 RETURNING *`,
                 [id, id_user, eqId, rol_asignado, ord, fecha_plan_ini, fecha_plan_fin, turnos_plan, horas_plan, estado_real || 'PROGRAMADO', id_user_creacion, observaciones]
             );
+            await registrarHitoProceso(pool, {
+                id_proyecto: id,
+                codigo_hito: 'PRIMER_RECURSO_ASIGNADO',
+                id_user: id_user_creacion || null,
+                metadatos: { tipo: 'PERSONA', id_user },
+                soloSiNoExiste: true
+            });
         }
         res.status(201).json(result.rows[0]);
     } catch (error) {
@@ -333,6 +341,13 @@ const crearAsignacionEquipo = async (req, res) => {
                 RETURNING *`,
                 [id, id_equipo, rol_equipo, seccion_asignacion || 'PRINCIPAL', genera_report_diario !== undefined ? genera_report_diario : true, fecha_plan_ini, fecha_plan_fin, turnos_plan, horas_plan, estado_real || 'PROGRAMADO', id_user_creacion, json_field || '{}', observaciones, uid_linea_comercial, rol_nodo || 'RAIZ']
             );
+            await registrarHitoProceso(pool, {
+                id_proyecto: id,
+                codigo_hito: 'PRIMER_RECURSO_ASIGNADO',
+                id_user: id_user_creacion || null,
+                metadatos: { tipo: 'EQUIPO', id_equipo },
+                soloSiNoExiste: true
+            });
         }
         res.status(201).json(result.rows[0]);
     } catch (error) {
@@ -956,6 +971,13 @@ const guardarAsignacionOperativa = async (req, res) => {
         }
 
         // 6. Avanzar estado del proyecto si confirmar_ot = true
+        await registrarHitoProceso(client, {
+            id_proyecto: idPry,
+            codigo_hito: 'PRIMER_RECURSO_ASIGNADO',
+            id_user: userId || null,
+            metadatos: { origen_guardado: 'guardarAsignacionOperacional' },
+            soloSiNoExiste: true
+        });
         if (confirmar_ot) {
             await client.query(`
                 UPDATE tpry_proyecto 
@@ -963,6 +985,14 @@ const guardarAsignacionOperativa = async (req, res) => {
                     fecha_modificacion = NOW()
                 WHERE id_proyecto = $1;
             `, [idPry]);
+            await registrarHitoProceso(client, {
+                id_proyecto: idPry,
+                codigo_hito: 'ASIGNACION_CONFIRMADA_E5',
+                estado_anterior: 4,
+                estado_nuevo: 5,
+                id_user: userId || null,
+                soloSiNoExiste: true
+            });
         }
 
         // 7. Purga definitiva de claves operativas zombis de json_field.ejecucion_v1 (SSOT Relacional) y persistencia de borradores ligeros sin equipo

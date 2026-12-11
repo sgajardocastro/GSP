@@ -112,3 +112,64 @@ Para evitar la contaminación de KPIs con acumulados históricos al consultar ra
 - **Tabla de Flota & Productividad:**
   - Columnas ordenables: `Equipo`, `Utilización %`, `Prod. $/hr (Tarifa Real)`, `Prod. $/día`, `Eficiencia Horas (Op vs Fact / Standby)`, `Producción Total`, `Costos (Operación + Mantención + Fijo)` y `Margen Neto`.
   - Modo Edición de Costos Fijos con recálculo optimista local sin recargar el servidor.
+
+---
+
+## 3. Data Warehouse O2C, Reloj Relacional de Hitos de Proceso y Exportación Excel BI Incremental para Power BI (`DEV-21` / `REQ-1243`)
+
+### 3.1 Propósito de Negocio y Reglas Invariantes BI (`INV-BI`)
+1. **`INV-BI-01` (Separación Estricta de Granularidad en 4 Hojas):** Para impedir duplicación de montos y distorsión estadística en Power BI, el libro Excel `.xlsx` separa rigurosamente las entidades en 4 hojas relacionales vinculadas por `id_proyecto` e `id_edp`:
+   - `00_Diccionario_BI`: Metadatos auto-documentados de versión, hoja, posición, columna, tipo de dato y regla de cálculo.
+   - `01_Negocios_O2C`: Grano estricto **`1 fila = 1 id_proyecto`** (análisis estadístico de tasas de conversión comercial, tiempos de ciclo por etapa BPM, SLA de asignación Operaciones, SLA promedio de revisión de reports, respuesta de Contabilidad y facturación).
+   - `02_EDP_Facturacion`: Grano estricto **`1 fila = 1 id_edp`** de cobro no anulado (trazabilidad por corte de Estado de Pago, condición OC y facturas DTE).
+   - `03_Reports_SLA`: Grano estricto **`1 fila = 1 id_reporte_avance`** operativo no anulado (trazabilidad diaria de cierre en terreno vs. validación PMO y cumplimiento SLA 13:00 hrs del día siguiente).
+2. **`INV-BI-02` (Contrato de Esquema Inmutable *Append-Only* `v1.0`):** Power BI vincula consultas Power Query (`M`) por nombre exacto y orden posicional. Queda terminantemente prohibido renombrar, eliminar, cambiar tipo o alterar la posición (`1..N`) de las columnas definidas en `SCHEMA_VERSION = '1.0'`. Toda nueva columna evolutiva deberá agregarse exclusivamente al final (derecha) incrementando la versión menor (`1.1`, `1.2`, etc.).
+3. **`INV-BI-03` (Unidad Uniforme de Tiempos de Ciclo):** Todos los indicadores de demora/duración entre hitos se expresan en **días corridos con 2 decimales** (`ROUND(EXTRACT(EPOCH FROM (ts_fin - ts_ini)) / 86400.0, 2)`), retornando `null` (celda vacía en Excel, nunca `0` falso) cuando el hito final aún no ocurre o cuando la diferencia fuese inválida.
+4. **`INV-BI-04` (Definición Canónica de *"Listo para Facturar"*):**
+   - Un Estado de Pago de cobro (`COALESCE(naturaleza_edp, 'DE_COBRO') = 'DE_COBRO'` y `COALESCE(estado_edp, '') <> 'ANULADO'`) entra al circuito contable al estamparse la Firma 1 de Control de Gestión (`fecha_firma_1 IS NOT NULL`).
+   - Si el negocio **NO requiere Orden de Compra** (`requiere_oc_hes = false` o `oc_v1.asumido_sin_oc = true`): `ts_listo_para_facturar = fecha_firma_1`.
+   - Si el negocio **SÍ requiere Orden de Compra** (`requiere_oc_hes = true` y no `asumido_sin_oc`):
+     - Con OC cargada (`tiene_oc = true`): `ts_listo_para_facturar = GREATEST(fecha_firma_1, ts_carga_oc)`.
+     - Sin OC cargada (`tiene_oc = false`): `ts_listo_para_facturar = NULL` (clasificado como `BLOQUEADO_ESPERANDO_OC`, sin imputar demora a Contabilidad).
+
+### 3.2 Los 5 Eslabones E2E (`DEV-21` / `REQ-1243`)
+
+1. **Eslabón 1 — Captura en UI y Sellado Transparente de Hitos:**
+   - **Cero fricción en formularios operativos:** Los usuarios comerciales, de operaciones, terreno y contabilidad continúan operando sus pantallas habituales (`GestorOportunidades.vue`, PWA, `Torre.vue`, `ModalCaratulaEDP.vue`, `PerspectivaContabilidad.vue`); el backend intercepta y sella automáticamente los timestamps de cambio de estado sin requerir inputs adicionales.
+   - **Acción de Exportación en `Dashboard.vue`:** Botón **`Exportar BI (.xlsx)`** en la cabecera superior del Dashboard Ejecutivo BI, accesible para perfiles con acceso al módulo Dashboard (`ADMIN`, Gerencia, Control de Gestión, Coordinación Operaciones, Comercial/Contabilidad según RBAC vigente), respetando `id_empresa` e `incluir_internos`, descargando por defecto el universo histórico completo de la empresa activa (`alcance=historico`, recomendado para Power BI) o permitiendo corte acotado cuando se solicite por parámetro.
+
+2. **Eslabón 2 — Contrato API:**
+   - **Endpoint:** `GET /api/operaciones/dashboard/exportar-bi-excel` (protegido con `verificarToken` en `dashboardEjecutivoRoutes.js`).
+   - **Query Params:**
+     - `id_empresa` (opcional, entero: filtra empresa emisora o todas si se omite).
+     - `incluir_internos` (opcional, `'true' | 'false'`, default `'false'`).
+     - `alcance` (opcional, `'historico' | 'periodo'`, default `'historico'`).
+     - `desde`, `hasta` (`YYYY-MM-DD`, aplicados cuando `alcance = 'periodo'`).
+   - **Respuesta:** Binario `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet` con header `Content-Disposition: attachment; filename="GSP_DataWarehouse_BI_v1.0_YYYY-MM-DD.xlsx"`.
+
+3. **Eslabón 3 — Persistencia Relacional PostgreSQL (`tpry_hito_proceso` — Cero Esquemas Hardcodeados):**
+   - **Tabla `tpry_hito_proceso`:**
+     - `id_hito BIGSERIAL PRIMARY KEY`
+     - `id_proyecto INTEGER NOT NULL REFERENCES tpry_proyecto(id_proyecto) ON DELETE CASCADE`
+     - `codigo_hito VARCHAR(50) NOT NULL` *(Catálogo: `OPORTUNIDAD_CREADA`, `COTIZACION_ENVIADA`, `HANDOFF_OPERACIONES_E3`, `VALIDACION_OPERACIONES_APROBADA_E4`, `PRIMER_RECURSO_ASIGNADO`, `ASIGNACION_CONFIRMADA_E5`, `DESPLAZAMIENTO_E6`, `EN_FAENA_E7`, `COMPLETADO_E8`, `CERRADA_NO_GANADA_E99`, `REVERSO_A_COTIZACION_E2`, `OC_CLIENTE_CARGADA`)*
+     - `estado_anterior INTEGER NULL`
+     - `estado_nuevo INTEGER NULL`
+     - `id_user INTEGER NULL`
+     - `origen VARCHAR(20) NOT NULL DEFAULT 'SISTEMA'` *(`'SISTEMA'` | `'BACKFILL'`)*
+     - `metadatos JSONB NOT NULL DEFAULT '{}'::jsonb`
+     - `fecha_hito TIMESTAMPTZ NOT NULL DEFAULT NOW()`
+   - **Puntos de Sellado Automático en Backend:**
+     - `proyectoModel.js` (`createProyecto`, `updateProyecto`): registra `OPORTUNIDAD_CREADA`, `COTIZACION_ENVIADA` cuando aumentan los eventos de envío, y el hito de transición cada vez que `final_id_proyecto_estado` difiere de `estadoDB` (`3`, `4`, `5`, `6`, `7`, `8`, `99`, o reverso a `2`).
+     - `asignacionRecursosController.js`: registra `PRIMER_RECURSO_ASIGNADO` al insertar el primer equipo o persona activa del proyecto y `ASIGNACION_CONFIRMADA_E5` cuando `confirmar_ot === true`.
+     - `estadoPagoController.js`: registra `OC_CLIENTE_CARGADA` al persistir una Orden de Compra en soporte documental.
+   - **Backfill Determinista Inicial (`20261211_dev21_datawarehouse_hitos_bi_dev.sql`):** Reconstruye de forma idempotente (`origen = 'BACKFILL'`) los hitos históricos de los proyectos existentes en `sch_leangsp` a partir de `tpry_proyecto.fecha_creacion`, `cotizaciones_historicas` / `tcot_historial_envio`, `MIN/MAX(fecha_creacion)` de `tpry_rel_equipo` y `tpry_rel_persona`, `tequ_log_desplazamiento`, `tedp_reporte_avance`, `oc_v1.fecha_registro` y `fecha_modificacion` para `id_proyecto_estado = 99`.
+
+4. **Eslabón 4 — Visualización Interna en Consola Web:**
+   - Disponible directamente en la barra de control superior de `Dashboard.vue` mediante el botón **`Exportar BI (.xlsx)`** con estado de carga reactivo (`Generando BI...`) y notificación de descarga limpia.
+
+5. **Eslabón 5 — Salida en Documento Oficial Excel `.xlsx` Multi-Hoja (`biDataWarehouseService.js`):**
+   - Generado en servidor mediante motor nativo OpenXML (`.xlsx`) con `zlib` de Node.js core (cero dependencias externas en servidor, cumpliendo Art. 2.6), encabezados fijos estilizados (`freezePane` + `autoFilter`), anchos de columna pre-ajustados (`<cols>`), tipos nativos numéricos (`t="n"`) para KPIs/montos (evitando números guardados como texto en Power BI), timestamps formateados en zona horaria `America/Santiago` (`YYYY-MM-DD HH:mm:ss`) y las 4 hojas congeladas bajo contrato `v1.0`:
+     - **`00_Diccionario_BI`** (10 columnas fijas).
+     - **`01_Negocios_O2C`** (68 columnas fijas en 5 bloques: Identificación/Dimensiones, Estado/Éxito/OC, Hitos Cronológicos BPM, KPIs de Ciclo en Días `2.50`, Volumetría/Montos CLP).
+     - **`02_EDP_Facturacion`** (34 columnas fijas por Estado de Pago y su ciclo de OC, respuesta Contabilidad y DTE).
+     - **`03_Reports_SLA`** (24 columnas fijas por Report Diario con demora de validación PMO y evaluación de SLA 13:00 hrs).
