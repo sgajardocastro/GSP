@@ -10,6 +10,7 @@ const {
   resolverPrincipalYModalidadOT,
   registrarShadowDiff
 } = require("../services/clasificadorLineasComercialesService");
+const { obtenerMatrizManiobraProyecto } = require("../services/visitaManiobraService");
 
 function esLineaRiggerFantasma(l) {
   if (!l || typeof l !== 'object') return false;
@@ -82,6 +83,8 @@ class ProyectoModel {
             'seccion_asignacion', re.seccion_asignacion,
             'genera_report_diario', re.genera_report_diario,
             'estado_real', re.estado_real,
+            'fecha_plan_ini', re.fecha_plan_ini,
+            'fecha_plan_fin', re.fecha_plan_fin,
             'patente', e.patente,
             'marca', e.marca,
             'modelo', e.modelo,
@@ -166,6 +169,8 @@ class ProyectoModel {
             'seccion_asignacion', re.seccion_asignacion,
             'genera_report_diario', re.genera_report_diario,
             'estado_real', re.estado_real,
+            'fecha_plan_ini', re.fecha_plan_ini,
+            'fecha_plan_fin', re.fecha_plan_fin,
             'patente', e.patente,
             'marca', e.marca,
             'modelo', e.modelo,
@@ -183,6 +188,45 @@ class ProyectoModel {
     try {
       const { rows } = await this.pool.query(query, [id_proyecto]);
       const prj = rows[0] || null;
+      if (prj) {
+        try {
+          prj.visita_maniobra_ssot = await obtenerMatrizManiobraProyecto(this.pool, id_proyecto);
+        } catch (errVis) {
+          console.warn(`[getProyectoById] No se pudo cargar visita_maniobra_ssot para proyecto ${id_proyecto}:`, errVis.message);
+          prj.visita_maniobra_ssot = { total_visitas: 0, visita_canonica: null, matriz: null };
+        }
+        try {
+          const vmRes = await this.pool.query(
+            `SELECT vm.*,
+                    pdf.name_doc_orig AS pdf_nombre,
+                    f1.name_doc_orig AS foto_1_nombre, f1.mimetype AS foto_1_mimetype,
+                    f2.name_doc_orig AS foto_2_nombre, f2.mimetype AS foto_2_mimetype,
+                    f3.name_doc_orig AS foto_3_nombre, f3.mimetype AS foto_3_mimetype
+             FROM tpry_visita_manual vm
+             LEFT JOIN tfmg_file pdf ON vm.id_doc_pdf = pdf.id_doc
+             LEFT JOIN tfmg_file f1 ON vm.id_doc_foto_1 = f1.id_doc
+             LEFT JOIN tfmg_file f2 ON vm.id_doc_foto_2 = f2.id_doc
+             LEFT JOIN tfmg_file f3 ON vm.id_doc_foto_3 = f3.id_doc
+             WHERE vm.id_proyecto = $1 AND vm.activo = true
+             ORDER BY vm.fecha_visita DESC, vm.id_visita_manual DESC`,
+            [id_proyecto]
+          );
+          prj.visitas_manuales = vmRes.rows.map((r) => {
+            const fotos = [];
+            if (r.id_doc_foto_1) fotos.push({ slot: 1, id_doc: r.id_doc_foto_1, nombre: r.foto_1_nombre || `Foto_1.jpg`, mimetype: r.foto_1_mimetype || 'image/jpeg', url: `/api/v1/storage/view/${r.id_doc_foto_1}` });
+            if (r.id_doc_foto_2) fotos.push({ slot: 2, id_doc: r.id_doc_foto_2, nombre: r.foto_2_nombre || `Foto_2.jpg`, mimetype: r.foto_2_mimetype || 'image/jpeg', url: `/api/v1/storage/view/${r.id_doc_foto_2}` });
+            if (r.id_doc_foto_3) fotos.push({ slot: 3, id_doc: r.id_doc_foto_3, nombre: r.foto_3_nombre || `Foto_3.jpg`, mimetype: r.foto_3_mimetype || 'image/jpeg', url: `/api/v1/storage/view/${r.id_doc_foto_3}` });
+            return {
+              ...r,
+              pdf_url: `/api/v1/storage/view/${r.id_doc_pdf}`,
+              fotos
+            };
+          });
+        } catch (errVm) {
+          console.warn(`[getProyectoById] No se pudo cargar visitas_manuales para proyecto ${id_proyecto}:`, errVm.message);
+          prj.visitas_manuales = [];
+        }
+      }
       return prj;
     } catch (error) {
       throw new Error(`Error al obtener proyecto: ${error.message}`);
@@ -358,6 +402,8 @@ class ProyectoModel {
       avance_plan_proyecto = null,
       objetivo_proyecto = null,
       observacion_proyecto = null,
+      observaciones_cotizacion = null,
+      comentario_interno_comercial = null,
       id_user_creacion = null, // 👈 estilo survey
       id_usuario_creacion = null,
       id_empresa = null,
@@ -390,9 +436,27 @@ class ProyectoModel {
       }
     }
 
+    const resolverFechasComerciales = (iniIn, finIn, crm = {}) => {
+      const lineasOp = Array.isArray(crm.lineas_operativas_vigentes) ? crm.lineas_operativas_vigentes : [];
+      const lineasCom = Array.isArray(crm.lineas_servicio) ? crm.lineas_servicio : [];
+      const primerLineaIni =
+        lineasOp.find(l => l?.fecha_plan_ini)?.fecha_plan_ini ||
+        lineasCom.find(l => l?.fecha_plan_ini)?.fecha_plan_ini ||
+        null;
+      const primerLineaFin =
+        lineasOp.find(l => l?.fecha_plan_fin)?.fecha_plan_fin ||
+        lineasCom.find(l => l?.fecha_plan_fin)?.fecha_plan_fin ||
+        null;
+      const ini = normalizarFechaCabecera(iniIn || crm.fecha_hora_inicio || crm.fecha_tentativa || primerLineaIni, '08:00:00');
+      let fin = normalizarFechaCabecera(finIn || crm.fecha_hora_termino || primerLineaFin || ini, '18:00:00');
+      if (ini && fin && fin.slice(0, 10) < ini.slice(0, 10)) {
+        fin = `${ini.slice(0, 10)} 18:00:00`;
+      }
+      return { ini, fin };
+    };
+
     const crmCreate = (parsedJsonCreate && parsedJsonCreate.crm_v1) || {};
-    const final_fecha_plan_ini = normalizarFechaCabecera(fecha_plan_ini || crmCreate.fecha_hora_inicio, '08:00:00');
-    const final_fecha_plan_fin = normalizarFechaCabecera(fecha_plan_fin || crmCreate.fecha_hora_termino || final_fecha_plan_ini, '18:00:00');
+    const { ini: final_fecha_plan_ini, fin: final_fecha_plan_fin } = resolverFechasComerciales(fecha_plan_ini, fecha_plan_fin, crmCreate);
 
     const query = `
       INSERT INTO tpry_proyecto (
@@ -412,6 +476,8 @@ class ProyectoModel {
         avance_plan_proyecto,
         objetivo_proyecto,
         observacion_proyecto,
+        observaciones_cotizacion,
+        comentario_interno_comercial,
         id_usuario_creacion,
         fecha_creacion,
         json_field
@@ -420,7 +486,7 @@ class ProyectoModel {
         $1, $2, $3, $4, $5,
         $6, $7, $8, $9, $10,
         $11, $12, $13, $14, $15,
-        $16, $17, NOW(), $18
+        $16, $17, $18, $19, NOW(), $20
       )
       RETURNING *;
     `;
@@ -442,6 +508,8 @@ class ProyectoModel {
       avance_plan_proyecto,
       objetivo_proyecto,
       observacion_proyecto,
+      observaciones_cotizacion,
+      comentario_interno_comercial,
       final_user_creacion,
       json_field_processed
     ];
@@ -520,6 +588,8 @@ class ProyectoModel {
       fecha_plan_fin = null,
       objetivo_proyecto = null,
       observacion_proyecto = null,
+      observaciones_cotizacion = undefined,
+      comentario_interno_comercial = undefined,
       json_field = null,
       id_user_modificacion = null,
       id_usuario_creacion = null,
@@ -883,8 +953,60 @@ class ProyectoModel {
         : json_field_processed;
     }
     const crmUpd = (parsedJsonUpd && parsedJsonUpd.crm_v1) || {};
-    const final_fecha_plan_ini_upd = normalizarFechaCabeceraUpd(fecha_plan_ini || (estadoDB < 5 ? crmUpd.fecha_hora_inicio : null), '08:00:00');
-    const final_fecha_plan_fin_upd = normalizarFechaCabeceraUpd(fecha_plan_fin || (estadoDB < 5 ? crmUpd.fecha_hora_termino : null), '18:00:00');
+    let final_fecha_plan_ini_upd = null;
+    let final_fecha_plan_fin_upd = null;
+    const estadoEfectivoUpd = Math.max(estadoDB, Number(final_id_proyecto_estado || 0));
+
+    let usoRangoRelacional = false;
+    if (estadoEfectivoUpd >= 5) {
+      try {
+        const rangoRel = await this.pool.query(`
+          SELECT MIN(fecha_plan_ini) AS min_ini,
+                 MAX(COALESCE(fecha_plan_fin, fecha_plan_ini)) AS max_fin
+          FROM tpry_rel_equipo
+          WHERE id_proyecto = $1
+            AND COALESCE(activo, true) = true
+            AND COALESCE(estado_real, 'PROGRAMADO') NOT IN ('CANCELADO', 'REEMPLAZADO')
+            AND fecha_plan_ini IS NOT NULL
+        `, [id_proyecto]);
+        if (rangoRel.rows[0]?.min_ini) {
+          const toYmdRel = (v) => v instanceof Date ? v.toISOString().slice(0, 10) : String(v).trim().slice(0, 10);
+          const minIniYmd = toYmdRel(rangoRel.rows[0].min_ini);
+          let maxFinYmd = toYmdRel(rangoRel.rows[0].max_fin || rangoRel.rows[0].min_ini);
+          if (maxFinYmd < minIniYmd) maxFinYmd = minIniYmd;
+          final_fecha_plan_ini_upd = `${minIniYmd} 08:00:00`;
+          final_fecha_plan_fin_upd = `${maxFinYmd} 18:00:00`;
+          usoRangoRelacional = true;
+        }
+      } catch (eRelDate) {
+        console.warn(`[updateProyecto] Aviso consultando rango relacional de fechas en #${id_proyecto}:`, eRelDate.message);
+      }
+    }
+
+    if (!usoRangoRelacional) {
+      const lineasUpdOp = Array.isArray(crmUpd.lineas_operativas_vigentes) ? crmUpd.lineas_operativas_vigentes : [];
+      const lineasUpdCom = Array.isArray(crmUpd.lineas_servicio) ? crmUpd.lineas_servicio : [];
+      const primerLineaIniUpd =
+        lineasUpdOp.find(l => l?.fecha_plan_ini)?.fecha_plan_ini ||
+        lineasUpdCom.find(l => l?.fecha_plan_ini)?.fecha_plan_ini ||
+        null;
+      const primerLineaFinUpd =
+        lineasUpdOp.find(l => l?.fecha_plan_fin)?.fecha_plan_fin ||
+        lineasUpdCom.find(l => l?.fecha_plan_fin)?.fecha_plan_fin ||
+        null;
+
+      final_fecha_plan_ini_upd = normalizarFechaCabeceraUpd(
+        fecha_plan_ini || (estadoDB < 5 ? (crmUpd.fecha_hora_inicio || crmUpd.fecha_tentativa || primerLineaIniUpd) : null),
+        '08:00:00'
+      );
+      final_fecha_plan_fin_upd = normalizarFechaCabeceraUpd(
+        fecha_plan_fin || (estadoDB < 5 ? (crmUpd.fecha_hora_termino || primerLineaFinUpd || final_fecha_plan_ini_upd) : null),
+        '18:00:00'
+      );
+      if (final_fecha_plan_ini_upd && final_fecha_plan_fin_upd && final_fecha_plan_fin_upd.slice(0, 10) < final_fecha_plan_ini_upd.slice(0, 10)) {
+        final_fecha_plan_fin_upd = `${final_fecha_plan_ini_upd.slice(0, 10)} 18:00:00`;
+      }
+    }
 
     const query = `
       UPDATE tpry_proyecto
@@ -897,9 +1019,15 @@ class ProyectoModel {
         id_proyecto_estado       = COALESCE($6, id_proyecto_estado),
         id_proyecto_tipo         = COALESCE($7, id_proyecto_tipo),
         fecha_plan_ini           = COALESCE($8, fecha_plan_ini),
-        fecha_plan_fin           = COALESCE($9, fecha_plan_fin),
+        fecha_plan_fin           = CASE
+          WHEN COALESCE($9, fecha_plan_fin, COALESCE($8, fecha_plan_ini)) < COALESCE($8, fecha_plan_ini)
+            THEN COALESCE($8, fecha_plan_ini)
+          ELSE COALESCE($9, fecha_plan_fin, COALESCE($8, fecha_plan_ini))
+        END,
         objetivo_proyecto        = COALESCE($10, objetivo_proyecto),
         observacion_proyecto     = COALESCE($11, observacion_proyecto),
+        observaciones_cotizacion = COALESCE($16, observaciones_cotizacion),
+        comentario_interno_comercial = COALESCE($17, comentario_interno_comercial),
         json_field               = COALESCE($12, json_field),
         id_usuario_modificacion  = COALESCE($13, id_usuario_modificacion),
         id_usuario_creacion      = COALESCE($15, id_usuario_creacion),
@@ -923,7 +1051,9 @@ class ProyectoModel {
       json_field_processed,
       id_user_modificacion,
       id_proyecto,
-      final_user_creacion
+      final_user_creacion,
+      observaciones_cotizacion !== undefined ? observaciones_cotizacion : null,
+      comentario_interno_comercial !== undefined ? comentario_interno_comercial : null
     ];
 
     try {
@@ -1480,8 +1610,14 @@ class ProyectoModel {
             </tr>
             <tr>
               <td class="info-label">Detalle del Servicio:</td>
-              <td class="info-value" colspan="3">${crm.detalle_servicio || crm.descripcion || p.objetivo_proyecto || p.observacion_proyecto || '—'}</td>
+              <td class="info-value" colspan="3" style="white-space: pre-wrap;">${crm.detalle_servicio || crm.descripcion || p.objetivo_proyecto || '—'}</td>
             </tr>
+            ${(p.observaciones_cotizacion || crm.observaciones_cotizacion) ? `
+            <tr>
+              <td class="info-label">Observaciones de Cotización:</td>
+              <td class="info-value" colspan="3" style="white-space: pre-wrap;">${String(p.observaciones_cotizacion ?? crm.observaciones_cotizacion).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</td>
+            </tr>
+            ` : ''}
             <tr>
               <td class="info-label">Tipo de Carga:</td>
               <td class="info-value">${crm.tipo_carga || '—'}</td>
@@ -2325,9 +2461,24 @@ class ProyectoModel {
         `;
       });
 
-      // Matriz de Aparejos
-      const aparejosRaw = ejec.aparejos_asignados_json || ejec.implementos_survey || ejec.aparejos_solicitados_json || crm.aparejos || [];
-      const aparejosJson = typeof aparejosRaw === 'string' ? JSON.parse(aparejosRaw) : aparejosRaw;
+      // Matriz SSOT de Maniobras & Aparejos desde Visita Técnica (Template 80)
+      let visitaManiobra = null;
+      try {
+        visitaManiobra = await obtenerMatrizManiobraProyecto(this.pool, id_proyecto);
+      } catch (errVm) {
+        console.warn('[generarOTVersion] Advertencia consultando visitaManiobraService:', errVm.message);
+      }
+      const mVis = visitaManiobra?.matriz || null;
+
+      // Matriz de Aparejos (Prioriza asignación OT; hereda SSOT desde Visita Técnica si está vacía)
+      const aparejosRawCand = ejec.aparejos_asignados_json || ejec.implementos_survey || ejec.aparejos_solicitados_json || crm.aparejos || [];
+      const aparejosCandParsed = typeof aparejosRawCand === 'string' ? JSON.parse(aparejosRawCand) : aparejosRawCand;
+      const tieneAparejosActivosCand = Array.isArray(aparejosCandParsed)
+        ? aparejosCandParsed.some(item => item && (item.requerido || (item.detalle && String(item.detalle).trim() !== '' && String(item.detalle).trim() !== '0')))
+        : (typeof aparejosCandParsed === 'object' && aparejosCandParsed !== null && Object.values(aparejosCandParsed).some(v => v && v !== '0' && v !== false));
+      const aparejosJson = tieneAparejosActivosCand
+        ? aparejosCandParsed
+        : ((mVis && Array.isArray(mVis.aparejos) && mVis.aparejos.some(a => a.requerido || a.detalle)) ? mVis.aparejos : aparejosCandParsed);
       let aparejosHtml = '';
       
       if (Array.isArray(aparejosJson) && aparejosJson.length > 0) {
@@ -2366,8 +2517,46 @@ class ProyectoModel {
 
       // Suministros & Logística
       const combMandante = crm.cliente_pone_combustible === true;
-      const descripcionServicioOT = crm.descripcion || crm.detalle_servicio || p.objetivo_proyecto || p.observacion_proyecto || 'Sin descripción comercial registrada.';
-      const observaciones = ejec.observaciones || crm.observaciones_cotizacion || 'Servicio sujeto a protocolo de seguridad y análisis seguro de trabajo (AST) en faena.';
+      const descripcionServicioOT = crm.descripcion || crm.detalle_servicio || p.objetivo_proyecto || 'Sin descripción técnica registrada.';
+      const obsVisitaStr = [mVis?.observaciones_aparejos, mVis?.recomendaciones_pactos].filter(Boolean).join(' | ');
+      const observaciones = ejec.observaciones || (obsVisitaStr ? `${obsVisitaStr}` : 'Servicio sujeto a protocolo de seguridad y análisis seguro de trabajo (AST) en faena.');
+
+      // Bloque HTML de Matriz Técnica de Maniobra & Condiciones de Terreno (Visita Técnica + Respaldo CRM)
+      const iz = mVis?.izaje_y_carga || {};
+      const eqVis = mVis?.equipo_y_dotacion || {};
+      const ter = mVis?.terreno_y_entorno || {};
+      const rut = mVis?.ruta_y_accesos || {};
+      const dimCrm = crm.dimensiones || {};
+      const dimVis = iz.dimensiones || {};
+      const dimL = dimVis.largo || dimCrm.largo || '';
+      const dimA = dimVis.ancho || dimCrm.ancho || '';
+      const dimH = dimVis.alto || dimCrm.alto || '';
+      const dimTexto = (dimL || dimA || dimH) ? `${dimL || '?'}m (L) × ${dimA || '?'}m (A) × ${dimH || '?'}m (H)` : (iz.volumen_carga || crm.volumen_carga || 'No especificado');
+      const tipoCargaOT = iz.tipo_carga || crm.tipo_carga || 'Por definir';
+      const pesoCargaOT = iz.peso_carga ? `${iz.peso_carga}` : (crm.peso_carga || 'Por definir');
+      const radiosOT = (iz.radio_min || iz.radio_max) ? `Mín ${iz.radio_min || '-'} m / Máx ${iz.radio_max || '-'} m` : (crm.radios_trabajo || 'Por definir');
+      const alturaOT = iz.altura_trabajo ? `${iz.altura_trabajo} m` : (crm.alturas_trabajo || 'Por definir');
+      const maniobraParts = [];
+      if (iz.tipo_maniobra) maniobraParts.push(iz.tipo_maniobra);
+      if (iz.es_tandem) maniobraParts.push(`Tándem: ${iz.es_tandem}`);
+      if (iz.tomas_izaje) maniobraParts.push(`Tomas de Izaje: ${iz.tomas_izaje}${iz.estado_tomas ? ` (${iz.estado_tomas})` : ''}`);
+      if (iz.forma_tomar_carga) maniobraParts.push(`Toma: ${iz.forma_tomar_carga}`);
+      if (iz.puntos_amarre) maniobraParts.push(`Amarre: ${iz.puntos_amarre}`);
+      const alertasTerreno = [];
+      if (ter.tipo_suelo) alertasTerreno.push(`Suelo: <strong>${ter.tipo_suelo}${ter.otro_tipo_suelo ? ' (' + ter.otro_tipo_suelo + ')' : ''}</strong>`);
+      if (ter.espacio_suficiente) alertasTerreno.push(`Espacio suficiente: <strong>${ter.espacio_suficiente}</strong>`);
+      if (ter.tendido_electrico_radio) alertasTerreno.push(`Tendido eléctrico en radio: <strong style="${String(ter.tendido_electrico_radio).toUpperCase() === 'SI' ? 'color:#b91c1c;' : ''}">${ter.tendido_electrico_radio}</strong>`);
+      if (ter.tuberias_subterraneas) alertasTerreno.push(`Tuberías subterráneas: <strong style="${String(ter.tuberias_subterraneas).toUpperCase() === 'SI' ? 'color:#b91c1c;' : ''}">${ter.tuberias_subterraneas}</strong>`);
+      if (ter.bases_estabilizadoras_ok) alertasTerreno.push(`Bases estándar OK: <strong>${ter.bases_estabilizadoras_ok}</strong>`);
+      if (ter.clima_condicionante) alertasTerreno.push(`Clima condicionante: <strong>${ter.clima_condicionante}</strong>`);
+      if (rut.desde || rut.hasta) alertasTerreno.push(`Ruta: <strong>${rut.desde || '-'} → ${rut.hasta || '-'}</strong>`);
+      if (rut.puentes_madera && String(rut.puentes_madera).toUpperCase() === 'SI') alertasTerreno.push(`Puentes madera: <strong style="color:#b91c1c;">SÍ (${rut.cant_puentes || '?'} / ${rut.dimensiones_puente || 'S/D'})</strong>`);
+      if (rut.cables_bajos && String(rut.cables_bajos).toUpperCase() === 'SI') alertasTerreno.push(`Cables bajos en ruta: <strong style="color:#b91c1c;">SÍ</strong>`);
+      if (rut.requiere_mejoramiento && String(rut.requiere_mejoramiento).toUpperCase() === 'SI') alertasTerreno.push(`Mejoramiento acceso: <strong style="color:#b91c1c;">REQUERIDO</strong>`);
+      if (rut.zona_roja && String(rut.zona_roja).toUpperCase() === 'SI') alertasTerreno.push(`Zona Roja: <strong style="color:#b91c1c;">SÍ</strong>`);
+      const fuenteVisitaLabel = mVis
+        ? `Visita Técnica #${mVis.meta.id_survey} (${mVis.meta.estado_srv} — ${mVis.meta.tecnico_nombre})`
+        : 'Antecedentes Comerciales (Sin Visita Técnica registrada)';
       const kmEstimadoOT = parseFloat((crm.distancia_km !== undefined ? crm.distancia_km : (crm.snapshot_comercial && crm.snapshot_comercial.distancia_km))) || (crm.incluye_flete ? 35 : 0);
       const esCaso5OT = Number(crm.tipo_caso) === 5 || crm.tipo_caso_glosa === 'ESPECIAL_MIXTO_LIBRE';
       const regimenOT = esCaso5OT ? 'ESPECIAL / PLATAFORMAS (Partidas Abiertas)' : (kmEstimadoOT <= 30 ? 'URBANO (≤ 30 km)' : 'RURAL (> 30 km)');
@@ -2518,8 +2707,47 @@ class ProyectoModel {
           </tbody>
         </table>
 
-        <!-- 5. MATRIZ DE APAREJOS & SUMINISTROS -->
-        <div class="section-title">5. Elementos de Izaje, Logística & Suministros</div>
+        <!-- 5. MATRIZ TÉCNICA DE MANIOBRA, CARGA & TERRENO -->
+        <div class="section-title">5. Matriz Técnica de Maniobra, Carga & Condiciones de Terreno <span style="font-size: 11px; font-weight: normal; color: #475569; text-transform: none;">(${fuenteVisitaLabel})</span></div>
+        <table class="info-grid">
+          <tr>
+            <td class="info-lbl">Tipo de Carga:</td>
+            <td class="info-val"><strong>${tipoCargaOT}</strong></td>
+            <td class="info-lbl">Peso de la Carga:</td>
+            <td class="info-val"><strong>${pesoCargaOT}</strong></td>
+          </tr>
+          <tr>
+            <td class="info-lbl">Dimensiones / Volumen:</td>
+            <td class="info-val">${dimTexto}</td>
+            <td class="info-lbl">Radios / Altura Trabajo:</td>
+            <td class="info-val">${radiosOT} &nbsp;|&nbsp; Alt: ${alturaOT}</td>
+          </tr>
+          ${(eqVis.equipo_sugerido || eqVis.requiere_rigger) ? `
+          <tr>
+            <td class="info-lbl">Equipo Sugerido (Visita):</td>
+            <td class="info-val"><strong>${eqVis.equipo_sugerido || 'No especificado'}</strong></td>
+            <td class="info-lbl">Rigger Requerido (Visita):</td>
+            <td class="info-val"><strong>${eqVis.requiere_rigger || 'No especificado'}</strong>${eqVis.rigger_obs ? ` — ${eqVis.rigger_obs}` : ''}</td>
+          </tr>` : ''}
+          ${maniobraParts.length > 0 ? `
+          <tr>
+            <td class="info-lbl">Especificación de Maniobra:</td>
+            <td class="info-val" colspan="3">${maniobraParts.join(' &nbsp;|&nbsp; ')}</td>
+          </tr>` : ''}
+          ${alertasTerreno.length > 0 ? `
+          <tr>
+            <td class="info-lbl">Condiciones Terreno & Ruta:</td>
+            <td class="info-val" colspan="3" style="line-height: 1.55;">${alertasTerreno.join(' &nbsp;•&nbsp; ')}</td>
+          </tr>` : ''}
+          ${mVis?.recomendaciones_pactos ? `
+          <tr>
+            <td class="info-lbl">Recomendaciones & Pactos:</td>
+            <td class="info-val" colspan="3" style="white-space: pre-wrap;">${mVis.recomendaciones_pactos}</td>
+          </tr>` : ''}
+        </table>
+
+        <!-- 6. MATRIZ DE APAREJOS & SUMINISTROS -->
+        <div class="section-title">6. Elementos de Izaje, Aparejos & Suministros</div>
         <table class="info-grid">
           <tr>
             <td class="info-lbl" style="width: 25%;">Aparejos & Estrobos Autorizados:</td>
@@ -2552,7 +2780,7 @@ class ProyectoModel {
           </tr>
         </table>
 
-        <!-- 6. FIRMAS DE RESPONSABILIDAD -->
+        <!-- 7. FIRMAS DE RESPONSABILIDAD -->
         <table class="signatures">
           <tr>
             <td>
@@ -3311,7 +3539,10 @@ ProyectoModel.prototype.crearRequerimientoInterno = async function(data = {}) {
     ).trim();
 
     const fecha_plan_ini = data.fecha_plan_ini || (data.fecha_hora_salida ? String(data.fecha_hora_salida).slice(0, 10) : new Date().toISOString().slice(0, 10));
-    const fecha_plan_fin = data.fecha_plan_fin || fecha_plan_ini;
+    let fecha_plan_fin = data.fecha_plan_fin || fecha_plan_ini;
+    if (String(fecha_plan_fin).slice(0, 10) < String(fecha_plan_ini).slice(0, 10)) {
+      fecha_plan_fin = fecha_plan_ini;
+    }
     const motivo = String(data.motivo || data.justificacion || data.objetivo_proyecto || 'Requerimiento Interno de Operaciones').trim();
     const solicitante = String(data.solicitante_nombre || data.nombre_solicita || 'Coordinación Operaciones').trim();
     const id_usuario_creacion = (data.id_usuario_creacion !== undefined ? data.id_usuario_creacion : (data.id_user_creacion !== undefined ? data.id_user_creacion : null));
@@ -3929,6 +4160,137 @@ ProyectoModel.prototype.reabrirOperacionProyecto = async function(id_proyecto, {
   } finally {
     client.release();
   }
+};
+
+/**
+ * Sanitiza un registro de proyecto según perfil RBAC (SPEC-016 §31 / REQ-1238).
+ * Oculta `comentario_interno_comercial` para perfiles no autorizados.
+ */
+ProyectoModel.prototype.sanitizarProyectoPorRol = function(proyectoRow, { puedeVerComentarioInterno = false } = {}) {
+  if (!proyectoRow || typeof proyectoRow !== 'object') return proyectoRow;
+  if (puedeVerComentarioInterno) return proyectoRow;
+
+  const clone = { ...proyectoRow };
+  delete clone.comentario_interno_comercial;
+  if (clone.json_field && typeof clone.json_field === 'object' && clone.json_field.crm_v1) {
+    clone.json_field = {
+      ...clone.json_field,
+      crm_v1: { ...clone.json_field.crm_v1 }
+    };
+    delete clone.json_field.crm_v1.comentario_interno_comercial;
+  }
+  return clone;
+};
+
+/**
+ * Lista cronológicamente la Bitácora General Heredable de una oportunidad/OT (SPEC-016 §31 / REQ-1238).
+ * Combina entradas relacionales (`tpry_proyecto_bitacora`) y registros históricos de solo lectura (`json_field.bitacora`).
+ */
+ProyectoModel.prototype.listarBitacoraProyecto = async function(id_proyecto) {
+  const relRes = await this.pool.query(
+    `
+      SELECT
+        b.id_bitacora,
+        b.id_proyecto,
+        b.id_user,
+        b.usuario_nombre,
+        b.rol_usuario,
+        b.etapa_proceso,
+        b.tipo_registro,
+        b.categoria,
+        b.mensaje,
+        b.metadatos_json,
+        b.created_at,
+        'RELACIONAL'::varchar AS origen
+      FROM tpry_proyecto_bitacora b
+      WHERE b.id_proyecto = $1
+      ORDER BY b.created_at DESC, b.id_bitacora DESC
+    `,
+    [id_proyecto]
+  );
+
+  const entradas = [...relRes.rows];
+
+  try {
+    const legRes = await this.pool.query(
+      `SELECT json_field->'bitacora' AS bitacora_legacy FROM tpry_proyecto WHERE id_proyecto = $1 LIMIT 1`,
+      [id_proyecto]
+    );
+    const legacyArr = legRes.rows[0]?.bitacora_legacy;
+    if (Array.isArray(legacyArr) && legacyArr.length > 0) {
+      legacyArr.forEach((item, idx) => {
+        if (!item || typeof item !== 'object') return;
+        const msg = String(item.justificacion || item.mensaje || item.accion || '').trim();
+        if (!msg) return;
+        entradas.push({
+          id_bitacora: `legacy-${idx}`,
+          id_proyecto: Number(id_proyecto),
+          id_user: null,
+          usuario_nombre: item.usuario || 'Sistema / Terreno',
+          rol_usuario: item.rol || 'OPERACIONES',
+          etapa_proceso: item.etapa || 'PREVENTA',
+          tipo_registro: item.accion || 'EVENTO_VISITA',
+          categoria: 'VISITA_TERRENO',
+          mensaje: msg,
+          metadatos_json: item,
+          created_at: item.fecha || new Date(0).toISOString(),
+          origen: 'LEGACY_VISITA'
+        });
+      });
+    }
+  } catch (legErr) {
+    console.warn('[ProyectoModel.listarBitacoraProyecto] Aviso leyendo bitácora legacy:', legErr.message);
+  }
+
+  entradas.sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+  return entradas;
+};
+
+/**
+ * Registra una nueva entrada inmutable en la Bitácora General Heredable (SPEC-016 §31 / REQ-1238).
+ */
+ProyectoModel.prototype.registrarEntradaBitacoraProyecto = async function(id_proyecto, data = {}) {
+  const mensaje = String(data.mensaje || '').trim();
+  if (!mensaje) {
+    const err = new Error('El mensaje de bitácora no puede estar vacío.');
+    err.status = 400;
+    throw err;
+  }
+
+  const etapasValidas = ['PREVENTA', 'VALIDACION_OT', 'ASIGNACION', 'EJECUCION', 'CIERRE', 'GENERAL'];
+  const etapaRaw = String(data.etapa_proceso || 'PREVENTA').toUpperCase().trim();
+  const etapa_proceso = etapasValidas.includes(etapaRaw) ? etapaRaw : 'GENERAL';
+
+  const { rows } = await this.pool.query(
+    `
+      INSERT INTO tpry_proyecto_bitacora (
+        id_proyecto,
+        id_user,
+        usuario_nombre,
+        rol_usuario,
+        etapa_proceso,
+        tipo_registro,
+        categoria,
+        mensaje,
+        metadatos_json
+      )
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+      RETURNING *, 'RELACIONAL'::varchar AS origen
+    `,
+    [
+      Number(id_proyecto),
+      data.id_user ? Number(data.id_user) : null,
+      String(data.usuario_nombre || 'Usuario Sistema').slice(0, 180),
+      data.rol_usuario ? String(data.rol_usuario).slice(0, 80) : null,
+      etapa_proceso,
+      String(data.tipo_registro || 'COMENTARIO').toUpperCase().slice(0, 30),
+      String(data.categoria || 'GENERAL').toUpperCase().slice(0, 40),
+      mensaje,
+      data.metadatos_json ? JSON.stringify(data.metadatos_json) : null
+    ]
+  );
+
+  return rows[0];
 };
 
 module.exports = ProyectoModel;

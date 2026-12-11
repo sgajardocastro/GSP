@@ -314,3 +314,42 @@ Al solicitar la eliminación de un anexo de contrato:
 
    - **Eslabón 5 — Salida Documental y Exportación Excel RRHH (`Horas_Operadores_Revision_Omar_{rango}.xlsx` y `Planilla SERVICIOS`):**
      - En la pestaña individual de cada Chofer de Transporte dentro de `Horas_Operadores_Revision_Omar_{rango}.xlsx`, en `Consolidado General` y en `Planilla SERVICIOS`, cada tramo genera su fila ordenada cronológicamente con la patente del equipo auxiliar correspondiente, la fecha efectiva del tramo (`SOLO_IDA`, `SOLO_RETORNO`, `IDA_VUELTA`), las `horas_traslado` exactas (`0` si `horas_plan IS NULL` sin telemetría) y el recálculo automático `=I{row}*E{row}` para revisión de Gerencia y liquidación de RRHH.
+
+---
+
+## 10. Trazabilidad de `Folio Físico` (`DEV-07` / `REQ-1236`) y Medidores Chasis vs. Superestructura (`DEV-08` / `REQ-1237`)
+
+1. **Propagación de `folio_fisico` en Contabilidad y RRHH (`estadoPagoController.js` & `PerspectivaContabilidad.vue`):**
+   - `getPerspectivaContabilidad` selecciona `ra.folio_fisico`, `ra.horometro_superestructura_ini` y `ra.horometro_superestructura_fin` en `repsRes`.
+   - `detalleJornadasPersonal` expone `folio_fisico` (`rep.folio_fisico || null`) y `hojaServicios` expone `folio_fisico`.
+   - En la tabla de Submenú `2. Horas Operadores` de `PerspectivaContabilidad.vue`, se muestra el badge `Fís: {d.folio_fisico}` junto al botón del Report `#{{ d.report_nro || d.id_reporte }}`.
+   - **Exportaciones Excel:**
+     - `Horas_Operadores_Revision_Omar_{rango}.xlsx`: preserva intactas las 16 columnas canónicas `A..P` y la fórmula `=I{row}*E{row}` en columna `L`, agregando al final la columna dedicada **`Q`: `Folio Físico`** (`d.folio_fisico || ''`).
+     - `Horas_Operadores_{fecha}.xlsx` (`Hoja1`): incluye columna `Folio Físico`.
+     - `SERVICIOS_{fecha}.xlsx` (`SERVICIOS 102026`): incluye columna `folio_fisico`.
+2. **Alineación Metrológica en Submenú `4. Combustible` (`estadoPagoController.js`):**
+   - `detalleCargasCombustible` utiliza `rep.horometro_inicio/termino` como **Horómetro de Chasis** y toma `rep.horometro_superestructura_ini/fin` como fuente prioritaria para `hrs_g_inicial` / `hrs_g_final` (con fallback a `equipo_horo_grua` cuando el report no registre superestructura).
+
+---
+
+## 10. Filtro Temporal Global `Desde - Hasta` y Corte Determinista de KPIs y Submenús 1..5 en Perspectiva Contabilidad (`REQ-1235`)
+
+1. **Los 5 Eslabones E2E del Filtrado Temporal en `PerspectivaContabilidad.vue`:**
+   - **Eslabón 1 — Captura en UI (`PerspectivaContabilidad.vue`):**
+     - La cabecera superior incorpora un control de rango de fechas **`fecha_desde` – `fecha_hasta`** junto con botones rápidos (`Mes Actual`, `Mes Anterior`, `Últimos 6 Meses / Todo`), manteniendo además la sincronización con el selector `mesFiltroActivo` cuando aplica.
+     - Por defecto se inicializa en el mes calendario en curso (`01` del mes a hoy), permitiendo acotar inmediatamente consultas como "desde el 1 de diciembre en adelante".
+     - Cualquier cambio en `fechaDesdeGlobal`, `fechaHastaGlobal`, preset o `navStore.activeEmpresa` dispara la recarga contra el backend.
+   - **Eslabón 2 — Contrato API (`GET /api/operaciones/edp/perspectiva-contabilidad`):**
+     - El frontend envía explícitamente `fecha_desde`, `fecha_hasta` (si están definidos) e `id_empresa` (cuando `navStore.activeEmpresa > 0`).
+     - El backend retorna `data.kpis`, `data.procesos`, `data.cotizaciones`, `data.horas_personal`, `data.ventas_equipos`, `data.combustible_flota` y `data.salidas_bodega` estrictamente acotados a `[fecha_desde, fecha_hasta]`.
+   - **Eslabón 3 — Persistencia y Consultas PostgreSQL (`estadoPagoController.js`):**
+     - Todas las consultas SQL operan sin prefijo de esquema (resuelto por `search_path`).
+     - `repsRes`, `edpsBdRes`, `dtesBdRes`, `salidasKardexRes` (`m.fecha_movimiento`) y `salidasOtRepRes` (`ot.fecha_creacion`) acotan sus fechas al rango `[fecha_desde, fecha_hasta]` cuando se informa, utilizando `AT TIME ZONE 'America/Santiago'` en columnas timestamp.
+     - En el motor por proyecto (`for (const p of proyRes.rows)`), solo ingresan proyectos que pertenezcan comercialmente al rango (`fecha_ref` en rango) **o** que tengan actividad real dentro del rango (`reports`, `ITS`, `EDP` o `DTE` del período, o traslados/logística del período). Cada KPI y cada submenú (`procesos`, `horas_personal`, `ventas_equipos`, `combustible_flota`, `salidas_bodega`) consume exclusivamente los eventos del período.
+   - **Eslabón 4 — Visualización Interna en Consola Web:**
+     - Las **5 Tarjetas KPI** (`Comprometido`, `Devengado`, `Cerrado en ITS`, `Emitido en EDP`, `Facturado DTE`), el gráfico comparativo superior y los Submenús `1. Procesos`, `2. Horas Operadores`, `3. Ventas por Grúa`, `4. Combustible` y `5. Salidas de Bodega` muestran cifras consistentes entre sí para el rango seleccionado (cero arrastre de acumulados históricos).
+   - **Eslabón 5 — Salidas Excel (`.xlsx`):**
+     - Todas las exportaciones (`GSP_Contabilidad_Procesos_*.xlsx`, `Horas_Operadores_Revision_Omar_*.xlsx`, `Planilla SERVICIOS`, `Ventas_Equipos_*.xlsx`, `Combustible_*.xlsx`, `Salidas_Bodega_*.xlsx`) reflejan exactamente el rango `[fecha_desde, fecha_hasta]` consultado.
+
+    - **Blindaje Anti-Arrastre de `tits_jornada_detalle` (`REQ-1241` / `H-03`):**
+      - Cuando `tieneFiltroFecha` está activo en `getPerspectivaContabilidad`, `jornadasPorItsMap` filtra `j.fecha::date` en `[fecha_desde, fecha_hasta]`, e impide que proyectos que solo facturan/emiten EDP en el período reciban `itsRow` o `itsJornadas` de meses previos (`totalReports === 0 && !itsEnPeriodo` => `itsRow: null, itsJornadas: []`).

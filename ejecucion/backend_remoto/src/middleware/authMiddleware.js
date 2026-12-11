@@ -62,7 +62,76 @@ const verifyToken = (req, res, next) => {
   });
 };
 
+/**
+ * Helper canónico compartido para verificar criptográficamente el JWT (AES + jwt.verify)
+ * y resolver el usuario activo y sus roles desde PostgreSQL sin aceptar jwt.decode ni x-user-id.
+ */
+async function verificarUsuarioJwtRequest(req, dbConn = pool, options = {}) {
+  const { permitirQueryToken = false } = options || {};
+  try {
+    let idUser = req.user?.id_user ? Number(req.user.id_user) : null;
+
+    if (!idUser) {
+      let rawToken = null;
+      const authHeader = req.headers?.authorization;
+      if (authHeader && typeof authHeader === 'string') {
+        const parts = authHeader.trim().split(/\s+/);
+        if (parts.length === 2 && parts[0].toLowerCase() === 'bearer' && parts[1]) {
+          rawToken = parts[1].trim();
+        }
+      }
+      if (!rawToken && permitirQueryToken && req.query?.token) {
+        rawToken = String(req.query.token).trim();
+      }
+      if (!rawToken) return null;
+
+      const decrypted = decryptToken(rawToken, jwtEncryptSecret);
+      const candidate = decrypted || (rawToken.split('.').length === 3 ? rawToken : null);
+      if (!candidate) return null;
+
+      let decoded = null;
+      try {
+        decoded = jwt.verify(candidate, jwtSecret);
+      } catch (_) {
+        return null;
+      }
+      if (!decoded || !decoded.id_user) return null;
+      idUser = Number(decoded.id_user);
+    }
+
+    if (!idUser || Number.isNaN(idUser) || idUser <= 0) return null;
+
+    const uRes = await (dbConn || pool).query(`
+      SELECT u.id_user, u.email, u.name_frst, u.apellido_pat,
+             ur.id_rol, r.name_rol
+      FROM tsec_users u
+      LEFT JOIN tsec_user_roles ur ON u.id_user = ur.id_user
+      LEFT JOIN tsec_roles r ON ur.id_rol = r.id_rol AND (r.activo IS NULL OR r.activo = true)
+      WHERE u.id_user = $1 AND COALESCE(u.activo, true) = true
+    `, [idUser]);
+
+    if (uRes.rows.length === 0) return null;
+    const first = uRes.rows[0];
+    const nombre_usuario = `${first.name_frst || ''} ${first.apellido_pat || ''}`.trim() || first.email || `Usuario #${idUser}`;
+    const rolesIds = [...new Set(uRes.rows.map(r => Number(r.id_rol)).filter(Boolean))];
+    const rolesNames = [...new Set(uRes.rows.map(r => String(r.name_rol || '').toUpperCase()).filter(Boolean))];
+
+    return {
+      id_user: Number(first.id_user),
+      email: String(first.email || '').trim().toLowerCase(),
+      name_frst: first.name_frst || '',
+      apellido_pat: first.apellido_pat || '',
+      nombre_usuario,
+      rolesIds,
+      rolesNames
+    };
+  } catch (_) {
+    return null;
+  }
+}
+
 module.exports = {
   verifyToken,
-  decryptToken
+  decryptToken,
+  verificarUsuarioJwtRequest
 };

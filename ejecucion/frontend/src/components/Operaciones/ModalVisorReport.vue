@@ -14,6 +14,13 @@
                 <span class="px-2 py-0.5 rounded bg-amber-500/20 text-amber-300 border border-amber-500/40 text-xs font-mono font-bold">
                   {{ folioReportCanonico }}
                 </span>
+                <span
+                  v-if="formAjustes.folio_fisico || reportLocal?.folio_fisico"
+                  class="px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 text-xs font-mono font-bold"
+                  title="Folio impreso en el reporte físico en papel"
+                >
+                  Físico: {{ formAjustes.folio_fisico || reportLocal?.folio_fisico }}
+                </span>
                 <span v-if="reportLocal?.id_reporte_avance" class="text-slate-400 font-normal text-xs">· #{{ reportLocal.id_reporte_avance }}</span>
               </h3>
               <span 
@@ -94,6 +101,56 @@
                 <span v-else class="text-slate-100 font-semibold" :class="{ 'text-amber-300': esFechaModificada }">
                   {{ formatearFecha(formAjustes.fecha_reporte || reportLocal?.fecha_reporte) }}
                 </span>
+              </span>
+              <span>•</span>
+              <span class="inline-flex items-center gap-1">
+                Folio Físico:
+                <template v-if="!readonly && (modoAjuste || editandoFolioFisico)">
+                  <input
+                    type="text"
+                    maxlength="7"
+                    v-model="formAjustes.folio_fisico"
+                    @input="formAjustes.folio_fisico = String(formAjustes.folio_fisico || '').toUpperCase().slice(0, 7)"
+                    placeholder="Máx 7"
+                    class="w-24 bg-[#0a0f1e] border border-cyan-500/60 rounded px-2 py-0.5 text-xs font-mono font-bold text-cyan-300 uppercase focus:outline-none focus:border-cyan-400"
+                    title="Folio del reporte físico en papel (máximo 7 caracteres)"
+                  />
+                  <button
+                    v-if="editandoFolioFisico && !modoAjuste && reportLocal?.id_reporte_avance"
+                    type="button"
+                    @click="guardarFolioFisicoRapido"
+                    :disabled="guardandoFolioFisico"
+                    class="px-2 py-0.5 rounded bg-cyan-600 hover:bg-cyan-500 text-white text-[11px] font-mono font-bold cursor-pointer disabled:opacity-50"
+                    title="Guardar Folio Físico directamente sin modificar horas ni EDP"
+                  >
+                    {{ guardandoFolioFisico ? '⏳' : '💾 Guardar' }}
+                  </button>
+                  <button
+                    v-if="editandoFolioFisico && !modoAjuste"
+                    type="button"
+                    @click="cancelarEdicionFolioFisico"
+                    class="px-1.5 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-slate-300 text-[11px] font-mono cursor-pointer"
+                  >
+                    ✕
+                  </button>
+                </template>
+                <template v-else>
+                  <span
+                    class="font-mono font-semibold"
+                    :class="reportLocal?.folio_fisico ? 'text-cyan-300' : 'text-slate-400 italic'"
+                  >
+                    {{ reportLocal?.folio_fisico || 'Sin folio físico' }}
+                  </span>
+                  <button
+                    v-if="!readonly && reportLocal?.id_reporte_avance"
+                    type="button"
+                    @click="editandoFolioFisico = true"
+                    class="px-1.5 py-0.5 rounded bg-cyan-500/15 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-500/30 text-[10px] font-mono cursor-pointer"
+                    title="Editar Folio Físico (7 caracteres)"
+                  >
+                    ✏️
+                  </button>
+                </template>
               </span>
             </p>
           </div>
@@ -394,14 +451,14 @@
                 </div>
               </div>
 
-              <!-- 2. Horómetro Motor -->
+              <!-- 2. Horómetro de Chasis -->
               <div 
                 class="bg-[#050810] border rounded-xl p-3 flex flex-col justify-between" 
                 :class="esDeltaHorometroAnomalo ? 'border-yellow-500/60 bg-yellow-950/20' : 'border-white/10'"
               >
                 <div>
                   <div class="flex items-center justify-between">
-                    <span class="text-[10px] text-slate-400 font-bold uppercase block">⚙️ Horómetro Motor</span>
+                    <span class="text-[10px] text-slate-400 font-bold uppercase block">⚙️ Horómetro de Chasis</span>
                     <span v-if="esDeltaHorometroAnomalo" class="text-[8px] bg-yellow-500/20 text-yellow-300 font-mono font-bold px-1 rounded border border-yellow-500/40">
                       ⚠️ Anómalo
                     </span>
@@ -414,7 +471,7 @@
                         step="0.1" 
                         v-model.number="formAjustes.horometro_inicio"
                         class="w-16 bg-[#0a0f1e] border border-amber-500/50 rounded px-1.5 py-0.5 text-amber-300 text-center focus:outline-none"
-                        title="Horómetro inicio"
+                        title="Horómetro de chasis inicio"
                       />
                       <span class="text-slate-500">➔</span>
                       <input 
@@ -422,7 +479,7 @@
                         step="0.1" 
                         v-model.number="formAjustes.horometro_termino"
                         class="w-16 bg-[#0a0f1e] border border-amber-500/50 rounded px-1.5 py-0.5 text-amber-300 text-center focus:outline-none"
-                        title="Horómetro término"
+                        title="Horómetro de chasis término"
                       />
                     </div>
                   </div>
@@ -435,17 +492,17 @@
                 </div>
 
                 <div class="pt-2 border-t border-white/5 mt-2 flex items-center justify-between">
-                  <span class="text-[10px] text-slate-400">Δ Horas Motor:</span>
+                  <span class="text-[10px] text-slate-400">Δ Horas Chasis:</span>
                   <strong class="text-xs font-mono" :class="esDeltaHorometroAnomalo ? 'text-yellow-400' : 'text-slate-300'">
                     {{ deltaHorometroCalculado }} hrs
                   </strong>
                 </div>
               </div>
 
-              <!-- 3. Odómetro Chasis (KM) -->
+              <!-- 3. Odómetro de Chasis (KM) -->
               <div class="bg-[#050810] border border-white/10 rounded-xl p-3 flex flex-col justify-between">
                 <div>
-                  <span class="text-[10px] text-slate-400 font-bold uppercase block">🛣️ Odómetro Chasis</span>
+                  <span class="text-[10px] text-slate-400 font-bold uppercase block">🛣️ Odómetro de Chasis</span>
                   
                   <div v-if="modoAjuste" class="space-y-1 pt-1.5">
                     <div class="flex items-center gap-1 text-[10px] font-mono">
@@ -454,7 +511,7 @@
                         step="1" 
                         v-model.number="formAjustes.odometro_inicio"
                         class="w-16 bg-[#0a0f1e] border border-amber-500/50 rounded px-1.5 py-0.5 text-amber-300 text-center focus:outline-none"
-                        title="Odómetro inicial (km)"
+                        title="Odómetro de chasis inicial (km)"
                       />
                       <span class="text-slate-500">➔</span>
                       <input 
@@ -462,7 +519,7 @@
                         step="1" 
                         v-model.number="formAjustes.odometro_termino"
                         class="w-16 bg-[#0a0f1e] border border-amber-500/50 rounded px-1.5 py-0.5 text-amber-300 text-center focus:outline-none"
-                        title="Odómetro final (km)"
+                        title="Odómetro de chasis final (km)"
                       />
                     </div>
                   </div>
@@ -478,6 +535,48 @@
                   <span class="text-[10px] text-slate-400">Δ Distancia:</span>
                   <strong class="text-xs font-mono text-slate-300">
                     {{ deltaOdometroCalculado }} km
+                  </strong>
+                </div>
+              </div>
+
+              <!-- 3.B Horómetro de Superestructura (Grúa) -->
+              <div class="bg-[#050810] border border-cyan-500/20 rounded-xl p-3 flex flex-col justify-between">
+                <div>
+                  <span class="text-[10px] text-cyan-300 font-bold uppercase block">🔧 Horómetro Superestructura</span>
+
+                  <div v-if="modoAjuste" class="space-y-1 pt-1.5">
+                    <div class="flex items-center gap-1 text-[10px] font-mono">
+                      <input 
+                        type="number" 
+                        step="0.1" 
+                        v-model.number="formAjustes.horometro_superestructura_ini"
+                        placeholder="Ini"
+                        class="w-16 bg-[#0a0f1e] border border-cyan-500/50 rounded px-1.5 py-0.5 text-cyan-300 text-center focus:outline-none"
+                        title="Horómetro de superestructura inicio"
+                      />
+                      <span class="text-slate-500">➔</span>
+                      <input 
+                        type="number" 
+                        step="0.1" 
+                        v-model.number="formAjustes.horometro_superestructura_fin"
+                        placeholder="Fin"
+                        class="w-16 bg-[#0a0f1e] border border-cyan-500/50 rounded px-1.5 py-0.5 text-cyan-300 text-center focus:outline-none"
+                        title="Horómetro de superestructura término"
+                      />
+                    </div>
+                  </div>
+                  <div v-else class="text-xs font-mono font-bold text-cyan-300 mt-1 truncate">
+                    <div v-if="esHorometroSuperestructuraModificado" class="text-[10px] line-through text-rose-400 font-mono">
+                      {{ reportLocal?.horometro_superestructura_ini ?? '---' }} ➔ {{ reportLocal?.horometro_superestructura_fin ?? '---' }}
+                    </div>
+                    <div>{{ formAjustes.horometro_superestructura_ini ?? '---' }} ➔ {{ formAjustes.horometro_superestructura_fin ?? '---' }}</div>
+                  </div>
+                </div>
+
+                <div class="pt-2 border-t border-white/5 mt-2 flex items-center justify-between">
+                  <span class="text-[10px] text-slate-400">Δ Superest.:</span>
+                  <strong class="text-xs font-mono text-cyan-300">
+                    {{ deltaHorometroSuperestructuraCalculado }} hrs
                   </strong>
                 </div>
               </div>
@@ -922,14 +1021,24 @@
                 <strong class="text-emerald-400">➔ {{ reportLocal?.ajustes_analista?.valores_ajustados?.horas_facturables }}h</strong>
               </div>
               <div class="bg-black/40 px-2 py-1.5 rounded border border-white/5">
-                <span class="text-[9px] text-slate-400 block uppercase">Horómetro</span>
+                <span class="text-[9px] text-slate-400 block uppercase">Horóm. Chasis</span>
                 <span class="line-through text-rose-400 mr-1">{{ reportLocal?.ajustes_analista?.valores_originales?.horometro_termino }}</span>
                 <strong class="text-emerald-400">➔ {{ reportLocal?.ajustes_analista?.valores_ajustados?.horometro_termino }}</strong>
               </div>
               <div class="bg-black/40 px-2 py-1.5 rounded border border-white/5">
-                <span class="text-[9px] text-slate-400 block uppercase">Odómetro</span>
+                <span class="text-[9px] text-slate-400 block uppercase">Odóm. Chasis</span>
                 <span class="line-through text-rose-400 mr-1">{{ reportLocal?.ajustes_analista?.valores_originales?.odometro_termino || 0 }}km</span>
                 <strong class="text-emerald-400">➔ {{ reportLocal?.ajustes_analista?.valores_ajustados?.odometro_termino }}km</strong>
+              </div>
+              <div v-if="reportLocal?.ajustes_analista?.valores_ajustados?.horometro_superestructura_fin !== undefined" class="bg-black/40 px-2 py-1.5 rounded border border-white/5">
+                <span class="text-[9px] text-slate-400 block uppercase">Superest.</span>
+                <span class="line-through text-rose-400 mr-1">{{ reportLocal?.ajustes_analista?.valores_originales?.horometro_superestructura_fin ?? '---' }}</span>
+                <strong class="text-emerald-400">➔ {{ reportLocal?.ajustes_analista?.valores_ajustados?.horometro_superestructura_fin ?? '---' }}</strong>
+              </div>
+              <div v-if="reportLocal?.ajustes_analista?.valores_ajustados?.folio_fisico !== undefined" class="bg-black/40 px-2 py-1.5 rounded border border-white/5">
+                <span class="text-[9px] text-slate-400 block uppercase">Folio Físico</span>
+                <span class="line-through text-rose-400 mr-1">{{ reportLocal?.ajustes_analista?.valores_originales?.folio_fisico || '---' }}</span>
+                <strong class="text-cyan-300">➔ {{ reportLocal?.ajustes_analista?.valores_ajustados?.folio_fisico || '---' }}</strong>
               </div>
             </div>
             
@@ -2128,9 +2237,13 @@ const cargarFlotaEquipos = async () => {
 
 const usuariosOperativos = computed(() => usuariosLista.value)
 
+const editandoFolioFisico = ref(false)
+const guardandoFolioFisico = ref(false)
+
 // Formulario de ajustes de lo reportado por operaciones
 const formAjustes = ref({
   fecha_reporte: '',
+  folio_fisico: '',
   id_equipo: null,
   hora_inicio: '08:00',
   hora_termino: '18:00',
@@ -2139,6 +2252,8 @@ const formAjustes = ref({
   horometro_termino: 0,
   odometro_inicio: 0,
   odometro_termino: 0,
+  horometro_superestructura_ini: null,
+  horometro_superestructura_fin: null,
   id_user_operador: null,
   id_user_rigger: null,
   horas_standby_cliente: 0,
@@ -2461,6 +2576,16 @@ watch(() => props.report, (newRep) => {
         ? valAj.odometro_termino
         : (newRep.odometro_termino || 0)
     )
+    const horoSuperIni = (tieneAjuste && valAj.horometro_superestructura_ini !== undefined)
+      ? (valAj.horometro_superestructura_ini !== null && valAj.horometro_superestructura_ini !== '' ? Number(valAj.horometro_superestructura_ini) : null)
+      : (newRep.horometro_superestructura_ini !== undefined && newRep.horometro_superestructura_ini !== null && newRep.horometro_superestructura_ini !== '' ? Number(newRep.horometro_superestructura_ini) : null)
+    const horoSuperFin = (tieneAjuste && valAj.horometro_superestructura_fin !== undefined)
+      ? (valAj.horometro_superestructura_fin !== null && valAj.horometro_superestructura_fin !== '' ? Number(valAj.horometro_superestructura_fin) : null)
+      : (newRep.horometro_superestructura_fin !== undefined && newRep.horometro_superestructura_fin !== null && newRep.horometro_superestructura_fin !== '' ? Number(newRep.horometro_superestructura_fin) : null)
+    const folioFisicoVal = String(
+      (tieneAjuste && valAj.folio_fisico !== undefined ? valAj.folio_fisico : (newRep.folio_fisico || '')) || ''
+    ).trim().toUpperCase().slice(0, 7)
+    editandoFolioFisico.value = false
     const opId = tieneAjuste && valAj.id_user_operador !== undefined && valAj.id_user_operador !== null
       ? Number(valAj.id_user_operador)
       : (newRep.id_user_operador ? Number(newRep.id_user_operador) : null)
@@ -2492,6 +2617,7 @@ watch(() => props.report, (newRep) => {
 
     formAjustes.value = {
       fecha_reporte: extraerFechaYYYYMMDD(newRep),
+      folio_fisico: folioFisicoVal,
       id_equipo: eqId,
       hora_inicio: hIni,
       hora_termino: hFin,
@@ -2500,6 +2626,8 @@ watch(() => props.report, (newRep) => {
       horometro_termino: horoFin,
       odometro_inicio: odoIni,
       odometro_termino: odoFin,
+      horometro_superestructura_ini: horoSuperIni,
+      horometro_superestructura_fin: horoSuperFin,
       id_user_operador: opId,
       id_user_rigger: rigId,
       horas_standby_cliente: sbCli,
@@ -2860,6 +2988,21 @@ const deltaOdometroCalculado = computed(() => {
   return '0'
 })
 
+// Delta Horómetro de Superestructura
+const deltaHorometroSuperestructuraCalculado = computed(() => {
+  const rawIni = formAjustes.value.horometro_superestructura_ini
+  const rawFin = formAjustes.value.horometro_superestructura_fin
+  if (rawIni === null || rawIni === undefined || rawIni === '' || rawFin === null || rawFin === undefined || rawFin === '') {
+    return '0.0'
+  }
+  const ini = Number(rawIni)
+  const fin = Number(rawFin)
+  if (Number.isFinite(ini) && Number.isFinite(fin) && fin >= ini) {
+    return (fin - ini).toFixed(1)
+  }
+  return '0.0'
+})
+
 const esDeltaHorometroAnomalo = computed(() => {
   const delta = Number(deltaHorometroCalculado.value || 0)
   const ef = Number(horasEfectivasCalculadas.value || 0)
@@ -2899,6 +3042,26 @@ const esOdometroModificado = computed(() => {
   const origIni = Number(reportLocal.value.odometro_inicio || 0)
   const origFin = Number(reportLocal.value.odometro_termino || 0)
   return Math.abs(Number(formAjustes.value.odometro_inicio) - origIni) > 0.1 || Math.abs(Number(formAjustes.value.odometro_termino) - origFin) > 0.1
+})
+
+const esHorometroSuperestructuraModificado = computed(() => {
+  if (!reportLocal.value) return false
+  const origIni = reportLocal.value.horometro_superestructura_ini !== null && reportLocal.value.horometro_superestructura_ini !== undefined && reportLocal.value.horometro_superestructura_ini !== ''
+    ? Number(reportLocal.value.horometro_superestructura_ini) : null
+  const origFin = reportLocal.value.horometro_superestructura_fin !== null && reportLocal.value.horometro_superestructura_fin !== undefined && reportLocal.value.horometro_superestructura_fin !== ''
+    ? Number(reportLocal.value.horometro_superestructura_fin) : null
+  const currIni = formAjustes.value.horometro_superestructura_ini !== null && formAjustes.value.horometro_superestructura_ini !== undefined && formAjustes.value.horometro_superestructura_ini !== ''
+    ? Number(formAjustes.value.horometro_superestructura_ini) : null
+  const currFin = formAjustes.value.horometro_superestructura_fin !== null && formAjustes.value.horometro_superestructura_fin !== undefined && formAjustes.value.horometro_superestructura_fin !== ''
+    ? Number(formAjustes.value.horometro_superestructura_fin) : null
+  return origIni !== currIni || origFin !== currFin
+})
+
+const esFolioFisicoModificado = computed(() => {
+  if (!reportLocal.value) return false
+  const orig = String(reportLocal.value.folio_fisico || '').trim().toUpperCase()
+  const curr = String(formAjustes.value.folio_fisico || '').trim().toUpperCase()
+  return orig !== curr
 })
 
 const esOperadorModificado = computed(() => {
@@ -3097,8 +3260,40 @@ const esObservacionesClienteModificadas = computed(() => {
   return String(formAjustes.value.observaciones_cliente || '').trim() !== orig
 })
 
+const cancelarEdicionFolioFisico = () => {
+  formAjustes.value.folio_fisico = String(reportLocal.value?.folio_fisico || '').trim().toUpperCase().slice(0, 7)
+  editandoFolioFisico.value = false
+}
+
+const guardarFolioFisicoRapido = async () => {
+  if (!reportLocal.value?.id_reporte_avance) return
+  const cleanFolio = String(formAjustes.value.folio_fisico || '').trim().toUpperCase()
+  if (cleanFolio.length > 7) {
+    alert('El Folio Físico no puede exceder los 7 caracteres.')
+    return
+  }
+  try {
+    guardandoFolioFisico.value = true
+    const res = await apiAxios.post(`/operaciones/report/${reportLocal.value.id_reporte_avance}/validar`, {
+      solo_folio_fisico: true,
+      folio_fisico: cleanFolio || null,
+      id_user_validador: currentUserAnalista.value.id_user
+    })
+    if (res.data?.success && res.data.data) {
+      reportLocal.value = { ...reportLocal.value, ...res.data.data }
+      formAjustes.value.folio_fisico = String(res.data.data.folio_fisico || '').trim().toUpperCase()
+      editandoFolioFisico.value = false
+      emit('report-validado', res.data.data)
+    }
+  } catch (err) {
+    alert('❌ Error al guardar Folio Físico: ' + (err.response?.data?.error || err.message))
+  } finally {
+    guardandoFolioFisico.value = false
+  }
+}
+
 const hayModificaciones = computed(() => {
-  return esFechaModificada.value || esHorarioModificado.value || esColacionModificada.value || esHorometroModificado.value || esOdometroModificado.value || esOperadorModificado.value || esEquipoModificado.value || esRiggerModificado.value || esStandbyModificado.value || esLiquidacionPersonalModificada.value || esObsValidacionModificada.value || esHorasFacturablesModificadas.value || esPrivacidadModificada.value || esObservacionesClienteModificadas.value
+  return esFechaModificada.value || esHorarioModificado.value || esColacionModificada.value || esHorometroModificado.value || esOdometroModificado.value || esHorometroSuperestructuraModificado.value || esFolioFisicoModificado.value || esOperadorModificado.value || esEquipoModificado.value || esRiggerModificado.value || esStandbyModificado.value || esLiquidacionPersonalModificada.value || esObsValidacionModificada.value || esHorasFacturablesModificadas.value || esPrivacidadModificada.value || esObservacionesClienteModificadas.value
 })
 
 const formatearFecha = (fechaStr) => {
@@ -3278,6 +3473,7 @@ const ejecutarValidacionConPin = async () => {
       },
       ajustes: (!esSoloRrhh && hayModificaciones.value) ? {
         fecha_reporte: formAjustes.value.fecha_reporte,
+        folio_fisico: String(formAjustes.value.folio_fisico || '').trim().toUpperCase().slice(0, 7) || null,
         id_equipo: formAjustes.value.id_equipo,
         hora_inicio: formAjustes.value.hora_inicio,
         hora_termino: formAjustes.value.hora_termino,
@@ -3286,6 +3482,8 @@ const ejecutarValidacionConPin = async () => {
         horometro_termino: formAjustes.value.horometro_termino,
         odometro_inicio: formAjustes.value.odometro_inicio,
         odometro_termino: formAjustes.value.odometro_termino,
+        horometro_superestructura_ini: formAjustes.value.horometro_superestructura_ini !== '' && formAjustes.value.horometro_superestructura_ini !== null ? Number(formAjustes.value.horometro_superestructura_ini) : null,
+        horometro_superestructura_fin: formAjustes.value.horometro_superestructura_fin !== '' && formAjustes.value.horometro_superestructura_fin !== null ? Number(formAjustes.value.horometro_superestructura_fin) : null,
         id_user_operador: formAjustes.value.id_user_operador,
         id_user_rigger: formAjustes.value.id_user_rigger,
         horas_standby_cliente: formAjustes.value.horas_standby_cliente,

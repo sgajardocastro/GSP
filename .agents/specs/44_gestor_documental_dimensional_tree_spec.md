@@ -70,13 +70,15 @@ La interfaz se estructura en un árbol colapsable de 3 a 4 niveles con semáforo
 * **Hojas (Archivos Reales):** 286 certificados reales vinculados en `sch_leangsp.tsec_certificados_persona` y `tfmg_file` (Licencia Municipal A4/D, Exámenes Ocupacionales de Altura Física, Certificación de Competencias Laborales, Contrato de Trabajo, Registro de Inducción ODI, Entrega de EPP).
 
 ### 3.4 Dimensión 4: Clientes & Procesos Comerciales OTs (`dim-procesos`)
-* **Fuente de Datos:** Endpoint `GET /proyectos` (26 OTs reales), `GET /survey/visitas-terreno` (66 visitas técnicas) y `GET /operaciones/report/proyecto/:id_proyecto`.
+* **Fuente de Datos:** Endpoint `GET /proyectos`, `GET /survey/visitas-terreno`, `GET /visitas/manual` (`REQ-1240` / `SPEC-016 §33`) y `GET /operaciones/report/proyecto/:id_proyecto`.
 * **Nivel 1 (Cliente Mandante):** Empresa Mandante (Constructora Pocuro, Cartulinas CMPC, Inmobiliaria Nueva Italia, Constructora Worner, Besalco, LeanGlobal, etc.).
 * **Nivel 2 (Proceso Comercial / OT):** Nodo individual `{codi_proyecto}: {nombre_proyecto}`.
 * **Hojas (Archivos Reales Integrados):**
   1. **📄 Cotizaciones Comerciales Históricas:** Extraídas de `json_field.crm_v1.cotizaciones_historicas` (v1, v2, v3) con vínculo directo al PDF binario (`/api/archivo/ver/:id_doc`).
   2. **📋 Órdenes de Trabajo Formales:** Extraídas de `json_field.ejecucion_v1.ot_versiones` con su PDF oficial emitido.
-  3. **📍 Informes de Visitas Técnicas a Terreno:** Informes formalizados en PDF provenientes de `tsrv_survey` (Template 80) asociados a la OT.
+  3. **📍 Informes de Visitas Técnicas a Terreno (Digitales + Manuales Escaneadas):**
+     * **Digitales (`tsrv_survey`, Template 80):** Informes formalizados en PDF asociados a la OT.
+     * **Manuales Digitalizadas (`tpry_visita_manual`, `REQ-1240`):** **1 PDF escaneado** de la visita manual firmada (`id_doc_pdf`) y **hasta 3 fotografías de respaldo** (`id_doc_foto_1..3`) almacenados vía `LG-Storage` (`tfmg_file`, `/api/v1/storage/view/:id_doc`, cero Base64 en BD).
   4. **📝 Reportes Diarios Digitales de Izaje:** Jornadas reportadas desde la PWA móvil con horas efectivas, horómetros y estampa de firma Canvas del supervisor mandante.
 
 ---
@@ -124,3 +126,15 @@ Los semáforos se presentan como badges compactos en fuente monoespaciada (`🟢
    * **ITS:** Leer `itsRes.value?.data?.data || itsRes.value?.data` (y soportar `itsObj.estado_its`, `itsObj.fecha_recibido || itsObj.fecha_actualizacion`).
    * **EDPs:** Leer `edpRes.value?.data?.data?.estados_pago || (Array.isArray(edpRes.value?.data) ? edpRes.value.data : [])`.
    * **Facturas Multi-DTE:** Iterar `e.facturas_dte[]` (provenientes de `tedp_factura_dte` en `getEstadosPagoPorProyecto`) además del fallback legado `e.archivo_factura_pdf_path`, desplegando cada DTE en Etapa 5 con su folio y monto neto.
+
+---
+
+## 📋 8. Indexación de Visitas Técnicas Manuales y Fotografías de Respaldo (`REQ-1240` — `SPEC-016 §33`)
+
+1. **Origen de Datos (`GET /api/visitas/manual`):**
+   * En `fetchDatosDimensiones()`, `Documentos.vue` consulta en paralelo `GET /visitas/manual` (proveniente de la tabla relacional `tpry_visita_manual` con `activo = true` y joins a `tfmg_file`).
+2. **Proyección en Etapa `1. Preventa & Comercial` (`dim-procesos` y `dim-biblioteca`):**
+   * Por cada registro activo en `tpry_visita_manual` vinculado a `pry.id_proyecto`, se agregan a `filesProy` en `etapa_num: 1`:
+     * **1 documento PDF escaneado:** `id_doc: vm.id_doc_pdf`, `url: '/api/v1/storage/view/' + vm.id_doc_pdf`, `tipo: 'Visita Técnica Manual Escaneada (VM-#' + vm.id_visita_manual + ')'`, `fecha_vencimiento: 'Permanente'`.
+     * **Hasta 3 fotografías de respaldo:** Por cada `foto` presente en `vm.fotos` (`id_doc_foto_1..3`), se agrega una hoja con `id_doc: foto.id_doc`, `url: '/api/v1/storage/view/' + foto.id_doc`, `tipo: 'Fotografía ' + foto.slot + '/3 — Visita Técnica Manual (VM-#' + vm.id_visita_manual + ')'`, `fecha_vencimiento: 'Permanente'`.
+   * Al reutilizar `mapFilesProyecto` en `dim-biblioteca`, todos los respaldos manuales quedan heredados automáticamente cuando el proceso pasa a Biblioteca REF.

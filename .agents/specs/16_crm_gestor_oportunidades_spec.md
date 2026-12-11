@@ -162,9 +162,10 @@ La gestión de visitas técnicas a terreno (Template 80: `Visita Terreno`) opera
 | **`VERIFICACION` / `APROBADO`** | 🟢 `APROBADO` / `VERIFICACIÓN` | `[ 🌐 Ver Web ]`<br>`[ 📄 PDF Informe ]` | ❌ **Prohibido Reasignar** (inspección concluida y formalizada) |
 
 #### 2. Reglas de Invarianza y Persistencia:
-1. **Invariante de Existencia:** Si existen registros en `tsrv_survey` asociados al proyecto (`visitasDelProyecto.length > 0`), el sistema fuerza reactivamente `siteVisit.visita_terreno = true` e impide de forma absoluta la visualización del banner *"Comercial no requirió visita"*.
+1. **Invariante de Existencia:** Si existen registros en `tsrv_survey` asociados al proyecto (`visitasDelProyecto.length > 0`) o respaldos digitalizados en `tpry_visita_manual` (`visitasManualesProyecto.length > 0`), el sistema fuerza reactivamente `siteVisit.visita_terreno = true` e impide de forma absoluta la visualización del banner *"Comercial no requirió visita"*.
 2. **Persistencia Transaccional al Asignar:** Al confirmar la asignación de inspector desde la web (`asignarInspectorWeb`), además de emitir `POST /api/survey` con Template 80, se persiste inmediatamente `visita_terreno = true` en `tpry_proyecto.json_field.crm_v1` (`PUT /api/proyectos/:id`) garantizando la permanencia del estado tras cerrar sesión o reingresar.
 3. **Reasignación Oficial:** Toda reasignación de técnico inspector se ejecuta mediante el endpoint canónico del core `PUT /survey/UpdPlan/:id` con `{ id_user: nuevo_id }` y registro de traza en `header_exec`.
+4. **Convivencia con Visitas Técnicas Manuales en Papel (`REQ-1240`):** Cuando el levantamiento en terreno se ejecuta en formato impreso sin aplicación móvil, su descarga de formulario oficial en blanco y la carga digital de **1 PDF escaneado + hasta 3 fotografías** se rigen por la **Sección 33** (`tpry_visita_manual` + `LG-Storage` `id_doc`).
 
 ---
 
@@ -741,7 +742,7 @@ Durante las sesiones de validación operativa en vivo con Gerencia General y Ope
 ## 15. Formalización Contractual de Arriendos de Plataformas (REQ-1036 / REQ-1037 / REQ-1038)
 
 ### 15.1. Objetivo y Deprecación de UI
-1. **Deprecación de Pestaña Inerte:** Se elimina de forma definitiva la pestaña `Bitácora & Alertas` de `GestorOportunidades.vue`, la cual operaba únicamente como un formulario testimonial sin integración con la base de datos ni con los flujos operativos.
+1. **Deprecación de Pestaña Inerte (Reemplazada por Contrato + Bitácora General Heredable en §31):** Se elimina de forma definitiva la antigua pestaña `Bitácora & Alertas` de `GestorOportunidades.vue`, la cual operaba únicamente como un formulario testimonial sin integración con la base de datos. En su lugar coexisten la pestaña **`CONTRATO & FORMALIZACIÓN`** y el panel transversal de **`Bitácora General Heredable`** respaldado por `tpry_proyecto_bitacora` (§31 / `REQ-1238`).
 2. **Nueva Pestaña Oficial:** Se implementa en su lugar la pestaña **`CONTRATO & FORMALIZACIÓN`**, activa y accesible dentro del ciclo de preventa comercial.
 3. **Criterio de Aplicabilidad y Parametrización Multi-Empresa (`REQ-1036`):**
    * El contrato está diseñado específicamente para servicios de arriendo de **Plataformas**, pero sin bloquear por empresa emisora: permite seleccionar libremente como **Arrendador** a cualquiera de las 4 sociedades del holding (`11: Royal Rental`, `9: Grúas San Pablo`, `7: Bestmaq`, `8: Logística del Sur`). Esto resuelve los casos comerciales en que un cliente arrienda una plataforma pero solo posee línea de crédito o registro de proveedor activo con Grúas San Pablo o Bestmaq.
@@ -1074,14 +1075,13 @@ Queda **estrictamente prohibido** evaluar el texto libre `l.descripcion` o depen
 4. **Compuerta de Validación Obligatoria (`validarDatosPreventaParaCotizar`):**
    - Antes de permitir `Generar Cotización PDF` o `Generar Requerimiento` hacia Operaciones, el sistema verifica obligatoriamente que `comercial.value.condicion_servicio` (`'programado'` o `'disponibilidad'`) y los 5 campos de `comercial.value.pensiones` (`'CLIENTE'` o `'SAN_PABLO'`) estén seleccionados.
 
-### 21.2. Obligatoriedad de Descripción del Servicio en Preventa y Herencia Automática a la Orden de Trabajo (`REQ-1104`)
-1. **Sincronización Unificada y Obligatoriedad en Preventa (`GestorOportunidades.vue`):**
-   - Los campos `opportunity.value.descripcion` (`Descripción del Servicio / Faena *`) y `siteVisit.value.detalle_servicio` (`Detalle del Servicio a realizar *`) operan sincronizados bidireccionalmente, hidratándose desde `crm.descripcion || crm.detalle_servicio || p.objetivo_proyecto || p.observacion_proyecto || ''` y persistiendo ambos en `crm_v1` (`descripcion` y `detalle_servicio`) además de `objetivo_proyecto` y `observacion_proyecto`.
-   - Se incorpora bajo el área de texto una advertencia visible:
-     > *"⚠️ Campo obligatorio: Esta descripción e instrucciones comerciales (detalle maniobra, viáticos, autorización Uber, horas dobles, etc.) se reflejarán directamente en la Orden de Trabajo (OT) para el operador."*
-   - Tanto `guardarEnPreventa()` como `validarDatosPreventaParaCotizar()` exigen que la descripción del servicio no esté vacía.
+### 21.2. Obligatoriedad de Descripción Técnica del Servicio en Preventa y Desacople de Comentarios (`REQ-1104` / Actualizado por `REQ-1238`)
+1. **Separación Estricta respecto a Comentarios Internos (Actualización §31):**
+   - Los campos `opportunity.value.descripcion` (`Descripción Técnica del Servicio / Faena *`) y `siteVisit.value.detalle_servicio` (`Detalle Técnico del Servicio a realizar *`) describen **exclusivamente el alcance técnico/operativo formal de la maniobra**, quedando prohibido instruir o mezclar allí notas internas comerciales (tarifas reservadas, autorizaciones de Uber, acuerdos internos de vendedores o viáticos confidenciales).
+   - Toda nota comercial privada se registra en **Comentario Interno Comercial** (`comentario_interno_comercial`), las notas formales visibles para el mandante en **Observaciones de Cotización (Público / Cliente)** (`observaciones_cotizacion`), y la coordinación transversal con Operaciones/PMO en la **Bitácora General Heredable** (`tpry_proyecto_bitacora`).
+   - Tanto `guardarEnPreventa()` como `validarDatosPreventaParaCotizar()` exigen que la descripción técnica del servicio no esté vacía.
 2. **Herencia Automática en Pantalla (`3. Asignación Recursos OT`) y en el PDF Oficial de la OT (`proyectoModel.js`):**
-   - En la sub-pestaña `3. Asignación Recursos OT` (`operacionesSubTab === 'asignacion'`), se despliega una tarjeta destacada con la **`Descripción Comercial del Servicio & Instrucciones para el Operador`** heredada directamente de Preventa.
+   - En la sub-pestaña `3. Asignación Recursos OT` (`operacionesSubTab === 'asignacion'`), se despliega la descripción técnica del servicio heredada para el operador, complementada por la **Bitácora General Heredable** transversal (`Preventa ➔ OT ➔ Ejecución ➔ Cierre`), sin exponer jamás `comentario_interno_comercial` fuera del ámbito comercial autorizado.
 ### 21.3. Regla de Visualización de Horas Mínimas y Políticas de Cobro por Equipo/Patente en la Orden de Trabajo (`REQ-1105`)
 1. **Exclusión Estricta de `Personal Certificado` y `Traslados` (`esLineaPersonalOT` / `esLineaTrasladoOT`):**
    - Al construir la Orden de Trabajo (`generarOTVersion` en `proyectoModel.js`), el sistema clasifica las líneas exclusivamente por `l.tipo` (`Categoría`) y `l.subcategoria` (`Subcategoría`), excluyendo de forma absoluta las categorías `PERSONAL CERTIFICADO` (`PERSONAL`, `RIGGER`, `PREVENCIONISTA`, `SUPERVISOR`) y `TRASLADOS` (`TRASLADO`, `FLETE`) y prohibiendo evaluar `l.descripcion`.
@@ -1402,3 +1402,383 @@ Para permitir la validación operativa en el ambiente de desarrollo (`DEV`) junt
      - **Eslabón 3 (BD):** Lectura sobre `tpry_proyecto` (`id_proyecto_estado IN (1, 2)`, `COALESCE(archivado_biblioteca, false) = false`) + `tpar_empresas` + `tsec_users`.
      - **Eslabón 4 (Consola Web):** Renderizado limpio en `MatrizSeguimientoComercial.vue` sin contaminar los 6 task-buckets O2C de Estados de Pago.
      - **Eslabón 5 (PDF):** Acceso directo 1-clic a `/api/operaciones/edp/proyecto/:id/cotizacion-pdf`.
+
+---
+
+## 31. Desacople de Comentarios Internos Comerciales y Bitácora General Heredable (`REQ-1238` — 10-Dic-2026)
+
+1. **Origen de Negocio:** Minuta `2026-12-03` (§2.6 — Jorge Ponce).
+2. **Principio de Separación en 3 Conceptos Independientes:**
+   - **Concepto 1 — Observaciones de Cotización (Público / Cliente):** Texto formal visible para el mandante, impreso en el PDF oficial de cotización (`generarCotizacionVersion`) y sin contaminación de notas internas.
+   - **Concepto 2 — Comentario Interno Comercial (Privado Vendedores):** Campo privado exclusivo para perfiles comerciales/dirección (`ADMIN`, `ADM_COM`, `COMERCIAL`). **Jamás** se imprime en PDF de Cotización, **jamás** se imprime en PDF de OT, **jamás** se incluye en correos al cliente ni se devuelve en endpoints a perfiles no comerciales.
+   - **Concepto 3 — Bitácora General Heredable (Trazabilidad E2E del Proceso):** Registro cronológico append-only donde vendedores y equipo operativo/PMO (ej. Jonathan, Yiara) registran anotaciones con usuario (`id_user`, `usuario_nombre`), rol (`rol_usuario`), etapa de origen (`PREVENTA`, `VALIDACION_OT`, `ASIGNACION`, `EJECUCION`, `CIERRE`) y fecha/hora (`created_at`), heredable y visible a lo largo de todo el ciclo de vida del negocio (`Preventa ➔ OT ➔ Ejecución ➔ Cierre`).
+3. **Checklist de los 5 Eslabones E2E:**
+   - **Eslabón 1 — Captura en UI (`GestorOportunidades.vue`, `ProyectoBitacoraPanel.vue`):**
+     - En Preventa: se elimina el texto que inducía a escribir notas internas en `Descripción Técnica del Servicio / Faena *` (`opportunity.descripcion` / `siteVisit.detalle_servicio`), y se separan explícitamente:
+       1. `Observaciones de Cotización (Público / Cliente)` (`observaciones_cotizacion`) con distintivo verde de visibilidad cliente/PDF.
+       2. `Comentario Interno Comercial (Privado Vendedores)` (`comentario_interno_comercial`) con distintivo de candado privado, editable/visible únicamente por perfiles comerciales autorizados (`ADMIN`, `ADM_COM`, `COMERCIAL`).
+     - En todo el ciclo (`Preventa`, `Validación & Diff`, `Asignación OT`, `Acreditaciones`, `Preparación Salida`, `Reports`, `Liquidación`): panel/drawer transversal `<ProyectoBitacoraPanel>` accesible en cabecera para leer historial y agregar anotaciones cronológicas.
+   - **Eslabón 2 — Contrato API (`proyectosController.js`, `proyectoRoutes.js`, `cotizacionExpressController.js`):**
+     - `POST /api/proyectos` y `PUT /api/proyectos/:id` aceptan `observaciones_cotizacion` y `comentario_interno_comercial` de forma independiente. Solo usuarios con rol autorizado (`ADMIN`, `ADM_COM`, `COMERCIAL`) reciben o modifican `comentario_interno_comercial` en `GET /api/proyectos`, `GET /api/proyectos/:id` y `PUT /api/proyectos/:id`.
+     - `GET /api/proyectos/:id/bitacora` lista cronológicamente las entradas desde `tpry_proyecto_bitacora` (unificando de solo lectura eventuales registros históricos en `json_field.bitacora`).
+     - `POST /api/proyectos/:id/bitacora` inserta una entrada inmutable con `id_user`, `usuario_nombre`, `rol_usuario`, `etapa_proceso`, `tipo_registro`, `categoria` y `mensaje`.
+   - **Eslabón 3 — Persistencia Relacional PostgreSQL (`tpry_proyecto`, `tpry_proyecto_bitacora`):**
+     - `tpry_proyecto.observaciones_cotizacion TEXT NULL` y `tpry_proyecto.comentario_interno_comercial TEXT NULL` (sin romper `observacion_proyecto` en registros legacy).
+     - Tabla `tpry_proyecto_bitacora` con claves foráneas `id_proyecto -> tpry_proyecto(id_proyecto) ON DELETE CASCADE` e `id_user -> tsec_users(id_user)`, e índice `(id_proyecto, created_at DESC)`.
+   - **Eslabón 4 — Visualización Interna en Consola Web (`GestorOportunidades.vue`, `Torre.vue`):**
+     - `Torre.vue` y tarjetas comerciales jamás exponen `comentario_interno_comercial`.
+     - Dentro de `GestorOportunidades.vue`, Comercial y Operaciones/PMO comparten la **Bitácora General Heredable** en todas las etapas hasta el cierre.
+   - **Eslabón 5 — Salida en Documentos Oficiales PDF / Correo (`proyectoModel.js`, `ModalEnviarCotizacion.vue`, `aprobacionGerenciaModel.js`):**
+     - `generarCotizacionVersion` imprime `observaciones_cotizacion` en sección pública **Observaciones de Cotización** (y nunca imprime `comentario_interno_comercial`).
+     - `generarOTVersion` mantiene separadas las instrucciones operativas (`ejec.observaciones`) y jamás imprime `comentario_interno_comercial`.
+     - `ModalEnviarCotizacion.vue` y `aprobacionGerenciaModel.js` nunca exponen `comentario_interno_comercial` en plantillas o tokens externos.
+
+
+---
+
+## 32. Integración E2E de Matriz de Maniobras y Aparejos (Visita Técnica ➔ Comercial ➔ OT) (`REQ-1239` — 10-Dic-2026)
+
+1. **Origen de Negocio:** Minuta `2026-12-03` (§2.7 — Jorge Ponce).
+2. **Principio Arquitectónico SSOT (Single Source of Truth desde `tsrv_survey` Template 80):**
+   - La **Matriz de Maniobras y Aparejos** levantada en terreno (`tsrv_survey.body_exec` con `id_template = 80`) es la fuente canónica de requerimientos técnicos de izaje y aparejos del proyecto.
+   - Si existen múltiples visitas en un mismo proyecto, la selección canónica (`seleccionarVisitaTecnicaCanon`) prioriza la inspección más reciente que posea levantamiento técnico completado (`APROBADO`, `VERIFICACION`, `En Proceso`, `En Ejecución` o mayor cantidad de respuestas técnicas en segmentos 2..8), evitando que una nueva visita `PLANIFICADO` / `Creado` recién creada oculte datos ya levantados.
+   - El parser unificado (`visitaManiobraService.js`) soporta de forma retrocompatible tanto el esquema actual de 8 segmentos (`7. DATOS DE IMPLEMENTOS PARA EL SERVICIO` con `textField`) como variantes históricas de 9 segmentos (`photoCheck` + `textField` en par `i, i+1`).
+3. **Checklist de los 5 Eslabones E2E:**
+   - **Eslabón 1 — Captura en Origen (`Inspeccion.vue`, `tsrv_survey.body_exec`, `id_template = 80`):**
+     - Segmentos capturados: `Datos Específicos` (`EQUIPO A DEFINIR`, `EL SERVICIO REQUIERE DE UN RIGGER`), `Datos Técnicos de la Ruta`, `Datos Técnicos del Espacio de Trabajo` (suelo, tuberías, tendido eléctrico, bases estabilizadoras, iluminación, visibilidad, clima), `Datos Técnicos de Izaje` (tipo/peso/volumen de carga, radios min/max, altura, tomas de izaje, puntos de amarre, tipo de maniobra, tándem), `Croquis Adicional` (alto/ancho/largo), `Datos de Implementos para el Servicio` (8 familias maestras de aparejos + observaciones) y `Recomendación y Pactos`.
+   - **Eslabón 2 — Contrato API (`proyectoModel.js`, `visitaManiobraService.js`):**
+     - `GET /api/proyectos/:id` (`proyectoModel.getProyectoById`) adjunta el objeto estructurado `visita_maniobra_ssot` (`{ total_visitas, visita_canonica, matriz }`) extraído directamente desde `tsrv_survey` (`id_template = 80`).
+     - `POST /api/proyectos/:id/generar-ot` (`proyectoModel.generarOTVersion`) consume `obtenerMatrizManiobraProyecto` como respaldo SSOT automático cuando `ejecucion_v1.implementos_survey` aún no registra ítems activos, y compila la sección completa de Matriz Técnica de Maniobra en el PDF oficial de la OT.
+   - **Eslabón 3 — Persistencia Relacional PostgreSQL (sin prefijos de esquema):**
+     - Lectura desde `tsrv_survey` (`id_template = 80`), `tsec_users`, `vw_flow_last_doc` y `tfmg_file`; persistencia de ajustes operativos manuales de aparejos en `tpry_proyecto.json_field.ejecucion_v1` (`implementos_survey`, `aparejos_asignados_json`, `aparejos`, `observaciones`) tanto en `Guardar Cambios`, `Confirmar Asignación OT` (`confirmarAsignacionOT`), como previo a `generarPDFOT`.
+     - Invariante de no-bloqueo prematuro: `aparejos_bloqueados_survey` solo se marca `true` cuando `implementos_survey` contiene al menos un ítem requerido o con detalle real.
+   - **Eslabón 4 — Visualización en Consola Web (`VisitaManiobraResumen.vue`, `GestorOportunidades.vue`):**
+     - **Comercial (`activeTab === 'terreno'`):** Despliega `<VisitaManiobraResumen>` inmediatamente bajo las tarjetas de visita con el resumen completo de equipo sugerido, rigger, parámetros de carga/izaje, condiciones de entorno/ruta, matriz de aparejos y recomendaciones, más botón opcional de importación 1-clic hacia la ficha comercial.
+     - **Operaciones — Validación & Diff (`operacionesSubTab === 'validacion'`):** Despliega `<VisitaManiobraResumen>` en modo auditoría para contrastar la cotización frente al levantamiento técnico real de terreno.
+     - **Operaciones — Asignación Recursos OT (`operacionesSubTab === 'asignacion'`):** Muestra el resumen técnico de maniobra en el bloque izquierdo (`Referencia: Levantamiento Visita a Terreno`) y habilita en el bloque derecho (`Matriz de Aparejos & Implementos de Izaje`) la acción `🔄 Sincronizar desde Visita`.
+   - **Eslabón 5 — Salida en Documento Oficial PDF OT (`proyectoModel.js` -> `generarOTVersion`):**
+     - El PDF oficial de la Orden de Trabajo incluye la sección **Matriz Técnica de Maniobra, Carga & Condiciones de Terreno** (Carga, Peso, Dimensiones, Radios, Altura, Tipo de Maniobra/Tándem, Tomas/Puntos de Amarre, Equipo y Rigger Sugerido en Visita, Condiciones de Suelo/Entorno/Tendido Eléctrico/Ruta y Recomendaciones) junto con la sección de **Elementos de Izaje, Aparejos & Suministros** alimentada desde `ejecucion_v1` o heredada automáticamente desde `visita_maniobra_ssot`.
+
+---
+
+## 33. Gestión y Carga Digital de Visitas Técnicas Manuales en Control de Flota y CRM (`LG-Storage` / Cero Base64) (`REQ-1240` — 10-Dic-2026)
+
+### 33.1. Contexto de Negocio, Alcance Operativo y Gobernanza de Entorno
+1. **Origen Contractual:** Minuta de reunión `antecedentes_reuniones/reuniones/2026-12-03_revision_kpi_app_folios_crm_cierre_jorge_ponce.md` (`§2.8`, marcas `[00:36:24]`–`[00:38:45]`, requerimiento de Jorge Ponce para Control de Flota — Dominique Torres, `id_user = 90`, roles `ADMIN` / `COORD` / `GSP_PROG`).
+2. **Problema Estructural Resuelto:** Parte de las visitas técnicas a terreno se ejecutan en papel impreso porque el inspector o personal operativo no dispone de la PWA móvil en faena; los formularios escaneados y fotografías quedaban dispersos en correos electrónicos sin trazabilidad en la oportunidad/OT ni en el Gestor Documental.
+3. **Delimitación de Entorno (Inmutable):**
+   - Ejecución autorizada **exclusivamente en DEV**: esquema PostgreSQL `sch_leangsp`, servicio backend `PM2 ID 10` (`/home/nodeadmin/proyectos/lean-services-gsp`), portal web `/var/www/html/lg-gsp-dev` (`https://servidor.leanglobal.cl/lg-gsp-dev/`).
+   - Prohibido modificar `.env.production`, `sch_leangsp_prod` o descartar cambios locales previos sin commit en el workspace (`git restore` prohibido).
+4. **Arquitectura de Puntos de Entrada en "Control de Flota" y CRM:**
+   - Debido a que `ControlOperativoVivo.vue` (`GET /api/operaciones/control-vivo`) filtra exclusivamente OTs activas en estados `4..8` y que la Sub-tab `5. Control de Flota & Despacho` en `GestorOportunidades.vue` está bloqueada hasta `id_proyecto_estado >= 5`, mientras que las visitas técnicas nacen mayoritariamente en **Preventa (`1, 2`)** y **Validación Operacional (`3`)** dentro de `Torre.vue` (`Torre de Control de Flota`), la solución monta un único componente reutilizable (`PanelVisitaManual.vue`) accesible de forma transversal en:
+     1. **`Torre.vue` (Torre de Control de Flota):** Botón rápido en barra superior para descargar en 1 clic el **Formato PDF en Blanco** + acción/modal para gestionar Visitas Manuales sobre cualquier negocio/OT del tablero (`estados 1..8`).
+     2. **`ControlOperativoVivo.vue` (Control en Vivo):** Botón rápido en cabecera para descargar el **Formato PDF en Blanco** + botón/modal en tarjeta de OT activa (`estados 4..8`) para visitas de replanteo o regularización documental.
+     3. **`GestorOportunidades.vue`:**
+        - **Comercial (`activeTab === 'terreno'`):** Descarga de plantilla PDF (en blanco o pre-llenada con datos de la obra) + carga/visualización de respaldos manuales.
+        - **Operaciones Sub-tab `2. Validación & Diff` (`operacionesSubTab === 'validacion'`):** Integrado dentro del bloque `Gestión de Visitas Técnicas a Terreno`.
+        - **Operaciones Sub-tab `3. Asignación Recursos OT` (`operacionesSubTab === 'asignacion'`):** Visualización en modo solo lectura (`:readonly="true"`) dentro del bloque `Referencia: Levantamiento Visita a Terreno`.
+        - **Operaciones Sub-tab `5. Control de Flota & Despacho` (`operacionesSubTab === 'preparacion_salida'`):** Tarjeta dedicada de consulta y carga de respaldos de Visita Técnica Manual.
+
+---
+
+### 33.2. Especificación E2E de los 5 Eslabones Obligatorios (Cero Cables Sueltos)
+
+#### Eslabón 1 — Captura en UI (`PanelVisitaManual.vue` y Vistas Anfitrionas)
+1. **Componente Canónico Nuevo (`ejecucion/frontend/src/components/CRM/PanelVisitaManual.vue`):**
+   - **Props:**
+     - `idProyecto: { type: [Number, String], default: null }`
+     - `codiProyecto: { type: String, default: '' }`
+     - `nombreProyecto: { type: String, default: '' }`
+     - `clienteNombre: { type: String, default: '' }`
+     - `visitasSurvey: { type: Array, default: () => [] }` *(para vincular opcionalmente `id_survey_referencia` cuando una visita programada se resolvió en papel)*
+     - `usuariosInspectores: { type: Array, default: () => [] }`
+     - `readonly: { type: Boolean, default: false }`
+     - `compacto: { type: Boolean, default: false }`
+     - `origenCarga: { type: String, default: 'CONTROL_FLOTA' }` *(`'CONTROL_FLOTA' | 'TORRE_360' | 'CONTROL_VIVO' | 'CRM_TERRENO' | 'VALIDACION_OT'`)*
+   - **Emits:** `['actualizado', 'requiere-guardar-proyecto']`.
+   - **Acciones de Descarga de Plantilla Imprimible:**
+     - Botón siempre disponible (incluso sin `idProyecto` guardado aún): **`📄 Descargar Formato PDF en Blanco`**, que abre/descarga `GET /api/visitas/manual/plantilla-pdf?download=1`.
+     - Si `idProyecto` existe: botón adicional **`📋 PDF Pre-llenado con Obra`**, que invoca `GET /api/visitas/manual/plantilla-pdf?id_proyecto=${idProyecto}&download=1`.
+   - **Formulario de Carga Digital (`!readonly`):**
+     - Si `!idProyecto`, al intentar cargar archivos emite/solicita primero guardar la oportunidad en Preventa para contar con `id_proyecto` relacional válido.
+     - **Campos de Metadatos:**
+       - `fecha_visita` (`type="date"`, obligatorio, por defecto fecha actual en `America/Santiago` `YYYY-MM-DD`).
+       - `id_user_inspector` (`select` opcional desde `usuariosInspectores` / `GET /api/usuarios`) + `inspector_nombre` (`input text`, autocompletado al elegir usuario o editable manualmente para personal operativo sin usuario de app; obligatorio al menos nombre o usuario).
+       - `id_survey_referencia` (`select` opcional listando visitas `tsrv_survey` del proyecto en estado distinto de `APROBADO`, para dejar trazado si este papel regulariza la Visita `#id_survey`).
+       - `observaciones` (`textarea` opcional, máx. 1000 caracteres, ej. conclusiones clave de acceso/terreno).
+     - **Reglas Bloqueantes de Archivos (`LG-Storage` vía `FormData`):**
+       - **1 PDF Escaneado Obligatorio (`accept=".pdf,application/pdf"`):**
+         - Exactamente **1 archivo PDF** por registro de visita manual (tamaño máx. `25 MB`). Si el usuario selecciona otro PDF antes de guardar, reemplaza la selección previa en el estado local.
+         - Se sube mediante `multipart/form-data` a **`POST /api/v1/storage/upload`** con campos:
+           - `archivo`: `<File>`
+           - `tenant_code`: `'GSP'`
+           - `modulo`: `'ot'` *(valor estricto del catálogo cerrado Art. 4.2 `AGENTS.md`: `['contratos', 'actas', 'cotizaciones', 'ot', 'reportes', 'certificados', 'general']`; prohibido anidar IDs como `'ot/123'`)*
+           - `tipo_doc`: `'VISITA_MANUAL_PDF'`
+           - `name_doc_orig`: `file.name`
+           - `id_user`: `usuarioActual.id_user`
+         - Del response (`res.data?.data?.id_doc || res.data?.id_doc`) se captura únicamente el entero `id_doc_pdf`.
+       - **Hasta 3 Fotografías de Respaldo Opcionales (`accept="image/jpeg,image/png,image/webp"`):**
+         - Contador visible `Fotos de respaldo: N / 3`.
+         - Validación bloqueante en UI: si el usuario selecciona archivos que harían superar `3` fotos en total, se bloquea el exceso mostrando alerta clara (`"Máximo 3 fotografías de respaldo por visita técnica manual"`), y el botón `+ Agregar Foto` se deshabilita cuando `fotosCargadas.length >= 3`.
+         - Cada imagen válida (máx. `15 MB` c/u) se sube individualmente vía `FormData` a **`POST /api/v1/storage/upload`** con `tenant_code = 'GSP'`, `modulo = 'ot'`, `tipo_doc = 'VISITA_MANUAL_FOTO'`, almacenando en estado solo `{ id_doc, nombre }`.
+         - Permite quitar cualquiera de las 3 fotos del borrador antes de confirmar el guardado.
+       - **Prohibición Absoluta de Base64:** Prohibido usar `FileReader.readAsDataURL()` para enviar payloads al backend. El submit hacia `POST /api/visitas/manual/:id_proyecto` envía exclusivamente enteros `id_doc`.
+   - **Listado / Galería de Visitas Manuales Registradas:**
+     - Muestra cada visita manual activa del proyecto con folio visual `VM-#{id_visita_manual}`, fecha, inspector, quién la digitalizó (`usuario_carga_nombre`), observación, botón directo **`📕 Ver PDF Escaneado`** (`getStorageUrl(v.id_doc_pdf)`) y miniaturas/botones **`🖼️ Foto 1..3`** (`getStorageUrl(idFoto)`) que abren en nueva pestaña o lightbox limpio, más botón `🗑️ Dar de baja` (solo si `!readonly` y rol autorizado).
+2. **RBAC de Carga y Baja:**
+   - **Consulta y Descarga de Plantilla PDF en Blanco:** Todos los roles autenticados del portal (`ADMIN`, `COORD`, `GSP_PROG`, `PMO`, `COMERCIAL`, `ADM_COM`, `SECRETARIA`, `GERENCIA`, `CONTABILIDAD`).
+   - **Carga Digital (`POST /api/visitas/manual/:id_proyecto`):** Perfiles de Control de Flota, Operaciones, PMO y Comercial (`ADMIN`, `COORD`, `GSP_PROG`, `PMO`, `SECRETARIA`, `ADM_COM`, `COMERCIAL`).
+   - **Baja Lógica (`DELETE /api/visitas/manual/:id_visita_manual`):** `ADMIN`, `COORD`, `GSP_PROG`, `PMO`, `SECRETARIA`, `ADM_COM` o el mismo `id_user_carga`.
+
+---
+
+#### Eslabón 2 — Contrato API Backend (`visitaTerrenoRoutes.js`, `visitaTerrenoController.js`, `proyectoModel.js`)
+Todas las rutas se montan bajo el prefijo existente **`/api/visitas`** (`ejecucion/backend_remoto/src/routes/index.js:60` -> `visitaTerrenoRoutes.js`). **Atención al orden de rutas en Express:** las rutas estáticas `/manual/...` DEBEN declararse antes de cualquier ruta parametrizada dinámica para evitar colisiones.
+
+1. **`GET /api/visitas/manual/plantilla-pdf`**
+   - **Query params opcionales:**
+     - `id_proyecto` (`integer`, opcional): si se provee, precarga en el encabezado y Segmento 1 los datos del proyecto (`codi_proyecto`, `nombre_proyecto` / `obra_nombre`, `razon_social` y `rut_empresa` del cliente, `id_empresa` emisora para el logo corporativo, dirección de obra y nombre/teléfono/correo del contacto en terreno). Si no se provee, genera el formulario 100% en blanco con encabezado institucional de Grúas San Pablo (`id_empresa = 9`).
+     - `download` (`'1' | 'true'`, opcional): si es `'1'` o `'true'`, responde con `Content-Disposition: attachment; filename="Formulario_Visita_Tecnica_Terreno_GSP.pdf"`; en caso contrario `inline`.
+   - **Respuesta:** `200 OK`, `Content-Type: application/pdf`, buffer binario compilado por `visitaManualPdfService.generarPlantillaVisitaManualPdf({ id_proyecto })`. **No inserta filas basura en `tfmg_file`** en cada descarga del formato vacío.
+
+2. **`GET /api/visitas/manual`**
+   - **Query params opcionales:** `id_proyecto` (`integer`, opcional).
+   - **Propósito:** Alimentar de forma liviana y sin `N+1` a `Documentos.vue` (Etapa 1 Preventa & Comercial y Biblioteca REF) y los contadores/badges en `Torre.vue`.
+   - **Respuesta (`200 OK`):**
+     ```json
+     {
+       "success": true,
+       "data": [
+         {
+           "id_visita_manual": 1,
+           "id_proyecto": 136,
+           "codi_proyecto": "GSP-2612-00136",
+           "id_survey_referencia": null,
+           "fecha_visita": "2026-12-10",
+           "id_user_inspector": 90,
+           "inspector_nombre": "Dominique Torres",
+           "observaciones": "Visita realizada con formato físico firmado por jefe de obra.",
+           "origen_carga": "CONTROL_FLOTA",
+           "id_doc_pdf": 4821,
+           "pdf_nombre": "visita_firmada.pdf",
+           "pdf_url": "/api/v1/storage/view/4821",
+           "id_doc_foto_1": 4822,
+           "id_doc_foto_2": 4823,
+           "id_doc_foto_3": null,
+           "fotos": [
+             { "slot": 1, "id_doc": 4822, "nombre": "acceso_obra.jpg", "mimetype": "image/jpeg", "url": "/api/v1/storage/view/4822" },
+             { "slot": 2, "id_doc": 4823, "nombre": "zona_izaje.jpg", "mimetype": "image/jpeg", "url": "/api/v1/storage/view/4823" }
+           ],
+           "id_user_carga": 90,
+           "usuario_carga_nombre": "Dominique Torres",
+           "created_at": "2026-12-10T21:30:00.000Z"
+         }
+       ]
+     }
+     ```
+
+3. **`GET /api/visitas/manual/proyecto/:id_proyecto`**
+   - Retorna `{ success: true, data: [...] }` filtrando `vm.id_proyecto = $1 AND vm.activo = true` con la misma estructura enriquecida por `LEFT JOIN tfmg_file` sobre `id_doc_pdf` e `id_doc_foto_1..3`.
+   - Adicionalmente:
+     - `visitaTerrenoController.getVisitasProyecto` (`GET /api/visitas/proyecto/:id_proyecto`) incorpora la propiedad `visitas_manuales: [...]` junto a `visitas: [...]`.
+     - `proyectoModel.getProyectoById(id_proyecto)` adjunta `prj.visitas_manuales = [...]` (con `try/catch` resiliente que retorna `[]` si falla, igual que `visita_maniobra_ssot`).
+
+4. **`POST /api/visitas/manual/:id_proyecto`**
+   - **Request Body (`application/json`):**
+     ```json
+     {
+       "fecha_visita": "2026-12-10",
+       "id_user_inspector": 90,
+       "inspector_nombre": "Dominique Torres",
+       "id_survey_referencia": null,
+       "observaciones": "Acceso por portón norte; suelo compactado apto para estabilizadores.",
+       "origen_carga": "CONTROL_FLOTA",
+       "id_doc_pdf": 4821,
+       "fotos_id_docs": [4822, 4823]
+     }
+     ```
+     *(También acepta `id_doc_foto_1`, `id_doc_foto_2`, `id_doc_foto_3` explícitos; si viene `fotos_id_docs`, mapea posiciones `[0..2]` a `id_doc_foto_1..3`).*
+   - **Validaciones Deterministas y Doble Candado Anti-Base64 (Art. 4.4 `AGENTS.md`):**
+     1. **Rechazo Base64 (`HTTP 422 Unprocessable Entity`):** Inspeccionar recursivamente `req.body`; si cualquier string contiene `data:image/`, `data:application/pdf` o `;base64,`, rechazar de inmediato con `{ success: false, code: 'BASE64_PROHIBIDO_LG_STORAGE', error: 'Prohibido enviar archivos en Base64. Suba primero mediante POST /api/v1/storage/upload y envíe únicamente id_doc.' }`.
+     2. **Límite de Archivos (`HTTP 400` / `HTTP 422`):**
+        - `id_doc_pdf` es obligatorio y entero positivo (`Number.isInteger(Number(id_doc_pdf)) && Number(id_doc_pdf) > 0`). Si viene un arreglo o falta, responder `HTTP 400`.
+        - `fotos_id_docs` no puede exceder **3 elementos** (`length > 3` ➔ `HTTP 422` con mensaje `"Solo se permiten hasta 3 fotografías de respaldo por visita manual"`). Todos deben ser enteros positivos distintos entre sí y distintos de `id_doc_pdf`.
+     3. **Verificación de Existencia y Tipo en `tfmg_file`:**
+        - Consultar `SELECT id_doc, mimetype, name_doc_orig, name_doc_interno FROM tfmg_file WHERE id_doc = ANY($1::int[])`.
+        - Verificar que `id_doc_pdf` exista y corresponda a un PDF (`mimetype ILIKE '%pdf%'` o `name_doc_orig ILIKE '%.pdf'`); de lo contrario `HTTP 422`.
+        - Verificar que cada `id_doc_foto_i` no nulo exista y corresponda a imagen (`mimetype ILIKE 'image/%'` o extensión `.jpg|.jpeg|.png|.webp`); de lo contrario `HTTP 422`.
+     4. **Efectos Colaterales Transaccionales:**
+        - Insertar fila en `tpry_visita_manual`.
+        - Asegurar en `tpry_proyecto` que `json_field.crm_v1.visita_terreno = true` (sin alterar `id_proyecto_estado` ni sobrescribir otras llaves de `json_field`).
+        - Si `id_survey_referencia` fue informado y pertenece al mismo `id_proyecto` en estado `PLANIFICADO` / `Creado`, actualizar su `header_exec` registrando `{ regularizada_manual: true, id_visita_manual, fecha_regularizacion }` y `estado_srv = 'VERIFICACION'` (sin inventar firmas FES falsas).
+        - Insertar registro automático en `tpry_proyecto_bitacora` (`id_proyecto`, `id_user`, `usuario_nombre`, `rol_usuario`, `etapa_proceso = 'VALIDACION_OT'`, `tipo_registro = 'SISTEMA'`, `categoria = 'VISITA_MANUAL'`, `mensaje = 'Visita técnica manual digitalizada (PDF id_doc #' + id_doc_pdf + ' + ' + cantFotos + ' foto(s)) — Inspector: ' + inspector_nombre`).
+   - **Respuesta:** `201 Created` con `{ success: true, data: visitaManualEnriquecida }`.
+
+5. **`DELETE /api/visitas/manual/:id_visita_manual`**
+   - Ejecuta baja lógica `UPDATE tpry_visita_manual SET activo = false, id_user_baja = $1, fecha_baja = NOW(), updated_at = NOW() WHERE id_visita_manual = $2 RETURNING *` y registra constancia en `tpry_proyecto_bitacora`. Retorna `200 OK`.
+
+---
+
+#### Eslabón 3 — Persistencia Relacional PostgreSQL (`tpry_visita_manual`) y Regla de Esquema
+1. **Regla Constitucional de SQL en Código Backend (Art. 5.1 `AGENTS.md`):**
+   - En todos los controladores, modelos y servicios Node.js (`visitaTerrenoController.js`, `proyectoModel.js`, `visitaManualPdfService.js`), **queda terminantemente prohibido** prefijar `sch_leangsp.` o `sch_leangsp_prod.`. Toda consulta debe escribirse limpia (`FROM tpry_visita_manual`, `FROM tfmg_file`, `FROM tsrv_templates`), dejando que `postgresPool.js` resuelva `search_path`.
+   - Únicamente el archivo físico de migración SQL (`ejecucion/bd/20261210_spec016_visitas_manuales_dev.sql`) apunta explícitamente a `sch_leangsp` para su ejecución controlada en DEV.
+2. **DDL Canónico Idempotente (`ejecucion/bd/20261210_spec016_visitas_manuales_dev.sql`):**
+   ```sql
+   BEGIN;
+
+   CREATE TABLE IF NOT EXISTS sch_leangsp.tpry_visita_manual (
+     id_visita_manual      SERIAL PRIMARY KEY,
+     id_proyecto           INTEGER NOT NULL REFERENCES sch_leangsp.tpry_proyecto(id_proyecto) ON DELETE CASCADE,
+     id_survey_referencia  INTEGER NULL REFERENCES sch_leangsp.tsrv_survey(id_survey) ON DELETE SET NULL,
+     fecha_visita          DATE NOT NULL DEFAULT CURRENT_DATE,
+     id_user_inspector     INTEGER NULL REFERENCES sch_leangsp.tsec_users(id_user) ON DELETE SET NULL,
+     inspector_nombre      VARCHAR(180) NOT NULL,
+     observaciones         TEXT NULL,
+     origen_carga          VARCHAR(40) NOT NULL DEFAULT 'CONTROL_FLOTA',
+     id_doc_pdf            INTEGER NOT NULL REFERENCES sch_leangsp.tfmg_file(id_doc),
+     id_doc_foto_1         INTEGER NULL REFERENCES sch_leangsp.tfmg_file(id_doc),
+     id_doc_foto_2         INTEGER NULL REFERENCES sch_leangsp.tfmg_file(id_doc),
+     id_doc_foto_3         INTEGER NULL REFERENCES sch_leangsp.tfmg_file(id_doc),
+     id_user_carga         INTEGER NULL REFERENCES sch_leangsp.tsec_users(id_user) ON DELETE SET NULL,
+     usuario_carga_nombre  VARCHAR(180) NULL,
+     activo                BOOLEAN NOT NULL DEFAULT true,
+     id_user_baja          INTEGER NULL REFERENCES sch_leangsp.tsec_users(id_user) ON DELETE SET NULL,
+     fecha_baja            TIMESTAMPTZ NULL,
+     created_at            TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+     updated_at            TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+     CONSTRAINT chk_visita_manual_pdf_positivo CHECK (id_doc_pdf > 0)
+   );
+
+   CREATE INDEX IF NOT EXISTS idx_tpry_visita_manual_proyecto
+     ON sch_leangsp.tpry_visita_manual (id_proyecto, activo, fecha_visita DESC);
+
+   COMMIT;
+   ```
+3. **Modelo Prisma (`ejecucion/bd/prisma/schema.prisma`):**
+   - Declarar `model tpry_visita_manual` reflejando exactamente las columnas anteriores (`id_visita_manual Int @id @default(autoincrement())`, `id_proyecto Int`, `id_survey_referencia Int?`, `fecha_visita DateTime @default(now()) @db.Date`, `id_user_inspector Int?`, `inspector_nombre String @db.VarChar(180)`, `observaciones String?`, `origen_carga String @default("CONTROL_FLOTA") @db.VarChar(40)`, `id_doc_pdf Int`, `id_doc_foto_1 Int?`, `id_doc_foto_2 Int?`, `id_doc_foto_3 Int?`, `id_user_carga Int?`, `usuario_carga_nombre String? @db.VarChar(180)`, `activo Boolean @default(true)`, `id_user_baja Int?`, `fecha_baja DateTime? @db.Timestamptz(6)`, `created_at DateTime @default(now()) @db.Timestamptz(6)`, `updated_at DateTime @default(now()) @db.Timestamptz(6)`).
+
+---
+
+#### Eslabón 4 — Visualización Interna y Trazabilidad en Gestor Documental (`Documentos.vue`, `Torre.vue`, `ControlOperativoVivo.vue`, `GestorOportunidades.vue`)
+1. **Resolución de URLs en Frontend (`ejecucion/frontend/src/utils/storage.js`):**
+   - Utilizar `getStorageUrl(id_doc)` (`/api/v1/storage/view/${id_doc}`) para abrir tanto el PDF escaneado como cualquiera de las 3 fotografías en pestaña nueva o visor modal, manteniendo compatibilidad total con `abrirDocumentoNuevaPestana` en `Documentos.vue`.
+2. **Indexación Automática en `Documentos.vue` (Dimensión 4 `Clientes & Procesos OTs` + Dimensión 5 `Biblioteca REF`):**
+   - En `fetchDatosDimensiones()`, añadir en `Promise.allSettled` la llamada `apiAxios.get('/visitas/manual')` almacenando el arreglo en `visitasManualesList.value`.
+   - En la construcción de `filesProy` bajo **Etapa 1 (`etapa_num: 1`, `etapa_nombre: '1. Preventa & Comercial'`)**, inmediatamente después de `visitasTerrenoList` (`Documentos.vue:1510-1526`), iterar las visitas manuales del proyecto (`visitasManualesList.value.filter(vm => Number(vm.id_proyecto) === Number(pry.id_proyecto))`):
+     - **Archivo Principal (PDF Escaneado):**
+       ```javascript
+       filesProy.push({
+         etapa_num: 1,
+         etapa_nombre: '1. Preventa & Comercial',
+         etapa_icon: '💼',
+         id_doc: vm.id_doc_pdf,
+         url: `/api/v1/storage/view/${vm.id_doc_pdf}`,
+         name: vm.pdf_nombre || `${cod}-Visita-Tecnica-Manual-VM${vm.id_visita_manual}.pdf`,
+         tipo: `Visita Técnica Manual Escaneada (VM-#${vm.id_visita_manual})`,
+         emisor: `Inspector: ${vm.inspector_nombre || 'Terreno GSP'}`,
+         fecha_emision: vm.fecha_visita ? String(vm.fecha_visita).split('T')[0] : 'S/I',
+         fecha_vencimiento: 'Permanente',
+         size: 'PDF Escaneado'
+       })
+       ```
+     - **Fotografías de Respaldo (1..3):** Por cada elemento en `vm.fotos` (o `id_doc_foto_1..3` no nulo):
+       ```javascript
+       filesProy.push({
+         etapa_num: 1,
+         etapa_nombre: '1. Preventa & Comercial',
+         etapa_icon: '💼',
+         id_doc: foto.id_doc,
+         url: `/api/v1/storage/view/${foto.id_doc}`,
+         name: foto.nombre || `${cod}-Visita-Manual-VM${vm.id_visita_manual}-Foto-${foto.slot}.jpg`,
+         tipo: `Fotografía ${foto.slot}/3 — Visita Técnica Manual (VM-#${vm.id_visita_manual})`,
+         emisor: `Cargado por: ${vm.usuario_carga_nombre || vm.inspector_nombre || 'Control de Flota'}`,
+         fecha_emision: vm.fecha_visita ? String(vm.fecha_visita).split('T')[0] : 'S/I',
+         fecha_vencimiento: 'Permanente',
+         size: 'Foto Respaldo'
+       })
+       ```
+   - Dado que `dim-biblioteca` (`Documentos.vue:2050-2065`) reutiliza `mapFilesProyecto.get(Number(pry.id_proyecto))`, todo respaldo manual queda automáticamente disponible también en **Biblioteca REF** al archivar la OT.
+3. **Integración en `Torre.vue` y `ControlOperativoVivo.vue`:**
+   - En **`Torre.vue`**:
+     - Agregar en la barra superior de acciones rápidas (junto a `+ Req. Interno`) un botón compacto **`📋 Visita Manual / PDF`** que abre un modal liviano desde donde Dominique puede: (a) descargar inmediatamente el **Formato PDF Imprimible en Blanco**, o (b) seleccionar cualquier oportunidad/OT activa del listado `proyectos` (buscador por folio/cliente/obra, cubriendo estados `1..8`) y operar `<PanelVisitaManual>` sin tener que navegar por múltiples pestañas.
+   - En **`ControlOperativoVivo.vue`**:
+     - Agregar en la barra superior un botón **`📄 Plantilla Visita PDF`** (descarga directa del formato en blanco) y en el pie/acciones de cada tarjeta OT activa un botón compacto **`📍 Visita Manual`** que abre un modal con `<PanelVisitaManual :id-proyecto="s.id_proyecto" :codi-proyecto="s.codigo_ot || s.id_negocio" :nombre-proyecto="s.obra" :cliente-nombre="s.cliente" origen-carga="CONTROL_VIVO" />`.
+
+---
+
+#### Eslabón 5 — Formato PDF Oficial Imprimible en Blanco (`visitaManualPdfService.js` — `wkhtmltopdf`)
+1. **Motor e Independencia de Archivos del Frontend:**
+   - El backend remoto en `/home/nodeadmin/proyectos/lean-services-gsp` **no tiene acceso en disco** a `../frontend/src/components/CRM/Template_Visita_Terreno.json`.
+   - Por lo tanto, `ejecucion/backend_remoto/src/services/visitaManualPdfService.js` DEBE:
+     1. Consultar `SELECT name_template_srv, codi_template_srv, version, body_seed FROM tsrv_templates WHERE id_template = 80 LIMIT 1` (sin prefijo de esquema).
+     2. Mantener embebida como constante `TEMPLATE_80_CANONICAL_SEED` la definición íntegra de los **8 segmentos** de `Template_Visita_Terreno.json` como respaldo determinista si `body_seed` viniera nulo o sin `segmentos`.
+   - Compilación mediante `wkhtmltopdf` (`--page-size A4 --orientation Portrait --margin-top 8mm --margin-bottom 10mm --margin-left 9mm --margin-right 9mm --enable-local-file-access`), usando `xvfb-run --server-args="-screen 0 794x1123x24" wkhtmltopdf ...` en Linux y `wkhtmltopdf ...` directo si `process.platform === 'win32'`, escribiendo HTML/PDF temporales en `os.tmpdir()` y eliminándolos en bloque `finally`.
+2. **Identidad Visual Corporativa GSP (`gsp_pdf_and_email_standards`):**
+   - Resolver logo en memoria (`fs.readFileSync` -> `data:image/png;base64,...`) desde `path.join(process.cwd(), 'public', logoFile)` según `id_empresa` emisora (`9`: `logo-sanpablo.png`, `7`: `logo-bestmaq.png`, `8`: `logo-logistica.png`, `11`: `logo-royal.png`), con fallback a `LOGO_GSP_BASE64` para no fallar jamás si el archivo estático no existe.
+   - Cabecera formal con título **`FORMULARIO OFICIAL DE VISITA TÉCNICA A TERRENO (LEVANTAMIENTO MANUAL)`**, código documental `TMPL-80 / REV. VIGENTE`, recuadro de `Folio Negocio / OT`, `Fecha Visita (___/___/202_)`, `Hora Inicio / Término` e `Inspector Técnico`.
+3. **Regla Anti-`"undefined"` para los 10 Tipos de Atributos del Template 80 (Obligatoria):**
+   En `Template_Visita_Terreno.json` existen 5 atributos cuyo título **no viene en `attr.label`** (`labelLine` usa `attr.text`; `comboBox` usa `attr.values.quest`). El motor HTML debe resolver siempre el título como `const titulo = attr.label || attr.values?.quest || attr.text || ''` y renderizar cada tipo según esta matriz exacta:
+
+   | `attr.type` | Cómo obtener etiqueta / opciones | Renderizado Imprimible en Papel A4 |
+   | :--- | :--- | :--- |
+   | `labelLine` | `attr.text` (ej. *"DIMENSIONES DE LA CARGA"*, *"RADIO DE TRABAJO"*, *"INDICAR SI EN EL TRAYECTO... PUENTES DE MADERA..."*) | Subtítulo separador de ancho completo con fondo gris técnico suave (`#f1f5f9`), sin caja de respuesta vacía. |
+   | `comboBox` | Pregunta en `attr.values.quest`; opciones en `attr.values.options[]` (`{ value, label }`) | Fila con la pregunta a la izquierda y casillas impresas para marcar a mano cada opción: `[  ] NATURAL   [  ] ASFALTO   [  ] HORMIGON   [  ] BASE ESTABILIZADORA COMPACTADA   [  ] OTRO` (y en Segmento 5: `[  ] BUENO   [  ] REGULAR   [  ] MALO`). |
+   | `photoCheck` | `attr.label`; opciones `SI` / `NO` (`attr.options`) | Fila compacta con pregunta, casillas `[  ] SÍ   [  ] NO` y línea punteada derecha `Obs: ________________________` para anotación manual en terreno. |
+   | `textField` | `attr.label` (con `attr.default` o dato precargado del proyecto si existe `?id_proyecto`, salvo `REFERENCIA DE LA DIRECCION` que puede mantenerse en blanco si no hay dato) | Celda con etiqueta en negrita y línea/caja de escritura de altura cómoda (`22px`) para letra manuscrita. |
+   | `number` / `decimal` | `attr.label` | Caja de escritura numérica con unidad sugerida (`km`, `ton`, `m`, `cant.`) alineada para llenado manual. |
+   | `geoLocation` | `attr.label` (`GEOLOCALIZACION OBRA`) | Dos casillas impresas `Latitud: _______________` / `Longitud: _______________` (pre-llenadas si el proyecto ya tiene coordenadas en CRM). |
+   | `textArea` | `attr.label` (`OBSERVACIONES GENERALES DE APAREJOS & IZAJE`, `RECOMENDACIÓN Y PACTOS`) | Recuadro amplio con 4 líneas guía horizontales tenues para escritura extensa a mano. |
+   | `photoCapture` | `attr.label` (Segmentos 5, 6 y 8) | Nota impresa de recordatorio en terreno: `📷 Capturar evidencia fotográfica en celular (adjuntar hasta 3 fotos al digitalizar en Control de Flota): [  ] Tomada`. |
+   | `signature` + Cierre | `FIRMA DEL CLIENTE` (Segmento 8) + Firma Inspector GSP | En Segmento 6 incluir además un **recuadro cuadriculado de `65mm` de alto** para **Croquis Manual de Posicionamiento / Obstáculos**; y al cierre del Segmento 8 un bloque doble simétrico de **Firmas Físicas en Terreno**: **(1) Inspector Técnico GSP** (Nombre, RUT, Firma) y **(2) Cliente / Receptor en Obra** (Nombre, Cargo, RUT, Fecha/Hora, Firma/Timbre). |
+
+---
+
+### 33.3. Lista Cerrada Vinculante de 18 Archivos y Protocolo de Ejecución (`REQ-1240` — Solo DEV)
+
+El agente ejecutor tiene autorización estricta únicamente sobre los siguientes **18 archivos** (Art. 2.11 y 2.12 `AGENTS.md`):
+
+1. `.agents/specs/16_crm_gestor_oportunidades_spec.md` *(Consolidado en §3.7 y §33)*
+2. `.agents/specs/44_gestor_documental_dimensional_tree_spec.md` *(Alineado en §3.4 y §8)*
+3. `.agents/specs/41_gestion_avanzada_visitas_terreno_spec.md` *(Alineado en §7)*
+4. `ejecucion/bd/20261210_spec016_visitas_manuales_dev.sql` *(Crear y aplicar únicamente sobre `sch_leangsp` en PostgreSQL DEV)*
+5. `ejecucion/bd/prisma/schema.prisma` *(Agregar `model tpry_visita_manual`)*
+6. `ejecucion/backend_remoto/src/services/visitaManualPdfService.js` *(Nuevo generador `wkhtmltopdf` A4 con los 8 segmentos y regla anti-`undefined`)*
+7. `ejecucion/backend_remoto/src/controllers/visitaTerrenoController.js` *(Implementar `descargarPlantillaManualPdf`, `listarVisitasManuales`, `getVisitasManualesProyecto`, `registrarVisitaManual`, `eliminarVisitaManual` e integrar `visitas_manuales` en `getVisitasProyecto`)*
+8. `ejecucion/backend_remoto/src/routes/visitaTerrenoRoutes.js` *(Declarar rutas `/manual/plantilla-pdf`, `/manual`, `/manual/proyecto/:id_proyecto`, `/manual/:id_proyecto`, `DELETE /manual/:id_visita_manual` antes de rutas dinámicas)*
+9. `ejecucion/backend_remoto/src/models/proyectoModel.js` *(Adjuntar `prj.visitas_manuales` en `getProyectoById` sin prefijo de esquema)*
+10. `ejecucion/backend_remoto/package.json` *(Incrementar versión `2.0.36` ➔ `2.0.37`)*
+11. `ejecucion/frontend/src/components/CRM/PanelVisitaManual.vue` *(Nuevo componente modular de descarga PDF + carga `LG-Storage` 1 PDF + hasta 3 fotos)*
+12. `ejecucion/frontend/src/views/CRM/GestorOportunidades.vue` *(Montar `<PanelVisitaManual>` en `terreno`, `validacion`, `preparacion_salida` y lectura en `asignacion`; reflejar `visitasManualesProyecto.length > 0` en invariante `visita_terreno`)*
+13. `ejecucion/frontend/src/views/Torre.vue` *(Botón en barra superior `Visita Manual / PDF` + modal selector de oportunidad/OT con `<PanelVisitaManual>`)*
+14. `ejecucion/frontend/src/views/Operaciones/ControlOperativoVivo.vue` *(Botón `Plantilla Visita PDF` en cabecera + acción/modal `Visita Manual` por tarjeta OT activa)*
+15. `ejecucion/frontend/src/views/Documentos.vue` *(Cargar `GET /visitas/manual` e indexar PDF escaneado + hasta 3 fotos en Etapa `1. Preventa & Comercial` y `Biblioteca REF`)*
+16. `ejecucion/frontend/package.json` *(Incrementar versión `2.0.33` ➔ `2.0.34`)*
+17. `Gestión/tareas.md` *(Registrar ítem `186. [REQ-1240]` completado `[x]`)*
+18. `RELEASE_LOG.md` *(Registrar bloque `## [Portal Web GSP y Backend API] - Versión 2.0.34 (Frontend) / 2.0.37 (Backend) (DEV)` vinculado a `REQ-1240`)*
+
+#### Matriz de Verificación Empírica Obligatoria en DEV Post-Despliegue
+| # | Caso de Prueba DEV | Verificación Esperada |
+| :-: | :--- | :--- |
+| **1** | **Descarga PDF en Blanco y Pre-llenado** | `GET /lg-gsp-dev/api/visitas/manual/plantilla-pdf` y `?id_proyecto=X` responden `HTTP 200`, `Content-Type: application/pdf` (`%PDF-1.4`), con los 8 segmentos completos y **0 apariciones** de la cadena `"undefined"`. |
+| **2** | **Candado Anti-Base64 y Límites (Art. 4)** | `POST /api/visitas/manual/:id` con `data:image/png;base64,...` responde `HTTP 422`; envío con 4 fotos en `fotos_id_docs` responde `HTTP 422`. |
+| **3** | **Carga Real `LG-Storage` (1 PDF + 3 Fotos)** | Subida vía `POST /api/v1/storage/upload` (`modulo='ot'`, `tenant_code='GSP'`) crea archivos físicos bajo `/u05/LeanDocs/GSP/dev/ot/YYYY/MM/` y registros en `sch_leangsp.tfmg_file`; `POST /api/visitas/manual/:id` responde `HTTP 201` guardando solo enteros `id_doc_pdf` e `id_doc_foto_1..3` en `sch_leangsp.tpry_visita_manual` y traza en `tpry_proyecto_bitacora`. |
+| **4** | **Trazabilidad UI & Gestor Documental** | El PDF escaneado y las 3 fotos se visualizan vía `/api/v1/storage/view/:id_doc` (`HTTP 200`) desde `Torre.vue`, `ControlOperativoVivo.vue`, `GestorOportunidades.vue` y `Documentos.vue` (Dimensión 4 Etapa 1 y Biblioteca REF). |
+| **5** | **Hard Gate & Gobernanza BD DEV** | `npm run build:dev` con `exit code 0`, `PM2 ID 10` online sin errores, `sch_leangsp.tcfg_backlog` con `REQ-1240 = 'Implementado'` y `sch_leangsp.tcfg_releases` sincronizado con `v2.0.34 / v2.0.37`. |
+
+---
+
+## 34. Integridad de Fechas Preventa vs. Ejecución (`REQ-1241` / `H-01`) y Blindaje RBAC/JWT (`H-02`)
+
+1. **Cadena Determinista de Fechas Comerciales y Operativas (`H-01` — Eslabones 1..4):**
+   - **Eslabón 1 (Captura en `GestorOportunidades.vue` & Cotizador Express):**
+     - `buildPayload()` resuelve `fecha_plan_ini` desde `siteVisit.fecha_hora_inicio || opportunity.fecha_tentativa || lines[i].fecha_plan_ini` y `fecha_plan_fin` desde `siteVisit.fecha_hora_termino || lines[i].fecha_plan_fin || fecha_plan_ini`, imponiendo siempre `fecha_plan_fin >= fecha_plan_ini` y persistiendo `crm_v1.fecha_tentativa`.
+     - En `cotizacionExpressController.cotizarExpress`, **queda prohibido** rellenar `fecha_plan_ini` con `new Date()` cuando `servicio.fecha_estimada_inicio` no fue informada: si no hay fecha estimada, se persiste `fecha_plan_ini = NULL` y `fecha_plan_fin = NULL` para que el Kanban exhiba `'Por definir'`. Cuando sí se informa fecha, se persiste `fecha_plan_ini`, `fecha_plan_fin >= fecha_plan_ini` y `crm_v1.fecha_hora_inicio / fecha_hora_termino`.
+   - **Eslabón 2 & 3 (Persistencia en `proyectoModel.js`):**
+     - En `createProyecto` y `updateProyecto` (`estadoDB < 5`), se resuelve la cadena comercial `fecha_plan_ini || crm.fecha_hora_inicio || crm.fecha_tentativa || lineas[0].fecha_plan_ini` (y `lineas_operativas_vigentes`), fallback `fecha_plan_fin -> fecha_plan_ini`, e invariante estricta `fecha_plan_fin >= fecha_plan_ini` en JS y en SQL (`UPDATE`).
+     - Cuando `id_proyecto_estado >= 5` y existan filas activas en `tpry_rel_equipo` (`COALESCE(activo, true) = true` y `estado_real NOT IN ('CANCELADO', 'REEMPLAZADO')` con `fecha_plan_ini IS NOT NULL`), prevalece el rango relacional `MIN(fecha_plan_ini)` / `MAX(COALESCE(fecha_plan_fin, fecha_plan_ini))`.
+   - **Eslabón 4 (Visualización Kanban y Cardex 3D en `Torre.vue`):**
+     - `getFichaOperativa(p)` resuelve `rawEjecIni` / `rawEjecFin` mediante `getFechaInicioProyecto(p)` / `getFechaFinProyecto(p)` y **jamás** disfraza `p.fecha_creacion` como fecha de ejecución (cuando no hay fecha comercial ni operativa definida, muestra `'Por definir'`, manteniendo `fechaVenta` = `p.fecha_creacion`). Expone además los alias `fechaEjecRango`, `fechaVenta`, `equipo`, `operador`, `rigger` para el modo Cardex 3D.
+2. **Blindaje Criptográfico RBAC/JWT en Proyectos y Visitas Manuales (`H-02`):**
+   - `authMiddleware.verificarUsuarioJwtRequest` centraliza la validación estricta mediante `decryptToken` + `jwt.verify` contra `tsec_users` y `tsec_user_roles` (prohibido `jwt.decode` sin firma, `x-user-id` o `req.body.id_user` para decisiones RBAC).
+   - `proyectosController.js` (`archivarProyectoBiblioteca`, `cerrarOperacionProyecto`, `reabrirOperacionProyecto`, `esPerfilComercialAutorizado`) y `visitaTerrenoController.js` (`POST /api/visitas/manual/:id_proyecto` y `DELETE /api/visitas/manual/:id_visita_manual`) exigen JWT verificado (`HTTP 401` si falta o es inválido en endpoints de mutación/cierre), y `PanelVisitaManual.vue` adjunta explícitamente `Authorization: Bearer ...` en `POST` y `DELETE`.

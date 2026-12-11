@@ -10,7 +10,7 @@ const notificacionService = require('../services/notificacionService');
 const { isLineaCobroUnico, calcularSubtotalLinea } = require('../utils/lineaCobroUnico');
 const { conciliarEdpProyectoCanonica, calcularLiquidacionProyecto, esProyectoRental, calcularDiasCalendarioUtc, calcularSubtotalNodo, normalizarUnidad } = require('../services/motorValorizacionService');
 const { getModoClasificador, resolverPrincipalYModalidadOT } = require('../services/clasificadorLineasComercialesService');
-const { decryptToken } = require('../middleware/authMiddleware');
+const { decryptToken, verificarUsuarioJwtRequest } = require('../middleware/authMiddleware');
 const { evaluarPilaresREF } = require('../services/refBibliotecaService');
 
 function parseBoolStrict(val, def = false) {
@@ -24,85 +24,7 @@ function parseBoolStrict(val, def = false) {
 }
 
 async function resolverUsuarioSolicitantePdf(req, dbConn) {
-  try {
-    if (req.user && req.user.id_user) {
-      const uRes = await dbConn.query(`
-        SELECT u.id_user, u.email, u.name_frst, u.apellido_pat,
-               ur.id_rol, r.name_rol
-        FROM tsec_users u
-        LEFT JOIN tsec_user_roles ur ON u.id_user = ur.id_user
-        LEFT JOIN tsec_roles r ON ur.id_rol = r.id_rol AND (r.activo IS NULL OR r.activo = true)
-        WHERE u.id_user = $1 AND COALESCE(u.activo, true) = true;
-      `, [req.user.id_user]);
-      if (uRes.rows.length > 0) {
-        const first = uRes.rows[0];
-        return {
-          id_user: Number(first.id_user),
-          email: String(first.email || '').trim().toLowerCase(),
-          name_frst: first.name_frst || '',
-          apellido_pat: first.apellido_pat || '',
-          rolesIds: [...new Set(uRes.rows.map(x => Number(x.id_rol)).filter(Boolean))],
-          rolesNames: [...new Set(uRes.rows.map(x => String(x.name_rol || '').toUpperCase()).filter(Boolean))]
-        };
-      }
-    }
-
-    let rawToken = null;
-    const authHeader = req.headers['authorization'];
-    if (authHeader && typeof authHeader === 'string') {
-      const parts = authHeader.trim().split(' ');
-      if (parts.length === 2 && parts[0].toLowerCase() === 'bearer' && parts[1]) {
-        rawToken = parts[1].trim();
-      }
-    }
-    if (!rawToken && req.query?.token) {
-      rawToken = String(req.query.token).trim();
-    }
-    if (!rawToken) return null;
-
-    const jwtEncryptSecret = process.env.JWT_ENCRYPT_SECRET || 'encrypt-secret';
-    const jwtSecret = process.env.JWT_SECRET || 'secret';
-    let decrypted = decryptToken(rawToken, jwtEncryptSecret);
-    if (!decrypted) {
-      try {
-        const testPlain = jwt.decode(rawToken);
-        if (testPlain && testPlain.id_user) decrypted = rawToken;
-      } catch (_) {}
-    }
-    if (!decrypted) return null;
-
-    let decoded = null;
-    try {
-      decoded = jwt.verify(decrypted, jwtSecret);
-    } catch (_) {
-      try {
-        decoded = jwt.decode(decrypted);
-      } catch (_) {}
-    }
-    if (!decoded || !decoded.id_user) return null;
-
-    const uRes = await dbConn.query(`
-      SELECT u.id_user, u.email, u.name_frst, u.apellido_pat,
-             ur.id_rol, r.name_rol
-      FROM tsec_users u
-      LEFT JOIN tsec_user_roles ur ON u.id_user = ur.id_user
-      LEFT JOIN tsec_roles r ON ur.id_rol = r.id_rol AND (r.activo IS NULL OR r.activo = true)
-      WHERE u.id_user = $1 AND COALESCE(u.activo, true) = true;
-    `, [decoded.id_user]);
-
-    if (uRes.rows.length === 0) return null;
-    const first = uRes.rows[0];
-    return {
-      id_user: Number(first.id_user),
-      email: String(first.email || '').trim().toLowerCase(),
-      name_frst: first.name_frst || '',
-      apellido_pat: first.apellido_pat || '',
-      rolesIds: [...new Set(uRes.rows.map(x => Number(x.id_rol)).filter(Boolean))],
-      rolesNames: [...new Set(uRes.rows.map(x => String(x.name_rol || '').toUpperCase()).filter(Boolean))]
-    };
-  } catch (_) {
-    return null;
-  }
+  return verificarUsuarioJwtRequest(req, dbConn || db, { permitirQueryToken: true });
 }
 
 exports.registrarPingDesplazamiento = async (req, res) => {
@@ -4928,6 +4850,9 @@ exports.getPerspectivaContabilidad = async (req, res) => {
     const rawEmp = id_empresa !== undefined && id_empresa !== '' ? id_empresa : _id_empresa;
     const empFilter = (rawEmp && rawEmp !== 'TODAS' && Number(rawEmp) > 0) ? Number(rawEmp) : null;
     const excluirArchivados = String(incluir_archivados || '').trim().toLowerCase() === 'false';
+    const fechaDesde = /^\d{4}-\d{2}-\d{2}$/.test(String(fecha_desde || '')) ? String(fecha_desde) : null;
+    const fechaHasta = /^\d{4}-\d{2}-\d{2}$/.test(String(fecha_hasta || '')) ? String(fecha_hasta) : null;
+    const tieneFiltroFecha = Boolean(fechaDesde || fechaHasta);
 
     // Resolver perfil RBAC del solicitante (REQ-1216)
     const solicitanteRbac = await resolverUsuarioSolicitantePdf(req, db);
@@ -4967,7 +4892,9 @@ exports.getPerspectivaContabilidad = async (req, res) => {
         COALESCE(its.total_ingresos_facturables, 0) AS its_ingresos_neto,
         COALESCE(its.total_costos_operacionales, 0) AS its_costos_operacionales,
         COALESCE(its.utilidad_bruta, 0) AS its_utilidad_bruta,
-        COALESCE(its.margen_porcentaje, 0) AS its_margen_pct
+        COALESCE(its.margen_porcentaje, 0) AS its_margen_pct,
+        TO_CHAR(COALESCE(p.fecha_plan_ini, p.fecha_creacion) AT TIME ZONE 'America/Santiago', 'YYYY-MM-DD') AS fecha_ref_iso,
+        TO_CHAR(its.fecha_creacion AT TIME ZONE 'America/Santiago', 'YYYY-MM-DD') AS its_fecha_iso
       FROM tpry_proyecto p
       LEFT JOIN tpar_empresas clt ON p.id_empresa_cliente = clt.id_empresa
       LEFT JOIN tsec_users u_crea ON p.id_usuario_creacion = u_crea.id_user
@@ -5017,10 +4944,13 @@ exports.getPerspectivaContabilidad = async (req, res) => {
         ra.ajustes_analista,
         ra.id_doc_pdf,
         ra.dia_correlativo AS folio_correlativo,
+        ra.folio_fisico,
         ra.horometro_inicio,
         ra.horometro_termino,
         ra.odometro_inicio,
         ra.odometro_termino,
+        ra.horometro_superestructura_ini,
+        ra.horometro_superestructura_fin,
         ra.cliente_nombre AS receptor_faena,
         COALESCE(e.patente, 'S/P') AS equipo_patente,
         COALESCE(NULLIF(TRIM(COALESCE(e.marca, '') || ' ' || COALESCE(e.modelo, '')), ''), e.modelo, 'Equipo Izaje') AS equipo_nombre,
@@ -5045,8 +4975,10 @@ exports.getPerspectivaContabilidad = async (req, res) => {
         AND COALESCE(ra.estado_reporte, '') != 'ANULADO'
         AND COALESCE(ra.es_reporte_interno, false) = false
         AND NOT (ra.fecha_termino_servicio IS NULL AND COALESCE(ra.horas_operadas, 0) <= 0 AND COALESCE(ra.horas_facturables, 0) <= 0)
+        AND ($1::date IS NULL OR ra.fecha_reporte::date >= $1::date)
+        AND ($2::date IS NULL OR ra.fecha_reporte::date <= $2::date)
       ORDER BY ra.fecha_reporte DESC, ra.id_reporte_avance DESC;
-    `);
+    `, [fechaDesde, fechaHasta]);
 
     const equiposRelPorProyecto = new Map();
     try {
@@ -5125,9 +5057,17 @@ exports.getPerspectivaContabilidad = async (req, res) => {
         FROM tits_jornada_detalle j
         LEFT JOIN tequ_equipo eq ON (j.id_equipo IS NOT NULL AND eq.id_equipo = j.id_equipo)
         WHERE COALESCE(j.es_oculta, false) = false
+          AND ($1::date IS NULL OR j.fecha::date >= $1::date)
+          AND ($2::date IS NULL OR j.fecha::date <= $2::date)
         ORDER BY j.orden ASC, j.fecha ASC;
-      `);
+      `, [fechaDesde, fechaHasta]);
       for (const jr of jAllRes.rows) {
+        if (tieneFiltroFecha) {
+          const jIso = normalizarFechaCorteIso(jr.fecha);
+          if (!jIso) continue;
+          if (fechaDesde && jIso < fechaDesde) continue;
+          if (fechaHasta && jIso > fechaHasta) continue;
+        }
         if (!jornadasPorItsMap.has(jr.id_its)) jornadasPorItsMap.set(jr.id_its, []);
         jornadasPorItsMap.get(jr.id_its).push(jr);
       }
@@ -5185,8 +5125,10 @@ exports.getPerspectivaContabilidad = async (req, res) => {
       JOIN tinv_producto p ON m.id_producto = p.id_producto
       LEFT JOIN tsec_users u_reg ON u_reg.id_user = m.id_usuario
       WHERE m.tipo_movimiento IN ('SALIDA_OT', 'CONSUMO', 'AJUSTE_NEGATIVO')
+        AND ($1::date IS NULL OR (m.fecha_movimiento AT TIME ZONE 'America/Santiago')::date >= $1::date)
+        AND ($2::date IS NULL OR (m.fecha_movimiento AT TIME ZONE 'America/Santiago')::date <= $2::date)
       ORDER BY m.fecha_movimiento DESC, m.id_movimiento DESC;
-    `).catch(() => ({ rows: [] }));
+    `, [fechaDesde, fechaHasta]).catch(() => ({ rows: [] }));
 
     const salidasOtRepRes = await db.query(`
       SELECT
@@ -5211,8 +5153,10 @@ exports.getPerspectivaContabilidad = async (req, res) => {
       LEFT JOIN tinv_producto p ON p.id_producto = r.id_producto
       LEFT JOIN tsec_users u_tec ON u_tec.id_user = ot.id_usuario_responsable
       WHERE COALESCE(r.estado, 'ACTIVO') != 'DEVUELTO'
+        AND ($1::date IS NULL OR (COALESCE(ot.fecha_creacion, NOW()) AT TIME ZONE 'America/Santiago')::date >= $1::date)
+        AND ($2::date IS NULL OR (COALESCE(ot.fecha_creacion, NOW()) AT TIME ZONE 'America/Santiago')::date <= $2::date)
       ORDER BY r.id_ot_repuesto DESC;
-    `).catch(() => ({ rows: [] }));
+    `, [fechaDesde, fechaHasta]).catch(() => ({ rows: [] }));
 
     // 3. Obtener catálogo de equipos asignados a proyectos (tpry_rel_equipo + tequ_equipo)
     const relEqRes = await db.query(`
@@ -5293,9 +5237,11 @@ exports.getPerspectivaContabilidad = async (req, res) => {
       LEFT JOIN tsec_users ud ON e.id_user_devolucion = ud.id_user
       WHERE COALESCE(e.estado_edp, '') NOT IN ('ANULADO', 'EMITIDO_INFORMATIVO')
         AND COALESCE(e.naturaleza_edp, 'DE_COBRO') = 'DE_COBRO'
+        AND ($1::date IS NULL OR (COALESCE(e.fecha_corte_fin, e.fecha_emision) AT TIME ZONE 'America/Santiago')::date >= $1::date)
+        AND ($2::date IS NULL OR (COALESCE(e.fecha_corte_fin, e.fecha_emision) AT TIME ZONE 'America/Santiago')::date <= $2::date)
       GROUP BY e.id_edp, u1.id_user, u2.id_user, ud.id_user
       ORDER BY e.correlativo_edp ASC, e.id_edp ASC;
-    `).catch(() => ({ rows: [] }));
+    `, [fechaDesde, fechaHasta]).catch(() => ({ rows: [] }));
 
     const edpsPorProyecto = new Map();
     for (const edp of edpsBdRes.rows) {
@@ -5319,8 +5265,13 @@ exports.getPerspectivaContabilidad = async (req, res) => {
       LEFT JOIN tsec_users u_reg ON d.registrado_por = u_reg.id_user
       WHERE COALESCE(e.estado_edp, '') NOT IN ('ANULADO', 'EMITIDO_INFORMATIVO')
         AND COALESCE(e.naturaleza_edp, 'DE_COBRO') = 'DE_COBRO'
+        AND (($1::date IS NULL AND $2::date IS NULL) OR (
+          d.fecha_emision IS NOT NULL
+          AND ($1::date IS NULL OR d.fecha_emision::date >= $1::date)
+          AND ($2::date IS NULL OR d.fecha_emision::date <= $2::date)
+        ))
       ORDER BY d.id_factura_dte ASC;
-    `).catch(() => ({ rows: [] }));
+    `, [fechaDesde, fechaHasta]).catch(() => ({ rows: [] }));
 
     const normalizarUrlDte = (u) => {
       const s = String(u || '').trim();
@@ -5520,17 +5471,37 @@ exports.getPerspectivaContabilidad = async (req, res) => {
         }
         return true;
       });
-      const fechaRef = p.fecha_plan_ini || p.fecha_creacion;
-      const tieneReportsEnRango = repsProyecto.some(r => {
-        if (!r.fecha_reporte_fmt) return false;
-        if (fecha_desde && r.fecha_reporte_fmt < fecha_desde) return false;
-        if (fecha_hasta && r.fecha_reporte_fmt > fecha_hasta) return false;
+      const fechaRefIso = p.fecha_ref_iso || (p.fecha_plan_ini ? String(p.fecha_plan_ini).slice(0, 10) : (p.fecha_creacion ? new Date(p.fecha_creacion).toISOString().slice(0, 10) : null));
+      const esDelPeriodoComercial = !tieneFiltroFecha || Boolean(
+        fechaRefIso &&
+        (!fechaDesde || fechaRefIso >= fechaDesde) &&
+        (!fechaHasta || fechaRefIso <= fechaHasta)
+      );
+      const itsEstadoNorm = String(p.estado_its || '').toUpperCase();
+      const itsEnPeriodo = Boolean(p.id_its) && itsEstadoNorm !== 'ANULADO' && (
+        !tieneFiltroFecha || Boolean(
+          p.its_fecha_iso &&
+          (!fechaDesde || p.its_fecha_iso >= fechaDesde) &&
+          (!fechaHasta || p.its_fecha_iso <= fechaHasta)
+        )
+      );
+      const edpsProyectoPre = edpsPorProyecto.get(p.id_proyecto) || [];
+      const dtesProyectoPre = dtesPorProyecto.get(p.id_proyecto) || [];
+      const tieneViajesEnPeriodo = (despPorProyecto.get(p.id_proyecto) || []).some(d => {
+        if (!tieneFiltroFecha) return true;
+        if (!d.fecha_viaje_fmt) return false;
+        if (fechaDesde && d.fecha_viaje_fmt < fechaDesde) return false;
+        if (fechaHasta && d.fecha_viaje_fmt > fechaHasta) return false;
         return true;
       });
-      if (!tieneReportsEnRango) {
-        if (fecha_desde && fechaRef && new Date(fechaRef) < new Date(fecha_desde)) continue;
-        if (fecha_hasta && fechaRef && new Date(fechaRef) > new Date(fecha_hasta + 'T23:59:59')) continue;
-      }
+      const enPeriodo = !tieneFiltroFecha ||
+        esDelPeriodoComercial ||
+        repsProyecto.length > 0 ||
+        itsEnPeriodo ||
+        edpsProyectoPre.length > 0 ||
+        dtesProyectoPre.length > 0 ||
+        tieneViajesEnPeriodo;
+      if (!enPeriodo) continue;
 
       const empresaCorto = EMPRESAS_HOLDING[empId] || p.empresa_emisora_nombre || 'Grúas San Pablo';
       const vendedorNombre = crmV1.vendedor_nombre || jf.vendedor_nombre || 'Comercial GSP';
@@ -5601,11 +5572,17 @@ exports.getPerspectivaContabilidad = async (req, res) => {
         horasSobretiempoPry += Number(r.horas_sobretiempo || 0);
       }
 
-      const jornadasItsPry = p.id_its ? (jornadasPorItsMap.get(p.id_its) || []) : [];
+      const jornadasItsPryRaw = p.id_its ? (jornadasPorItsMap.get(p.id_its) || []) : [];
+      const jornadasItsPry = (!tieneFiltroFecha || totalReports > 0 || itsEnPeriodo)
+        ? jornadasItsPryRaw
+        : [];
+      const itsRowParaConc = (!tieneFiltroFecha || itsEnPeriodo) && p.id_its
+        ? { id_its: p.id_its, estado_its: p.estado_its, total_ingresos_facturables: p.its_ingresos_neto }
+        : null;
       const concPry = conciliarEdpProyectoCanonica({
         lineasRaw: lineas,
         reports: repsProyecto,
-        itsRow: p.id_its ? { id_its: p.id_its, estado_its: p.estado_its, total_ingresos_facturables: p.its_ingresos_neto } : null,
+        itsRow: itsRowParaConc,
         itsJornadas: jornadasItsPry,
         equiposRelacionales: equiposRelPorProyecto.get(p.id_proyecto) || [],
         ajustesTesoreria: null,
@@ -5616,8 +5593,8 @@ exports.getPerspectivaContabilidad = async (req, res) => {
       if (totalReports > 0 || jornadasItsPry.length > 0) {
         montoDevengadoReports = concPry.subtotal_base > 0
           ? concPry.subtotal_base
-          : (itsIngresosNeto > 0 ? Math.round(itsIngresosNeto) : montoComprometido);
-      } else if (p.id_proyecto_estado >= 6 && itsIngresosNeto > 0) {
+          : ((!tieneFiltroFecha || (itsEnPeriodo && esDelPeriodoComercial)) && itsIngresosNeto > 0 ? Math.round(itsIngresosNeto) : (totalReports > 0 ? montoComprometido : 0));
+      } else if ((!tieneFiltroFecha || (itsEnPeriodo && esDelPeriodoComercial)) && p.id_proyecto_estado >= 6 && itsIngresosNeto > 0) {
         montoDevengadoReports = Math.round(itsIngresosNeto);
       }
 
@@ -5632,13 +5609,15 @@ exports.getPerspectivaContabilidad = async (req, res) => {
       }
 
       // 3. Cerrado en ITS (Gestión Interna)
-      const tieneIts = Boolean(p.id_its);
+      const tieneIts = tieneFiltroFecha ? itsEnPeriodo : Boolean(p.id_its);
       const itsCerrado = p.estado_its === 'CONCLUIDO' || p.estado_its === 'EN_REVISION_CONTABILIDAD' || p.estado_its === 'EN_REVISION_OPERACIONES';
       const rawItsNeto = itsIngresosNeto > 0 ? Math.round(itsIngresosNeto) : (montoDevengadoReports > 0 ? montoDevengadoReports : 0);
-      const montoItsNeto = (!tieneOverrideTesoreria && !tieneLineaHoraria && montoComprometido > 0 && rawItsNeto > montoComprometido)
-        ? montoComprometido
-        : (rawItsNeto > 0 ? rawItsNeto : montoComprometido);
-      const montoItsCostos = Math.round(Number(p.its_costos_operacionales || 0));
+      const montoItsNeto = tieneIts
+        ? ((!tieneOverrideTesoreria && !tieneLineaHoraria && montoComprometido > 0 && rawItsNeto > montoComprometido)
+            ? montoComprometido
+            : (rawItsNeto > 0 ? rawItsNeto : montoComprometido))
+        : 0;
+      const montoItsCostos = tieneIts ? Math.round(Number(p.its_costos_operacionales || 0)) : 0;
       const margenItsPct = Number(p.its_margen_pct || (montoItsNeto > 0 ? (((montoItsNeto - montoItsCostos) / montoItsNeto) * 100).toFixed(1) : 0));
 
       // 4. Estado de Pago (EDP) 100% Relacional (SPEC-141: excluye INFORMATIVO y no lee llaves EDP de json_field)
@@ -5737,8 +5716,12 @@ exports.getPerspectivaContabilidad = async (req, res) => {
       const f2Contabilidad = edpFlujo?.firma_2_contabilidad || null;
       const f3Comercial = edpFlujo?.firma_3_comercial || jf.edp_firma_comercial || null;
 
-      const edpEmitido = Boolean(edpsProyectoLista.length > 0 || f1Analista || f2Contabilidad || f3Comercial || tieneFacturasEmitidas || p.estado_its === 'CONCLUIDO');
-      const edpLiberado = Boolean(totalReports > 0 || edpEmitido || tieneFacturasEmitidas || p.estado_its === 'CONCLUIDO');
+      const edpEmitido = tieneFiltroFecha
+        ? Boolean(edpsProyectoLista.length > 0 || tieneFacturasEmitidas)
+        : Boolean(edpsProyectoLista.length > 0 || f1Analista || f2Contabilidad || f3Comercial || tieneFacturasEmitidas || p.estado_its === 'CONCLUIDO');
+      const edpLiberado = tieneFiltroFecha
+        ? Boolean(totalReports > 0 || edpEmitido || tieneFacturasEmitidas)
+        : Boolean(totalReports > 0 || edpEmitido || tieneFacturasEmitidas || p.estado_its === 'CONCLUIDO');
 
       // Monto EDP de referencia: cuando el EDP NO está cerrado/facturado con DTE, prevalece el motor canónico vivo
       const descuentoTesoreria = Number(edpPrincipalRel?.descuento_tesoreria || 0);
@@ -5876,9 +5859,11 @@ exports.getPerspectivaContabilidad = async (req, res) => {
         semaforoLabel = 'En Arriendo Rental Activo';
       }
 
-      // Acumular KPIs Globales
-      kpiComprometidoNeto += montoComprometido;
-      kpiComprometidoOts += 1;
+      // Acumular KPIs Globales (atribución estricta al período por hito cuando fecha_desde/fecha_hasta están activos)
+      if (esDelPeriodoComercial) {
+        kpiComprometidoNeto += montoComprometido;
+        kpiComprometidoOts += 1;
+      }
       if (totalReports > 0 || montoDevengadoReports > 0) {
         kpiDevengadoNeto += montoDevengadoReports;
         kpiDevengadoReports += totalReports;
@@ -6027,7 +6012,10 @@ exports.getPerspectivaContabilidad = async (req, res) => {
         fecha_creacion: p.fecha_creacion ? new Date(p.fecha_creacion).toISOString().split('T')[0] : null,
         fecha_termino: p.fecha_plan_fin ? new Date(p.fecha_plan_fin).toISOString().split('T')[0] : (ultimoReportFecha || null),
         // 1. Comprometido
+        es_del_periodo_comercial: esDelPeriodoComercial,
+        its_en_periodo: tieneIts,
         monto_comprometido: montoComprometido,
+        monto_comprometido_periodo: esDelPeriodoComercial ? montoComprometido : 0,
         requiere_oc_hes: requiereOcHes,
         tiene_oc: tieneOc,
         numero_oc: numeroOc,
@@ -6386,6 +6374,7 @@ exports.getPerspectivaContabilidad = async (req, res) => {
             daccesorio: '',
             rigger: riggerNombreEfectivo,
             reports: reportFolio,
+            folio_fisico: rep.folio_fisico || '',
             inicial: horoIniVal,
             final: horoFinVal,
             horas: horasLinea,
@@ -6470,6 +6459,7 @@ exports.getPerspectivaContabilidad = async (req, res) => {
             valor_hora_operador: valorHoraOpDia,
             cliente_nombre: p.cliente_nombre,
             report_nro: reportFolio,
+            folio_fisico: rep.folio_fisico || null,
             valor_hora_servicio: valorHoraServicioOt,
             horas: hrsMaqPagar,
             horas_maq: hrsMaqPagar,
@@ -6670,6 +6660,7 @@ exports.getPerspectivaContabilidad = async (req, res) => {
             valor_hora_operador: 0,
             cliente_nombre: p.cliente_nombre,
             report_nro: reportFolio,
+            folio_fisico: rep.folio_fisico || null,
             valor_hora_servicio: valorHoraServicioOt,
             horas: hrsRiggerDia,
             horas_maq: 0,
@@ -7005,8 +6996,10 @@ exports.getPerspectivaContabilidad = async (req, res) => {
         const totalHrsHoro = hrsFin > hrsIni
           ? Number((hrsFin - hrsIni).toFixed(1))
           : Number(rep.horas_operadas || rep.horas_facturables || 0);
-        const hrsGIni = Number(rep.equipo_horo_grua || 0);
-        const hrsGFin = Number((hrsGIni + totalHrsHoro).toFixed(1));
+        const tieneSuperRep = rep.horometro_superestructura_ini !== null && rep.horometro_superestructura_ini !== undefined &&
+                              rep.horometro_superestructura_fin !== null && rep.horometro_superestructura_fin !== undefined;
+        const hrsGIni = tieneSuperRep ? Number(rep.horometro_superestructura_ini) : Number(rep.equipo_horo_grua || 0);
+        const hrsGFin = tieneSuperRep ? Number(rep.horometro_superestructura_fin) : Number((hrsGIni + totalHrsHoro).toFixed(1));
         const kmIni = Number(rep.equipo_odometro || 0);
         const kmFin = distanciaKm > 0 ? Number((kmIni + distanciaKm).toFixed(1)) : kmIni;
         const totalKm = Number((kmFin - kmIni).toFixed(1));
@@ -7149,7 +7142,7 @@ exports.getPerspectivaContabilidad = async (req, res) => {
           ? (eqData.horas_facturables / horasFacturablesPry)
           : (1 / numEquiposPry);
 
-        const ventaCompEq = Math.round(montoComprometido * factorPeso);
+        const ventaCompEq = Math.round((esDelPeriodoComercial ? montoComprometido : 0) * factorPeso);
         const ventaDevEq = Math.round(montoDevengadoReports * factorPeso);
         const ventaEdpEq = Math.round(montoEdpEmitido * factorPeso);
         const ventaFactEq = Math.round(montoFacturadoNeto * factorPeso);
@@ -7459,9 +7452,11 @@ exports.getPerspectivaContabilidad = async (req, res) => {
         if (!esMiCarteraC) continue;
       }
 
-      const fechaRefC = c.fecha_plan_ini || c.fecha_creacion;
-      if (fecha_desde && fechaRefC && new Date(fechaRefC) < new Date(fecha_desde)) continue;
-      if (fecha_hasta && fechaRefC && new Date(fechaRefC) > new Date(fecha_hasta + 'T23:59:59')) continue;
+      const fechaRefCIso = c.fecha_plan_ini
+        ? new Date(c.fecha_plan_ini).toISOString().slice(0, 10)
+        : (c.fecha_creacion ? new Date(c.fecha_creacion).toISOString().slice(0, 10) : null);
+      if (fechaDesde && (!fechaRefCIso || fechaRefCIso < fechaDesde)) continue;
+      if (fechaHasta && (!fechaRefCIso || fechaRefCIso > fechaHasta)) continue;
 
       const lineasC = Array.isArray(crmC.lineas_servicio) ? crmC.lineas_servicio : (Array.isArray(jfC.lines) ? jfC.lines : []);
       let montoCotNeto = 0;

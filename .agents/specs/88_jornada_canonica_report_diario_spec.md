@@ -277,3 +277,49 @@ Gate: **100% PASA** en DEV antes de desplegar a PROD. Además: build de la PWA c
    - **Eslabón 2 — Contrato API (`GET /api/operaciones/control-vivo`):** Retorna `s.equipos` sin filtrar fuera de `fechaConsulta` los tramos activos (`activo = true`, `estado_real NOT IN ('CANCELADO', 'REEMPLAZADO')`), preservando `id_rel_equipo`, `modalidad_traslado`, `[fecha_ini_cl, fecha_fin_cl]` y chofer resuelto vía `tpry_rel_persona.json_field.id_rel_equipo`. Para equipos de traslado auxiliar expone `genera_report_diario = false` (`es_equipo_faena = false`).
    - **Eslabón 3 — Persistencia / Evaluación Relacional (`tpry_rel_equipo`, `tpry_rel_persona`, `tedp_reporte_avance`):** El cálculo de `dias_totales` exigibles para report diario y la evaluación de `candado_activo` sobre cada grúa (`es_equipo_faena = true`) se restringen **estrictamente** al intervalo propio de operación en faena de esa grúa en `tpry_rel_equipo`. Los días exclusivos de flete auxiliar (`genera_report_diario = false`) jamás inflan `dias_totales` de reports exigibles a la grúa principal ni bloquean `candado_activo`.
    - **Eslabón 4 y 5 — Consola Web PMO y Trazabilidad de Cierre:** PMO visualiza en un único ribbon tanto los días de traslado como los días de izaje sin falsos bloqueos de cierre/EDP por días de puro flete, manteniendo íntegra la trazabilidad hacia Reports Diarios PDF, ITS y `SPEC-105`.
+
+---
+
+### 6.11. `DEV-07` (`REQ-1236`): Folio Físico Editable (7 Caracteres) en Report Diario
+1. **Propósito Operacional (Minuta 03/12/2026 §2.3):**
+   - Permitir el registro y trazabilidad del folio impreso en el talonario físico en papel (`folio_fisico VARCHAR(7)`) junto al correlativo interno autogenerado por el sistema (`REP-{codi_proyecto}-D{dia_correlativo}`), facilitando la cuadratura documental de RRHH (Tesalia / Maritza) y Control de Gestión.
+2. **Los 5 Eslabones E2E Obligatorios (`REQ-1236`):**
+   - **Eslabón 1 — Captura en UI (`ModalVisorReport.vue` y `GestorOportunidades.vue`):**
+     - En `ModalVisorReport.vue`: campo editable `Folio Físico` con `maxlength="7"`, visible en lectura y edición. Se incluye en `Editar Datos Terreno` (validado con PIN FES) y además dispone de guardado administrativo rápido para reportes ya validados o liquidados en EDP (sin alterar horas, fechas ni montos facturables, dejando traza en `ajustes_analista`).
+     - En `GestorOportunidades.vue` (Modal `Regularizar Reporte Diario Físico`): input `Folio Físico` (`maxlength="7"`, opcional) enviado en `FormData`.
+   - **Eslabón 2 — Contrato API (`reportDiarioController.js`, `controlVivoController.js`, `estadoPagoController.js`):**
+     - `validarReportDiario` (`POST /operaciones/report/:id/validar`), `regularizarReporteManual` (`POST /operaciones/report/regularizar-manual`), `guardarReportDiario` y `guardarInicioJornada` reciben, sanean (`trim().toUpperCase()`, `null` si vacío) y validan `folio_fisico.length <= 7` (rechazando con `HTTP 400` si excede 7 caracteres).
+     - Se habilita soporte en `validarReportDiario` (o endpoint dedicado `PATCH /operaciones/report/:id/folio-fisico` / modo `solo_folio_fisico`) para actualizar `folio_fisico` sin violar la inmutabilidad financiera del EDP.
+     - `getReportsPorProyecto`, `getPendientesAnalista`, `getControlVivo` (`histSql` + `franjaMultidiaEq`) y `getPerspectivaContabilidad` retornan `folio_fisico`.
+   - **Eslabón 3 — Persistencia Relacional PostgreSQL (`tedp_reporte_avance`):**
+     - Columna `tedp_reporte_avance.folio_fisico VARCHAR(7) NULL`. Todas las consultas SQL operan sin prefijo de esquema hardcodeado (`search_path` activo del ambiente).
+   - **Eslabón 4 — Visualización Interna Consola Web (`GestorOportunidades.vue`, `ControlOperativoVivo.vue`, `PerspectivaContabilidad.vue`):**
+     - `GestorOportunidades.vue` Sub-tab 6: muestra badge `Fís: {folio_fisico}` bajo/junto a `Día X #id`.
+     - `ControlOperativoVivo.vue`: muestra `folio_fisico` en el pill/detalle de la jornada y en el botón `Report D...`.
+     - `PerspectivaContabilidad.vue`: muestra `Folio Físico` en la tabla de Submenú `2. Horas Operadores` y lo propaga como columna dedicada `Folio Físico` en `Horas_Operadores_Revision_Omar_*.xlsx` (Col `Q`, preservando intactas `A..P` y fórmula `L = I*E`), `Horas_Operadores_*.xlsx` y `SERVICIOS_*.xlsx`.
+   - **Eslabón 5 — Salida Documental PDF Oficial (`reportDiarioPdfService.js`):**
+     - En la cabecera `.folio-col` de `buildReportDiarioHtml`, cuando `report.folio_fisico` tiene valor, se imprime explícitamente `FOLIO FÍSICO: {folio_fisico}` debajo de `FOLIO: {folioCanonico}`. Al actualizar `folio_fisico`, se invalida `id_doc_pdf = NULL` para recompilación fiel.
+
+---
+
+### 6.12. `DEV-08` (`REQ-1237`): Estandarización de Horómetros y Odómetros (Chasis vs. Superestructura)
+1. **Propósito Operacional (Minuta 03/12/2026 §2.4):**
+   - Eliminar la confusión histórica entre mediciones del camión/chasis y de la grúa/superestructura durante la digitación desde reportes físicos en papel.
+2. **Convención Canónica Única de Columnas y Rótulos:**
+   - **Horómetro de Chasis (Inicio / Término):** columnas existentes `tedp_reporte_avance.horometro_inicio` y `tedp_reporte_avance.horometro_termino`, sincronizadas con `tequ_equipo.horometro_chasis_acumulado`.
+   - **Odómetro de Chasis (Inicio / Término):** columnas existentes `tedp_reporte_avance.odometro_inicio` y `tedp_reporte_avance.odometro_termino`, sincronizadas con `tequ_equipo.odometro_acumulado`.
+   - **Horómetro de Superestructura (Inicio / Término):** nuevas columnas independientes `tedp_reporte_avance.horometro_superestructura_ini NUMERIC(10,2)` y `tedp_reporte_avance.horometro_superestructura_fin NUMERIC(10,2)`, sincronizadas con `tequ_equipo.horometro_grua_acumulado`.
+3. **Los 5 Eslabones E2E Obligatorios (`REQ-1237`):**
+   - **Eslabón 1 — Captura en UI (`ModalVisorReport.vue` y `GestorOportunidades.vue`):**
+     - `ModalVisorReport.vue`: renombra las tarjetas actuales a **`Horómetro de Chasis`** y **`Odómetro de Chasis`** e incorpora tarjeta independiente **`Horómetro de Superestructura`** (Inicio / Término + `Δ Horas Superestructura`) con trazabilidad en `ajustes_analista` y bloque de auditoría operativa.
+     - `GestorOportunidades.vue` (Modal `Regularizar Reporte Diario Físico`): inputs separados y rotulados explícitamente para **Horómetro de Chasis** (`horometro_inicio/termino`), **Odómetro de Chasis** (`odometro_inicio/termino`) y **Horómetro de Superestructura** (`horometro_superestructura_ini/fin`).
+   - **Eslabón 2 — Contrato API (`reportDiarioController.js`, `controlVivoController.js`):**
+     - `getReportContexto`, `guardarInicioJornada`, `guardarReportDiario`, `getReportsPorProyecto`, `getPendientesAnalista`, `validarReportDiario`, `regularizarReporteManual` y `getControlVivo` (`histSql`) aceptan, validan, persisten y retornan `horometro_superestructura_ini` y `horometro_superestructura_fin` junto a los campos de Chasis.
+     - El correo de validación en `validarReportDiario` diferencia explícitamente `Horómetro de Chasis`, `Odómetro de Chasis` y `Horómetro de Superestructura`.
+   - **Eslabón 3 — Persistencia Relacional PostgreSQL (`tedp_reporte_avance`):**
+     - Columnas `horometro_superestructura_ini NUMERIC(10,2) NULL` y `horometro_superestructura_fin NUMERIC(10,2) NULL`.
+   - **Eslabón 4 — Visualización Interna Consola Web (`GestorOportunidades.vue`, `Torre.vue`):**
+     - `GestorOportunidades.vue` Sub-tab 6: tarjeta KPI rotulada `Horómetro de Chasis` y tabla con lectura clara diferenciada `Chasis` / `Superest.` / `Odom. Chasis`. `Torre.vue` rotula explícitamente `Chasis` / `Superest.` cuando exista valor.
+   - **Eslabón 5 — Salida Documental PDF Oficial (`reportDiarioPdfService.js`, `edpPdfService.js`):**
+     - `reportDiarioPdfService.js` renderiza en `buildReportDiarioHtml` una sección dedicada de **Control Metrológico de Flota** con: `Horómetro de Chasis (Ini / Fin / Δ)`, `Odómetro de Chasis (Ini / Fin / Δ)` y `Horómetro de Superestructura (Ini / Fin / Δ)`.
+     - `edpPdfService.js` muestra el detalle `Chasis` (y `Superest.` si existe) en la tabla de respaldo de jornadas.

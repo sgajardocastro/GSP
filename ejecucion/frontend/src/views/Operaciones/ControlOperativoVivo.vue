@@ -124,6 +124,16 @@
           <span :class="{ 'animate-spin': cargando }">🔄</span>
         </button>
 
+        <button
+          type="button"
+          @click="abrirModalVisitaManualVivo(null)"
+          class="h-7 px-2 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/35 text-cyan-300 text-[10px] font-bold flex items-center gap-1 transition-all cursor-pointer"
+          title="Descargar plantilla PDF de visita técnica o cargar respaldo manual"
+        >
+          <span>📋</span>
+          <span>Visita Manual PDF</span>
+        </button>
+
         <div class="relative">
           <button 
             @click="modalAlertasAbierto = !modalAlertasAbierto"
@@ -423,6 +433,7 @@
                     >✓</span>
                     <span v-else-if="d.es_hoy" class="text-amber-400 font-black">▶</span>
                     <span>D{{ d.dia }}</span>
+                    <span v-if="d.folio_fisico" class="text-[7px] px-1 py-0.2 rounded bg-cyan-500/25 text-cyan-200 border border-cyan-500/40 font-mono" :title="'Folio Físico: ' + d.folio_fisico">{{ d.folio_fisico }}</span>
                     <span v-if="d.es_fds_o_feriado" class="text-[7px] px-1 py-0.2 rounded bg-amber-500/30 text-amber-200">FDS</span>
                     <span v-if="d.es_fin" class="text-[8px] px-1 py-0.2 rounded bg-purple-500/30 text-purple-200">FIN</span>
                   </div>
@@ -895,6 +906,16 @@
               <span>🛰️ Telemetría</span>
             </button>
 
+            <!-- Visita Técnica Manual (REQ-1240) -->
+            <button
+              type="button"
+              @click.stop="abrirModalVisitaManualVivo(s)"
+              class="px-2.5 py-1 rounded bg-teal-600/20 hover:bg-teal-600 text-teal-300 hover:text-white text-[11px] font-bold border border-teal-500/30 transition-all flex items-center gap-1 cursor-pointer"
+              title="Descargar formato o cargar visita técnica manual (1 PDF + 3 fotos)"
+            >
+              <span>📍 Visita</span>
+            </button>
+
             <!-- Ver Report Sellado del Día Seleccionado (REQ-1012) -->
             <button 
               v-if="tieneReportDisponible(s)"
@@ -902,7 +923,7 @@
               class="px-2.5 py-1 rounded bg-indigo-600/20 hover:bg-indigo-600 text-indigo-300 hover:text-white text-[11px] font-bold border border-indigo-500/30 transition-all flex items-center gap-1 cursor-pointer"
               :title="`Auditar Report Diario (${getJornadaSeleccionada(s)?.tiene_report ? 'Día ' + getDiaSeleccionado(s) : 'Último sellado'})`"
             >
-              <span>📋 Report D{{ getJornadaSeleccionada(s)?.dia || getDiaSeleccionado(s) }}</span>
+              <span>📋 Report D{{ getJornadaSeleccionada(s)?.dia || getDiaSeleccionado(s) }}<span v-if="getJornadaSeleccionada(s)?.folio_fisico" class="ml-1 text-cyan-300 font-mono">({{ getJornadaSeleccionada(s).folio_fisico }})</span></span>
             </button>
 
             <!-- Abrir PDF Oficial de la OT -->
@@ -1381,6 +1402,42 @@
         </form>
       </div>
     </div>
+
+    <!-- Modal Visita Técnica Manual (REQ-1240) -->
+    <div
+      v-if="modalVisitaManualVivoAbierto"
+      class="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+      @click.self="modalVisitaManualVivoAbierto = false"
+    >
+      <div class="bg-[#0b1120] border border-cyan-500/35 rounded-2xl w-full max-w-3xl max-h-[90vh] overflow-y-auto shadow-2xl p-4 space-y-3">
+        <div class="flex items-center justify-between border-b border-white/10 pb-2.5">
+          <div>
+            <h3 class="text-sm font-black text-white uppercase tracking-wider">
+              📍 Visita Técnica Manual — {{ otVisitaManualSeleccionada ? (otVisitaManualSeleccionada.codigo_ot || otVisitaManualSeleccionada.id_negocio) : 'Plantilla General' }}
+            </h3>
+            <p v-if="otVisitaManualSeleccionada" class="text-[11px] text-slate-400">
+              {{ otVisitaManualSeleccionada.cliente }} — {{ otVisitaManualSeleccionada.obra }}
+            </p>
+          </div>
+          <button
+            type="button"
+            @click="modalVisitaManualVivoAbierto = false"
+            class="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-slate-300 text-xs font-bold cursor-pointer"
+          >
+            ✕ Cerrar
+          </button>
+        </div>
+
+        <PanelVisitaManual
+          :id-proyecto="otVisitaManualSeleccionada?.id_proyecto || null"
+          :codi-proyecto="otVisitaManualSeleccionada?.codigo_ot || otVisitaManualSeleccionada?.id_negocio || ''"
+          :nombre-proyecto="otVisitaManualSeleccionada?.obra || ''"
+          :cliente-nombre="otVisitaManualSeleccionada?.cliente || ''"
+          origen-carga="CONTROL_VIVO"
+          @actualizado="cargarDatos"
+        />
+      </div>
+    </div>
   </div>
 </template>
 
@@ -1391,6 +1448,7 @@ import ModalITS from '@/components/Operaciones/ModalITS.vue'
 import ModalCaratulaEDP from '@/components/Operaciones/ModalCaratulaEDP.vue'
 import ModalMapaViaje from '@/components/Operaciones/ModalMapaViaje.vue'
 import ModalVisorReport from '@/components/Operaciones/ModalVisorReport.vue'
+import PanelVisitaManual from '@/components/CRM/PanelVisitaManual.vue'
 
 const emit = defineEmits(['abrir-proyecto', 'ver-report'])
 
@@ -1427,6 +1485,12 @@ const facturaDataModal = ref(null)
 
 // Modales de Telemetría GPS y Visor Report Directo (REQ-1012 / SPEC-066)
 const modalMapaViajeAbierto = ref(false)
+const modalVisitaManualVivoAbierto = ref(false)
+const otVisitaManualSeleccionada = ref(null)
+const abrirModalVisitaManualVivo = (s = null) => {
+  otVisitaManualSeleccionada.value = s
+  modalVisitaManualVivoAbierto.value = true
+}
 const viajeSeleccionadoTelemetria = ref(null)
 const viajesListaTelemetria = ref([])
 const cargandoViaje = ref(false)

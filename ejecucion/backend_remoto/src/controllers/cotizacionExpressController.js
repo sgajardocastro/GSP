@@ -248,7 +248,32 @@ module.exports = {
         ? `${nombreClienteLimpio} - ${ubicacionLimpia}` 
         : `${nombreClienteLimpio} (${subcategoriaCanonica} ${capacidadTexto})`;
 
-      const fechaIni = servicio.fecha_estimada_inicio || new Date().toISOString().split('T')[0];
+      const normalizarIso = (val) => {
+        if (!val) return null;
+        const m = String(val).trim().match(/^(20(?:2[4-9]|3[0-5])-\d{2}-\d{2})/);
+        return m ? m[1] : null;
+      };
+      const fechaIni = normalizarIso(servicio.fecha_estimada_inicio || servicio.fecha_plan_ini);
+      let fechaFin = normalizarIso(servicio.fecha_estimada_termino || servicio.fecha_plan_fin);
+      if (fechaIni && !fechaFin) {
+        const dBase = new Date(`${fechaIni}T12:00:00Z`);
+        if (!isNaN(dBase.getTime())) {
+          dBase.setUTCDate(dBase.getUTCDate() + Math.max(0, dias - 1));
+          fechaFin = dBase.toISOString().slice(0, 10);
+        } else {
+          fechaFin = fechaIni;
+        }
+      }
+      if (fechaIni && fechaFin && fechaFin < fechaIni) {
+        fechaFin = fechaIni;
+      }
+      if (!fechaIni) {
+        fechaFin = null;
+      }
+      if (fechaIni) {
+        jsonField.crm_v1.fecha_hora_inicio = `${fechaIni}T08:00`;
+        jsonField.crm_v1.fecha_hora_termino = `${fechaFin || fechaIni}T18:00`;
+      }
 
       // 6. Insertar en tpry_proyecto con id_proyecto_estado = 2 (Cotización Enviada)
       const insPry = await client.query(`
@@ -260,14 +285,16 @@ module.exports = {
           id_proyecto_tipo,
           id_proyecto_estado,
           fecha_plan_ini,
+          fecha_plan_fin,
           duracion_plan,
           objetivo_proyecto,
           observacion_proyecto,
+          observaciones_cotizacion,
           id_usuario_creacion,
           fecha_creacion,
           json_field
         ) VALUES (
-          $1, $2, $3, $4, 1, 2, $5, $6, $7, $8, $9, NOW(), $10
+          $1, $2, $3, $4, 1, 2, $5, $6, $7, $8, $9, $10, $11, NOW(), $12
         ) RETURNING *;
       `, [
         id_empresa_emisora,
@@ -275,9 +302,11 @@ module.exports = {
         codiGenerado,
         resolvedIdCliente,
         fechaIni,
+        fechaFin,
         dias,
         `Cotización Express emitida desde APP Móvil: ${subcategoriaCanonica} ${capacidadTexto} por ${dias} día(s).`,
-        `Cotización Express PWA - Contacto: ${cliente.contacto_nombre || ''} (${cliente.telefono || ''})`,
+        null,
+        servicio?.observaciones_cotizacion || null,
         userId,
         jsonField
       ]);

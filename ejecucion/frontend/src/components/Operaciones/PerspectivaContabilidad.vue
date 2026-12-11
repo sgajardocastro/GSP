@@ -10,7 +10,7 @@
         <div class="flex items-center justify-between">
           <span class="text-[10px] font-mono font-bold uppercase tracking-wider text-blue-400">1. Comprometido (Ganadas)</span>
           <span class="text-[10px] font-mono px-1.5 py-0.5 rounded bg-blue-500/10 text-blue-300 border border-blue-500/20">
-            {{ procesosFiltradosPeriodo.length }} OTs
+            {{ kpisCalculados.comprometido_ots }} OTs
           </span>
         </div>
         <div class="text-xl font-black font-mono text-white mt-1.5">{{ fmtCLP(kpisCalculados.comprometido_neto) }}</div>
@@ -123,15 +123,49 @@
           </p>
         </div>
 
-        <!-- Controles de Periodo y las 2 Dimensiones Temporales del Gráfico -->
+        <!-- Controles de Periodo (Rango Fecha Desde - Hasta + Presets) y Dimensiones del Gráfico -->
         <div class="flex flex-wrap items-center gap-2">
+          <div class="flex items-center bg-[#070b14] p-0.5 rounded-lg border border-white/10 text-[11px] gap-0.5">
+            <button
+              v-for="pr in [
+                { id: 'MES_ACTUAL', label: 'Mes Actual' },
+                { id: 'MES_ANTERIOR', label: 'Mes Anterior' },
+                { id: 'TODO_6M', label: 'Todo (6M)' }
+              ]"
+              :key="pr.id"
+              @click="aplicarPresetGlobal(pr.id)"
+              :class="presetFechaGlobal === pr.id ? 'bg-amber-500 text-slate-950 font-black shadow' : 'text-slate-400 hover:text-white'"
+              class="px-2.5 py-1 rounded font-bold transition-all cursor-pointer"
+            >
+              {{ pr.label }}
+            </button>
+          </div>
+
+          <div class="flex items-center gap-1.5 bg-[#070b14] px-2.5 py-1 rounded-lg border border-amber-500/30 text-xs">
+            <span class="text-[10px] font-mono text-amber-300 uppercase font-bold">Desde:</span>
+            <input
+              v-model="fechaDesdeGlobal"
+              type="date"
+              @change="onChangeFechaGlobal"
+              class="bg-slate-900 border border-white/10 rounded px-1.5 py-0.5 text-white font-mono text-[11px] focus:border-amber-400 outline-none"
+            />
+            <span class="text-[10px] font-mono text-amber-300 uppercase font-bold ml-1">Hasta:</span>
+            <input
+              v-model="fechaHastaGlobal"
+              type="date"
+              @change="onChangeFechaGlobal"
+              class="bg-slate-900 border border-white/10 rounded px-1.5 py-0.5 text-white font-mono text-[11px] focus:border-amber-400 outline-none"
+            />
+          </div>
+
           <div class="flex items-center gap-1.5 bg-[#070b14] px-2.5 py-1 rounded-lg border border-white/10 text-xs">
             <span class="text-[10px] font-mono text-slate-400 uppercase">Periodo:</span>
             <select
               v-model="mesFiltroActivo"
+              @change="onSelectMesFiltro"
               class="bg-[#070b14] text-amber-400 font-mono font-bold text-xs outline-none cursor-pointer"
             >
-              <option value="ALL_6M">Todos los Periodos (6 Meses)</option>
+              <option value="ALL_6M">Todos los Periodos (Rango Activo)</option>
               <option v-for="m in opcionesMesesDisponibles" :key="m.key" :value="m.key">
                 {{ m.label }}
               </option>
@@ -1203,6 +1237,11 @@
                 >
                   #{{ d.report_nro || d.id_reporte }} ↗
                 </button>
+                <div v-if="d.folio_fisico" class="mt-0.5">
+                  <span class="px-1.5 py-0.2 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30 text-[9px]" title="Folio físico en papel">
+                    Fís: {{ d.folio_fisico }}
+                  </span>
+                </div>
               </td>
               <td class="py-2.5 px-2.5 text-right font-mono text-slate-300">{{ fmtCLP(d.valor_hora_servicio) }}</td>
               <td class="py-2.5 px-2 text-right font-mono text-cyan-300">{{ Number(d.horas_maq_reales ?? d.horas_maq ?? 0).toFixed(1) }}</td>
@@ -2601,6 +2640,14 @@ const anexosRhRaw = ref([]);
 const padronTrabajadoresRhRaw = ref([]);
 const serviciosSabanaRaw = ref({ hoja_viaticos: [], hoja_servicios: [] });
 
+const hoyCont = new Date();
+const isoCont = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const inicioMesCont = new Date(hoyCont.getFullYear(), hoyCont.getMonth(), 1);
+const fechaDesdeGlobal = ref(isoCont(inicioMesCont));
+const fechaHastaGlobal = ref(isoCont(hoyCont));
+const presetFechaGlobal = ref('MES_ACTUAL');
+const kpisBackend = ref(null);
+
 const mesFiltroActivo = ref('ALL_6M');
 const dimensionGrafico = ref('6meses'); // '6meses' | 'semanal'
 const submenuActivo = ref('procesos'); // 'procesos' | 'operadores' | 'equipos' | 'combustible' | 'bodega' | 'rh'
@@ -2970,19 +3017,27 @@ const procesosFiltradosTabla = computed(() => {
 // KPIs reactivos calculados sobre procesosFiltradosPeriodo
 const kpisCalculados = computed(() => {
   const lista = procesosFiltradosPeriodo.value;
-  let comp = 0, dev = 0, reps = 0, hrs = 0, itsNeto = 0, itsCostos = 0, itsCount = 0;
+  let comp = 0, compOts = 0, dev = 0, reps = 0, hrs = 0, itsNeto = 0, itsCostos = 0, itsCount = 0;
   let edpNeto = 0, edpCount = 0, listosNeto = 0, listosCount = 0, factNeto = 0, factCount = 0;
   let conOc = 0, sinOc = 0;
 
   for (const p of lista) {
-    comp += Number(p.monto_comprometido || 0);
+    const montoCompP = p.monto_comprometido_periodo !== undefined
+      ? Number(p.monto_comprometido_periodo || 0)
+      : Number(p.monto_comprometido || 0);
+    comp += montoCompP;
+    if (p.es_del_periodo_comercial !== false) compOts += 1;
     dev += Number(p.monto_devengado_reports || 0);
     reps += Number(p.total_reports || 0);
     hrs += Number(p.horas_facturables || 0);
-    if (p.id_its) {
-      itsNeto += Number(p.monto_its_neto || 0);
-      itsCostos += Number(p.monto_its_costos || 0);
-      itsCount += 1;
+    if (p.id_its && p.its_en_periodo !== false) {
+      const mItsP = p.monto_its_periodo !== undefined ? Number(p.monto_its_periodo || 0) : Number(p.monto_its_neto || 0);
+      const cItsP = p.monto_its_costos_periodo !== undefined ? Number(p.monto_its_costos_periodo || 0) : Number(p.monto_its_costos || 0);
+      if (mItsP > 0) {
+        itsNeto += mItsP;
+        itsCostos += cItsP;
+        itsCount += 1;
+      }
     }
     if (p.edp_emitido) {
       edpNeto += Number(p.monto_edp_neto || 0);
@@ -3000,12 +3055,13 @@ const kpisCalculados = computed(() => {
     else sinOc += 1;
   }
 
-  const baseExigible = Math.max(dev, edpNeto, comp);
+  const baseExigible = Math.max(dev, edpNeto);
   const brecha = Math.max(0, baseExigible - factNeto);
   const mgIts = itsNeto > 0 ? Math.round(((itsNeto - itsCostos) / itsNeto) * 100) : 0;
 
   return {
     comprometido_neto: comp,
+    comprometido_ots: compOts,
     devengado_neto: dev,
     devengado_reports: reps,
     devengado_horas: Number(hrs.toFixed(1)),
@@ -3905,6 +3961,7 @@ function exportarExcelActivo() {
       'Valor Hrs Operador': d.valor_hora_operador,
       'Nombre CLiente': d.cliente_nombre,
       'Report': d.report_nro || d.id_reporte,
+      'Folio Físico': d.folio_fisico || '',
       'Valor Hora Servcio': d.valor_hora_servicio,
       'Horas Maquina': Number(d.horas_maq_reales ?? d.horas_maq ?? 0),
       'Horas Flete': Number(d.horas_flete || 0),
@@ -4089,7 +4146,7 @@ function exportarPlanillaServicios() {
     'fecha', 'orden', 'nombreclie', 'chofer', 'horasalida', 'kmsalida', 'horosalida', 'nivelcsali',
     'horallegad', 'kmllegad', 'horollegad', 'horatermi', 'kmtermi', 'horotermi', 'horallegap',
     'kmllegap', 'horollegap', 'Horas reales', 'Horas Viático', 'Valor Viático', 'Valor', 'usuario', 'fechacrea', 'tipo', 'vehiculo',
-    'patente', 'valorhorao', 'accesorio', 'daccesorio', 'rigger', 'reports', 'inicial', 'final',
+    'patente', 'valorhorao', 'accesorio', 'daccesorio', 'rigger', 'reports', 'folio_fisico', 'inicial', 'final',
     'horas', 'valorhora', 'kminicial', 'kmfinal', 'kilometros', 'valortrasl', 'totahxv',
     'facturado', 'vxkm', 'valorhorae', 'horaextras', 'esta'
   ];
@@ -4254,7 +4311,8 @@ function exportarExcelFormatoOmarRRHH() {
       'Factura Nro',
       'Validado Yiara',
       'Hrs Dobles / Ajuste',
-      'Obs. Revisión'
+      'Obs. Revisión',
+      'Folio Físico'
     ]);
 
     // Filas 4 .. N: Detalle cronológico
@@ -4298,7 +4356,8 @@ function exportarExcelFormatoOmarRRHH() {
         d.factura_nro || '',
         (d.report_validado ?? d.its_validado) ? 'SÍ' : 'NO',
         '',
-        ''
+        '',
+        d.folio_fisico || ''
       ]);
     }
 
@@ -4315,7 +4374,7 @@ function exportarExcelFormatoOmarRRHH() {
       { t: 'n', f: `SUM(J${startDataRow}:J${lastDataRow})`, v: Number(sumHorasMaq.toFixed(1)) },
       { t: 'n', f: `SUM(K${startDataRow}:K${lastDataRow})`, v: sumTotalServ },
       { t: 'n', f: `SUM(L${startDataRow}:L${lastDataRow})`, v: sumTotalOp },
-      '', '', '', ''
+      '', '', '', '', ''
     ]);
 
     // Fila N+3: RESUMEN (con merge A..D)
@@ -4731,11 +4790,62 @@ async function eliminarAnexoRh(anx) {
   }
 }
 
+function aplicarPresetGlobal(id) {
+  presetFechaGlobal.value = id;
+  mesFiltroActivo.value = 'ALL_6M';
+  const hoy = new Date();
+  if (id === 'MES_ACTUAL') {
+    const ini = new Date(hoy.getFullYear(), hoy.getMonth(), 1);
+    fechaDesdeGlobal.value = isoCont(ini);
+    fechaHastaGlobal.value = isoCont(hoy);
+  } else if (id === 'MES_ANTERIOR') {
+    const prevIni = new Date(hoy.getFullYear(), hoy.getMonth() - 1, 1);
+    const prevFin = new Date(hoy.getFullYear(), hoy.getMonth(), 0);
+    fechaDesdeGlobal.value = isoCont(prevIni);
+    fechaHastaGlobal.value = isoCont(prevFin);
+  } else {
+    fechaDesdeGlobal.value = '';
+    fechaHastaGlobal.value = '';
+  }
+  cargarDatos();
+}
+
+function onChangeFechaGlobal() {
+  presetFechaGlobal.value = 'CUSTOM';
+  mesFiltroActivo.value = 'ALL_6M';
+  cargarDatos();
+}
+
+function onSelectMesFiltro() {
+  if (mesFiltroActivo.value === 'ALL_6M') {
+    presetFechaGlobal.value = 'TODO_6M';
+    fechaDesdeGlobal.value = '';
+    fechaHastaGlobal.value = '';
+  } else {
+    const [y, m] = mesFiltroActivo.value.split('-').map(Number);
+    if (y && m) {
+      const ini = new Date(y, m - 1, 1);
+      const fin = new Date(y, m, 0);
+      fechaDesdeGlobal.value = isoCont(ini);
+      fechaHastaGlobal.value = isoCont(fin);
+      presetFechaGlobal.value = 'CUSTOM';
+    }
+  }
+  cargarDatos();
+}
+
 async function cargarDatos() {
   cargando.value = true;
   try {
-    const res = await api.get('/operaciones/edp/perspectiva-contabilidad');
+    const params = {};
+    if (fechaDesdeGlobal.value) params.fecha_desde = fechaDesdeGlobal.value;
+    if (fechaHastaGlobal.value) params.fecha_hasta = fechaHastaGlobal.value;
+    if (navStore.activeEmpresa && Number(navStore.activeEmpresa) > 0) {
+      params.id_empresa = Number(navStore.activeEmpresa);
+    }
+    const res = await api.get('/operaciones/edp/perspectiva-contabilidad', { params });
     if (res.data?.success && res.data.data) {
+      kpisBackend.value = res.data.data.kpis || null;
       procesosRaw.value = res.data.data.procesos || [];
       resumenTrabajadoresRaw.value = res.data.data.horas_personal?.resumen_trabajadores || [];
       detalleJornadasRaw.value = res.data.data.horas_personal?.detalle_jornadas || [];

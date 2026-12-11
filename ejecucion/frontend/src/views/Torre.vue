@@ -81,6 +81,17 @@
           <span>🔁</span>
           <span>+ Req. Interno</span>
         </button>
+
+        <!-- Botón rápido Cabecera: Visita Manual / PDF (REQ-1240) -->
+        <button
+          @click="abrirModalVisitaManualTorre(null)"
+          type="button"
+          class="px-3 py-1.5 bg-cyan-500/15 hover:bg-cyan-500 text-cyan-300 hover:text-slate-950 border border-cyan-400/60 rounded-xl text-xs font-black transition-all flex items-center gap-1.5 shrink-0 cursor-pointer shadow-sm"
+          title="Descargar formulario PDF de Visita Técnica en blanco o cargar respaldo digitalizado (1 PDF + 3 fotos)"
+        >
+          <span>📋</span>
+          <span>Visita Manual / PDF</span>
+        </button>
       </div>
 
       <!-- Selector de Vistas Principal -->
@@ -436,7 +447,7 @@
               <div class="bg-[#0a0f1d] border border-white/5 rounded px-2 py-1 text-[9.5px] font-mono space-y-0.5">
                 <div class="flex items-center justify-between gap-1 text-cyan-300">
                   <span class="text-slate-400 font-sans font-semibold">📅 Ejec:</span>
-                  <span class="font-bold truncate">{{ getFichaOperativa(p).fechaEjecIniLabel }} ➔ {{ getFichaOperativa(p).fechaEjecFinLabel }}</span>
+                  <span class="font-bold truncate">{{ getFichaOperativa(p).fechaEjecRango }}</span>
                 </div>
                 <div v-if="densidadKanbanPro === 'expandida' || !col.esOperativa" class="flex items-center justify-between gap-1 text-indigo-300">
                   <span class="text-slate-500 font-sans font-semibold">🏷️ Venta:</span>
@@ -1151,7 +1162,10 @@
                       <span class="text-blue-400/70 font-mono text-xs">↳</span>
                       <div>
                         <div class="text-white font-bold font-mono text-xs">{{ formatFecha(r.fecha_reporte) }}</div>
-                        <div class="text-slate-400 text-[10px] font-mono">Día correlativo #{{ r.dia_correlativo || 1 }}</div>
+                        <div class="text-slate-400 text-[10px] font-mono">
+                          Día correlativo #{{ r.dia_correlativo || 1 }}
+                          <span v-if="r.folio_fisico" class="ml-1 text-cyan-300">• Fís: {{ r.folio_fisico }}</span>
+                        </div>
                       </div>
                     </div>
                   </td>
@@ -1172,12 +1186,15 @@
                     </div>
                   </td>
 
-                  <!-- Horómetro -->
+                  <!-- Medidores (Chasis / Superestructura) -->
                   <td class="py-2.5 px-3 text-center whitespace-nowrap font-mono text-[11px]">
                     <div v-if="r.horometro_inicio || r.horometro_termino" class="text-slate-300">
-                      {{ r.horometro_inicio || '—' }} ➔ {{ r.horometro_termino || '—' }}
+                      <span class="text-amber-300">Chasis:</span> {{ r.horometro_inicio || '—' }} ➔ {{ r.horometro_termino || '—' }}
                     </div>
-                    <div v-else class="text-slate-600">—</div>
+                    <div v-if="r.horometro_superestructura_ini != null || r.horometro_superestructura_fin != null" class="text-cyan-300 text-[10px]">
+                      Superest.: {{ r.horometro_superestructura_ini ?? '—' }} ➔ {{ r.horometro_superestructura_fin ?? '—' }}
+                    </div>
+                    <div v-if="!r.horometro_inicio && !r.horometro_termino && r.horometro_superestructura_ini == null && r.horometro_superestructura_fin == null" class="text-slate-600">—</div>
                   </td>
 
                   <!-- Estado Auditoría -->
@@ -2075,6 +2092,70 @@
       @close="mostrarModalReqInterno = false"
       @creado="onReqInternoCreado"
     />
+
+    <!-- Modal Visita Técnica Manual en Torre de Control de Flota (REQ-1240) -->
+    <div
+      v-if="modalVisitaManualTorre"
+      class="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4"
+      @click.self="modalVisitaManualTorre = false"
+    >
+      <div class="bg-[#0b1120] border border-cyan-500/40 rounded-2xl w-full max-w-4xl max-h-[90vh] overflow-y-auto shadow-2xl p-4 space-y-3">
+        <div class="flex items-center justify-between border-b border-white/10 pb-2.5">
+          <div>
+            <h3 class="text-sm font-black text-white uppercase tracking-wider">
+              📋 Control de Flota — Visitas Técnicas Manuales (LG-Storage)
+            </h3>
+            <p class="text-[11px] text-slate-400">
+              Descarga el formulario en blanco en cualquier momento o selecciona una oportunidad/OT para adjuntar su PDF escaneado y hasta 3 fotos.
+            </p>
+          </div>
+          <button
+            type="button"
+            @click="modalVisitaManualTorre = false"
+            class="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-slate-300 text-xs font-bold cursor-pointer"
+          >
+            ✕ Cerrar
+          </button>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 bg-[#060a14] border border-white/10 rounded-xl p-3">
+          <div>
+            <label class="block text-[10px] font-bold text-slate-400 uppercase mb-1">Filtrar Oportunidad / OT:</label>
+            <input
+              v-model="busquedaProyectoVisitaManual"
+              type="text"
+              placeholder="Buscar por folio, cliente u obra..."
+              class="w-full bg-[#0b1120] border border-white/15 rounded-lg px-2.5 py-1.5 text-xs text-white outline-none focus:border-cyan-400"
+            />
+          </div>
+          <div>
+            <label class="block text-[10px] font-bold text-slate-400 uppercase mb-1">Oportunidad / OT Destino (Estados 1..8):</label>
+            <select
+              v-model="idProyectoVisitaManualTorre"
+              class="w-full bg-[#0b1120] border border-white/15 rounded-lg px-2.5 py-1.5 text-xs text-white outline-none focus:border-cyan-400"
+            >
+              <option :value="null">-- Solo descargar formato en blanco --</option>
+              <option
+                v-for="p in proyectosCandidatosVisitaManual"
+                :key="'torre-vm-' + p.id_proyecto"
+                :value="p.id_proyecto"
+              >
+                {{ p.codi_proyecto || ('OT-' + p.id_proyecto) }} — {{ p.nombre_cliente || 'Cliente' }} ({{ p.nombre_proyecto || 'Servicio' }})
+              </option>
+            </select>
+          </div>
+        </div>
+
+        <PanelVisitaManual
+          :id-proyecto="proyectoVisitaManualSeleccionado?.id_proyecto || null"
+          :codi-proyecto="proyectoVisitaManualSeleccionado?.codi_proyecto || ''"
+          :nombre-proyecto="proyectoVisitaManualSeleccionado?.nombre_proyecto || ''"
+          :cliente-nombre="proyectoVisitaManualSeleccionado?.nombre_cliente || ''"
+          origen-carga="TORRE_360"
+          @actualizado="cargarProyectos"
+        />
+      </div>
+    </div>
   </div>
 </template>
 
@@ -2088,6 +2169,7 @@ import ModalVisorReport from '../components/Operaciones/ModalVisorReport.vue'
 import ModalITS from '../components/Operaciones/ModalITS.vue'
 import ModalCaratulaEDP from '../components/Operaciones/ModalCaratulaEDP.vue'
 import ModalRequerimientoInterno from '../components/Operaciones/ModalRequerimientoInterno.vue'
+import PanelVisitaManual from '../components/CRM/PanelVisitaManual.vue'
 import PerspectivaContabilidad from '../components/Operaciones/PerspectivaContabilidad.vue'
 import MatrizSeguimientoComercial from '../components/Operaciones/MatrizSeguimientoComercial.vue'
 import apiAxios from '../services/api'
@@ -2257,6 +2339,42 @@ const noAsignadas = ref([])
 // Todos los proyectos para PMO y Gantt
 const todosLosProyectos = ref([])
 const flotaEquiposMaster = ref([])
+
+// Modal Visita Técnica Manual en Torre de Control de Flota (REQ-1240)
+const modalVisitaManualTorre = ref(false)
+const busquedaProyectoVisitaManual = ref('')
+const idProyectoVisitaManualTorre = ref(null)
+
+const todosProyectosVisitaManual = computed(() => [
+  ...preventa.value,
+  ...verificacion.value,
+  ...asignados.value,
+  ...desplazamiento.value,
+  ...maniobra.value,
+  ...completados.value
+])
+
+const proyectosCandidatosVisitaManual = computed(() => {
+  const q = String(busquedaProyectoVisitaManual.value || '').trim().toLowerCase()
+  const list = todosProyectosVisitaManual.value
+  if (!q) return list.slice(0, 100)
+  return list.filter(p =>
+    String(p.codi_proyecto || '').toLowerCase().includes(q) ||
+    String(p.nombre_cliente || '').toLowerCase().includes(q) ||
+    String(p.nombre_proyecto || '').toLowerCase().includes(q)
+  ).slice(0, 100)
+})
+
+const proyectoVisitaManualSeleccionado = computed(() => {
+  if (!idProyectoVisitaManualTorre.value) return null
+  return todosProyectosVisitaManual.value.find(p => Number(p.id_proyecto) === Number(idProyectoVisitaManualTorre.value)) || null
+})
+
+const abrirModalVisitaManualTorre = (p = null) => {
+  idProyectoVisitaManualTorre.value = p?.id_proyecto ? Number(p.id_proyecto) : null
+  busquedaProyectoVisitaManual.value = ''
+  modalVisitaManualTorre.value = true
+}
 
 // Proyectos agrupados por estado
 const preventa       = ref([])
@@ -2888,18 +3006,46 @@ const proyectosFiltradosPMO = computed(() => {
 })
 
 const getFechaInicioProyecto = (p) => {
-  return p.fecha_plan_ini || 
-         p.json_field?.crm_v1?.fecha_hora_inicio || 
-         p.json_field?.crm_v1?.lineas_servicio?.[0]?.fecha_plan_ini || 
-         p.json_field?.ejecucion_v1?.fecha_salida_plan || 
+  if (!p) return null
+  const estado = Number(p.id_proyecto_estado || 0)
+  if (estado >= 5 && Array.isArray(p.equipos_asignados) && p.equipos_asignados.length > 0) {
+    const fechasRel = p.equipos_asignados
+      .map(e => toLocalIsoDate(e?.fecha_plan_ini))
+      .filter(Boolean)
+      .sort()
+    if (fechasRel.length > 0) return fechasRel[0]
+  }
+  const crm = p.json_field?.crm_v1 || {}
+  const lineaConIni =
+    (Array.isArray(crm.lineas_operativas_vigentes) ? crm.lineas_operativas_vigentes.find(l => l?.fecha_plan_ini) : null) ||
+    (Array.isArray(crm.lineas_servicio) ? crm.lineas_servicio.find(l => l?.fecha_plan_ini) : null)
+  return p.fecha_plan_ini ||
+         crm.fecha_hora_inicio ||
+         crm.fecha_tentativa ||
+         lineaConIni?.fecha_plan_ini ||
+         p.json_field?.ejecucion_v1?.fecha_salida_plan ||
          null
 }
 
 const getFechaFinProyecto = (p) => {
-  return p.fecha_plan_fin || 
-         p.json_field?.crm_v1?.fecha_hora_termino || 
-         p.json_field?.crm_v1?.lineas_servicio?.[0]?.fecha_plan_fin || 
-         p.json_field?.ejecucion_v1?.fecha_fin_plan || 
+  if (!p) return null
+  const estado = Number(p.id_proyecto_estado || 0)
+  if (estado >= 5 && Array.isArray(p.equipos_asignados) && p.equipos_asignados.length > 0) {
+    const fechasRelFin = p.equipos_asignados
+      .map(e => toLocalIsoDate(e?.fecha_plan_fin || e?.fecha_plan_ini))
+      .filter(Boolean)
+      .sort()
+    if (fechasRelFin.length > 0) return fechasRelFin[fechasRelFin.length - 1]
+  }
+  const crm = p.json_field?.crm_v1 || {}
+  const lineaConFin =
+    (Array.isArray(crm.lineas_operativas_vigentes) ? crm.lineas_operativas_vigentes.find(l => l?.fecha_plan_fin || l?.fecha_plan_ini) : null) ||
+    (Array.isArray(crm.lineas_servicio) ? crm.lineas_servicio.find(l => l?.fecha_plan_fin || l?.fecha_plan_ini) : null)
+  return p.fecha_plan_fin ||
+         crm.fecha_hora_termino ||
+         lineaConFin?.fecha_plan_fin ||
+         lineaConFin?.fecha_plan_ini ||
+         p.json_field?.ejecucion_v1?.fecha_fin_plan ||
          null
 }
 
@@ -4519,17 +4665,23 @@ const getFichaOperativa = (p) => {
       fechaEjecIniIso: '',
       fechaEjecFinIso: '',
       fechaVentaLabel: '—',
-      fechaEjecIniLabel: '—',
-      fechaEjecFinLabel: '—',
+      fechaVenta: '—',
+      fechaEjecIniLabel: 'Por definir',
+      fechaEjecFinLabel: 'Por definir',
+      fechaEjecLabel: 'Por definir',
+      fechaEjecRango: 'Por definir',
       fechaVentaCorto: '—',
-      fechaEjecIniCorto: '—',
+      fechaEjecIniCorto: 'S/F',
       equipoNombre: '',
       equipoLabel: 'Sin Equipo',
+      equipo: 'Sin Equipo',
       operadorNombre: '',
       operadorLabel: '⚠️ Sin Operador',
+      operador: '⚠️ Sin Operador',
       sinOperador: true,
       riggerNombre: '',
       riggerLabel: 'No requerido',
+      rigger: 'No requerido',
       faltaRigger: false,
       requiereRigger: false
     }
@@ -4561,14 +4713,17 @@ const getFichaOperativa = (p) => {
     }))
   )
 
-  // 2. Resolver Fecha de Venta y Ventana de Ejecución (SSOT Relacional: tpry_proyecto)
+  // 2. Resolver Fecha de Venta y Ventana de Ejecución (jamás disfrazar fecha_creacion como fecha de ejecución)
   const rawVenta = p.fecha_creacion || p.fecha_plan_ini
-  const rawEjecIni = p.fecha_plan_ini || p.fecha_creacion
-  const rawEjecFin = p.fecha_plan_fin || rawEjecIni
+  const rawEjecIni = getFechaInicioProyecto(p)
+  const rawEjecFin = getFechaFinProyecto(p) || rawEjecIni
 
   const fechaVentaIso = toLocalIsoDate(rawVenta)
   const fechaEjecIniIso = toLocalIsoDate(rawEjecIni)
-  const fechaEjecFinIso = toLocalIsoDate(rawEjecFin) || fechaEjecIniIso
+  let fechaEjecFinIso = toLocalIsoDate(rawEjecFin) || fechaEjecIniIso
+  if (fechaEjecIniIso && fechaEjecFinIso && fechaEjecFinIso < fechaEjecIniIso) {
+    fechaEjecFinIso = fechaEjecIniIso
+  }
 
   // 3. Resolver Equipo / Patente (principal + auxiliares/fletes)
   const extraEq = Array.isArray(ej.equipos_extra) ? ej.equipos_extra.find(ex => ex && typeof ex === 'object' && ex.id_equipo) : null
@@ -4705,6 +4860,15 @@ const getFichaOperativa = (p) => {
     ? riggerNombre
     : (requiereRigger ? '⚠️ Falta Rigger' : 'No requerido')
 
+  const fechaVentaLabel = formatIsoToDdMmYyyy(fechaVentaIso)
+  const fechaEjecIniLabel = fechaEjecIniIso ? formatIsoToDdMmYyyy(fechaEjecIniIso) : 'Por definir'
+  const fechaEjecFinLabel = fechaEjecFinIso ? formatIsoToDdMmYyyy(fechaEjecFinIso) : 'Por definir'
+  const fechaEjecRango = !fechaEjecIniIso
+    ? 'Por definir'
+    : (fechaEjecFinIso && fechaEjecFinIso !== fechaEjecIniIso
+        ? `${fechaEjecIniLabel} ➔ ${fechaEjecFinLabel}`
+        : fechaEjecIniLabel)
+
   return {
     esSoloRigger,
     esRental,
@@ -4712,19 +4876,25 @@ const getFichaOperativa = (p) => {
     fechaVentaIso,
     fechaEjecIniIso,
     fechaEjecFinIso,
-    fechaVentaLabel: formatIsoToDdMmYyyy(fechaVentaIso),
-    fechaEjecIniLabel: formatIsoToDdMmYyyy(fechaEjecIniIso),
-    fechaEjecFinLabel: formatIsoToDdMmYyyy(fechaEjecFinIso),
+    fechaVentaLabel,
+    fechaVenta: fechaVentaLabel,
+    fechaEjecIniLabel,
+    fechaEjecFinLabel,
+    fechaEjecLabel: fechaEjecRango,
+    fechaEjecRango,
     fechaVentaCorto: formatIsoToDdMm(fechaVentaIso),
-    fechaEjecIniCorto: formatIsoToDdMm(fechaEjecIniIso),
+    fechaEjecIniCorto: fechaEjecIniIso ? formatIsoToDdMm(fechaEjecIniIso) : 'S/F',
     equipoNombre,
     equiposNombres,
     equipoLabel,
+    equipo: equipoLabel,
     operadorNombre,
     operadorLabel,
+    operador: operadorLabel,
     sinOperador,
     riggerNombre,
     riggerLabel,
+    rigger: riggerLabel,
     faltaRigger,
     requiereRigger
   }

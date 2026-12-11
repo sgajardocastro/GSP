@@ -2,6 +2,77 @@
 
 Este archivo contiene el historial detallado de versiones y mejoras liberadas en los ambientes del Ecosistema GSP (Web, PWA y Backend).
 
+## [Portal Web GSP y Backend API] - Versión `2.0.35` (Frontend) / `2.0.38` (Backend) (DEV) - Remediación Estructural Unificada Fase 1 (`H-01` a `H-04`) (`SPEC-016 §34`, `SPEC-022 §13`, `SPEC-038 §15`, `SPEC-105 §10`)
+- **Ambiente:** `dev` (SOLO DEV — rama `feature/etapa2a-vinculo-cotizador`)
+- **Fecha de Despliegue:** 2026-12-10
+- **Ruta de Despliegue:** `/var/www/html/lg-gsp-dev`, `/home/nodeadmin/proyectos/lean-services-gsp` (PM2 ID 10) y esquema PostgreSQL `sch_leangsp`
+- **Requerimiento Backlog:** `REQ-1241` — Cierre Estructural Auditoría Cero Confianza Fase 1 (`H-01`, `H-02`, `H-03`, `H-04`)
+- **Especificación Técnica:**
+  - **[Specs Maestras (`.agents/specs/16_crm_gestor_oportunidades_spec.md` §34, `22_asignacion_recursos_db_spec.md` §13, `38_liquidacion_edp_y_facturacion_spec.md` §15, `105_reportes_contabilidad_horas_combustible_y_bodega_spec.md` §10)]**: Contrato E2E de integridad de fechas Preventa vs. Ejecución, verificación criptográfica JWT estricta, corte temporal anti-arrastre en `tits_jornada_detalle` y gobernanza BD.
+  - **[H-01 — Fechas Kanban, Cardex 3D e Invariante `fecha_plan_fin >= fecha_plan_ini` (`Torre.vue`, `GestorOportunidades.vue`, `proyectoModel.js`, `cotizacionExpressController.js`, `20261210_h01_saneamiento_fechas_proyectos_dev.sql`)]**: Exposición de alias `fechaEjecRango`, `fechaVenta`, `equipo`, `operador`, `rigger` en `getFichaOperativa`; eliminación de falso fallback a `fecha_creacion` (`'Por definir'` cuando no existe fecha); cadena comercial completa + prevalencia relacional de `tpry_rel_equipo` en `estado >= 5`; invariante `fecha_plan_fin >= fecha_plan_ini` en UI, Backend y saneamiento SQL en `sch_leangsp`.
+  - **[H-02 — Blindaje RBAC/JWT (`authMiddleware.js`, `proyectosController.js`, `estadoPagoController.js`, `visitaTerrenoController.js`, `PanelVisitaManual.vue`)]**: Helper compartido `verificarUsuarioJwtRequest` (`decryptToken` + `jwt.verify`); erradicación de `jwt.decode` sin firma, `x-user-id` y `req.body.id_user` para decisiones RBAC; exigencia de sesión JWT (`HTTP 401`) en `archivar-biblioteca`, `cerrar-operacion`, `reabrir-operacion` y `POST/DELETE /api/visitas/manual/*`.
+  - **[H-03 — Cierre Arrastre Histórico en `Devengado` (`estadoPagoController.js`)]**: Filtrado temporal `[fecha_desde, fecha_hasta]` sobre `tits_jornada_detalle` (`j.fecha::date`) y neutralización de `itsRow` / `itsJornadas` fuera de rango en `getPerspectivaContabilidad`.
+  - **[H-04 — Gobernanza BD DEV (`sch_leangsp.tcfg_backlog` y `tcfg_releases`)]**: Regularización idempotente de `REQ-1236`, `REQ-1237`, `REQ-1241` y releases `v2.0.28`, `v2.0.31`, `v2.0.32`, `v2.0.35`.
+
+## [Portal Web GSP y Backend API] - Versión `2.0.34` (Frontend) / `2.0.37` (Backend) (DEV) - Gestión y Carga Digital de Visitas Técnicas Manuales en Control de Flota y CRM (`SPEC-016 §33`, `SPEC-044 §8`, `SPEC-041 §7`)
+- **Ambiente:** `dev` (SOLO DEV — rama `feature/etapa2a-vinculo-cotizador`)
+- **Fecha de Despliegue:** 2026-12-10
+- **Ruta de Despliegue:** `/var/www/html/lg-gsp-dev`, `/home/nodeadmin/proyectos/lean-services-gsp` (PM2 ID 10) y esquema PostgreSQL `sch_leangsp`
+- **Requerimiento Backlog:** `REQ-1240` — Minuta `2026-12-03 §2.8` (Jorge Ponce / Control de Flota — Dominique Torres)
+- **Especificación Técnica:**
+  - **[Specs Maestras (`.agents/specs/16_crm_gestor_oportunidades_spec.md` §33, `44_gestor_documental_dimensional_tree_spec.md` §8, `41_gestion_avanzada_visitas_terreno_spec.md` §7)]**: Contrato E2E de 5 Eslabones para visitas técnicas realizadas en papel con almacenamiento estricto `LG-Storage` (`id_doc`, cero Base64).
+  - **[BD (`20261210_spec016_visitas_manuales_dev.sql`, `schema.prisma`)]**: Nueva tabla `sch_leangsp.tpry_visita_manual` con FK `id_doc_pdf` (1 PDF escaneado) e `id_doc_foto_1..3` (hasta 3 fotografías) hacia `tfmg_file`.
+  - **[Backend (`visitaManualPdfService.js`, `visitaTerrenoController.js`, `visitaTerrenoRoutes.js`, `proyectoModel.js`)]**: Generación `wkhtmltopdf` A4 imprimible en blanco o pre-llenada (`GET /api/visitas/manual/plantilla-pdf`), endpoints `/api/visitas/manual`, `/api/visitas/manual/proyecto/:id_proyecto`, `POST /api/visitas/manual/:id_proyecto` (con rechazo `HTTP 422` ante Base64 o >3 fotos) y `DELETE /api/visitas/manual/:id_visita_manual`.
+  - **[Frontend (`PanelVisitaManual.vue`, `Torre.vue`, `ControlOperativoVivo.vue`, `GestorOportunidades.vue`, `Documentos.vue`)]**: Descarga de plantilla PDF en blanco/obra, subida vía `FormData` a `POST /v1/storage/upload` (`modulo='ot'`), integración en Torre de Control de Flota, Control en Vivo, Gestor de Oportunidades e indexación automática en `Documentos.vue` Etapa 1 y Biblioteca REF.
+
+## [Portal Web GSP y Backend API] - Versión `2.0.33` (Frontend) / `2.0.36` (Backend) (DEV) - Integración E2E de Matriz de Maniobras y Aparejos (Visita Técnica ➔ Comercial ➔ OT) (`SPEC-016 §32`, `SPEC-022 §12`, `SPEC-033 §3.6`)
+- **Ambiente:** `dev` (SOLO DEV — rama `feature/etapa2a-vinculo-cotizador`)
+- **Fecha de Despliegue:** 2026-12-10
+- **Ruta de Despliegue:** `/var/www/html/lg-gsp-dev`, `/home/nodeadmin/proyectos/lean-services-gsp` (PM2 ID 10) y esquema PostgreSQL `sch_leangsp`
+- **Requerimiento Backlog:** `REQ-1239` — Minuta `2026-12-03 §2.7` (Jorge Ponce)
+- **Especificación Técnica:**
+  - **[Specs Maestras (`.agents/specs/16_crm_gestor_oportunidades_spec.md` §32, `22_asignacion_recursos_db_spec.md` §12, `33_ot_pdf_versionamiento_y_despacho_spec.md` §3.6)]**: Definición E2E de herencia SSOT de la Matriz de Maniobras y Aparejos desde `tsrv_survey` (`id_template = 80`) hacia Preventa Comercial, Operaciones (Validación + Asignación OT) y PDF oficial de Orden de Trabajo.
+  - **[Backend (`visitaManiobraService.js`, `proyectoModel.js`)]**: Parser unificado de 8/9 segmentos y selector canónico de visita completada; exposición de `visita_maniobra_ssot` en `getProyectoById`; herencia automática de aparejos desde visita en `generarOTVersion` e incorporación de la Sección `5. Matriz Técnica de Maniobra, Carga & Condiciones de Terreno` en el PDF oficial de la OT.
+  - **[Frontend (`VisitaManiobraResumen.vue`, `GestorOportunidades.vue`)]**: Visualización estructurada de la Matriz de Maniobras y Aparejos en Comercial (`activeTab === 'terreno'`), Operaciones Validación (`validacion`) y Asignación OT (`asignacion`), sincronización 1-clic, corrección de `aparejos_bloqueados_survey` y persistencia en `confirmarAsignacionOT()`.
+
+## [Portal Web GSP y Backend API] - Versión 2.0.32 (Frontend) / 2.0.35 (Backend) (DEV) - Desacople de Comentarios Internos Comerciales y Bitácora General Heredable E2E (`SPEC-016 §31`)
+- **Ambiente:** `dev` (SOLO DEV — rama `feature/etapa2a-vinculo-cotizador`)
+- **Fecha de Despliegue:** 2026-12-10
+- **Ruta de Despliegue:** `/var/www/html/lg-gsp-dev`, `/home/nodeadmin/proyectos/lean-services-gsp` (PM2 ID 10) y esquema PostgreSQL `sch_leangsp`
+- **Requerimiento Backlog:** `REQ-1238` — Minuta `2026-12-03 §2.6` (Jorge Ponce)
+- **Especificación Técnica:**
+  - **[Spec Maestra (`.agents/specs/16_crm_gestor_oportunidades_spec.md` §15.1, §21.2, §31)]**: Definición E2E en 5 eslabones del desacople en 3 conceptos independientes: `Observaciones de Cotización` (público cliente/PDF), `Comentario Interno Comercial` (privado vendedores con RBAC) y `Bitácora General Heredable` (`Preventa ➔ OT ➔ Ejecución ➔ Cierre`).
+  - **[BD (`20261210_spec016_desacople_comentarios_y_bitacora_dev.sql`, `schema.prisma`)]**: Incorporación idempotente de `observaciones_cotizacion` y `comentario_interno_comercial` en `sch_leangsp.tpry_proyecto` y creación de tabla `sch_leangsp.tpry_proyecto_bitacora`.
+  - **[Backend (`proyectoModel.js`, `proyectosController.js`, `proyectoRoutes.js`, `cotizacionExpressController.js`, `aprobacionGerenciaModel.js`)]**: Impresión exclusiva de `observaciones_cotizacion` en PDF de cotización (`generarCotizacionVersion`), blindaje RBAC de `comentario_interno_comercial` para perfiles autorizados (`ADMIN`, `ADM_COM`, `COMERCIAL`), y endpoints `GET/POST /api/proyectos/:id/bitacora`.
+  - **[Frontend (`ProyectoBitacoraPanel.vue`, `GestorOportunidades.vue`)]**: Ruptura del espejo de notas internas en descripción técnica, separación explícita de campos en Preventa e integración transversal de la Bitácora General Heredable en todas las pestañas de Preventa y Operaciones/PMO.
+
+## [Portal Web GSP y Backend API] - Versión `2.0.31` (Frontend) / `2.0.34` (Backend) (DEV) - Folio Físico Editable (7 Caracteres) + Estandarización de Horómetros y Odómetros Chasis vs. Superestructura (`SPEC-088 §6.11-§6.12`, `SPEC-105 §10`)
+- **Ambiente:** `dev` (SOLO DEV — rama `feature/etapa2a-vinculo-cotizador`)
+- **Fecha de Despliegue:** 2026-12-10
+- **Ruta de Despliegue:** `/var/www/html/lg-gsp-dev`, `/home/nodeadmin/proyectos/lean-services-gsp` (PM2 ID 10) y esquema PostgreSQL `sch_leangsp`
+- **Requerimiento Backlog:** `REQ-1236` (`DEV-07`) y `REQ-1237` (`DEV-08`) — Minuta `2026-12-03 §2.3 y §2.4`
+- **Especificación Técnica:**
+  - **[Specs Maestras (`.agents/specs/88_jornada_canonica_report_diario_spec.md` §6.11-§6.12, `105_reportes_contabilidad_horas_combustible_y_bodega_spec.md` §10)]**: Definición E2E de `folio_fisico VARCHAR(7)` y estandarización metrológica de `horometro_inicio/termino` (Chasis), `odometro_inicio/termino` (Chasis) y `horometro_superestructura_ini/fin` (Superestructura).
+  - **[BD (`20261210_spec088_folio_fisico_y_medidores_superestructura_dev.sql`)]**: Incorporación idempotente de `folio_fisico VARCHAR(7)`, `horometro_superestructura_ini NUMERIC(10,2)` y `horometro_superestructura_fin NUMERIC(10,2)` en `sch_leangsp.tedp_reporte_avance`.
+  - **[Backend (`reportDiarioController.js`, `controlVivoController.js`, `estadoPagoController.js`, `reportDiarioPdfService.js`, `edpPdfService.js`)]**: Validación `<= 7` chars y modo rápido `solo_folio_fisico`, persistencia de medidores Chasis/Superestructura y sincronización diferenciada hacia `tequ_equipo.horometro_chasis_acumulado` / `horometro_grua_acumulado`, propagación a Control en Vivo y Contabilidad/Combustible, y bloque `3.B. Control Metrológico de Flota` + `FOLIO FÍSICO` en PDF Oficial.
+  - **[Frontend (`ModalVisorReport.vue`, `GestorOportunidades.vue`, `ControlOperativoVivo.vue`, `PerspectivaContabilidad.vue`, `Torre.vue`)]**: Campo editable `Folio Físico` (`maxlength="7"`), renombrado a `Horómetro de Chasis` / `Odómetro de Chasis`, tarjeta/inputs independientes de `Horómetro de Superestructura`, regularización manual completa y exportación de `Folio Físico` en Excel RRHH (`Horas_Operadores_Revision_Omar_*.xlsx` Col `Q`, `Horas_Operadores_*.xlsx`, `SERVICIOS_*.xlsx`).
+
+## [Portal Web GSP y Backend API] - Versión `2.0.30` (Frontend) / `2.0.33` (Backend) (DEV) - Corrección Estructural de Filtro Temporal `fecha_desde..fecha_hasta` en Paneles de Indicadores KPI (`SPEC-038 §15`, `SPEC-105 §10`, `SPEC-138 §1.3`)
+- **Ambiente:** `dev` (SOLO DEV — rama `feature/etapa2a-vinculo-cotizador`)
+- **Fecha de Despliegue:** 2026-12-10
+- **Ruta de Despliegue:** `/var/www/html/lg-gsp-dev`, `/home/nodeadmin/proyectos/lean-services-gsp` (PM2 ID 10) y esquema PostgreSQL `sch_leangsp`
+- **Requerimiento Backlog:** `REQ-1235` (cierra brechas de `REQ-1215` — Minuta `2026-12-03 §2.1`)
+- **Especificación Técnica:**
+  - **[Specs Maestras (`.agents/specs/38_liquidacion_edp_y_facturacion_spec.md` §15, `105_reportes_contabilidad_horas_combustible_y_bodega_spec.md` §10, `138_dashboard_ejecutivo_comercial_y_rentabilidad_flota_spec.md` §1.3)]**: Reglas deterministas de corte temporal por hito en `[fecha_desde, fecha_hasta]` sin acumulados históricos y con zona horaria `America/Santiago`.
+  - **[Backend (`estadoPagoController.js`, `dashboardEjecutivoController.js`)]**:
+    - `getPerspectivaContabilidad`: filtrado SQL `[fechaDesde, fechaHasta]` en reports, EDPs, DTEs y salidas de bodega; atribución por hito (`esDelPeriodoComercial`, `itsEnPeriodo`) evitando que proyectos antiguos arrastren ventas, reports, ITS, EDPs, DTEs, equipos o combustible fuera de rango hacia las 5 tarjetas KPI y submenús.
+    - `getDashboardEjecutivo`: exclusión de `JORNADA_EN_CURSO`, `es_reporte_interno` y proyectos internos en Flota cuando `incluir_internos=false`, bloqueo de arrastre de ITS previo a `Devengado` cuando `repsP.length === 0`, y `AT TIME ZONE 'America/Santiago'` en filtros de fecha.
+  - **[Frontend (`PerspectivaContabilidad.vue`, `MatrizSeguimientoComercial.vue`, `Dashboard.vue`)]**:
+    - `PerspectivaContabilidad.vue`: selector de rango `fechaDesdeGlobal` – `fechaHastaGlobal` y presets (`Mes Actual`, `Mes Anterior`, `Todo (6M)`) con envío de `fecha_desde`, `fecha_hasta` e `id_empresa` en `cargarDatos()`.
+    - `MatrizSeguimientoComercial.vue`: envío de `fecha_desde` y `fecha_hasta` al endpoint desde presets e inputs para acotar las 6 tarjetas KPI O2C al rango real.
+    - `Dashboard.vue`: sincronización con `navStore.activeEmpresa` y limpieza de `ejecutivoSeleccionado` obsoleto al recargar período.
+  - *(Trazabilidad histórica: se deja constancia de que `REQ-1215`, aplicado el 03-12-2026 sobre `dashboardEjecutivoController.js`, queda consolidado y completado junto a este release).*
+
 ## [Portal Web GSP y Backend API] - Versión `2.0.29` (Frontend) / `2.0.32` (Backend) (DEV) - Exclusión Estricta de Biblioteca/Desestimadas en Seguimiento Comercial y Matriz PMO + Separación/Botón Etapa de Cotización (`SPEC-016 §30`, `SPEC-038 §13 INV-EDP-23`)
 - **Ambiente:** `dev` (SOLO DEV — rama `feature/etapa2a-vinculo-cotizador`)
 - **Fecha de Despliegue:** 2026-12-10

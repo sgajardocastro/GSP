@@ -3,77 +3,27 @@ const EquipoProyectoModel = require("../models/equipoProyectoModel.js"); // ✅ 
 const pool = require("../config/postgresPool.js");
 const notificacionService = require("../services/notificacionService.js");
 const { esUsuarioAutorizadoBiblioteca, evaluarPilaresREF } = require("../services/refBibliotecaService.js");
-const jwt = require("jsonwebtoken");
-const { decryptToken } = require("../middleware/authMiddleware.js");
+const { verificarUsuarioJwtRequest } = require("../middleware/authMiddleware.js");
 
 const proyecto = new ProyectoModel();
 const equipoProyecto = new EquipoProyectoModel();
 
 async function resolverUsuarioRbacProyecto(req) {
-  let idUser = req.user?.id_user ? Number(req.user.id_user) : null;
+  return verificarUsuarioJwtRequest(req, pool, { permitirQueryToken: false });
+}
 
-  if (!idUser) {
-    const authHeader = req.headers?.authorization;
-    if (authHeader && typeof authHeader === 'string') {
-      const parts = authHeader.trim().split(' ');
-      if (parts.length === 2 && parts[0].toLowerCase() === 'bearer' && parts[1]) {
-        const rawToken = parts[1].trim();
-        const jwtEncryptSecret = process.env.JWT_ENCRYPT_SECRET || 'encrypt-secret';
-        const jwtSecret = process.env.JWT_SECRET || 'secret';
-        let decrypted = decryptToken(rawToken, jwtEncryptSecret);
-        if (!decrypted) {
-          try {
-            const testPlain = jwt.decode(rawToken);
-            if (testPlain && testPlain.id_user) decrypted = rawToken;
-          } catch (_) {}
-        }
-        if (decrypted) {
-          let decoded = null;
-          try {
-            decoded = jwt.verify(decrypted, jwtSecret);
-          } catch (_) {
-            try {
-              decoded = jwt.decode(decrypted);
-            } catch (_) {}
-          }
-          if (decoded && decoded.id_user) {
-            idUser = Number(decoded.id_user);
-          }
-        }
-      }
-    }
+/**
+ * Determina si el usuario autenticado puede ver/editar Comentario Interno Comercial (SPEC-016 §31 / REQ-1238).
+ */
+async function esPerfilComercialAutorizado(req) {
+  const tokenRoles = Array.isArray(req.user?.roles) ? req.user.roles.map(r => String(r || '').toUpperCase()) : [];
+  if (tokenRoles.some(r => ['ADMIN', 'ADM_COM', 'COMERCIAL'].includes(r))) return true;
+  if ([1, 19, 46, 55].includes(Number(req.user?.id_user))) return true;
+  const rbac = await resolverUsuarioRbacProyecto(req).catch(() => null);
+  if (rbac && Array.isArray(rbac.rolesNames)) {
+    return rbac.rolesNames.some(r => ['ADMIN', 'ADM_COM', 'COMERCIAL'].includes(r));
   }
-
-  if (!idUser && req.body?.id_user) {
-    idUser = Number(req.body.id_user);
-  }
-  if (!idUser && req.headers?.['x-user-id']) {
-    idUser = Number(req.headers['x-user-id']);
-  }
-  if (!idUser || Number.isNaN(idUser)) return null;
-
-  const uRes = await pool.query(`
-    SELECT u.id_user, u.email, u.name_frst, u.apellido_pat,
-           ur.id_rol, r.name_rol
-    FROM tsec_users u
-    LEFT JOIN tsec_user_roles ur ON u.id_user = ur.id_user
-    LEFT JOIN tsec_roles r ON ur.id_rol = r.id_rol AND (r.activo IS NULL OR r.activo = true)
-    WHERE u.id_user = $1 AND COALESCE(u.activo, true) = true
-  `, [idUser]);
-
-  if (uRes.rows.length === 0) return null;
-  const first = uRes.rows[0];
-  const nombre_usuario = `${first.name_frst || ''} ${first.apellido_pat || ''}`.trim() || first.email || `Usuario #${idUser}`;
-  const rolesIds = [...new Set(uRes.rows.map(r => Number(r.id_rol)).filter(Boolean))];
-  const rolesNames = [...new Set(uRes.rows.map(r => String(r.name_rol || '').toUpperCase()).filter(Boolean))];
-
-  return {
-    id_user: Number(first.id_user),
-    email: String(first.email || '').trim().toLowerCase(),
-    nombre_usuario,
-    rolesIds,
-    rolesNames
-  };
+  return false;
 }
 
 function tryParseJson(val) {
@@ -162,7 +112,9 @@ module.exports = {
         excluir_archivados: String(req.query?.excluir_archivados || '').toLowerCase() === 'true',
         excluir_no_ganadas: String(req.query?.excluir_no_ganadas || '').toLowerCase() === 'true'
       };
-      const proyectos = await proyecto.getProyectos(id_empresa, scope, options);
+      const proyectosRaw = await proyecto.getProyectos(id_empresa, scope, options);
+      const puedeVerComentarioInterno = await esPerfilComercialAutorizado(req);
+      const proyectos = (proyectosRaw || []).map(p => proyecto.sanitizarProyectoPorRol(p, { puedeVerComentarioInterno }));
       return res.status(200).json({ 
         message: "Proyectos obtenidos correctamente", 
         proyectos,
@@ -194,7 +146,9 @@ module.exports = {
         }
       }
 
-      return res.status(200).json({ message: "Proyecto obtenido correctamente", proyecto: prj });
+      const puedeVerComentarioInterno = await esPerfilComercialAutorizado(req);
+      const proyectoSanitizado = proyecto.sanitizarProyectoPorRol(prj, { puedeVerComentarioInterno });
+      return res.status(200).json({ message: "Proyecto obtenido correctamente", proyecto: proyectoSanitizado });
     } catch (err) {
       console.error("Error en getProyectoById:", err);
       return res.status(500).json({ error: err.message });
@@ -213,6 +167,7 @@ module.exports = {
         }
       }
 
+      const puedeVerComentarioInterno = await esPerfilComercialAutorizado(req);
       const targetUserCreacion = req.body.id_usuario_creacion || req.body.id_user_creacion || req.user?.id_user || null;
       const payload = {
         ...req.body,
@@ -220,10 +175,16 @@ module.exports = {
         id_usuario_creacion: targetUserCreacion,
         id_user_creacion: targetUserCreacion,
       };
+      if (!puedeVerComentarioInterno) {
+        delete payload.comentario_interno_comercial;
+      }
 
       const nuevo = await proyecto.createProyecto(payload);
 
-      return res.status(201).json({ message: "Proyecto creado correctamente", proyecto: nuevo });
+      return res.status(201).json({
+        message: "Proyecto creado correctamente",
+        proyecto: proyecto.sanitizarProyectoPorRol(nuevo, { puedeVerComentarioInterno })
+      });
     } catch (err) {
       console.error("Error en createProyecto:", err);
       return res.status(500).json({ error: err.message });
@@ -248,6 +209,7 @@ module.exports = {
       }
 
       // REQ-1113: Permitir que un usuario A ingrese una cotización asignada a un ejecutivo responsable B
+      const puedeVerComentarioInterno = await esPerfilComercialAutorizado(req);
       const targetUserCreacion = req.body.id_usuario_creacion || req.body.id_user_creacion || req.user?.id_user || null;
       const payload = {
         ...req.body,
@@ -257,10 +219,16 @@ module.exports = {
         id_user_creacion: targetUserCreacion,
         id_proyecto_estado: 1, // 1 = "Oportunidad Registrada"
       };
+      if (!puedeVerComentarioInterno) {
+        delete payload.comentario_interno_comercial;
+      }
 
       const nuevo = await proyecto.createProyecto(payload);
 
-      return res.status(201).json({ message: "Oportunidad registrada exitosamente", proyecto: nuevo });
+      return res.status(201).json({
+        message: "Oportunidad registrada exitosamente",
+        proyecto: proyecto.sanitizarProyectoPorRol(nuevo, { puedeVerComentarioInterno })
+      });
     } catch (err) {
       console.error("Error en createProyectoPreventa:", err);
       return res.status(500).json({ error: err.message });
@@ -286,6 +254,7 @@ module.exports = {
         }
       }
 
+      const puedeVerComentarioInterno = await esPerfilComercialAutorizado(req);
       const payload = {
         ...req.body,
         codi_proyecto,
@@ -293,15 +262,77 @@ module.exports = {
         id_user_creacion: req.body.id_usuario_creacion ?? req.body.id_user_creacion ?? null,
         id_user_modificacion: req.body.id_user_modificacion ?? req.user?.id_user ?? null,
       };
+      if (!puedeVerComentarioInterno) {
+        delete payload.comentario_interno_comercial;
+      }
 
       const updated = await proyecto.updateProyecto(id, payload);
 
       if (!updated) return res.status(404).json({ error: "No se pudo actualizar. Proyecto no encontrado" });
 
-      return res.status(200).json({ message: "Proyecto actualizado correctamente", proyecto: updated });
+      return res.status(200).json({
+        message: "Proyecto actualizado correctamente",
+        proyecto: proyecto.sanitizarProyectoPorRol(updated, { puedeVerComentarioInterno })
+      });
     } catch (err) {
       console.error("Error en updateProyecto:", err);
       return res.status(500).json({ error: err.message });
+    }
+  },
+
+  // SPEC-016 §31 (REQ-1238): Bitácora General Heredable E2E
+  getBitacoraProyecto: async (req, res) => {
+    try {
+      const { id } = req.params;
+      const prj = await proyecto.getProyectoById(id);
+      if (!prj) return res.status(404).json({ error: "Proyecto no encontrado" });
+
+      const bitacora = await proyecto.listarBitacoraProyecto(id);
+      return res.status(200).json({
+        id_proyecto: Number(id),
+        bitacora
+      });
+    } catch (err) {
+      console.error("Error en getBitacoraProyecto:", err);
+      return res.status(500).json({ error: err.message });
+    }
+  },
+
+  postBitacoraProyecto: async (req, res) => {
+    try {
+      const { id } = req.params;
+      const prj = await proyecto.getProyectoById(id);
+      if (!prj) return res.status(404).json({ error: "Proyecto no encontrado" });
+
+      const usuario = await resolverUsuarioRbacProyecto(req);
+      const { mensaje, etapa_proceso, tipo_registro, categoria, metadatos_json } = req.body || {};
+
+      if (!mensaje || !String(mensaje).trim()) {
+        return res.status(400).json({ error: "Debe ingresar un mensaje para registrar en la bitácora." });
+      }
+
+      const rolPrincipal = usuario?.rolesNames?.length > 0
+        ? usuario.rolesNames.join(', ')
+        : (Array.isArray(req.user?.roles) ? req.user.roles.join(', ') : 'USUARIO');
+
+      const entrada = await proyecto.registrarEntradaBitacoraProyecto(id, {
+        id_user: usuario?.id_user || req.user?.id_user || null,
+        usuario_nombre: usuario?.nombre_usuario || req.user?.nombre || req.user?.email || 'Usuario Sistema',
+        rol_usuario: rolPrincipal,
+        etapa_proceso: etapa_proceso || 'PREVENTA',
+        tipo_registro: tipo_registro || 'COMENTARIO',
+        categoria: categoria || 'GENERAL',
+        mensaje,
+        metadatos_json
+      });
+
+      return res.status(201).json({
+        message: "Anotación registrada en bitácora general.",
+        entrada
+      });
+    } catch (err) {
+      console.error("Error en postBitacoraProyecto:", err);
+      return res.status(err.status || 500).json({ error: err.message });
     }
   },
 

@@ -44,6 +44,26 @@ function resolverUrlFotoReport(rawVal, idDocFallback) {
   return null;
 }
 
+// SPEC-088 §6.11 (REQ-1235): Normalización y validación estricta de Folio Físico (máx. 7 caracteres)
+function normalizarFolioFisico(rawVal) {
+  if (rawVal === undefined) return { provided: false, valid: true, value: null };
+  if (rawVal === null) return { provided: true, valid: true, value: null };
+  const clean = String(rawVal).trim().toUpperCase();
+  if (!clean) return { provided: true, valid: true, value: null };
+  if (clean.length > 7) {
+    return { provided: true, valid: false, value: clean, error: 'El Folio Físico no puede exceder los 7 caracteres.' };
+  }
+  return { provided: true, valid: true, value: clean };
+}
+
+function parseNumNullable(rawVal) {
+  if (rawVal === undefined || rawVal === null) return null;
+  const s = String(rawVal).trim();
+  if (!s) return null;
+  const n = Number(s);
+  return Number.isFinite(n) ? n : null;
+}
+
 function normalizarFotosReportRow(r) {
   if (!r || typeof r !== 'object') return r;
   return {
@@ -1659,8 +1679,11 @@ const reportDiarioController = {
           id_equipo,
           dia_correlativo,
           fecha_reporte,
+          folio_fisico,
           horometro_inicio,
           horometro_termino,
+          horometro_superestructura_ini,
+          horometro_superestructura_fin,
           horas_operadas,
           horas_facturables,
           horas_sobretiempo,
@@ -1837,12 +1860,20 @@ const reportDiarioController = {
         fecha_reporte,
         hora_inicio,
         horometro_inicio,
+        horometro_superestructura_ini,
         odometro_inicio,
+        folio_fisico,
         foto_tablero_inicio,
         foto_odometro_inicio,
         id_doc_foto_inicio,
         id_doc_foto_odometro_inicio
       } = req.body;
+
+      const folioNormIni = normalizarFolioFisico(folio_fisico);
+      if (!folioNormIni.valid) {
+        return res.status(400).json({ success: false, error: folioNormIni.error });
+      }
+      const horoSuperIniVal = parseNumNullable(horometro_superestructura_ini ?? req.body.horometro_superestructura_inicio);
 
       const idDocFotoIni = id_doc_foto_inicio ? Number(id_doc_foto_inicio) || null : null;
       const idDocOdoIni = id_doc_foto_odometro_inicio ? Number(id_doc_foto_odometro_inicio) || null : null;
@@ -1969,6 +2000,8 @@ const reportDiarioController = {
             fecha_inicio_servicio = $4,
             horometro_inicio = $5,
             odometro_inicio = $6,
+            horometro_superestructura_ini = COALESCE($15, horometro_superestructura_ini),
+            folio_fisico = CASE WHEN $16::boolean THEN $17 ELSE folio_fisico END,
             foto_tablero_inicio = COALESCE($7, foto_tablero_inicio),
             foto_odometro_inicio = COALESCE($8, foto_odometro_inicio),
             horas_minimas = $9,
@@ -1996,7 +2029,10 @@ const reportDiarioController = {
           deviceTs,
           idDocFotoIni,
           idDocOdoIni,
-          existRes.rows[0].id_reporte_avance
+          existRes.rows[0].id_reporte_avance,
+          horoSuperIniVal,
+          folioNormIni.provided,
+          folioNormIni.value
         ]);
         reportRow = upRes.rows[0];
       } else {
@@ -2040,6 +2076,8 @@ const reportDiarioController = {
             fecha_inicio_servicio,
             horometro_inicio,
             odometro_inicio,
+            horometro_superestructura_ini,
+            folio_fisico,
             foto_tablero_inicio,
             foto_odometro_inicio,
             id_doc_foto_inicio,
@@ -2053,7 +2091,7 @@ const reportDiarioController = {
             estado_jornada,
             fecha_registro
           ) VALUES (
-            $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, 0, 0, $17, 'JORNADA_EN_CURSO', 'JORNADA_EN_CURSO', CURRENT_TIMESTAMP
+            $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $18, $19, $11, $12, $13, $14, $15, $16, 0, 0, $17, 'JORNADA_EN_CURSO', 'JORNADA_EN_CURSO', CURRENT_TIMESTAMP
           ) RETURNING *;
         `;
         const inRes = await db.query(insertSql, [
@@ -2073,20 +2111,23 @@ const reportDiarioController = {
           idDocOdoIni,
           token_report,
           horasMinimasOT,
-          deviceTs
+          deviceTs,
+          horoSuperIniVal,
+          folioNormIni.value
         ]);
         reportRow = inRes.rows[0];
       }
 
-      if (id_equipo && (horometro_inicio || odometro_inicio)) {
+      if (id_equipo && (horometro_inicio || odometro_inicio || horoSuperIniVal !== null)) {
         await db.query(
           `UPDATE tequ_equipo
-           SET horometro_grua_acumulado = GREATEST(COALESCE(horometro_grua_acumulado, 0), COALESCE($1::numeric, 0)),
-               odometro_acumulado = GREATEST(COALESCE(odometro_acumulado, 0), COALESCE($2::numeric, 0)),
+           SET horometro_chasis_acumulado = GREATEST(COALESCE(horometro_chasis_acumulado, 0), COALESCE($1::numeric, 0)),
+               horometro_grua_acumulado = GREATEST(COALESCE(horometro_grua_acumulado, 0), COALESCE($2::numeric, 0)),
+               odometro_acumulado = GREATEST(COALESCE(odometro_acumulado, 0), COALESCE($3::numeric, 0)),
                fecha_ultima_lectura = CURRENT_TIMESTAMP,
                fuente_ultima_lectura = 'REPORT_INICIO'
-           WHERE id_equipo = $3`,
-          [horometro_inicio || 0, odometro_inicio || 0, id_equipo]
+           WHERE id_equipo = $4`,
+          [parseNumNullable(horometro_inicio) || 0, horoSuperIniVal || 0, parseNumNullable(odometro_inicio) || 0, id_equipo]
         ).catch(() => {});
       }
 
@@ -2148,10 +2189,13 @@ const reportDiarioController = {
           r.horas_minimas,
           r.horas_facturables,
           r.horas_sobretiempo,
+          r.folio_fisico,
           r.horometro_inicio,
           r.horometro_termino,
           r.odometro_inicio,
           r.odometro_termino,
+          r.horometro_superestructura_ini,
+          r.horometro_superestructura_fin,
           r.foto_tablero_inicio,
           r.foto_tablero_termino,
           r.foto_odometro_inicio,
@@ -2308,10 +2352,13 @@ const reportDiarioController = {
           ra.horas_facturables,
           ra.horas_minimas,
           ra.horas_colacion,
+          ra.folio_fisico,
           ra.horometro_inicio,
           ra.horometro_termino,
           ra.odometro_inicio,
           ra.odometro_termino,
+          ra.horometro_superestructura_ini,
+          ra.horometro_superestructura_fin,
           ra.foto_horometro,
           ra.foto_tablero_inicio,
           ra.foto_tablero_termino,
@@ -2916,6 +2963,9 @@ const reportDiarioController = {
         horometro_termino,
         odometro_inicio,
         odometro_termino,
+        horometro_superestructura_ini,
+        horometro_superestructura_fin,
+        folio_fisico,
         foto_tablero_inicio,
         foto_tablero_termino,
         foto_odometro_inicio,
@@ -2947,6 +2997,12 @@ const reportDiarioController = {
       fecha_reporte = fecha_reporte || req.body.fecha || fechaHoyChile(); // REQ-1060 / INV-7: fecha local Chile
       horometro_termino = horometro_termino !== undefined ? horometro_termino : req.body.horometro_final;
       odometro_termino = odometro_termino !== undefined ? odometro_termino : req.body.odometro_final;
+      const folioNormGuardar = normalizarFolioFisico(folio_fisico);
+      if (!folioNormGuardar.valid) {
+        return res.status(400).json({ success: false, error: folioNormGuardar.error });
+      }
+      const horoSuperIniGuardar = parseNumNullable(horometro_superestructura_ini ?? req.body.horometro_superestructura_inicio);
+      const horoSuperFinGuardar = parseNumNullable(horometro_superestructura_fin ?? req.body.horometro_superestructura_termino);
       cliente_nombre = cliente_nombre || req.body.mandante_nombre || 'Supervisor Mandante';
       cliente_rut = cliente_rut || req.body.mandante_rut || '';
       cliente_cargo = cliente_cargo || req.body.mandante_cargo || 'ITO Mandante';
@@ -3343,6 +3399,9 @@ const reportDiarioController = {
             horometro_termino = $18,
             odometro_inicio = COALESCE($19, odometro_inicio),
             odometro_termino = $20,
+            horometro_superestructura_ini = COALESCE($46, horometro_superestructura_ini),
+            horometro_superestructura_fin = COALESCE($47, horometro_superestructura_fin),
+            folio_fisico = CASE WHEN $48::boolean THEN $49 ELSE folio_fisico END,
             foto_tablero_inicio = COALESCE($21, foto_tablero_inicio),
             foto_tablero_termino = $22,
             foto_odometro_inicio = COALESCE($23, foto_odometro_inicio),
@@ -3417,7 +3476,11 @@ const reportDiarioController = {
           ajustesContingencia ? JSON.stringify(ajustesContingencia) : null,
           id_reporte_avance,
           esReporteInterno ? 'REGISTRO_INTERNO' : 'PENDIENTE_VALIDACION',
-          esReporteInterno
+          esReporteInterno,
+          horoSuperIniGuardar,
+          horoSuperFinGuardar,
+          folioNormGuardar.provided,
+          folioNormGuardar.value
         ]);
         reportGuardado = upRes.rows[0];
       } else {
@@ -3446,6 +3509,9 @@ const reportDiarioController = {
             horometro_termino,
             odometro_inicio,
             odometro_termino,
+            horometro_superestructura_ini,
+            horometro_superestructura_fin,
+            folio_fisico,
             foto_tablero_inicio,
             foto_tablero_termino,
             foto_odometro_inicio,
@@ -3475,7 +3541,7 @@ const reportDiarioController = {
             estado_jornada,
             fecha_registro
           ) VALUES (
-            $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41, $42, $43, $44, CURRENT_TIMESTAMP, $45, $46, 'FINALIZADA', CURRENT_TIMESTAMP
+            $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $47, $48, $49, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $32, $33, $34, $35, $36, $37, $38, $39, $40, $41, $42, $43, $44, CURRENT_TIMESTAMP, $45, $46, 'FINALIZADA', CURRENT_TIMESTAMP
           )
           RETURNING *;
         `;
@@ -3526,23 +3592,33 @@ const reportDiarioController = {
           id_doc_firma_cliente || null,
           ajustesContingencia ? JSON.stringify(ajustesContingencia) : null,
           esReporteInterno ? 'REGISTRO_INTERNO' : 'PENDIENTE_VALIDACION',
-          esReporteInterno
+          esReporteInterno,
+          horoSuperIniGuardar,
+          horoSuperFinGuardar,
+          folioNormGuardar.value
         ]);
         reportGuardado = inRes.rows[0];
       }
 
-      // Opcional: Actualizar el horómetro en json_data y columnas acumuladas del equipo si se ingresó
-      if (id_equipo && (horometro_termino || odometro_termino)) {
+      // Actualizar acumulados del equipo (Chasis, Superestructura/Grúa y Odómetro)
+      if (id_equipo && (horometro_termino || odometro_termino || horoSuperFinGuardar !== null)) {
         try {
           await db.query(
             `UPDATE tequ_equipo
-             SET json_data = jsonb_set(COALESCE(json_data, '{}'::jsonb), '{horometro}', $1::text::jsonb),
-                 horometro_grua_acumulado = GREATEST(COALESCE(horometro_grua_acumulado, 0), COALESCE($2::numeric, 0)),
+             SET json_data = CASE WHEN $5::numeric IS NOT NULL THEN jsonb_set(COALESCE(json_data, '{}'::jsonb), '{horometro}', $1::text::jsonb) ELSE json_data END,
+                 horometro_chasis_acumulado = GREATEST(COALESCE(horometro_chasis_acumulado, 0), COALESCE($2::numeric, 0)),
+                 horometro_grua_acumulado = GREATEST(COALESCE(horometro_grua_acumulado, 0), COALESCE($5::numeric, 0)),
                  odometro_acumulado = GREATEST(COALESCE(odometro_acumulado, 0), COALESCE($3::numeric, 0)),
                  fecha_ultima_lectura = CURRENT_TIMESTAMP,
                  fuente_ultima_lectura = 'REPORT_CIERRE'
              WHERE id_equipo = $4`,
-            [JSON.stringify(horometro_termino || 0), horometro_termino || 0, odometro_termino || 0, id_equipo]
+            [
+              JSON.stringify(horoSuperFinGuardar ?? horometro_termino ?? 0),
+              parseNumNullable(horometro_termino) || 0,
+              parseNumNullable(odometro_termino) || 0,
+              id_equipo,
+              horoSuperFinGuardar
+            ]
           );
         } catch (e) {
           console.warn('No se pudo actualizar horómetro del equipo:', e.message);
@@ -3688,6 +3764,59 @@ const reportDiarioController = {
         return res.status(400).json({ error: 'id_reporte_avance es requerido' });
       }
 
+      // DEV-07 / REQ-1235: Guardado administrativo directo de Folio Físico (metadata trazable RRHH, no altera horas ni montos EDP)
+      if (req.body.solo_folio_fisico === true) {
+        const folioNormSolo = normalizarFolioFisico(req.body.folio_fisico ?? ajustes?.folio_fisico ?? '');
+        if (!folioNormSolo.valid) {
+          return res.status(400).json({ success: false, error: folioNormSolo.error });
+        }
+        const repSoloRes = await db.query(
+          `SELECT r.id_reporte_avance, r.id_proyecto, r.dia_correlativo, r.folio_fisico, r.ajustes_analista, p.codi_proyecto
+           FROM tedp_reporte_avance r
+           LEFT JOIN tpry_proyecto p ON r.id_proyecto = p.id_proyecto
+           WHERE r.id_reporte_avance = $1`,
+          [id]
+        );
+        if (repSoloRes.rows.length === 0) {
+          return res.status(404).json({ success: false, error: 'Report no encontrado' });
+        }
+        const repSolo = repSoloRes.rows[0];
+        const prevAjSolo = typeof repSolo.ajustes_analista === 'string'
+          ? (() => { try { return JSON.parse(repSolo.ajustes_analista || '{}'); } catch (_) { return {}; } })()
+          : (repSolo.ajustes_analista && typeof repSolo.ajustes_analista === 'object' ? repSolo.ajustes_analista : {});
+        const histFolio = Array.isArray(prevAjSolo.historial_folio_fisico) ? [...prevAjSolo.historial_folio_fisico] : [];
+        const userLog = req.user?.name_frst ? `${req.user.name_frst} ${req.user.apellido_pat || ''}`.trim() : (req.user?.email || 'Control Gestión');
+        histFolio.push({
+          fecha: new Date().toISOString(),
+          id_user: Number(id_user_validador || req.user?.id_user || 0) || null,
+          usuario: userLog,
+          folio_anterior: repSolo.folio_fisico || null,
+          folio_nuevo: folioNormSolo.value
+        });
+        const ajSolo = {
+          ...prevAjSolo,
+          folio_fisico: folioNormSolo.value,
+          historial_folio_fisico: histFolio
+        };
+        const upSolo = await db.query(
+          `UPDATE tedp_reporte_avance
+           SET folio_fisico = $1,
+               ajustes_analista = $2::jsonb,
+               id_doc_pdf = NULL
+           WHERE id_reporte_avance = $3
+           RETURNING *`,
+          [folioNormSolo.value, JSON.stringify(ajSolo), id]
+        );
+        const rowSolo = upSolo.rows[0];
+        rowSolo.folio_report = construirFolioReportCanonico(repSolo.codi_proyecto, repSolo.id_proyecto, rowSolo.dia_correlativo);
+        return res.json({
+          success: true,
+          modo: 'SOLO_FOLIO_FISICO',
+          message: 'Folio Físico actualizado exitosamente.',
+          data: rowSolo
+        });
+      }
+
       // 4.1 Resolver un validador válido en tsec_users
       let validValidadorId = Number(id_user_validador || req.user?.id_user || 10);
       const uCheck = await db.query('SELECT id_user FROM tsec_users WHERE id_user = $1', [validValidadorId]);
@@ -3812,6 +3941,9 @@ const reportDiarioController = {
       let nuevoHorometroTermino = parseFloat(rep.horometro_termino || 0);
       let nuevoOdometroInicio = parseFloat(rep.odometro_inicio || 0);
       let nuevoOdometroTermino = parseFloat(rep.odometro_termino || 0);
+      let nuevoHoroSuperIni = parseNumNullable(rep.horometro_superestructura_ini);
+      let nuevoHoroSuperFin = parseNumNullable(rep.horometro_superestructura_fin);
+      let nuevoFolioFisico = rep.folio_fisico ? String(rep.folio_fisico).trim().toUpperCase() : null;
       let nuevaFechaInicio = rep.fecha_inicio_servicio;
       let nuevaFechaTermino = rep.fecha_termino_servicio;
       let nuevoSobretiempo = parseFloat(rep.horas_sobretiempo || 0);
@@ -3864,6 +3996,9 @@ const reportDiarioController = {
       let horoFin = null;
       let odoIni = null;
       let odoFin = null;
+      let horoSuperIni = undefined;
+      let horoSuperFin = undefined;
+      let folioFisicoReq = { provided: false, valid: true, value: null };
       let hFact = null;
       let hOper = null;
       let reqOpId = null;
@@ -3877,6 +4012,9 @@ const reportDiarioController = {
       let difHoroFin = false;
       let difOdoIni = false;
       let difOdoFin = false;
+      let difHoroSuperIni = false;
+      let difHoroSuperFin = false;
+      let difFolioFisico = false;
       let difFact = false;
       let difOper = false;
       let difOperador = false;
@@ -3896,6 +4034,20 @@ const reportDiarioController = {
         horoFin = ajustes.horometro_termino !== undefined && ajustes.horometro_termino !== null ? parseFloat(ajustes.horometro_termino) : null;
         odoIni = ajustes.odometro_inicio !== undefined && ajustes.odometro_inicio !== null ? parseFloat(ajustes.odometro_inicio) : null;
         odoFin = ajustes.odometro_termino !== undefined && ajustes.odometro_termino !== null ? parseFloat(ajustes.odometro_termino) : null;
+        if (Object.prototype.hasOwnProperty.call(ajustes, 'horometro_superestructura_ini')) {
+          horoSuperIni = parseNumNullable(ajustes.horometro_superestructura_ini);
+        }
+        if (Object.prototype.hasOwnProperty.call(ajustes, 'horometro_superestructura_fin')) {
+          horoSuperFin = parseNumNullable(ajustes.horometro_superestructura_fin);
+        }
+        if (Object.prototype.hasOwnProperty.call(ajustes, 'folio_fisico') || Object.prototype.hasOwnProperty.call(req.body, 'folio_fisico')) {
+          folioFisicoReq = normalizarFolioFisico(
+            Object.prototype.hasOwnProperty.call(ajustes, 'folio_fisico') ? ajustes.folio_fisico : req.body.folio_fisico
+          );
+          if (!folioFisicoReq.valid) {
+            return res.status(400).json({ success: false, error: folioFisicoReq.error });
+          }
+        }
         hFact = ajustes.horas_facturables !== undefined && ajustes.horas_facturables !== null ? parseFloat(ajustes.horas_facturables) : null;
         hOper = ajustes.horas_operadas !== undefined && ajustes.horas_operadas !== null ? parseFloat(ajustes.horas_operadas) : null;
         reqOpId = ajustes.id_user_operador !== undefined && ajustes.id_user_operador !== null && ajustes.id_user_operador !== ''
@@ -3917,15 +4069,25 @@ const reportDiarioController = {
         difHoroFin = horoFin !== null && Math.abs(horoFin - nuevoHorometroTermino) > 0.01;
         difOdoIni = odoIni !== null && Math.abs(odoIni - nuevoOdometroInicio) > 0.1;
         difOdoFin = odoFin !== null && Math.abs(odoFin - nuevoOdometroTermino) > 0.1;
+        difHoroSuperIni = horoSuperIni !== undefined && horoSuperIni !== nuevoHoroSuperIni && (horoSuperIni === null || nuevoHoroSuperIni === null || Math.abs(horoSuperIni - nuevoHoroSuperIni) > 0.01);
+        difHoroSuperFin = horoSuperFin !== undefined && horoSuperFin !== nuevoHoroSuperFin && (horoSuperFin === null || nuevoHoroSuperFin === null || Math.abs(horoSuperFin - nuevoHoroSuperFin) > 0.01);
+        difFolioFisico = folioFisicoReq.provided && folioFisicoReq.value !== nuevoFolioFisico;
         difFact = hFact !== null && Math.abs(hFact - nuevoHorasFacturables) > 0.01;
         difOper = hOper !== null && Math.abs(hOper - nuevoHorasOperadas) > 0.01;
         difOperador = reqOpId !== null && reqOpId !== nuevoIdOperador;
         difRigger = tieneAjusteRigger && reqRigId !== nuevoIdRigger;
+      } else if (Object.prototype.hasOwnProperty.call(req.body, 'folio_fisico')) {
+        folioFisicoReq = normalizarFolioFisico(req.body.folio_fisico);
+        if (!folioFisicoReq.valid) {
+          return res.status(400).json({ success: false, error: folioFisicoReq.error });
+        }
+        difFolioFisico = folioFisicoReq.provided && folioFisicoReq.value !== nuevoFolioFisico;
       }
 
       const hayAjustesComerciales = Boolean(
         difFechaReporte || difHInicio || difHTermino || difCol || difHoroIni || difHoroFin ||
-        difOdoIni || difOdoFin || difFact || difOper || difOperador || difRigger || difEquipo || difObsCliente
+        difOdoIni || difOdoFin || difHoroSuperIni || difHoroSuperFin || difFolioFisico ||
+        difFact || difOper || difOperador || difRigger || difEquipo || difObsCliente
       );
       const reqLiq = req.body.liquidacion_personal_dia || ajustes?.liquidacion_personal_dia || null;
       const esSoloLiquidacionRrhh = req.body.solo_liquidacion_rrhh === true ||
@@ -4040,6 +4202,9 @@ const reportDiarioController = {
             horometro_termino: nuevoHorometroTermino,
             odometro_inicio: nuevoOdometroInicio,
             odometro_termino: nuevoOdometroTermino,
+            horometro_superestructura_ini: nuevoHoroSuperIni,
+            horometro_superestructura_fin: nuevoHoroSuperFin,
+            folio_fisico: nuevoFolioFisico,
             id_user_operador: rep.id_user_operador ? Number(rep.id_user_operador) : null,
             operador_nombre: origOperadorNombre,
             id_user_rigger: rep.id_user_rigger ? Number(rep.id_user_rigger) : null,
@@ -4060,6 +4225,9 @@ const reportDiarioController = {
             horometro_termino: horoFin !== null ? horoFin : nuevoHorometroTermino,
             odometro_inicio: odoIni !== null ? odoIni : nuevoOdometroInicio,
             odometro_termino: odoFin !== null ? odoFin : nuevoOdometroTermino,
+            horometro_superestructura_ini: horoSuperIni !== undefined ? horoSuperIni : nuevoHoroSuperIni,
+            horometro_superestructura_fin: horoSuperFin !== undefined ? horoSuperFin : nuevoHoroSuperFin,
+            folio_fisico: folioFisicoReq.provided ? folioFisicoReq.value : nuevoFolioFisico,
             id_user_operador: nuevoIdOperador,
             operador_nombre: ajustadoOperadorNombre,
             id_user_rigger: nuevoIdRigger,
@@ -4079,6 +4247,9 @@ const reportDiarioController = {
         if (horoFin !== null) nuevoHorometroTermino = horoFin;
         if (odoIni !== null) nuevoOdometroInicio = odoIni;
         if (odoFin !== null) nuevoOdometroTermino = odoFin;
+        if (horoSuperIni !== undefined) nuevoHoroSuperIni = horoSuperIni;
+        if (horoSuperFin !== undefined) nuevoHoroSuperFin = horoSuperFin;
+        if (folioFisicoReq.provided) nuevoFolioFisico = folioFisicoReq.value;
 
         const baseMin = (rep.horas_minimas !== undefined && rep.horas_minimas !== null && String(rep.horas_minimas).trim() !== '')
           ? parseFloat(rep.horas_minimas)
@@ -4317,6 +4488,9 @@ const reportDiarioController = {
           horometro_termino = $8,
           odometro_inicio = $9,
           odometro_termino = $10,
+          horometro_superestructura_ini = $22,
+          horometro_superestructura_fin = $23,
+          folio_fisico = $24,
           fecha_inicio_servicio = $11,
           fecha_termino_servicio = $12,
           horas_sobretiempo = CASE WHEN $18 = 'VALOR_FIJO' THEN 0.00 ELSE $13 END,
@@ -4353,10 +4527,27 @@ const reportDiarioController = {
         modalidadCobroOT,
         id,
         nuevaFechaReporte,
-        requiereReenum
+        requiereReenum,
+        nuevoHoroSuperIni,
+        nuevoHoroSuperFin,
+        nuevoFolioFisico
       ]);
 
       const reportActualizado = result.rows[0];
+
+      // Sincronizar acumulados de equipo en tequ_equipo (Chasis vs Superestructura)
+      if (nuevoIdEquipo && (nuevoHorometroTermino > 0 || nuevoOdometroTermino > 0 || (nuevoHoroSuperFin !== null && nuevoHoroSuperFin > 0))) {
+        await db.query(
+          `UPDATE tequ_equipo
+           SET horometro_chasis_acumulado = GREATEST(COALESCE(horometro_chasis_acumulado, 0), COALESCE($1::numeric, 0)),
+               horometro_grua_acumulado = GREATEST(COALESCE(horometro_grua_acumulado, 0), COALESCE($2::numeric, 0)),
+               odometro_acumulado = GREATEST(COALESCE(odometro_acumulado, 0), COALESCE($3::numeric, 0)),
+               fecha_ultima_lectura = CURRENT_TIMESTAMP,
+               fuente_ultima_lectura = 'REPORT_VALIDACION'
+           WHERE id_equipo = $4`,
+          [nuevoHorometroTermino || 0, nuevoHoroSuperFin || 0, nuevoOdometroTermino || 0, nuevoIdEquipo]
+        ).catch(() => {});
+      }
 
       // 4.5.B Reenumeración segura 1..N si cambió fecha_reporte o equipo (SPEC-088 INV-15)
       if (requiereReenum) {
@@ -4598,9 +4789,19 @@ const reportDiarioController = {
                     <td style="padding: 8px 12px; text-align: center;"><strong style="color: #10b981; font-family: monospace;">${ajus.horas_colacion} hrs</strong></td>
                   </tr>
                   <tr>
-                    <td style="padding: 8px 12px;">Horómetro Motor</td>
+                    <td style="padding: 8px 12px;">Horómetro de Chasis</td>
                     <td style="padding: 8px 12px; text-align: center;"><span style="color: #ef4444; text-decoration: line-through; font-family: monospace;">${orig.horometro_inicio} ➔ ${orig.horometro_termino}</span></td>
                     <td style="padding: 8px 12px; text-align: center;"><strong style="color: #10b981; font-family: monospace;">${ajus.horometro_inicio} ➔ ${ajus.horometro_termino}</strong></td>
+                  </tr>
+                  <tr>
+                    <td style="padding: 8px 12px;">Odómetro de Chasis</td>
+                    <td style="padding: 8px 12px; text-align: center;"><span style="color: #ef4444; text-decoration: line-through; font-family: monospace;">${orig.odometro_inicio || 0} ➔ ${orig.odometro_termino || 0} km</span></td>
+                    <td style="padding: 8px 12px; text-align: center;"><strong style="color: #10b981; font-family: monospace;">${ajus.odometro_inicio || 0} ➔ ${ajus.odometro_termino || 0} km</strong></td>
+                  </tr>
+                  <tr>
+                    <td style="padding: 8px 12px;">Horómetro de Superestructura</td>
+                    <td style="padding: 8px 12px; text-align: center;"><span style="color: #ef4444; text-decoration: line-through; font-family: monospace;">${orig.horometro_superestructura_ini ?? '---'} ➔ ${orig.horometro_superestructura_fin ?? '---'}</span></td>
+                    <td style="padding: 8px 12px; text-align: center;"><strong style="color: #10b981; font-family: monospace;">${ajus.horometro_superestructura_ini ?? '---'} ➔ ${ajus.horometro_superestructura_fin ?? '---'}</strong></td>
                   </tr>
                 </tbody>
               </table>
@@ -4624,7 +4825,7 @@ const reportDiarioController = {
               El Analista de Control de Gestión <strong>${nombreAnalista}</strong> ha validado y firmado electrónicamente con su clave PIN el report diario de faena:
             </p>
             <ul style="background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 8px; padding: 12px 24px; font-size: 13px; list-style-type: none; margin: 0 0 16px 0;">
-              <li style="margin-bottom: 4px;">📌 <strong>Folio Report:</strong> <span style="font-family: monospace; color: #0284c7; font-weight: bold;">${reportActualizado.folio_report}</span></li>
+              <li style="margin-bottom: 4px;">📌 <strong>Folio Report:</strong> <span style="font-family: monospace; color: #0284c7; font-weight: bold;">${reportActualizado.folio_report}</span>${reportActualizado.folio_fisico ? ` • <strong>Folio Físico:</strong> <span style="font-family: monospace; color: #b45309; font-weight: bold;">${reportActualizado.folio_fisico}</span>` : ''}</li>
               <li style="margin-bottom: 4px;">🏢 <strong>Faena / Obra:</strong> ${rep.obra_nombre}</li>
               <li style="margin-bottom: 4px;">🚚 <strong>Grúa / Patente:</strong> ${rep.equipo_patente} (${rep.equipo_modelo})</li>
               <li style="margin-bottom: 4px;">👷 <strong>Operador:</strong> ${nombreOperador}</li>
@@ -5820,11 +6021,21 @@ const reportDiarioController = {
         horometro_termino,
         odometro_inicio,
         odometro_termino,
+        horometro_superestructura_ini,
+        horometro_superestructura_fin,
+        folio_fisico,
         cliente_nombre,
         cliente_cargo,
         observacion_trabajo,
         motivo
       } = req.body || {};
+
+      const folioNormReg = normalizarFolioFisico(folio_fisico);
+      if (!folioNormReg.valid) {
+        return res.status(400).json({ success: false, error: folioNormReg.error });
+      }
+      const horoSuperIniReg = parseNumNullable(horometro_superestructura_ini);
+      const horoSuperFinReg = parseNumNullable(horometro_superestructura_fin);
 
       if (!id_proyecto || !fecha_reporte) {
         return res.status(400).json({ success: false, error: 'id_proyecto y fecha_reporte son requeridos' });
@@ -6080,6 +6291,12 @@ const reportDiarioController = {
             horometro_termino = COALESCE($9, horometro_termino),
             odometro_inicio = COALESCE($10, odometro_inicio),
             odometro_termino = COALESCE($11, odometro_termino),
+            horometro_superestructura_ini = COALESCE($23, horometro_superestructura_ini),
+            horometro_superestructura_fin = COALESCE($24, horometro_superestructura_fin),
+            folio_fisico = CASE WHEN $25::boolean THEN $26 ELSE folio_fisico END,
+            fecha_reporte = COALESCE($27::date, fecha_reporte),
+            fecha_inicio_servicio = COALESCE($28::timestamptz, fecha_inicio_servicio),
+            fecha_termino_servicio = COALESCE($29::timestamptz, fecha_termino_servicio),
             cliente_nombre = COALESCE($12, cliente_nombre),
             cliente_cargo = COALESCE($13, cliente_cargo),
             observacion_trabajo = COALESCE($14, observacion_trabajo),
@@ -6089,7 +6306,7 @@ const reportDiarioController = {
             fecha_validacion = COALESCE(fecha_validacion, $18),
             horas_minimas = COALESCE($19, horas_minimas),
             unidad_cobro = COALESCE($20, unidad_cobro),
-            id_doc_pdf = CASE WHEN $22 THEN NULL ELSE id_doc_pdf END
+            id_doc_pdf = NULL
           WHERE id_reporte_avance = $21
           RETURNING *;
         `;
@@ -6101,10 +6318,10 @@ const reportDiarioController = {
           facturables,
           sobretiempo,
           colac,
-          horometro_inicio || null,
-          tieneTerminoReal ? (horometro_termino || null) : null,
-          odometro_inicio || null,
-          tieneTerminoReal ? (odometro_termino || null) : null,
+          parseNumNullable(horometro_inicio),
+          tieneTerminoReal ? parseNumNullable(horometro_termino) : null,
+          parseNumNullable(odometro_inicio),
+          tieneTerminoReal ? parseNumNullable(odometro_termino) : null,
           cliente_nombre || null,
           cliente_cargo || null,
           observacion_trabajo || null,
@@ -6115,7 +6332,14 @@ const reportDiarioController = {
           minimas,
           unidadRegularizacion,
           repExistente.id_reporte_avance,
-          Boolean(idDocFinal)
+          Boolean(idDocFinal),
+          horoSuperIniReg,
+          tieneTerminoReal ? horoSuperFinReg : null,
+          folioNormReg.provided,
+          folioNormReg.value,
+          fecha_reporte || null,
+          tsIni || null,
+          tsFin || null
         ]);
 
         const folioUpd = construirFolioReportCanonico(proyecto.codi_proyecto, id_proyecto, updRes.rows[0].dia_correlativo);
@@ -6148,6 +6372,9 @@ const reportDiarioController = {
           horometro_termino,
           odometro_inicio,
           odometro_termino,
+          horometro_superestructura_ini,
+          horometro_superestructura_fin,
+          folio_fisico,
           cliente_nombre,
           cliente_cargo,
           observacion_trabajo,
@@ -6159,7 +6386,7 @@ const reportDiarioController = {
           fecha_registro,
           fecha_validacion
         ) VALUES (
-          $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, CURRENT_TIMESTAMP, $27
+          $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $28, $29, $30, $19, $20, $21, $22, $23, $24, $25, $26, CURRENT_TIMESTAMP, $27
         ) RETURNING *;
       `;
 
@@ -6178,10 +6405,10 @@ const reportDiarioController = {
         sobretiempo,
         colac,
         minimas,
-        horometro_inicio || null,
-        tieneTerminoReal ? (horometro_termino || null) : null,
-        odometro_inicio || null,
-        tieneTerminoReal ? (odometro_termino || null) : null,
+        parseNumNullable(horometro_inicio),
+        tieneTerminoReal ? parseNumNullable(horometro_termino) : null,
+        parseNumNullable(odometro_inicio),
+        tieneTerminoReal ? parseNumNullable(odometro_termino) : null,
         cliente_nombre || 'Cliente Mandante',
         cliente_cargo || 'Supervisor Faena',
         observacion_trabajo || (!tieneTerminoReal ? 'Inicio de jornada registrado por Control de Gestión' : 'Reporte regularizado físicamente'),
@@ -6190,7 +6417,10 @@ const reportDiarioController = {
         estadoJornada,
         idDocFinal,
         JSON.stringify(ajustesAnalista),
-        tieneDoc ? new Date().toISOString() : null
+        tieneDoc ? new Date().toISOString() : null,
+        horoSuperIniReg,
+        tieneTerminoReal ? horoSuperFinReg : null,
+        folioNormReg.value
       ]);
 
       const folioIns = construirFolioReportCanonico(proyecto.codi_proyecto, id_proyecto, result.rows[0].dia_correlativo);

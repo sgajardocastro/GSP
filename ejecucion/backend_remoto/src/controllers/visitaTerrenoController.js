@@ -2,6 +2,8 @@ const pool = require('../config/postgresPool');
 const crypto = require('crypto');
 const MessageModel = require('../models/messageModel');
 const notificacionService = require('../services/notificacionService');
+const { generarPlantillaVisitaManualPdf } = require('../services/visitaManualPdfService');
+const { verificarUsuarioJwtRequest } = require('../middleware/authMiddleware');
 const messageModel = new MessageModel();
 
 /**
@@ -188,6 +190,31 @@ const getVisitasProyecto = async (req, res) => {
             (pry.estado_solicitud_visita && pry.estado_solicitud_visita !== 'SIN_SOLICITAR')
         );
 
+        const visitasSolicitadasManual = [];
+        let visitasManuales = [];
+        try {
+            const vmRes = await pool.query(`
+                SELECT vm.*,
+                       p.codi_proyecto,
+                       pdf.name_doc_orig AS pdf_nombre,
+                       f1.name_doc_orig AS foto_1_nombre, f1.mimetype AS foto_1_mimetype,
+                       f2.name_doc_orig AS foto_2_nombre, f2.mimetype AS foto_2_mimetype,
+                       f3.name_doc_orig AS foto_3_nombre, f3.mimetype AS foto_3_mimetype
+                FROM tpry_visita_manual vm
+                LEFT JOIN tpry_proyecto p ON vm.id_proyecto = p.id_proyecto
+                LEFT JOIN tfmg_file pdf ON vm.id_doc_pdf = pdf.id_doc
+                LEFT JOIN tfmg_file f1 ON vm.id_doc_foto_1 = f1.id_doc
+                LEFT JOIN tfmg_file f2 ON vm.id_doc_foto_2 = f2.id_doc
+                LEFT JOIN tfmg_file f3 ON vm.id_doc_foto_3 = f3.id_doc
+                WHERE vm.id_proyecto = $1 AND vm.activo = true
+                ORDER BY vm.fecha_visita DESC, vm.id_visita_manual DESC
+            `, [Number(id_proyecto)]);
+            visitasManuales = vmRes.rows.map(formatearVisitaManualRow);
+        } catch (errVm) {
+            console.warn('[getVisitasProyecto] No se pudieron cargar visitas_manuales:', errVm.message);
+        }
+        void visitasSolicitadasManual;
+
         return res.status(200).json({
             success: true,
             data: {
@@ -203,7 +230,8 @@ const getVisitasProyecto = async (req, res) => {
                     telefono: crm.contacto_telefono || null,
                     email: crm.contacto_email || null
                 },
-                visitas
+                visitas,
+                visitas_manuales: visitasManuales
             }
         });
     } catch (err) {
@@ -1455,6 +1483,446 @@ const asignarVisita = async (req, res) => {
     }
 };
 
+// ==============================================================================
+// VISITAS TÉCNICAS MANUALES (REQ-1240 / SPEC-016 §33 — LG-Storage / Cero Base64)
+// ==============================================================================
+
+function contieneBase64(val) {
+    if (val === null || val === undefined) return false;
+    if (typeof val === 'string') {
+        const lower = val.toLowerCase();
+        return lower.includes('data:image/') || lower.includes('data:application/pdf') || lower.includes(';base64,');
+    }
+    if (Array.isArray(val)) return val.some(contieneBase64);
+    if (typeof val === 'object') return Object.values(val).some(contieneBase64);
+    return false;
+}
+
+function formatearVisitaManualRow(r) {
+    const fotos = [];
+    if (r.id_doc_foto_1) {
+        fotos.push({
+            slot: 1,
+            id_doc: Number(r.id_doc_foto_1),
+            nombre: r.foto_1_nombre || 'Foto_1.jpg',
+            mimetype: r.foto_1_mimetype || 'image/jpeg',
+            url: `/api/v1/storage/view/${r.id_doc_foto_1}`
+        });
+    }
+    if (r.id_doc_foto_2) {
+        fotos.push({
+            slot: 2,
+            id_doc: Number(r.id_doc_foto_2),
+            nombre: r.foto_2_nombre || 'Foto_2.jpg',
+            mimetype: r.foto_2_mimetype || 'image/jpeg',
+            url: `/api/v1/storage/view/${r.id_doc_foto_2}`
+        });
+    }
+    if (r.id_doc_foto_3) {
+        fotos.push({
+            slot: 3,
+            id_doc: Number(r.id_doc_foto_3),
+            nombre: r.foto_3_nombre || 'Foto_3.jpg',
+            mimetype: r.foto_3_mimetype || 'image/jpeg',
+            url: `/api/v1/storage/view/${r.id_doc_foto_3}`
+        });
+    }
+    return {
+        id_visita_manual: Number(r.id_visita_manual),
+        id_proyecto: Number(r.id_proyecto),
+        codi_proyecto: r.codi_proyecto || null,
+        id_survey_referencia: r.id_survey_referencia ? Number(r.id_survey_referencia) : null,
+        fecha_visita: r.fecha_visita ? String(r.fecha_visita).split('T')[0] : null,
+        id_user_inspector: r.id_user_inspector ? Number(r.id_user_inspector) : null,
+        inspector_nombre: r.inspector_nombre || '',
+        observaciones: r.observaciones || '',
+        origen_carga: r.origen_carga || 'CONTROL_FLOTA',
+        id_doc_pdf: Number(r.id_doc_pdf),
+        pdf_nombre: r.pdf_nombre || `Visita_Manual_${r.id_visita_manual}.pdf`,
+        pdf_url: `/api/v1/storage/view/${r.id_doc_pdf}`,
+        id_doc_foto_1: r.id_doc_foto_1 ? Number(r.id_doc_foto_1) : null,
+        id_doc_foto_2: r.id_doc_foto_2 ? Number(r.id_doc_foto_2) : null,
+        id_doc_foto_3: r.id_doc_foto_3 ? Number(r.id_doc_foto_3) : null,
+        fotos,
+        id_user_carga: r.id_user_carga ? Number(r.id_user_carga) : null,
+        usuario_carga_nombre: r.usuario_carga_nombre || 'Control de Flota',
+        activo: r.activo !== false,
+        created_at: r.created_at,
+        updated_at: r.updated_at
+    };
+}
+
+async function resolverUsuarioCarga(req) {
+    const authUser = await verificarUsuarioJwtRequest(req, pool, { permitirQueryToken: false });
+    if (!authUser || !authUser.id_user) {
+        return null;
+    }
+    const rolPrincipal = (Array.isArray(authUser.rolesNames) && authUser.rolesNames[0]) ? authUser.rolesNames[0] : 'COORD';
+    return {
+        id_user: Number(authUser.id_user),
+        nombre: authUser.nombre_usuario || authUser.email || `Usuario #${authUser.id_user}`,
+        rol: String(rolPrincipal).toUpperCase()
+    };
+}
+
+const descargarPlantillaManualPdf = async (req, res) => {
+    try {
+        const idProyecto = req.query?.id_proyecto ? Number(req.query.id_proyecto) : null;
+        const forceDownload = req.query?.download === '1' || req.query?.download === 'true';
+        const { buffer, filename } = await generarPlantillaVisitaManualPdf({ id_proyecto: idProyecto });
+
+        res.setHeader('Content-Type', 'application/pdf');
+        res.setHeader('Content-Disposition', `${forceDownload ? 'attachment' : 'inline'}; filename="${filename}"`);
+        res.setHeader('Content-Length', buffer.length);
+        return res.status(200).send(buffer);
+    } catch (err) {
+        console.error('Error en descargarPlantillaManualPdf:', err);
+        return res.status(500).json({ success: false, error: err.message });
+    }
+};
+
+const listarVisitasManuales = async (req, res) => {
+    try {
+        const idProyecto = req.query?.id_proyecto ? Number(req.query.id_proyecto) : null;
+        const params = [];
+        let whereSql = 'WHERE vm.activo = true';
+        if (idProyecto && !Number.isNaN(idProyecto)) {
+            params.push(idProyecto);
+            whereSql += ` AND vm.id_proyecto = $${params.length}`;
+        }
+        const { rows } = await pool.query(`
+            SELECT vm.*,
+                   p.codi_proyecto,
+                   pdf.name_doc_orig AS pdf_nombre,
+                   f1.name_doc_orig AS foto_1_nombre, f1.mimetype AS foto_1_mimetype,
+                   f2.name_doc_orig AS foto_2_nombre, f2.mimetype AS foto_2_mimetype,
+                   f3.name_doc_orig AS foto_3_nombre, f3.mimetype AS foto_3_mimetype
+            FROM tpry_visita_manual vm
+            LEFT JOIN tpry_proyecto p ON vm.id_proyecto = p.id_proyecto
+            LEFT JOIN tfmg_file pdf ON vm.id_doc_pdf = pdf.id_doc
+            LEFT JOIN tfmg_file f1 ON vm.id_doc_foto_1 = f1.id_doc
+            LEFT JOIN tfmg_file f2 ON vm.id_doc_foto_2 = f2.id_doc
+            LEFT JOIN tfmg_file f3 ON vm.id_doc_foto_3 = f3.id_doc
+            ${whereSql}
+            ORDER BY vm.fecha_visita DESC, vm.id_visita_manual DESC
+        `, params);
+        return res.status(200).json({
+            success: true,
+            data: rows.map(formatearVisitaManualRow)
+        });
+    } catch (err) {
+        console.error('Error en listarVisitasManuales:', err);
+        return res.status(500).json({ success: false, error: err.message });
+    }
+};
+
+const getVisitasManualesProyecto = async (req, res) => {
+    try {
+        const idProyecto = Number(req.params.id_proyecto);
+        if (!idProyecto || Number.isNaN(idProyecto)) {
+            return res.status(400).json({ success: false, error: 'id_proyecto inválido' });
+        }
+        const { rows } = await pool.query(`
+            SELECT vm.*,
+                   p.codi_proyecto,
+                   pdf.name_doc_orig AS pdf_nombre,
+                   f1.name_doc_orig AS foto_1_nombre, f1.mimetype AS foto_1_mimetype,
+                   f2.name_doc_orig AS foto_2_nombre, f2.mimetype AS foto_2_mimetype,
+                   f3.name_doc_orig AS foto_3_nombre, f3.mimetype AS foto_3_mimetype
+            FROM tpry_visita_manual vm
+            LEFT JOIN tpry_proyecto p ON vm.id_proyecto = p.id_proyecto
+            LEFT JOIN tfmg_file pdf ON vm.id_doc_pdf = pdf.id_doc
+            LEFT JOIN tfmg_file f1 ON vm.id_doc_foto_1 = f1.id_doc
+            LEFT JOIN tfmg_file f2 ON vm.id_doc_foto_2 = f2.id_doc
+            LEFT JOIN tfmg_file f3 ON vm.id_doc_foto_3 = f3.id_doc
+            WHERE vm.id_proyecto = $1 AND vm.activo = true
+            ORDER BY vm.fecha_visita DESC, vm.id_visita_manual DESC
+        `, [idProyecto]);
+
+        return res.status(200).json({
+            success: true,
+            data: rows.map(formatearVisitaManualRow)
+        });
+    } catch (err) {
+        console.error('Error en getVisitasManualesProyecto:', err);
+        return res.status(500).json({ success: false, error: err.message });
+    }
+};
+
+const registrarVisitaManual = async (req, res) => {
+    const client = await pool.connect();
+    try {
+        const usuarioCarga = await resolverUsuarioCarga(req);
+        if (!usuarioCarga) {
+            return res.status(401).json({ success: false, error: 'Usuario no autenticado o sesión JWT inválida.' });
+        }
+
+        const idProyecto = Number(req.params.id_proyecto);
+        if (!idProyecto || Number.isNaN(idProyecto)) {
+            return res.status(400).json({ success: false, error: 'id_proyecto inválido' });
+        }
+
+        // 1. Doble Candado Anti-Base64 (Art. 4.4 AGENTS.md)
+        if (contieneBase64(req.body)) {
+            return res.status(422).json({
+                success: false,
+                code: 'BASE64_PROHIBIDO_LG_STORAGE',
+                error: 'Prohibido enviar archivos en Base64. Suba primero mediante POST /api/v1/storage/upload y envíe únicamente id_doc.'
+            });
+        }
+
+        const {
+            fecha_visita,
+            id_user_inspector = null,
+            inspector_nombre = '',
+            id_survey_referencia = null,
+            observaciones = '',
+            origen_carga = 'CONTROL_FLOTA',
+            id_doc_pdf,
+            fotos_id_docs,
+            id_doc_foto_1 = null,
+            id_doc_foto_2 = null,
+            id_doc_foto_3 = null
+        } = req.body || {};
+
+        if (Array.isArray(id_doc_pdf) || !Number.isInteger(Number(id_doc_pdf)) || Number(id_doc_pdf) <= 0) {
+            return res.status(400).json({
+                success: false,
+                error: 'Debe adjuntar exactamente 1 PDF escaneado válido (id_doc_pdf entero positivo).'
+            });
+        }
+        const pdfDocId = Number(id_doc_pdf);
+
+        let fotosList = [];
+        if (Array.isArray(fotos_id_docs)) {
+            if (fotos_id_docs.length > 3) {
+                return res.status(422).json({
+                    success: false,
+                    code: 'MAXIMO_FOTOS_EXCEDIDO',
+                    error: 'Solo se permiten hasta 3 fotografías de respaldo por visita manual.'
+                });
+            }
+            fotosList = fotos_id_docs.map(x => Number(x)).filter(n => Number.isInteger(n) && n > 0);
+        } else {
+            fotosList = [id_doc_foto_1, id_doc_foto_2, id_doc_foto_3]
+                .map(x => Number(x))
+                .filter(n => Number.isInteger(n) && n > 0);
+        }
+
+        if (fotosList.length > 3) {
+            return res.status(422).json({
+                success: false,
+                code: 'MAXIMO_FOTOS_EXCEDIDO',
+                error: 'Solo se permiten hasta 3 fotografías de respaldo por visita manual.'
+            });
+        }
+        if (fotosList.includes(pdfDocId) || new Set(fotosList).size !== fotosList.length) {
+            return res.status(422).json({
+                success: false,
+                error: 'Los identificadores id_doc de PDF y fotografías no pueden repetirse.'
+            });
+        }
+
+        const allDocIds = [pdfDocId, ...fotosList];
+        const filesRes = await client.query(
+            `SELECT id_doc, mimetype, name_doc_orig, name_doc_interno FROM tfmg_file WHERE id_doc = ANY($1::int[])`,
+            [allDocIds]
+        );
+        const fileMap = new Map(filesRes.rows.map(f => [Number(f.id_doc), f]));
+
+        const pdfRow = fileMap.get(pdfDocId);
+        if (!pdfRow) {
+            return res.status(422).json({ success: false, error: `El archivo PDF id_doc=${pdfDocId} no existe en tfmg_file.` });
+        }
+        const pdfMime = String(pdfRow.mimetype || '').toLowerCase();
+        const pdfOrig = String(pdfRow.name_doc_orig || pdfRow.name_doc_interno || '').toLowerCase();
+        if (!pdfMime.includes('pdf') && !pdfOrig.endsWith('.pdf')) {
+            return res.status(422).json({ success: false, error: 'El respaldo principal debe ser un archivo PDF válido.' });
+        }
+
+        for (const fId of fotosList) {
+            const fRow = fileMap.get(fId);
+            if (!fRow) {
+                return res.status(422).json({ success: false, error: `La fotografía id_doc=${fId} no existe en tfmg_file.` });
+            }
+            const fMime = String(fRow.mimetype || '').toLowerCase();
+            const fOrig = String(fRow.name_doc_orig || fRow.name_doc_interno || '').toLowerCase();
+            if (!fMime.startsWith('image/') && !/\.(jpg|jpeg|png|webp)$/.test(fOrig)) {
+                return res.status(422).json({ success: false, error: `El archivo id_doc=${fId} debe ser una imagen (JPG, PNG o WEBP).` });
+            }
+        }
+
+        const pryCheck = await client.query(
+            `SELECT id_proyecto, codi_proyecto, json_field FROM tpry_proyecto WHERE id_proyecto = $1 FOR UPDATE`,
+            [idProyecto]
+        );
+        if (pryCheck.rows.length === 0) {
+            return res.status(404).json({ success: false, error: 'Proyecto no encontrado.' });
+        }
+
+        let inspectorNombreFinal = String(inspector_nombre || '').trim();
+        const inspectorUserId = id_user_inspector ? Number(id_user_inspector) : null;
+        if (!inspectorNombreFinal && inspectorUserId) {
+            const uInsp = await client.query(`SELECT name_frst, apellido_pat, email FROM tsec_users WHERE id_user = $1 LIMIT 1`, [inspectorUserId]);
+            if (uInsp.rows.length > 0) {
+                inspectorNombreFinal = `${uInsp.rows[0].name_frst || ''} ${uInsp.rows[0].apellido_pat || ''}`.trim() || uInsp.rows[0].email;
+            }
+        }
+        if (!inspectorNombreFinal) {
+            inspectorNombreFinal = usuarioCarga.nombre || 'Inspector Terreno GSP';
+        }
+
+        await client.query('BEGIN');
+
+        const insRes = await client.query(`
+            INSERT INTO tpry_visita_manual (
+                id_proyecto, id_survey_referencia, fecha_visita, id_user_inspector, inspector_nombre,
+                observaciones, origen_carga, id_doc_pdf, id_doc_foto_1, id_doc_foto_2, id_doc_foto_3,
+                id_user_carga, usuario_carga_nombre
+            )
+            VALUES ($1, $2, COALESCE($3::date, CURRENT_DATE), $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+            RETURNING *
+        `, [
+            idProyecto,
+            id_survey_referencia ? Number(id_survey_referencia) : null,
+            fecha_visita || null,
+            inspectorUserId,
+            inspectorNombreFinal,
+            observaciones ? String(observaciones).trim() : null,
+            String(origen_carga || 'CONTROL_FLOTA').slice(0, 40),
+            pdfDocId,
+            fotosList[0] || null,
+            fotosList[1] || null,
+            fotosList[2] || null,
+            usuarioCarga.id_user,
+            usuarioCarga.nombre
+        ]);
+
+        const created = insRes.rows[0];
+
+        // Asegurar crm_v1.visita_terreno = true preservando el resto de json_field
+        let jf = pryCheck.rows[0].json_field || {};
+        if (typeof jf === 'string') {
+            try { jf = JSON.parse(jf); } catch (_) { jf = {}; }
+        }
+        if (!jf || typeof jf !== 'object') jf = {};
+        if (!jf.crm_v1 || typeof jf.crm_v1 !== 'object') jf.crm_v1 = {};
+        jf.crm_v1.visita_terreno = true;
+        await client.query(`UPDATE tpry_proyecto SET json_field = $1::jsonb WHERE id_proyecto = $2`, [JSON.stringify(jf), idProyecto]);
+
+        // Si regulariza una visita programada pendiente en tsrv_survey, marcar traza en header_exec sin falsificar FES
+        if (id_survey_referencia) {
+            const srvRes = await client.query(
+                `SELECT id_survey, estado_srv, header_exec FROM tsrv_survey WHERE id_survey = $1 AND id_proyecto = $2 LIMIT 1`,
+                [Number(id_survey_referencia), idProyecto]
+            );
+            if (srvRes.rows.length > 0 && ['PLANIFICADO', 'Creado', 'Asignada'].includes(String(srvRes.rows[0].estado_srv || ''))) {
+                let hExec = srvRes.rows[0].header_exec || {};
+                if (typeof hExec === 'string') {
+                    try { hExec = JSON.parse(hExec); } catch (_) { hExec = {}; }
+                }
+                hExec.regularizada_manual = true;
+                hExec.id_visita_manual = created.id_visita_manual;
+                hExec.fecha_regularizacion = new Date().toISOString();
+                await client.query(
+                    `UPDATE tsrv_survey SET estado_srv = 'VERIFICACION', header_exec = $1::jsonb WHERE id_survey = $2`,
+                    [JSON.stringify(hExec), Number(id_survey_referencia)]
+                );
+            }
+        }
+
+        // Traza en Bitácora General Heredable
+        try {
+            await client.query(`
+                INSERT INTO tpry_proyecto_bitacora (
+                    id_proyecto, id_user, usuario_nombre, rol_usuario, etapa_proceso, tipo_registro, categoria, mensaje
+                ) VALUES ($1, $2, $3, $4, 'VALIDACION_OT', 'SISTEMA', 'VISITA_MANUAL', $5)
+            `, [
+                idProyecto,
+                usuarioCarga.id_user,
+                usuarioCarga.nombre,
+                usuarioCarga.rol,
+                `Visita técnica manual digitalizada (VM-#${created.id_visita_manual}: PDF id_doc #${pdfDocId} + ${fotosList.length} foto(s)) — Inspector: ${inspectorNombreFinal}`
+            ]);
+        } catch (bitErr) {
+            console.warn('[registrarVisitaManual] Aviso al insertar bitácora:', bitErr.message);
+        }
+
+        await client.query('COMMIT');
+
+        const enriched = await pool.query(`
+            SELECT vm.*,
+                   p.codi_proyecto,
+                   pdf.name_doc_orig AS pdf_nombre,
+                   f1.name_doc_orig AS foto_1_nombre, f1.mimetype AS foto_1_mimetype,
+                   f2.name_doc_orig AS foto_2_nombre, f2.mimetype AS foto_2_mimetype,
+                   f3.name_doc_orig AS foto_3_nombre, f3.mimetype AS foto_3_mimetype
+            FROM tpry_visita_manual vm
+            LEFT JOIN tpry_proyecto p ON vm.id_proyecto = p.id_proyecto
+            LEFT JOIN tfmg_file pdf ON vm.id_doc_pdf = pdf.id_doc
+            LEFT JOIN tfmg_file f1 ON vm.id_doc_foto_1 = f1.id_doc
+            LEFT JOIN tfmg_file f2 ON vm.id_doc_foto_2 = f2.id_doc
+            LEFT JOIN tfmg_file f3 ON vm.id_doc_foto_3 = f3.id_doc
+            WHERE vm.id_visita_manual = $1
+            LIMIT 1
+        `, [created.id_visita_manual]);
+
+        return res.status(201).json({
+            success: true,
+            data: formatearVisitaManualRow(enriched.rows[0] || created)
+        });
+    } catch (err) {
+        try { await client.query('ROLLBACK'); } catch (_) {}
+        console.error('Error en registrarVisitaManual:', err);
+        return res.status(500).json({ success: false, error: err.message });
+    } finally {
+        client.release();
+    }
+};
+
+const eliminarVisitaManual = async (req, res) => {
+    try {
+        const usuario = await resolverUsuarioCarga(req);
+        if (!usuario) {
+            return res.status(401).json({ success: false, error: 'Usuario no autenticado o sesión JWT inválida.' });
+        }
+        const idVisitaManual = Number(req.params.id_visita_manual);
+        if (!idVisitaManual || Number.isNaN(idVisitaManual)) {
+            return res.status(400).json({ success: false, error: 'id_visita_manual inválido' });
+        }
+        const updRes = await pool.query(`
+            UPDATE tpry_visita_manual
+            SET activo = false, id_user_baja = $1, fecha_baja = NOW(), updated_at = NOW()
+            WHERE id_visita_manual = $2 AND activo = true
+            RETURNING *
+        `, [usuario.id_user, idVisitaManual]);
+
+        if (updRes.rows.length === 0) {
+            return res.status(404).json({ success: false, error: 'Visita manual no encontrada o ya dada de baja.' });
+        }
+
+        const row = updRes.rows[0];
+        try {
+            await pool.query(`
+                INSERT INTO tpry_proyecto_bitacora (
+                    id_proyecto, id_user, usuario_nombre, rol_usuario, etapa_proceso, tipo_registro, categoria, mensaje
+                ) VALUES ($1, $2, $3, $4, 'VALIDACION_OT', 'SISTEMA', 'VISITA_MANUAL', $5)
+            `, [
+                row.id_proyecto,
+                usuario.id_user,
+                usuario.nombre,
+                usuario.rol,
+                `Baja lógica de respaldo de visita técnica manual VM-#${idVisitaManual}.`
+            ]);
+        } catch (_) {}
+
+        return res.status(200).json({ success: true, data: row });
+    } catch (err) {
+        console.error('Error en eliminarVisitaManual:', err);
+        return res.status(500).json({ success: false, error: err.message });
+    }
+};
+
 module.exports = {
     solicitarVisita,
     getDatosVisita,
@@ -1462,5 +1930,10 @@ module.exports = {
     getVisitasProyecto,
     asignarVisitaWeb,
     reasignarVisita,
-    crearVisitaOperaciones
+    crearVisitaOperaciones,
+    descargarPlantillaManualPdf,
+    listarVisitasManuales,
+    getVisitasManualesProyecto,
+    registrarVisitaManual,
+    eliminarVisitaManual
 };

@@ -381,15 +381,25 @@ function buildReportDiarioHtml(data) {
     : (esSinMinimoDiario ? horasOperadas : Number(report.horas_facturables || horasOperadas).toFixed(1));
   const horasSobretiempo = esSinMinimoDiario ? '0.0' : Number(report.horas_sobretiempo || 0).toFixed(1);
 
-  const horoIni = Number(report.horometro_inicio || 0).toFixed(1);
-  const horoFin = Number(report.horometro_termino || 0).toFixed(1);
-  const deltaHoro = (Number(report.horometro_termino || 0) - Number(report.horometro_inicio || 0)).toFixed(1);
-
-  const odoIni = report.odometro_inicio !== null && report.odometro_inicio !== undefined ? Number(report.odometro_inicio).toFixed(0) : '---';
-  const odoFin = report.odometro_termino !== null && report.odometro_termino !== undefined ? Number(report.odometro_termino).toFixed(0) : '---';
-  const deltaOdo = (report.odometro_inicio !== null && report.odometro_termino !== null) 
-    ? (Number(report.odometro_termino || 0) - Number(report.odometro_inicio || 0)).toFixed(0) 
+  const horoIni = report.horometro_inicio !== null && report.horometro_inicio !== undefined && String(report.horometro_inicio) !== '' ? Number(report.horometro_inicio).toFixed(1) : '---';
+  const horoFin = report.horometro_termino !== null && report.horometro_termino !== undefined && String(report.horometro_termino) !== '' ? Number(report.horometro_termino).toFixed(1) : '---';
+  const deltaHoro = (report.horometro_inicio !== null && report.horometro_inicio !== undefined && report.horometro_termino !== null && report.horometro_termino !== undefined && Number(report.horometro_termino) >= Number(report.horometro_inicio))
+    ? (Number(report.horometro_termino || 0) - Number(report.horometro_inicio || 0)).toFixed(1)
     : '---';
+
+  const odoIni = report.odometro_inicio !== null && report.odometro_inicio !== undefined && String(report.odometro_inicio) !== '' ? Number(report.odometro_inicio).toFixed(0) : '---';
+  const odoFin = report.odometro_termino !== null && report.odometro_termino !== undefined && String(report.odometro_termino) !== '' ? Number(report.odometro_termino).toFixed(0) : '---';
+  const deltaOdo = (report.odometro_inicio !== null && report.odometro_inicio !== undefined && report.odometro_termino !== null && report.odometro_termino !== undefined && Number(report.odometro_termino) >= Number(report.odometro_inicio))
+    ? (Number(report.odometro_termino || 0) - Number(report.odometro_inicio || 0)).toFixed(0)
+    : '---';
+
+  const horoSuperIni = report.horometro_superestructura_ini !== null && report.horometro_superestructura_ini !== undefined && String(report.horometro_superestructura_ini) !== '' ? Number(report.horometro_superestructura_ini).toFixed(1) : '---';
+  const horoSuperFin = report.horometro_superestructura_fin !== null && report.horometro_superestructura_fin !== undefined && String(report.horometro_superestructura_fin) !== '' ? Number(report.horometro_superestructura_fin).toFixed(1) : '---';
+  const deltaHoroSuper = (report.horometro_superestructura_ini !== null && report.horometro_superestructura_ini !== undefined && report.horometro_superestructura_fin !== null && report.horometro_superestructura_fin !== undefined && Number(report.horometro_superestructura_fin) >= Number(report.horometro_superestructura_ini))
+    ? (Number(report.horometro_superestructura_fin) - Number(report.horometro_superestructura_ini)).toFixed(1)
+    : '---';
+
+  const folioFisico = report.folio_fisico ? String(report.folio_fisico).trim().toUpperCase() : '';
 
   const clienteNombre = report.cliente_nombre_empresa || proyecto?.cliente_nombre || 'CLIENTE MANDANTE';
   const clienteRut = report.cliente_rut_empresa || proyecto?.cliente_rut || '---';
@@ -746,6 +756,7 @@ function buildReportDiarioHtml(data) {
         <td class="folio-col">
           <div class="badge-doc">Report Diario Digital</div>
           <div class="folio-number">FOLIO: ${folioCanonico}</div>
+          ${folioFisico ? `<div style="font-size: 10px; font-weight: 800; color: #b45309; font-family: 'Courier New', Courier, monospace; margin-top: 2px;">FOLIO FÍSICO: ${folioFisico}</div>` : ''}
           <div style="font-size: 9px; color: #475569; margin-top: 2px;">Fecha Emisión: <strong>${fechaServicio}</strong></div>
         </td>
       </tr>
@@ -819,6 +830,21 @@ function buildReportDiarioHtml(data) {
           <td>${esValorFijo ? '<strong>No aplica</strong><span class="metric-sub">Modalidad Valor Fijo</span>' : `${horasSobretiempo > 0 ? `<strong style="color:#b45309;">+${horasSobretiempo} hrs</strong>` : '0.0 hrs'}<span class="metric-sub">Excedente base</span>`}</td>
         </tr>
       </tbody>
+    </table>
+
+    <!-- 4.B CONTROL METROLÓGICO DE FLOTA (CHASIS VS. SUPERESTRUCTURA) -->
+    <div class="section-header">3.B. Control Metrológico de Flota (Chasis vs. Superestructura)</div>
+    <table class="grid-table">
+      <tr>
+        <td class="lbl">Horómetro de Chasis:</td>
+        <td class="val font-mono">${horoIni} &rarr; ${horoFin} <span style="color:#475569;">(${deltaHoro !== '---' ? `&Delta; ${deltaHoro} hrs` : 'Sin &Delta;'})</span></td>
+        <td class="lbl">Odómetro de Chasis:</td>
+        <td class="val font-mono">${odoIni} &rarr; ${odoFin} km <span style="color:#475569;">(${deltaOdo !== '---' ? `&Delta; ${deltaOdo} km` : 'Sin &Delta;'})</span></td>
+      </tr>
+      <tr>
+        <td class="lbl">Horómetro de Superestructura:</td>
+        <td class="val font-mono" colspan="3">${horoSuperIni} &rarr; ${horoSuperFin} <span style="color:#475569;">(${deltaHoroSuper !== '---' ? `&Delta; ${deltaHoroSuper} hrs` : 'Sin &Delta;'})</span></td>
+      </tr>
     </table>
 
     <!-- 5. MANIOBRA Y OBSERVACIONES -->

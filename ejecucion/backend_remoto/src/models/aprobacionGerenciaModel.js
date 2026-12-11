@@ -335,6 +335,13 @@ class AprobacionGerenciaModel {
           LIMIT 1;
         `, [tokenRow.id_entidad_ref]);
         entidadDetalle = pryRes.rows[0] || null;
+        if (entidadDetalle && entidadDetalle.json_field && entidadDetalle.json_field.crm_v1) {
+          entidadDetalle.json_field = {
+            ...entidadDetalle.json_field,
+            crm_v1: { ...entidadDetalle.json_field.crm_v1 }
+          };
+          delete entidadDetalle.json_field.crm_v1.comentario_interno_comercial;
+        }
       } else if (tokenRow.tipo_entidad === 'ORDEN_COMPRA') {
         const ocRes = await this.pool.query(`
           SELECT oc.*, pry.codi_proyecto, pry.nombre_proyecto

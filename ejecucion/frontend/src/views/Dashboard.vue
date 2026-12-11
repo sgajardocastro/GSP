@@ -1774,6 +1774,9 @@ const cargarDashboard = async () => {
       periodoInfo.value = data.periodo || periodoInfo.value
       totCom.value = data.comercial?.totales || totCom.value
       ejecutivos.value = data.comercial?.ejecutivos || []
+      if (ejecutivoSeleccionado.value && !ejecutivos.value.some((e) => e.ejecutivo_key === ejecutivoSeleccionado.value)) {
+        ejecutivoSeleccionado.value = null
+      }
       totFlota.value = data.flota?.totales || totFlota.value
       equiposFlota.value = data.flota?.equipos || []
       renderAllVisibleCharts()
@@ -1857,6 +1860,14 @@ watch([vistaActiva, lenteEjecutivos, ejecutivoSeleccionado], () => {
 
 watch([modoGraficoFlota, modoPareto, tramoFlotaActivo], () => {
   nextTick(() => renderFlotaCharts())
+})
+
+watch(() => navStore.activeEmpresa, (nuevaEmp) => {
+  const norm = nuevaEmp && Number(nuevaEmp) > 0 ? Number(nuevaEmp) : null
+  if (filtroEmpresa.value !== norm) {
+    filtroEmpresa.value = norm
+    cargarDashboard()
+  }
 })
 
 onMounted(() => {

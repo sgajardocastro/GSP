@@ -211,3 +211,15 @@ Embebido en la parte superior de la **Pestaña 2: Validación & Diff**, con tarj
 | **3** | **Reasignación** | Presionar `[ 🔄 Cambiar Técnico ]` y elegir otro usuario. | El survey pasa al nuevo usuario y se registra el motivo en la traza. |
 | **4** | **Visitas Múltiples (1:N)** | Crear una segunda visita para la misma OT. | El proyecto muestra Visita #1 y Visita #2 sin colisión de datos. |
 | **5** | **Creación Autónoma** | Crear visita en OT que no tenía visita solicitada. | Operaciones crea la inspección directamente desde Pestaña 2. |
+
+---
+
+## 📄 7. Modalidad Complementaria de Visita Técnica Manual en Papel y Carga Digital (`REQ-1240` — `SPEC-016 §33`)
+
+Cuando el personal operativo ejecuta la visita a terreno en formato impreso por no contar con la aplicación móvil en faena, rige de forma vinculante el contrato completo consolidado en **`SPEC-016` ([16_crm_gestor_oportunidades_spec.md §33](file:///d:/SGajardo/Google%20Drive/Antigravity/Grúas%20San%20Pablo/Propuesta%20Gestión%20Operación%20Grúas/.agents/specs/16_crm_gestor_oportunidades_spec.md))**:
+
+1. **Formato PDF Oficial Imprimible (`GET /api/visitas/manual/plantilla-pdf`):** Generado vía `visitaManualPdfService.js` (`wkhtmltopdf`) a partir de los 8 segmentos oficiales del Template 80 (`tsrv_templates` / `Template_Visita_Terreno.json`), descargable 100% en blanco o pre-llenado con `?id_proyecto=X` sin insertar registros temporales en `tfmg_file`.
+2. **Persistencia Relacional `LG-Storage` Cero Base64 (`tpry_visita_manual`):**
+   * Almacena **1 PDF escaneado obligatorio** (`id_doc_pdf`) y **hasta 3 fotografías de respaldo** (`id_doc_foto_1`, `id_doc_foto_2`, `id_doc_foto_3`) subidos previamente vía `POST /api/v1/storage/upload` (`tenant_code = 'GSP'`, `modulo = 'ot'`).
+   * Si el papel regulariza una visita previamente agendada en `tsrv_survey` (`id_survey_referencia`), el backend marca la referencia en `header_exec` y transiciona `estado_srv = 'VERIFICACION'` sin falsificar firmas FES ni sobrescribir levantamientos digitales existentes en `visita_maniobra_ssot`.
+3. **Visibilidad Transversal:** Disponible mediante `<PanelVisitaManual>` en `Torre.vue` (Control de Flota), `ControlOperativoVivo.vue`, `GestorOportunidades.vue` (`terreno`, `validacion`, `preparacion_salida` y lectura en `asignacion`) e indexado automáticamente en `Documentos.vue` (Etapa 1 y Biblioteca REF).

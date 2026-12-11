@@ -51,26 +51,27 @@
 ### 1.2 `PATCH /api/operaciones/dashboard/equipo/:id_equipo/costo-fijo`
 - Persiste `costo_fijo_mensual` en `tequ_equipo.json_data`. El frontend aplica actualización optimista en memoria recalculando costos y márgenes de inmediato.
 
-### 1.3 Gobernanza Estricta de Corte Temporal (`desde` .. `hasta`) — `REQ-1215`
-Para evitar la contaminación de KPIs con acumulados históricos al consultar rangos acotados (ej. `2026-12-01` al `2026-12-03`), cada entidad del endpoint `GET /api/operaciones/dashboard/ejecutivo` debe filtrarse y atribuirse **estrictamente por la fecha propia de su hito** dentro de `[desde, hasta]`:
+### 1.3 Gobernanza Estricta de Corte Temporal (`desde` .. `hasta`) — `REQ-1215` & Refuerzo `REQ-1235`
+Para evitar la contaminación de KPIs con acumulados históricos al consultar rangos acotados (ej. `2026-12-01` al `2026-12-03`), cada entidad del endpoint `GET /api/operaciones/dashboard/ejecutivo` debe filtrarse y atribuirse **estrictamente por la fecha propia de su hito** dentro de `[desde, hasta]` usando zona horaria `America/Santiago` (`AT TIME ZONE 'America/Santiago'`) en campos timestamp:
 1. **Cotizaciones y Ventas (`tpry_proyecto`):**
-   - Sólo se contabilizan (`cotizaciones_count`, `monto_cotizado_neto`, `ventas_count`, `monto_vendido_neto`) los proyectos cuya fecha comercial (`to_char(COALESCE(p.fecha_plan_ini, p.fecha_creacion)::date, 'YYYY-MM-DD')`) esté estrictamente dentro de `[desde, hasta]`.
+   - Sólo se contabilizan (`cotizaciones_count`, `monto_cotizado_neto`, `ventas_count`, `monto_vendido_neto`) los proyectos cuya fecha comercial (`to_char(COALESCE(p.fecha_plan_ini, p.fecha_creacion) AT TIME ZONE 'America/Santiago', 'YYYY-MM-DD')`) esté estrictamente dentro de `[desde, hasta]`.
    - Si un proyecto de un período anterior tiene movimiento operativo o financiero (Reports, ITS, EDP o DTE) dentro de `[desde, hasta]`, dicho movimiento se contabiliza en su respectiva etapa dentro del período **sin arrastrar ni sumar** la cotización ni la venta histórica al período consultado.
-2. **Reports y Devengado en Terreno (`tedp_reporte_avance`):**
-   - Filtrado SQL estricto: `COALESCE(r.estado_reporte, '') != 'ANULADO' AND r.fecha_reporte::date BETWEEN $1::date AND $2::date`.
-   - El monto devengado comercial del período se calcula desde la producción de los reports del período (`calcularDevengadoLineaEquipo` sobre los reports de `[desde, hasta]`), sin sobrescribirse con `tits_informe_termino.total_ingresos` histórico acumulado cuando existen reports en el rango. (Solo si `repsP.length === 0` y existe un ITS emitido dentro del período, se considera su ingreso).
+2. **Reports, Devengado en Terreno y Flota (`tedp_reporte_avance`):**
+   - Filtrado SQL estricto: `COALESCE(r.estado_reporte, '') NOT IN ('ANULADO', 'JORNADA_EN_CURSO') AND COALESCE(r.es_reporte_interno, false) = false AND (r.fecha_reporte::date BETWEEN $1::date AND $2::date)`.
+   - **Simetría de Internos en Flota (`REQ-1235`):** Cuando `incluir_internos = false`, `flota.equipos` y `flota.totales` deben excluir los reports pertenecientes a proyectos internos (`es_interno = true` o `INT-*`) o fuera de `proysMap` (`id_empresa`), manteniendo simetría 1:1 con `comercial`.
+   - El monto devengado comercial del período se calcula estrictamente desde la producción de los reports del período (`calcularDevengadoLineaEquipo` sobre los reports de `[desde, hasta]`). Si `repsP.length === 0`, solo se considera `its.total_ingresos` como devengado del período cuando la OT no posee reports en períodos previos (evitando arrastrar producción de meses anteriores al Devengado del mes en curso por emisión tardía del ITS).
 3. **Informes de Término de Servicio (`tits_informe_termino`):**
-   - Filtrado SQL estricto: `COALESCE(estado_its, '') != 'ANULADO' AND fecha_creacion::date BETWEEN $1::date AND $2::date`.
+   - Filtrado SQL estricto: `COALESCE(estado_its, '') != 'ANULADO' AND (fecha_creacion AT TIME ZONE 'America/Santiago')::date BETWEEN $1::date AND $2::date`.
 4. **Estados de Pago (`tedp_estado_pago`):**
-   - Filtrado SQL estricto: `COALESCE(e.estado_edp, '') != 'ANULADO' AND COALESCE(e.naturaleza_edp, 'DE_COBRO') != 'INFORMATIVO' AND COALESCE(e.fecha_corte_fin, e.fecha_emision)::date BETWEEN $1::date AND $2::date`.
+   - Filtrado SQL estricto: `COALESCE(e.estado_edp, '') != 'ANULADO' AND COALESCE(e.naturaleza_edp, 'DE_COBRO') != 'INFORMATIVO' AND (COALESCE(e.fecha_corte_fin, e.fecha_emision) AT TIME ZONE 'America/Santiago')::date BETWEEN $1::date AND $2::date`.
    - Prohibición de imputación sintética: si no existen registros en `tedp_estado_pago` dentro de `[desde, hasta]` (`edpsP.length === 0`), **no** se deben contar ni sumar montos desde ITS concluidos como si fueran EDPs emitidos (`edp_count = 0`).
 5. **Facturas DTE (`tedp_factura_dte`) y Costos Operacionales ITS (`tits_costo_operacional`):**
    - Prohibido el uso de cláusulas permisivas `fecha IS NULL OR ...` que inyectan registros sin fecha en todos los períodos.
    - `tedp_factura_dte`: exigir `d.fecha_emision IS NOT NULL AND d.fecha_emision::date BETWEEN $1::date AND $2::date`.
-   - `tits_costo_operacional`: filtrar por `COALESCE(c.fecha, it.fecha_creacion)::date BETWEEN $1::date AND $2::date` y `COALESCE(it.estado_its, '') != 'ANULADO'`.
+   - `tits_costo_operacional`: filtrar por `COALESCE(c.fecha, (it.fecha_creacion AT TIME ZONE 'America/Santiago')::date) BETWEEN $1::date AND $2::date` y `COALESCE(it.estado_its, '') != 'ANULADO'`.
 6. **Cero Esquemas Hardcodeados y Eslabones E2E:**
    - Todas las consultas SQL en `dashboardEjecutivoController.js` deben omitir el prefijo de esquema (resuelto por `search_path`).
-   - El frontend ([Dashboard.vue](file:///d:/SGajardo/Google%20Drive/Antigravity/Gr%C3%BAas%20San%20Pablo/Propuesta%20Gesti%C3%B3n%20Operaci%C3%B3n%20Gr%C3%BAas/ejecucion/frontend/src/views/Dashboard.vue)) ya envía `desde` y `hasta` y consume directamente los totales y desgloses retornados, manteniendo simetría 1:1 en Capa 1 (5 KPIs), Capa 2 (Gráficos) y Capa 3 (Tablas).
+   - El frontend ([Dashboard.vue](file:///d:/SGajardo/Google%20Drive/Antigravity/Gr%C3%BAas%20San%20Pablo/Propuesta%20Gesti%C3%B3n%20Operaci%C3%B3n%20Gr%C3%BAas/ejecucion/frontend/src/views/Dashboard.vue)) ya envía `desde` y `hasta`, observa cambios globales de `navStore.activeEmpresa` y limpia `ejecutivoSeleccionado` al recargar período.
 
 ---
 

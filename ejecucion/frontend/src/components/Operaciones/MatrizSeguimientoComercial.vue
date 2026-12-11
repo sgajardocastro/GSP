@@ -82,9 +82,9 @@
         </div>
 
         <div class="flex items-center gap-1.5 bg-[#070b14] px-2 py-1 rounded-lg border border-white/10 text-[11px]">
-          <input v-model="fechaDesde" @change="presetFecha = 'CUSTOM'" type="date" class="bg-transparent text-white font-mono focus:outline-none" />
+          <input v-model="fechaDesde" @change="presetFecha = 'CUSTOM'; cargarDatos()" type="date" class="bg-transparent text-white font-mono focus:outline-none" />
           <span class="text-slate-600">➔</span>
-          <input v-model="fechaHasta" @change="presetFecha = 'CUSTOM'" type="date" class="bg-transparent text-white font-mono focus:outline-none" />
+          <input v-model="fechaHasta" @change="presetFecha = 'CUSTOM'; cargarDatos()" type="date" class="bg-transparent text-white font-mono focus:outline-none" />
         </div>
 
         <button
@@ -899,6 +899,8 @@ const cargarDatos = async () => {
     const params = {
       incluir_archivados: 'false'
     }
+    if (fechaDesde.value) params.fecha_desde = fechaDesde.value
+    if (fechaHasta.value) params.fecha_hasta = fechaHasta.value
     if (navStore.activeEmpresa && Number(navStore.activeEmpresa) > 0) {
       params.id_empresa = Number(navStore.activeEmpresa)
     }
@@ -936,6 +938,7 @@ const aplicarPresetFecha = (id) => {
     fechaDesde.value = `${y}-${m}-01`
     fechaHasta.value = `${y}-${m}-${String(lastDay).padStart(2, '0')}`
   }
+  cargarDatos()
 }
 
 const listaEjecutivos = computed(() => {
@@ -962,8 +965,6 @@ const procesosBase = computed(() => {
   return procesosRaw.value.filter(p => {
     if (esRegistroExcluidoSeguimiento(p)) return false
     if (puedeVerTodosEjecutivos.value && filtroEjecutivo.value !== 'TODOS' && p.vendedor_nombre !== filtroEjecutivo.value) return false
-    if (fechaDesde.value && p.fecha_inicio && p.fecha_inicio < fechaDesde.value) return false
-    if (fechaHasta.value && p.fecha_inicio && p.fecha_inicio > fechaHasta.value) return false
     if (busqueda.value.trim()) {
       const q = busqueda.value.trim().toLowerCase()
       const texto = [
@@ -1056,7 +1057,7 @@ const kpisO2c = computed(() => {
 
   return {
     enEjecucionCount: enEj.length,
-    enEjecucionNeto: enEj.reduce((a, p) => a + Number(p.monto_comprometido || 0), 0),
+    enEjecucionNeto: enEj.reduce((a, p) => a + Number(p.monto_comprometido_periodo !== undefined ? p.monto_comprometido_periodo : (p.monto_comprometido || 0)), 0),
     enEjecucionDevengado: enEj.reduce((a, p) => a + Number(p.monto_devengado_reports || 0), 0),
     sinEdpCount: sinEdp.length,
     sinEdpNeto: sinEdp.reduce((a, p) => a + getMontoReal(p), 0),

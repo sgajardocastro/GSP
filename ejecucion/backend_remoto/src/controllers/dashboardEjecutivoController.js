@@ -101,8 +101,8 @@ exports.getDashboardEjecutivo = async (req, res) => {
       pool.query(`
         SELECT p.id_proyecto, p.codi_proyecto, p.nombre_proyecto, p.id_empresa, p.id_proyecto_estado,
                p.id_usuario_creacion, p.id_usuario_jefe_proyecto, p.es_interno,
-               to_char(COALESCE(p.fecha_plan_ini, p.fecha_creacion)::date, 'YYYY-MM-DD') AS fecha_ref,
-               to_char(p.fecha_creacion::date, 'YYYY-MM-DD') AS fecha_creacion,
+               to_char(COALESCE(p.fecha_plan_ini, p.fecha_creacion) AT TIME ZONE 'America/Santiago', 'YYYY-MM-DD') AS fecha_ref,
+               to_char(p.fecha_creacion AT TIME ZONE 'America/Santiago', 'YYYY-MM-DD') AS fecha_creacion,
                p.json_field
         FROM tpry_proyecto p
         WHERE ($1::int IS NULL OR p.id_empresa = $1)
@@ -128,7 +128,8 @@ exports.getDashboardEjecutivo = async (req, res) => {
                COALESCE(r.horas_standby_gsp, 0)::numeric AS standby_gsp,
                r.estado_reporte
         FROM tedp_reporte_avance r
-        WHERE COALESCE(r.estado_reporte, '') != 'ANULADO'
+        WHERE COALESCE(r.estado_reporte, '') NOT IN ('ANULADO', 'JORNADA_EN_CURSO')
+          AND COALESCE(r.es_reporte_interno, false) = false
           AND r.fecha_reporte::date BETWEEN $1::date AND $2::date
       `, [desde, hasta]),
       pool.query(`
@@ -137,10 +138,16 @@ exports.getDashboardEjecutivo = async (req, res) => {
                COALESCE(total_ingresos_facturables, 0)::numeric AS total_ingresos,
                COALESCE(total_costos_operacionales, 0)::numeric AS total_costos,
                COALESCE(utilidad_bruta, 0)::numeric AS utilidad_bruta,
-               fecha_creacion::date AS fecha_creacion
+               (fecha_creacion AT TIME ZONE 'America/Santiago')::date AS fecha_creacion,
+               EXISTS (
+                 SELECT 1 FROM tedp_reporte_avance rp_prev
+                 WHERE rp_prev.id_proyecto = tits_informe_termino.id_proyecto
+                   AND COALESCE(rp_prev.estado_reporte, '') NOT IN ('ANULADO', 'JORNADA_EN_CURSO')
+                   AND rp_prev.fecha_reporte::date < $1::date
+               ) AS tiene_reports_previos
         FROM tits_informe_termino
         WHERE COALESCE(estado_its, '') != 'ANULADO'
-          AND fecha_creacion::date BETWEEN $1::date AND $2::date
+          AND (fecha_creacion AT TIME ZONE 'America/Santiago')::date BETWEEN $1::date AND $2::date
         ORDER BY id_proyecto, version DESC, id_its DESC
       `, [desde, hasta]),
       pool.query(`
@@ -151,17 +158,17 @@ exports.getDashboardEjecutivo = async (req, res) => {
         FROM tits_costo_operacional c
         JOIN tits_informe_termino it ON it.id_its = c.id_its
         WHERE COALESCE(it.estado_its, '') != 'ANULADO'
-          AND COALESCE(c.fecha, it.fecha_creacion)::date BETWEEN $1::date AND $2::date
+          AND COALESCE(c.fecha, (it.fecha_creacion AT TIME ZONE 'America/Santiago')::date) BETWEEN $1::date AND $2::date
       `, [desde, hasta]),
       pool.query(`
-        SELECT ot.id_ot, ot.id_equipo, ot.fecha_creacion::date AS fecha_ot,
+        SELECT ot.id_ot, ot.id_equipo, (ot.fecha_creacion AT TIME ZONE 'America/Santiago')::date AS fecha_ot,
                COALESCE(ot.costo_total_calculado, 0)::numeric AS costo_ot_cab,
                COALESCE((SELECT SUM(COALESCE(r.costo_total, 0)) FROM tmnt_ot_repuesto r WHERE r.id_ot = ot.id_ot), 0)::numeric AS costo_rep,
                COALESCE((SELECT SUM(COALESCE(s.costo, 0)) FROM tmnt_ot_servicio_ext s WHERE s.id_ot = ot.id_ot), 0)::numeric AS costo_srv,
                COALESCE((SELECT SUM(COALESCE(h.costo_calculado, 0)) FROM tmnt_ot_hh h WHERE h.id_ot = ot.id_ot), 0)::numeric AS costo_hh
         FROM tmnt_ot ot
         WHERE COALESCE(ot.estado, '') != 'ANULADA'
-          AND ot.fecha_creacion::date BETWEEN $1::date AND $2::date
+          AND (ot.fecha_creacion AT TIME ZONE 'America/Santiago')::date BETWEEN $1::date AND $2::date
           AND ($3::int IS NULL OR ot.id_empresa = $3)
       `, [desde, hasta, idEmpresaParam]),
       pool.query(`
@@ -175,11 +182,11 @@ exports.getDashboardEjecutivo = async (req, res) => {
       pool.query(`
         SELECT e.id_edp, e.id_proyecto, e.numero_edp, e.estado_edp,
                COALESCE(e.monto_neto, 0)::numeric AS monto_neto,
-               COALESCE(e.fecha_corte_fin, e.fecha_emision)::date AS fecha_edp
+               (COALESCE(e.fecha_corte_fin, e.fecha_emision) AT TIME ZONE 'America/Santiago')::date AS fecha_edp
         FROM tedp_estado_pago e
         WHERE COALESCE(e.estado_edp, '') != 'ANULADO'
           AND COALESCE(e.naturaleza_edp, 'DE_COBRO') != 'INFORMATIVO'
-          AND COALESCE(e.fecha_corte_fin, e.fecha_emision)::date BETWEEN $1::date AND $2::date
+          AND (COALESCE(e.fecha_corte_fin, e.fecha_emision) AT TIME ZONE 'America/Santiago')::date BETWEEN $1::date AND $2::date
       `, [desde, hasta])
     ]);
 
@@ -203,11 +210,16 @@ exports.getDashboardEjecutivo = async (req, res) => {
       edpsByProj.get(pid).push(e);
     }
 
-    // Agrupar reports por proyecto y por equipo
+    // Agrupar reports por proyecto y por equipo (respetando incluirInternos y filtro id_empresa)
     const repsByProj = new Map();
     const repsByEq = new Map();
     for (const r of repsRes.rows) {
       const pid = Number(r.id_proyecto);
+      const proyRef = proysMap.get(pid);
+      if (!proyRef) continue;
+      const esInternoRep = Boolean(proyRef.es_interno) || String(proyRef.codi_proyecto || '').toUpperCase().startsWith('INT-');
+      if (!incluirInternos && esInternoRep) continue;
+
       if (!repsByProj.has(pid)) repsByProj.set(pid, []);
       repsByProj.get(pid).push(r);
 
@@ -314,7 +326,7 @@ exports.getDashboardEjecutivo = async (req, res) => {
           devengadoP += calcularDevengadoLineaEquipo(eqObj, lineasEval, infoRep, montoCot);
         }
         if (montoCot > 0 && devengadoP > montoCot) devengadoP = montoCot;
-      } else if (its && Number(its.total_ingresos) > 0) {
+      } else if (its && !its.tiene_reports_previos && Number(its.total_ingresos) > 0) {
         devengadoP = Math.round(Number(its.total_ingresos));
       }
       row.monto_devengado_neto += devengadoP;
@@ -429,6 +441,8 @@ exports.getDashboardEjecutivo = async (req, res) => {
       for (const [pid, infoRep] of repsPorPry.entries()) {
         const proy = proysMap.get(pid);
         if (!proy) continue;
+        const esInternoFlota = Boolean(proy.es_interno) || String(proy.codi_proyecto || '').toUpperCase().startsWith('INT-');
+        if (!incluirInternos && esInternoFlota) continue;
         const jf = proy.json_field || {};
         const crm = jf.crm_v1 || {};
         const lineas = crm.lineas_servicio || jf.ejecucion_v1?.snapshot_comercial?.lines || [];

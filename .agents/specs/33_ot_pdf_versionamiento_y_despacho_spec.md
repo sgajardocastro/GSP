@@ -81,9 +81,9 @@ El documento PDF de la OT contendrá las siguientes secciones estructuradas:
    * Choferes de Cama Baja y Transporte (Nombre, RUT).
    * Prevencionista de Riesgos / Supervisor (si aplica).
 
-6. **Matriz de Aparejos & Elementos de Izaje:**
-   * Detalle de eslingas de cable de acero y poliéster con capacidad en toneladas.
-   * Grilletes, estrobos, fajas, cadenas y balancines asignados.
+6. **Matriz Técnica de Maniobra, Carga & Aparejos (`REQ-1239`):**
+   * Resumen técnico de maniobra heredado desde Visita Técnica (`tsrv_survey` Template 80) con respaldo de preventa (`crm_v1`): Tipo/Peso/Volumen/Dimensiones de carga, Radios y Altura de trabajo, Tomas de izaje, Puntos de amarre, Tipo de maniobra / Tándem, Equipo sugerido y Rigger en visita, Condiciones de terreno/suelo/tendido eléctrico/ruta y Recomendaciones.
+   * Detalle de eslingas de cable de acero y poliéster, grilletes, estrobos, pulpos de cadena, cadenas, balancines, canastillo y accesorios especiales (priorizando `ejecucion_v1.implementos_survey` y heredando automáticamente desde `visita_maniobra_ssot` si no hubo edición manual en OT).
 
 7. **Condiciones Operativas & Logística:**
    * Responsabilidad de Combustible (Cliente vs Grúas San Pablo).

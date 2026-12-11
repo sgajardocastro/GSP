@@ -418,3 +418,26 @@ Cuando Operaciones o Patio decide sustituir una máquina o trabajador por averí
    - **Eslabón 5 — Salida Documental / Reportabilidad (PDF OT y Motor de Horas Contabilidad/RRHH):**
      - **PDF Oficial de Orden de Trabajo (OT):** Imprime el desglose íntegro de todos los equipos auxiliares y tramos de traslado (`IDA_VUELTA`, `SOLO_IDA`, `SOLO_RETORNO`) con su patente, chofer asignado, rango de fechas del tramo y `horas_plan`.
      - **Motor de Horas Contabilidad / RRHH (`SPEC-105`):** `getPerspectivaContabilidad` y la exportación Excel RRHH consumen los tramos desde `tpry_rel_equipo` y `tpry_rel_persona` (`id_rel_equipo`, `id_equipo`, `orden_turno`, `fecha_plan_ini`, `fecha_plan_fin`, `horas_plan`, `modalidad_traslado`) para imputar exactamente la patente, fecha de traslado y horas planificadas a cada Chofer de Transporte cuando no exista telemetría PWA de desplazamiento.
+
+
+---
+
+## 12. Herencia de Matriz de Maniobras y Aparejos desde Visita Técnica hacia Asignación OT (`REQ-1239` — 10-Dic-2026)
+
+1. **Regla de Herencia SSOT en `3. Asignación Recursos OT` (`GestorOportunidades.vue`):**
+   - La visita técnica canónica del proyecto (`visita_maniobra_ssot`, proveniente de `tsrv_survey` `id_template = 80`) alimenta tanto el resumen técnico visible en `Referencia: Levantamiento Visita a Terreno` (equipo sugerido, rigger, parámetros de carga/radios/altura/maniobra, condiciones de terreno/tendido eléctrico/ruta y recomendaciones) como la pre-carga automática de `operacionesAssignment.implementos_survey` mientras el coordinador no haya guardado modificaciones explícitas con datos reales.
+   - `buildPayload()` **no** debe fijar `aparejos_bloqueados_survey: true` cuando la matriz de aparejos está completamente vacía; dicho candado solo se activa cuando existen ítems marcados como requeridos o con detalle no vacío.
+   - Al ejecutar `confirmarAsignacionOT()`, además del guardado relacional `PUT /api/proyectos/:id/asignaciones/operativa`, se persisten los cambios de `implementos_survey` y `observaciones_operaciones` en `tpry_proyecto` para garantizar que Patio, Operaciones y `generarOTVersion` lean la última versión confirmada.
+   - En `proyectoModel.generarOTVersion()`, si `ejecucion_v1.implementos_survey` / `aparejos_asignados_json` no tiene elementos activos, el generador hereda automáticamente `visita_maniobra_ssot.matriz.aparejos` desde PostgreSQL (`tsrv_survey`) antes de recurrir a textos genéricos.
+
+---
+
+## 13. Prevalencia Relacional de Fechas en `estado >= 5` y Presentación en `Torre.vue` (`REQ-1241` / `H-01`)
+
+1. **Exposición de Fechas Relacionales en `proyectoModel.getProyectos` / `getProyectoById`:**
+   - El arreglo JSON `equipos_asignados` proveniente de `tpry_rel_equipo` (excluyendo `CANCELADO`) incluye `fecha_plan_ini` y `fecha_plan_fin` por cada equipo asignado.
+2. **Prevalencia Relacional en `estado >= 5`:**
+   - En `proyectoModel.updateProyecto`, cuando `estadoDB >= 5` (o `final_id_proyecto_estado >= 5`) y existan filas activas en `tpry_rel_equipo` con `fecha_plan_ini IS NOT NULL`, `tpry_proyecto.fecha_plan_ini` y `tpry_proyecto.fecha_plan_fin` se sincronizan con `[MIN(fecha_plan_ini), MAX(COALESCE(fecha_plan_fin, fecha_plan_ini))]` (garantizando siempre `fecha_plan_fin >= fecha_plan_ini`).
+3. **Presentación Unificada Kanban y Cardex 3D (`Torre.vue`):**
+   - `getFechaInicioProyecto(p)` y `getFechaFinProyecto(p)` priorizan el rango relacional de `equipos_asignados` cuando `Number(p.id_proyecto_estado) >= 5`, y en caso contrario siguen `p.fecha_plan_ini/fin`, `crm_v1.fecha_hora_inicio/termino`, `crm_v1.fecha_tentativa`, `lineas_operativas_vigentes`/`lineas_servicio` y `ejecucion_v1.fecha_salida_plan/fin_plan`.
+   - `getFichaOperativa(p)` nunca usa `p.fecha_creacion` como fecha de ejecución (muestra `'Por definir'` si no hay fecha planificada/comercial) y expone `fechaEjecRango`, `fechaVenta`, `equipo`, `operador` y `rigger` para el renderizado íntegro del modo Cardex 3D.

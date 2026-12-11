@@ -951,6 +951,7 @@ const personasList = ref([])
 const proyectosList = ref([])
 const resumenRefPorProyecto = ref(new Map())
 const visitasTerrenoList = ref([])
+const visitasManualesList = ref([])
 const reportsProyectosCache = ref(new Map())
 const actasProyectosMap = ref(new Map())
 const expedientesProyectosCache = ref(new Map())
@@ -1031,6 +1032,14 @@ const fetchDatosDimensiones = async () => {
       visitasTerrenoList.value = Array.isArray(visData) ? visData : []
     } catch (errVis) {
       console.warn('Error cargando visitas a terreno:', errVis)
+    }
+
+    // 4b. Visitas Técnicas Manuales Digitalizadas (REQ-1240 / LG-Storage)
+    try {
+      const { data: visManData } = await apiAxios.get('/visitas/manual')
+      visitasManualesList.value = Array.isArray(visManData?.data) ? visManData.data : []
+    } catch (errVisMan) {
+      console.warn('Error cargando visitas manuales:', errVisMan)
     }
 
     // 5. Actas 360° de Plataformas (Relacional Directo desde BD)
@@ -1522,6 +1531,44 @@ const allTreeRoots = computed(() => {
             fecha_emision: v.fecha_plan_ini ? v.fecha_plan_ini.split('T')[0] : 'S/I',
             fecha_vencimiento: 'Permanente',
             size: 'PDF Oficial'
+          })
+        })
+
+        // Visitas Técnicas Manuales Digitalizadas (1 PDF escaneado + hasta 3 fotos, REQ-1240)
+        const visitasManDelProy = visitasManualesList.value.filter(vm => Number(vm.id_proyecto) === Number(pry.id_proyecto))
+        visitasManDelProy.forEach(vm => {
+          if (vm.id_doc_pdf) {
+            filesProy.push({
+              etapa_num: 1,
+              etapa_nombre: '1. Preventa & Comercial',
+              etapa_icon: '💼',
+              id_doc: vm.id_doc_pdf,
+              url: `/api/v1/storage/view/${vm.id_doc_pdf}`,
+              name: vm.pdf_nombre || `${cod}-Visita-Manual-VM${vm.id_visita_manual}.pdf`,
+              tipo: `Visita Técnica Manual Escaneada (VM-#${vm.id_visita_manual})`,
+              emisor: `Inspector: ${vm.inspector_nombre || 'Terreno GSP'}`,
+              fecha_emision: vm.fecha_visita ? String(vm.fecha_visita).split('T')[0] : 'S/I',
+              fecha_vencimiento: 'Permanente',
+              size: 'PDF Escaneado'
+            })
+          }
+          const fotosVm = Array.isArray(vm.fotos) ? vm.fotos : []
+          fotosVm.forEach(foto => {
+            if (foto?.id_doc) {
+              filesProy.push({
+                etapa_num: 1,
+                etapa_nombre: '1. Preventa & Comercial',
+                etapa_icon: '💼',
+                id_doc: foto.id_doc,
+                url: `/api/v1/storage/view/${foto.id_doc}`,
+                name: foto.nombre || `${cod}-Visita-Manual-VM${vm.id_visita_manual}-Foto-${foto.slot}.jpg`,
+                tipo: `Fotografía ${foto.slot}/3 — Visita Técnica Manual (VM-#${vm.id_visita_manual})`,
+                emisor: `Cargado por: ${vm.usuario_carga_nombre || vm.inspector_nombre || 'Control de Flota'}`,
+                fecha_emision: vm.fecha_visita ? String(vm.fecha_visita).split('T')[0] : 'S/I',
+                fecha_vencimiento: 'Permanente',
+                size: 'Foto Respaldo'
+              })
+            }
           })
         })
 

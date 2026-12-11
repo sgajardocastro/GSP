@@ -351,6 +351,15 @@
         <span>7. Valorización, ITS & Facturación</span>
         <span v-if="estadoDbActual === 7" class="text-xs bg-emerald-500/20 text-emerald-300 px-2 py-0.5 rounded font-mono font-bold">Facturado</span>
       </button>
+
+      <button
+        type="button"
+        @click="showModalBitacora = true"
+        class="ml-auto my-1.5 px-3 py-1.5 rounded-lg bg-indigo-500/15 hover:bg-indigo-500/25 border border-indigo-400/40 text-indigo-200 text-xs font-bold uppercase tracking-wider transition-all flex items-center gap-1.5 cursor-pointer"
+        title="Ver y registrar en la Bitácora General Heredable (Preventa -> OT -> Ejecución -> Cierre)"
+      >
+        <span>📝 Bitácora General</span>
+      </button>
     </div>
 
     <!-- OPERACIONES WORKSPACE (Diff, Aprobación & Asignación OT) -->
@@ -1108,6 +1117,29 @@
             </div>
           </div>
 
+          <!-- Matriz Técnica de Maniobras & Aparejos de la Visita (Auditoría Operaciones) -->
+          <VisitaManiobraResumen
+            v-if="matrizManiobraActiva"
+            :matriz="matrizManiobraActiva"
+            :visita-meta="visitaCanonicaMeta"
+            titulo="Matriz de Maniobras & Aparejos Levantada en Visita Técnica"
+            :survey-url="visitaCanonicaMeta?.id_survey ? getSurveyReportUrl(visitaCanonicaMeta.id_survey) : ''"
+            :pdf-url="visitaCanonicaMeta?.id_survey ? getArchivoUrl(visitaCanonicaMeta.id_doc || visitaCanonicaMeta.id_survey) : ''"
+            :mostrar-boton-sincronizar="false"
+          />
+
+          <!-- Visitas Técnicas Manuales (Papel -> Carga Digital LG-Storage REQ-1240) -->
+          <PanelVisitaManual
+            :id-proyecto="props.proyectoId || currentProyectoId || opportunity.id_proyecto"
+            :codi-proyecto="opportunity.codi_proyecto || ''"
+            :nombre-proyecto="siteVisit.obra_nombre || opportunity.nombre_proyecto || ''"
+            :cliente-nombre="selectedClient?.razon_social || ''"
+            :visitas-survey="visitasDelProyecto"
+            :usuarios-inspectores="tecnicosInspectores"
+            origen-carga="VALIDACION_OT"
+            @actualizado="() => { siteVisit.visita_terreno = true; fetchVisitasTerreno() }"
+          />
+
             <div v-if="estadoDbActual >= ESTADOS_DB.ASIGNACION_RECURSOS" class="pt-2">
               <div class="bg-emerald-500/10 border border-emerald-500/30 rounded-xl p-3.5 text-center flex items-center justify-center gap-2 text-xs text-emerald-300 font-bold">
                 <svg class="w-4 h-4 text-emerald-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"></path></svg>
@@ -1297,13 +1329,22 @@
                 </div>
               </div>
             </div>
-            <!-- REQ-1104: DESCRIPCIÓN COMERCIAL DEL SERVICIO HEREDADA AUTOMÁTICAMENTE A LA OT -->
-            <div class="lg:col-span-4 bg-[#050810] p-2.5 rounded border border-amber-500/30 flex flex-col gap-1">
-              <div class="flex items-center justify-between">
-                <span class="text-[10px] text-amber-400 uppercase font-mono font-bold">📋 Descripción Comercial del Servicio & Instrucciones para el Operador (Heredada de Preventa a la OT):</span>
-                <span class="text-[9px] font-mono px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30">Visible en PDF Orden de Trabajo</span>
+            <!-- REQ-1104 / REQ-1238: DESCRIPCIÓN TÉCNICA DEL SERVICIO HEREDADA A LA OT -->
+            <div class="lg:col-span-4 bg-[#050810] p-2.5 rounded border border-amber-500/30 flex flex-col gap-1.5">
+              <div class="flex flex-wrap items-center justify-between gap-2">
+                <span class="text-[10px] text-amber-400 uppercase font-mono font-bold">📋 Descripción Técnica del Servicio (Heredada de Preventa a la OT):</span>
+                <div class="flex items-center gap-2">
+                  <button
+                    type="button"
+                    @click="showModalBitacora = true"
+                    class="text-[10px] font-bold px-2.5 py-0.5 rounded bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-200 border border-indigo-400/40 transition-colors cursor-pointer"
+                  >
+                    📝 Ver / Escribir en Bitácora General
+                  </button>
+                  <span class="text-[9px] font-mono px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30">Visible en PDF Orden de Trabajo</span>
+                </div>
               </div>
-              <p class="text-xs text-slate-200 whitespace-pre-wrap leading-relaxed font-sans">{{ opportunity.descripcion || siteVisit.detalle_servicio || 'Sin descripción comercial registrada.' }}</p>
+              <p class="text-xs text-slate-200 whitespace-pre-wrap leading-relaxed font-sans">{{ opportunity.descripcion || siteVisit.detalle_servicio || 'Sin descripción técnica registrada.' }}</p>
             </div>
           </div>
 
@@ -1813,6 +1854,31 @@
                 <div v-else class="text-xs text-slate-400 italic">
                   Sin inspecciones previas registradas para este proyecto.
                 </div>
+
+                <!-- Resumen Técnico de Maniobra (SSOT Visita a Terreno) en Asignación OT -->
+                <div v-if="matrizManiobraActiva" class="mt-2.5 pt-2 border-t border-blue-500/20">
+                  <VisitaManiobraResumen
+                    :matriz="matrizManiobraActiva"
+                    :visita-meta="visitaCanonicaMeta"
+                    titulo="Matriz Técnica de Maniobra (Visita)"
+                    :compacto="true"
+                    :mostrar-boton-sincronizar="false"
+                  />
+                </div>
+
+                <!-- Respaldos Digitalizados de Visitas Manuales (Solo Lectura en Asignación OT) -->
+                <div class="mt-2.5 pt-2 border-t border-blue-500/20 pointer-events-auto">
+                  <PanelVisitaManual
+                    :id-proyecto="props.proyectoId || currentProyectoId || opportunity.id_proyecto"
+                    :codi-proyecto="opportunity.codi_proyecto || ''"
+                    :nombre-proyecto="siteVisit.obra_nombre || opportunity.nombre_proyecto || ''"
+                    :cliente-nombre="selectedClient?.razon_social || ''"
+                    :visitas-survey="visitasDelProyecto"
+                    :readonly="true"
+                    :compacto="true"
+                    origen-carga="ASIGNACION_OT"
+                  />
+                </div>
               </div>
 
               <!-- Observaciones Operativas Compactas -->
@@ -1832,11 +1898,22 @@
 
             <!-- COLUMNA DERECHA: MATRIZ DE APAREJOS (CHECKLIST COMPACTO) -->
             <div class="bg-[#080d1a] border border-white/10 rounded-lg p-2.5 space-y-2 flex flex-col justify-between">
-              <div class="flex justify-between items-center border-b border-white/5 pb-1.5">
+              <div class="flex justify-between items-center border-b border-white/5 pb-1.5 gap-2 flex-wrap">
                 <span class="text-xs font-bold text-blue-400 uppercase tracking-wider flex items-center gap-1.5">
                   Matriz de Aparejos & Implementos de Izaje
                 </span>
-                <span class="text-[10px] text-slate-400 bg-white/5 px-2 py-0.5 rounded font-mono font-bold">Requerimientos de Izaje</span>
+                <div class="flex items-center gap-1.5">
+                  <button
+                    v-if="matrizManiobraActiva?.tiene_datos_maniobra"
+                    type="button"
+                    @click="sincronizarDesdeVisitaCanon(true)"
+                    class="text-[10px] bg-indigo-600/80 hover:bg-indigo-500 text-white px-2 py-0.5 rounded font-bold cursor-pointer transition-colors"
+                    title="Reimportar aparejos y observaciones desde la visita técnica"
+                  >
+                    🔄 Traer de Visita
+                  </button>
+                  <span class="text-[10px] text-slate-400 bg-white/5 px-2 py-0.5 rounded font-mono font-bold">Requerimientos de Izaje</span>
+                </div>
               </div>
 
               <div class="grid grid-cols-2 xl:grid-cols-4 gap-2 flex-1">
@@ -2298,6 +2375,18 @@
 
           </div>
         </div>
+
+        <!-- RESPALDOS DE VISITAS TÉCNICAS MANUALES EN CONTROL DE FLOTA (REQ-1240) -->
+        <PanelVisitaManual
+          :id-proyecto="props.proyectoId || currentProyectoId || opportunity.id_proyecto"
+          :codi-proyecto="opportunity.codi_proyecto || ''"
+          :nombre-proyecto="siteVisit.obra_nombre || opportunity.nombre_proyecto || ''"
+          :cliente-nombre="selectedClient?.razon_social || ''"
+          :visitas-survey="visitasDelProyecto"
+          :usuarios-inspectores="tecnicosInspectores"
+          origen-carga="CONTROL_FLOTA"
+          @actualizado="() => { siteVisit.visita_terreno = true; fetchVisitasTerreno() }"
+        />
 
         <!-- GRILLA DE 2 COLUMNAS PARALELAS SIMÉTRICAS -->
         <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
@@ -3032,7 +3121,7 @@
 
           <!-- Horómetros -->
           <div class="bg-[#050810] border border-white/15 rounded-xl p-4 space-y-1.5 shadow-md">
-            <span class="text-xs text-slate-400 font-bold uppercase tracking-wider block">⚙️ Horómetro Motor</span>
+            <span class="text-xs text-slate-400 font-bold uppercase tracking-wider block">⚙️ Horómetro de Chasis</span>
             <div class="text-base font-mono font-bold text-white truncate pt-1">
               {{ resumenKpiReports.horometroRange }}
             </div>
@@ -3385,7 +3474,7 @@
                   <th class="py-3 px-3.5 text-center font-mono text-amber-300">Standby (Cli/GSP)</th>
                   <th class="py-3 px-3.5 text-right text-amber-400 font-mono">Facturables</th>
                   <th class="py-3 px-3.5 text-right font-mono">Sobretiempo</th>
-                  <th class="py-3 px-3.5 font-mono">Horómetro</th>
+                  <th class="py-3 px-3.5 font-mono">Medidores (Chasis / Superest.)</th>
                   <th class="py-3 px-3.5">Firmante Mandante</th>
                   <th class="py-3 px-3.5 text-center">Estado</th>
                   <th class="py-3 px-3.5 text-center font-mono">Estado de Pago (EDP)</th>
@@ -3404,6 +3493,11 @@
                       <span>Día {{ rep.dia_correlativo || 1 }}</span>
                       <span class="text-[10px] text-slate-400 font-normal bg-white/10 px-1.5 py-0.5 rounded border border-white/15" :title="'ID Reporte en BD: #' + rep.id_reporte_avance">
                         #{{ rep.id_reporte_avance }}
+                      </span>
+                    </div>
+                    <div v-if="rep.folio_fisico" class="mt-1">
+                      <span class="text-[10px] text-cyan-300 font-mono bg-cyan-500/15 px-1.5 py-0.5 rounded border border-cyan-500/30" title="Folio físico en papel">
+                        Fís: {{ rep.folio_fisico }}
                       </span>
                     </div>
                   </td>
@@ -3467,11 +3561,17 @@
                     </span>
                   </td>
 
-                  <!-- Horómetro -->
-                  <td class="py-3.5 px-3.5 text-slate-300 font-mono text-sm whitespace-nowrap">
+                  <!-- Medidores (Chasis / Superestructura / Odómetro) -->
+                  <td class="py-3.5 px-3.5 text-slate-300 font-mono text-xs whitespace-nowrap">
                     <div class="flex items-center gap-1.5">
-                      <span>{{ rep.horometro_inicio || 0 }} ➔ {{ rep.horometro_termino || '---' }}</span>
+                      <span><strong class="text-amber-300">Chasis:</strong> {{ rep.horometro_inicio ?? 0 }} ➔ {{ rep.horometro_termino ?? '---' }}</span>
                       <span v-if="rep.foto_horometro" class="text-amber-400" title="Foto de horómetro adjunta">📸</span>
+                    </div>
+                    <div v-if="rep.horometro_superestructura_ini != null || rep.horometro_superestructura_fin != null" class="text-[11px] text-cyan-300 mt-0.5">
+                      <strong>Superest.:</strong> {{ rep.horometro_superestructura_ini ?? '---' }} ➔ {{ rep.horometro_superestructura_fin ?? '---' }}
+                    </div>
+                    <div v-if="rep.odometro_inicio != null || rep.odometro_termino != null" class="text-[10px] text-slate-400 mt-0.5">
+                      Odom. Chasis: {{ rep.odometro_inicio ?? '---' }} ➔ {{ rep.odometro_termino ?? '---' }} km
                     </div>
                   </td>
 
@@ -4844,19 +4944,55 @@
 
           <div>
             <label class="text-[11px] text-slate-400 font-semibold block mb-1.5">
-              Descripción del Servicio / Faena <span class="text-red-400">*</span>:
+              Descripción Técnica del Servicio / Faena <span class="text-red-400">*</span>:
             </label>
             <textarea 
               v-model="opportunity.descripcion" 
               @input="siteVisit.detalle_servicio = opportunity.descripcion"
               rows="3" 
-              placeholder="Ej. Detalle del servicio a realizar, maniobra, condiciones de viáticos, autorización de Uber, horas dobles..." 
+              placeholder="Ej. Izaje y montaje de estructura metálica en planta industrial, alcance técnico de la maniobra..." 
               class="w-full bg-[#0a0f1e] border rounded-lg p-3 text-xs outline-none text-white resize-none transition-colors"
               :class="!opportunity.descripcion ? 'border-red-500/80 bg-red-500/10 text-red-300' : 'border-white/10 focus:border-amber-500'"
             ></textarea>
             <p class="mt-1.5 text-[10px] text-amber-400/95 bg-amber-500/10 border border-amber-500/30 rounded-lg px-2.5 py-1.5 leading-snug">
-              ⚠️ <strong>Campo obligatorio:</strong> Esta descripción e instrucciones comerciales (detalle maniobra, viáticos, autorización Uber, horas dobles, etc.) se reflejarán directamente en la <strong>Orden de Trabajo (OT)</strong> para el operador.
+              ⚠️ <strong>Alcance técnico formal:</strong> Se muestra en la Cotización y en la Orden de Trabajo. No incluya aquí notas internas comerciales ni acuerdos privados.
             </p>
+          </div>
+
+          <!-- 1. OBSERVACIONES DE COTIZACIÓN (PÚBLICO / CLIENTE) -->
+          <div>
+            <div class="flex items-center justify-between gap-2 mb-1.5">
+              <label class="text-[11px] text-emerald-300 font-semibold">
+                Observaciones de Cotización (Público / Cliente):
+              </label>
+              <span class="text-[9px] font-mono px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                Visible Cliente / PDF
+              </span>
+            </div>
+            <textarea
+              v-model="opportunity.observaciones_cotizacion"
+              rows="2"
+              placeholder="Aclaraciones o notas formales visibles para el cliente en el PDF de cotización..."
+              class="w-full bg-[#0a0f1e] border border-emerald-500/30 focus:border-emerald-400 rounded-lg p-2.5 text-xs outline-none text-white resize-none transition-colors"
+            ></textarea>
+          </div>
+
+          <!-- 2. COMENTARIO INTERNO COMERCIAL (PRIVADO VENDEDORES) -->
+          <div v-if="puedeVerComentarioInterno">
+            <div class="flex items-center justify-between gap-2 mb-1.5">
+              <label class="text-[11px] text-rose-300 font-semibold flex items-center gap-1">
+                <span>🔒 Comentario Interno Comercial:</span>
+              </label>
+              <span class="text-[9px] font-mono px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-300 border border-rose-500/30">
+                Privado Vendedores — Nunca en PDF
+              </span>
+            </div>
+            <textarea
+              v-model="opportunity.comentario_interno_comercial"
+              rows="2"
+              placeholder="Notas privadas exclusivas del equipo comercial (margen, negociación, estrategia). Nunca se imprime en PDF ni se envía al cliente..."
+              class="w-full bg-[#130a12] border border-rose-500/35 focus:border-rose-400 rounded-lg p-2.5 text-xs outline-none text-white resize-none transition-colors"
+            ></textarea>
           </div>
           <div class="grid grid-cols-2 gap-3">
             <div>
@@ -4995,6 +5131,9 @@
             <button @click="activeTab = 'contrato'" :class="activeTab === 'contrato' ? 'text-amber-500 border-b-2 border-amber-500' : 'text-slate-400 hover:text-white'" class="py-3 px-1 text-[10px] font-bold uppercase tracking-wider outline-none transition-all flex items-center gap-1.5 whitespace-nowrap">
               <span>Contrato & Formalización</span>
               <span v-if="esArriendo" class="px-1.5 py-0.2 rounded text-[8px] font-black bg-amber-500/20 text-amber-300 border border-amber-500/30 uppercase">Arriendo</span>
+            </button>
+            <button @click="activeTab = 'bitacora'" :class="activeTab === 'bitacora' ? 'text-indigo-400 border-b-2 border-indigo-400' : 'text-slate-400 hover:text-white'" class="py-3 px-1 text-[10px] font-bold uppercase tracking-wider outline-none transition-all flex items-center gap-1.5 whitespace-nowrap">
+              <span>📝 Bitácora General</span>
             </button>
           </div>
 
@@ -5739,18 +5878,18 @@
                   </div>
                   <div class="col-span-2">
                     <label class="block text-[10px] text-slate-400 font-semibold mb-1">
-                      Detalle del Servicio a realizar <span class="text-red-400">*</span>:
+                      Detalle Técnico del Servicio a realizar <span class="text-red-400">*</span>:
                     </label>
                     <textarea
                       v-model="siteVisit.detalle_servicio"
                       @input="opportunity.descripcion = siteVisit.detalle_servicio"
                       rows="3"
-                      placeholder="Describa la maniobra, viáticos, autorización de Uber, horas dobles u observaciones operativas..."
+                      placeholder="Describa el alcance técnico de la maniobra y condiciones operativas en terreno..."
                       class="w-full bg-[#0a0f1e] border rounded-lg p-2.5 text-xs text-white outline-none resize-none transition-colors"
                       :class="(!siteVisit.detalle_servicio && !opportunity.descripcion) ? 'border-red-500/80 bg-red-500/10 text-red-300' : 'border-white/10 focus:border-amber-500'"
                     ></textarea>
                     <p class="mt-1 text-[10px] text-amber-400/95 bg-amber-500/10 border border-amber-500/30 rounded px-2 py-1 leading-snug">
-                      ⚠️ <strong>Campo obligatorio:</strong> Esta descripción se sincroniza con Preventa y se reflejará directamente en la <strong>Orden de Trabajo (OT)</strong> para el operador.
+                      ⚠️ <strong>Campo obligatorio:</strong> Alcance técnico formal sincronizado con Preventa (Cotización y OT). Para notas privadas use Comentario Interno o Bitácora General.
                     </p>
                   </div>
                 </div>
@@ -5907,6 +6046,33 @@
                       </div>
                     </div>
                   </div>
+
+                  <!-- Matriz Técnica de Maniobras & Aparejos en Ficha Comercial -->
+                  <VisitaManiobraResumen
+                    v-if="matrizManiobraActiva"
+                    class="mt-3"
+                    :matriz="matrizManiobraActiva"
+                    :visita-meta="visitaCanonicaMeta"
+                    titulo="Matriz de Maniobras & Aparejos (Visita Técnica)"
+                    :survey-url="visitaCanonicaMeta?.id_survey ? getSurveyReportUrl(visitaCanonicaMeta.id_survey) : ''"
+                    :pdf-url="visitaCanonicaMeta?.id_survey ? getArchivoUrl(visitaCanonicaMeta.id_doc || visitaCanonicaMeta.id_survey) : ''"
+                    :mostrar-boton-sincronizar="!isBloqueadoComercial"
+                    @sincronizar="sincronizarDesdeVisitaCanon(false)"
+                  />
+
+                  <!-- Visitas Técnicas Manuales (Papel -> Carga Digital LG-Storage REQ-1240) -->
+                  <PanelVisitaManual
+                    class="mt-3"
+                    :id-proyecto="props.proyectoId || currentProyectoId || opportunity.id_proyecto"
+                    :codi-proyecto="opportunity.codi_proyecto || ''"
+                    :nombre-proyecto="siteVisit.obra_nombre || opportunity.nombre_proyecto || ''"
+                    :cliente-nombre="selectedClient?.razon_social || ''"
+                    :visitas-survey="visitasDelProyecto"
+                    :usuarios-inspectores="tecnicosInspectores"
+                    origen-carga="CRM_TERRENO"
+                    @actualizado="() => { siteVisit.visita_terreno = true; fetchVisitasTerreno() }"
+                    @requiere-guardar-proyecto="guardarEnPreventa"
+                  />
                 </div>
               </div>
 
@@ -6101,6 +6267,13 @@
           </div>
 
           <!-- TAB 5: CONTRATO DE ARRENDAMIENTO & FORMALIZACIÓN (REQ-1036 / REQ-1037 / REQ-1038 / TSK-COT-04) -->
+          <div v-if="activeTab === 'bitacora'" class="space-y-4">
+            <ProyectoBitacoraPanel
+              :proyecto-id="props.proyectoId || currentProyectoId || opportunity?.id_proyecto || opportunity?.id"
+              :etapa-actual="etapaBitacoraActual"
+            />
+          </div>
+
           <div v-if="activeTab === 'contrato'" class="space-y-4">
             
             <!-- Cabecera de Estado y Folio -->
@@ -6484,6 +6657,35 @@
     <ModalNuevoCliente v-if="mostrarModalCliente" :clienteAEditar="clienteAEditar" @close="cerrarModalCliente" @cliente-creado="onClienteCreado" />
     <!-- Modal Enviar Cotización por Email -->
     <ModalEnviarCotizacion :show="showModalEnviar" :proyecto-id="props.proyectoId || currentProyectoId || opportunity?.id_proyecto || opportunity?.id" :proyecto="buildPayload()" :cliente="selectedClient" :version-data="selectedVersionForEmail" @close="showModalEnviar = false" @sent="onEmailSent" />
+
+<!-- Modal Transversal de Bitácora General Heredable (SPEC-016 §31 / REQ-1238) -->
+<div v-if="showModalBitacora" class="fixed inset-0 z-[110] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 animate-fadeIn">
+  <div class="w-full max-w-3xl bg-[#070b14] border border-indigo-500/40 rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[88vh]">
+    <div class="flex items-center justify-between px-5 py-3.5 bg-[#0d1425] border-b border-white/10">
+      <div>
+        <h3 class="text-sm font-black uppercase tracking-wider text-indigo-300">
+          📝 Bitácora General Heredable del Negocio
+        </h3>
+        <p class="text-[11px] text-slate-400">
+          Trazabilidad cronológica compartida entre Comercial, Operaciones, PMO y Contabilidad (Preventa ➔ OT ➔ Ejecución ➔ Cierre).
+        </p>
+      </div>
+      <button
+        type="button"
+        @click="showModalBitacora = false"
+        class="text-slate-400 hover:text-white text-xl font-bold px-2 py-1 cursor-pointer"
+      >
+        ✕
+      </button>
+    </div>
+    <div class="p-4 overflow-y-auto">
+      <ProyectoBitacoraPanel
+        :proyecto-id="props.proyectoId || currentProyectoId || opportunity?.id_proyecto || opportunity?.id"
+        :etapa-actual="etapaBitacoraActual"
+      />
+    </div>
+  </div>
+</div>
     <!-- Ver Survey Visor Modal (Teleported to body to avoid stacking context issues) -->
     <Teleport to="body">
       <VerSurveyModal v-model="showVisorModal" :id-survey="visorSurveyId" />
@@ -7458,7 +7660,7 @@
       </div>
 
       <div class="p-6 space-y-4 text-slate-200 max-h-[80vh] overflow-y-auto">
-        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div class="grid grid-cols-1 sm:grid-cols-4 gap-3">
           <div>
             <label class="block text-xs font-mono font-bold text-slate-300 uppercase mb-1">Fecha Operativa <span class="text-amber-400">*</span></label>
             <input v-model="formRegularizar.fecha_reporte" type="date" class="w-full bg-[#050810] border border-white/20 rounded-lg px-3 py-2 text-xs text-white font-mono focus:border-amber-400 outline-none" />
@@ -7466,6 +7668,10 @@
           <div>
             <label class="block text-xs font-mono font-bold text-slate-300 uppercase mb-1">Día Correlativo</label>
             <input v-model.number="formRegularizar.dia_correlativo" type="number" min="1" placeholder="ej. 1" class="w-full bg-[#050810] border border-white/20 rounded-lg px-3 py-2 text-xs text-white font-mono focus:border-amber-400 outline-none" />
+          </div>
+          <div>
+            <label class="block text-xs font-mono font-bold text-cyan-300 uppercase mb-1">Folio Físico (Papel)</label>
+            <input v-model="formRegularizar.folio_fisico" @input="formRegularizar.folio_fisico = String(formRegularizar.folio_fisico || '').toUpperCase().slice(0, 7)" type="text" maxlength="7" placeholder="Máx 7 chars" class="w-full bg-[#050810] border border-cyan-500/40 rounded-lg px-3 py-2 text-xs text-cyan-300 font-mono uppercase focus:border-cyan-400 outline-none" />
           </div>
           <div>
             <label class="block text-xs font-mono font-bold text-slate-300 uppercase mb-1">Equipo / Grúa</label>
@@ -7493,14 +7699,31 @@
           </div>
         </div>
 
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div>
-            <label class="block text-xs font-mono font-bold text-slate-300 uppercase mb-1">Horómetro Inicial ➔ Final</label>
+            <label class="block text-xs font-mono font-bold text-amber-300 uppercase mb-1">Horómetro de Chasis (Ini ➔ Fin)</label>
             <div class="grid grid-cols-2 gap-2">
               <input v-model="formRegularizar.horometro_inicio" type="number" step="0.1" placeholder="Inicio" class="w-full bg-[#050810] border border-white/20 rounded-lg px-3 py-2 text-xs text-white font-mono focus:border-amber-400 outline-none" />
               <input v-model="formRegularizar.horometro_termino" type="number" step="0.1" placeholder="Fin" class="w-full bg-[#050810] border border-white/20 rounded-lg px-3 py-2 text-xs text-white font-mono focus:border-amber-400 outline-none" />
             </div>
           </div>
+          <div>
+            <label class="block text-xs font-mono font-bold text-slate-300 uppercase mb-1">Odómetro de Chasis (Ini ➔ Fin km)</label>
+            <div class="grid grid-cols-2 gap-2">
+              <input v-model="formRegularizar.odometro_inicio" type="number" step="1" placeholder="Km Ini" class="w-full bg-[#050810] border border-white/20 rounded-lg px-3 py-2 text-xs text-white font-mono focus:border-amber-400 outline-none" />
+              <input v-model="formRegularizar.odometro_termino" type="number" step="1" placeholder="Km Fin" class="w-full bg-[#050810] border border-white/20 rounded-lg px-3 py-2 text-xs text-white font-mono focus:border-amber-400 outline-none" />
+            </div>
+          </div>
+          <div>
+            <label class="block text-xs font-mono font-bold text-cyan-300 uppercase mb-1">Horómetro Superestructura (Ini ➔ Fin)</label>
+            <div class="grid grid-cols-2 gap-2">
+              <input v-model="formRegularizar.horometro_superestructura_ini" type="number" step="0.1" placeholder="Ini" class="w-full bg-[#050810] border border-cyan-500/40 rounded-lg px-3 py-2 text-xs text-cyan-300 font-mono focus:border-cyan-400 outline-none" />
+              <input v-model="formRegularizar.horometro_superestructura_fin" type="number" step="0.1" placeholder="Fin" class="w-full bg-[#050810] border border-cyan-500/40 rounded-lg px-3 py-2 text-xs text-cyan-300 font-mono focus:border-cyan-400 outline-none" />
+            </div>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 gap-3">
           <div>
             <label class="block text-xs font-mono font-bold text-slate-300 uppercase mb-1">Supervisor Mandante / Cargo</label>
             <div class="grid grid-cols-2 gap-2">
@@ -8415,6 +8638,9 @@ const props = defineProps({
 })
 import ModalNuevoCliente from '../../components/CRM/ModalNuevoCliente.vue'
 import ModalEnviarCotizacion from '../../components/CRM/ModalEnviarCotizacion.vue'
+import ProyectoBitacoraPanel from '../../components/CRM/ProyectoBitacoraPanel.vue'
+import VisitaManiobraResumen from '../../components/CRM/VisitaManiobraResumen.vue'
+import PanelVisitaManual from '../../components/CRM/PanelVisitaManual.vue'
 import MapSelector from '../../components/CRM/MapSelector.vue'
 import apiAxios from '../../services/api'
 import axios from 'axios'
@@ -9180,10 +9406,32 @@ const selectedUsuariosAprobacion = ref([])
 
 
 
+const showModalBitacora = ref(false)
+
+const puedeVerComentarioInterno = computed(() => {
+  try {
+    const u = JSON.parse(localStorage.getItem('user') || '{}')
+    const roles = Array.isArray(u.roles) ? u.roles.map(r => String(r || '').toUpperCase()) : []
+    if (roles.some(r => ['ADMIN', 'ADM_COM', 'COMERCIAL'].includes(r))) return true
+    if ([1, 19, 46, 55].includes(Number(u.id_user))) return true
+  } catch (_) {}
+  return false
+})
+
+const etapaBitacoraActual = computed(() => {
+  if (topTab.value === 'comercial') return 'PREVENTA'
+  if (operacionesSubTab.value === 'validacion') return 'VALIDACION_OT'
+  if (operacionesSubTab.value === 'asignacion' || operacionesSubTab.value === 'acreditaciones') return 'ASIGNACION'
+  if (operacionesSubTab.value === 'liquidacion' || Number(estadoDbActual.value) >= 7) return 'CIERRE'
+  return 'EJECUCION'
+})
+
 const opportunity = ref({
   id_empresa_emisora: '9',
   rut_cliente: '',
   descripcion: '',
+  observaciones_cotizacion: '',
+  comentario_interno_comercial: '',
   prioridad: 'normal',
   fecha_tentativa: '',
   familia_servicio: 'Grúas Telescópicas',
@@ -13362,6 +13610,7 @@ const onBlur = () => {
 
 const visitasTerreno = ref([])
 const selectedSurveyId = ref('')
+const visitaManiobraSsot = ref(null)
 
 const visitasDelProyecto = computed(() => {
   let pid = props.proyectoId
@@ -13440,17 +13689,206 @@ const parseAparejosDesdeSurvey = (visita) => {
   return result
 }
 
+const normVisitaText = (str) => String(str || '').toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim()
+
+const getVisitaAttrVal = (attr) => {
+  if (!attr || typeof attr !== 'object') return ''
+  if (attr.value !== undefined && attr.value !== null && String(attr.value).trim() !== '') return attr.value
+  if (attr.values?.selected !== undefined && attr.values.selected !== null && String(attr.values.selected).trim() !== '') return attr.values.selected
+  if (attr.default !== undefined && attr.default !== null && typeof attr.default !== 'object') return String(attr.default).trim()
+  return ''
+}
+
+const contarRespuestasTecnicasFrontend = (visita) => {
+  const body = typeof visita?.body_exec === 'string' ? (() => { try { return JSON.parse(visita.body_exec) } catch { return {} } })() : (visita?.body_exec || {})
+  let count = 0
+  for (const seg of (body.segmentos || [])) {
+    if (normVisitaText(seg.label).includes('DATOS GENERALES')) continue
+    for (const attr of (seg.attributes || [])) {
+      if (['photoCapture', 'signature', 'labelLine', 'geoLocation'].includes(attr.type)) continue
+      if (String(getVisitaAttrVal(attr)).trim() !== '') count++
+    }
+  }
+  return count
+}
+
+const seleccionarVisitaCanonFrontend = (visitas) => {
+  if (!Array.isArray(visitas) || visitas.length === 0) return null
+  const pesoEstado = (est) => {
+    const e = normVisitaText(est)
+    if (e === 'APROBADO') return 4
+    if (e === 'VERIFICACION') return 3
+    if (e === 'EN PROCESO' || e === 'EN EJECUCION') return 2
+    return 1
+  }
+  return [...visitas].sort((a, b) => {
+    const ra = contarRespuestasTecnicasFrontend(a)
+    const rb = contarRespuestasTecnicasFrontend(b)
+    const da = ra > 0 ? 1 : 0
+    const db = rb > 0 ? 1 : 0
+    if (db !== da) return db - da
+    const eb = pesoEstado(b.estado_srv) - pesoEstado(a.estado_srv)
+    if (eb !== 0) return eb
+    if (rb !== ra) return rb - ra
+    return (Number(b.id_survey) || 0) - (Number(a.id_survey) || 0)
+  })[0]
+}
+
+const extraerMatrizManiobraFrontend = (visita) => {
+  if (!visita) return null
+  const body = typeof visita.body_exec === 'string' ? (() => { try { return JSON.parse(visita.body_exec) } catch { return {} } })() : (visita.body_exec || {})
+  const segs = Array.isArray(body.segmentos) ? body.segmentos : []
+  const aparejos = parseAparejosDesdeSurvey(visita)
+  const respTec = contarRespuestasTecnicasFrontend(visita)
+  const m = {
+    meta: {
+      id_survey: visita.id_survey,
+      estado_srv: visita.estado_srv || 'PLANIFICADO',
+      fecha_plan_ini: visita.fecha_plan_ini || null,
+      tecnico_nombre: visita.tecnico_nombre || getNombreTecnico(visita.id_user, visita),
+      id_doc: visita.id_doc || null,
+      respuestas_tecnicas: respTec
+    },
+    equipo_y_dotacion: { equipo_sugerido: '', requiere_rigger: '', rigger_obs: '' },
+    izaje_y_carga: {
+      tipo_carga: '', peso_carga: '', volumen_carga: '',
+      dimensiones: { alto: '', ancho: '', largo: '' },
+      radio_min: '', radio_max: '', altura_trabajo: '',
+      tomas_izaje: '', estado_tomas: '', forma_tomar_carga: '',
+      puntos_amarre: '', tipo_maniobra: '', es_tandem: ''
+    },
+    terreno_y_entorno: {
+      espacio_suficiente: '', condiciones_favorables: '', tipo_suelo: '', otro_tipo_suelo: '',
+      tuberias_subterraneas: '', bases_estabilizadoras_ok: '', tendido_electrico_radio: '', clima_condicionante: ''
+    },
+    ruta_y_accesos: {
+      desde: '', hasta: '', puentes_madera: '', cant_puentes: '',
+      cables_bajos: '', zona_roja: '', requiere_mejoramiento: ''
+    },
+    aparejos,
+    observaciones_aparejos: '',
+    recomendaciones_pactos: '',
+    tiene_datos_maniobra: false
+  }
+  for (const seg of segs) {
+    const segLbl = normVisitaText(seg.label)
+    for (const attr of (seg.attributes || [])) {
+      if (['photoCapture', 'signature', 'labelLine'].includes(attr.type)) continue
+      const lbl = normVisitaText(attr.label || attr.values?.quest || '')
+      const val = String(getVisitaAttrVal(attr)).trim()
+      const obs = String(attr.obs || '').trim()
+      if (!lbl || (!val && !obs)) continue
+      if (lbl.includes('EQUIPO A DEFINIR') || lbl.includes('EQUIPO SUGERIDO')) m.equipo_y_dotacion.equipo_sugerido = val
+      else if (lbl.includes('REQUIERE DE UN RIGGER')) { m.equipo_y_dotacion.requiere_rigger = val; if (obs) m.equipo_y_dotacion.rigger_obs = obs }
+      else if (lbl === 'TIPO DE CARGA') m.izaje_y_carga.tipo_carga = val
+      else if (lbl.includes('PESO DE LA CARGA')) m.izaje_y_carga.peso_carga = val
+      else if (lbl === 'VOLUMEN DE CARGA') m.izaje_y_carga.volumen_carga = val
+      else if (lbl === 'ALTO (CARGA)') m.izaje_y_carga.dimensiones.alto = val
+      else if (lbl === 'ANCHO (CARGA)') m.izaje_y_carga.dimensiones.ancho = val
+      else if (lbl === 'LARGO (CARGA)') m.izaje_y_carga.dimensiones.largo = val
+      else if (lbl.includes('RADIO MINIMO DE TRABAJO')) m.izaje_y_carga.radio_min = val
+      else if (lbl.includes('RADIO MAXIMO DE TRABAJO')) m.izaje_y_carga.radio_max = val
+      else if (lbl.includes('ALTURA DE TRABAJO')) m.izaje_y_carga.altura_trabajo = val
+      else if (lbl.includes('CARGA CUENTA CON TOMAS DE IZAJE')) m.izaje_y_carga.tomas_izaje = val
+      else if (lbl.includes('ESTADO DE TOMAS DE IZAJE')) m.izaje_y_carga.estado_tomas = val
+      else if (lbl.includes('FORMA EN LA QUE SE TOMARA LA CARGA')) m.izaje_y_carga.forma_tomar_carga = val
+      else if (lbl === 'PUNTOS DE AMARRE') m.izaje_y_carga.puntos_amarre = val
+      else if (lbl.includes('TIPO DE MANIOBRA DE IZAJE')) m.izaje_y_carga.tipo_maniobra = val
+      else if (lbl.includes('MANIOBRA TANDEM')) m.izaje_y_carga.es_tandem = val
+      else if (lbl.includes('ESPACIO SUFICIENTE')) m.terreno_y_entorno.espacio_suficiente = val
+      else if (lbl.includes('CONDICIONES DEL TERRENO')) m.terreno_y_entorno.condiciones_favorables = val
+      else if (lbl.includes('TIPO DE SUELO SE POSICIONARA')) m.terreno_y_entorno.tipo_suelo = val
+      else if (lbl.includes('OTRO TIPO DE SUELO')) m.terreno_y_entorno.otro_tipo_suelo = val
+      else if (lbl.includes('TUBERIAS SUBTERRANEAS')) m.terreno_y_entorno.tuberias_subterraneas = val
+      else if (lbl.includes('BASES ESTABILIZADORAS ESTANDAR')) m.terreno_y_entorno.bases_estabilizadoras_ok = val
+      else if (lbl.includes('TENDIDO ELECTRICO EN EL RADIO')) m.terreno_y_entorno.tendido_electrico_radio = val
+      else if (lbl.includes('CONDICIONANTE EL CLIMA')) m.terreno_y_entorno.clima_condicionante = val
+      else if (lbl.includes('RUTA VISITA A TERRENO (DESDE)')) m.ruta_y_accesos.desde = val
+      else if (lbl.includes('RUTA VISITA A TERRENO (HASTA)')) m.ruta_y_accesos.hasta = val
+      else if (lbl.includes('EXISTEN PUENTES DE MADERA')) m.ruta_y_accesos.puentes_madera = val
+      else if (lbl.includes('CANTIDAD DE PUENTES DE MADERA')) m.ruta_y_accesos.cant_puentes = val
+      else if (lbl.includes('CABLES DE TENDIDO ELECTRICO BAJO')) m.ruta_y_accesos.cables_bajos = val
+      else if (lbl === 'ZONA ROJA') m.ruta_y_accesos.zona_roja = val
+      else if (lbl.includes('MEJORAMIENTO O REFUERZO PARA LOS ACCESOS')) m.ruta_y_accesos.requiere_mejoramiento = val
+      else if (lbl.includes('OBSERVACIONES GENERALES DE APAREJOS') || (lbl.includes('OBSERVACION') && (lbl.includes('APAREJO') || lbl.includes('IZAJE')))) m.observaciones_aparejos = val
+      else if (lbl.includes('RECOMENDACION Y PACTOS') || (segLbl.includes('RECOMENDACION') && lbl.includes('RECOMENDACION'))) m.recomendaciones_pactos = val
+    }
+  }
+  const hayAp = aparejos.some(a => a.requerido || (a.detalle && a.detalle.trim() !== ''))
+  m.tiene_datos_maniobra = Boolean(hayAp || respTec > 0 || m.equipo_y_dotacion.equipo_sugerido || m.izaje_y_carga.tipo_carga || m.izaje_y_carga.peso_carga || m.recomendaciones_pactos || m.observaciones_aparejos)
+  return m
+}
+
+const visitaCanonicaFrontend = computed(() => seleccionarVisitaCanonFrontend(visitasDelProyecto.value))
+
+const matrizManiobraActiva = computed(() => {
+  const ssotM = visitaManiobraSsot.value?.matriz || null
+  const frontV = visitaCanonicaFrontend.value
+  if (frontV) {
+    const frontM = extraerMatrizManiobraFrontend(frontV)
+    if (ssotM && String(ssotM.meta?.id_survey) === String(frontV.id_survey) && ssotM.tiene_datos_maniobra) {
+      return ssotM
+    }
+    return frontM || ssotM
+  }
+  return ssotM
+})
+
+const visitaCanonicaMeta = computed(() => {
+  return matrizManiobraActiva.value?.meta || visitaManiobraSsot.value?.visita_canonica || null
+})
+
+const sincronizarDesdeVisitaCanon = (soloAparejos = false) => {
+  const m = matrizManiobraActiva.value
+  if (!m) return
+  if (Array.isArray(m.aparejos) && m.aparejos.some(a => a.requerido || a.detalle)) {
+    const cloned = JSON.parse(JSON.stringify(m.aparejos))
+    operacionesAssignment.value.implementos_survey = cloned
+    operacionesAssignment.value.aparejos = cloned
+    operacionesAssignment.value.aparejos_bloqueados_survey = true
+  }
+  if (m.observaciones_aparejos && !operacionesAssignment.value.observaciones_operaciones) {
+    operacionesAssignment.value.observaciones_operaciones = m.observaciones_aparejos
+  }
+  if (!soloAparejos) {
+    const iz = m.izaje_y_carga || {}
+    if (iz.tipo_carga && !siteVisit.value.tipo_carga) siteVisit.value.tipo_carga = iz.tipo_carga
+    if (iz.peso_carga && !siteVisit.value.peso_carga) siteVisit.value.peso_carga = String(iz.peso_carga)
+    if ((iz.radio_min || iz.radio_max) && !siteVisit.value.radios_trabajo) {
+      siteVisit.value.radios_trabajo = [iz.radio_min, iz.radio_max].filter(Boolean).join(' - ')
+    }
+    if (iz.altura_trabajo && !siteVisit.value.alturas_trabajo) siteVisit.value.alturas_trabajo = String(iz.altura_trabajo)
+    if (iz.dimensiones) {
+      if (iz.dimensiones.largo && !siteVisit.value.dimensiones.largo) siteVisit.value.dimensiones.largo = Number(iz.dimensiones.largo) || 0
+      if (iz.dimensiones.ancho && !siteVisit.value.dimensiones.ancho) siteVisit.value.dimensiones.ancho = Number(iz.dimensiones.ancho) || 0
+      if (iz.dimensiones.alto && !siteVisit.value.dimensiones.alto) siteVisit.value.dimensiones.alto = Number(iz.dimensiones.alto) || 0
+    }
+    if (String(m.equipo_y_dotacion?.requiere_rigger || '').toUpperCase() === 'SI') {
+      opportunity.value.requiere_rigger = true
+    }
+  }
+  isDirty.value = true
+  alert(soloAparejos ? '✅ Aparejos y observaciones sincronizados desde la Visita Técnica.' : '✅ Datos técnicos de maniobra y aparejos sincronizados desde la Visita Técnica.')
+}
+
 const sincronizarAparejosSiAplica = () => {
-  if (visitasDelProyecto.value.length > 0) {
-    const ultimaVisita = visitasDelProyecto.value[0]
+  const canon = seleccionarVisitaCanonFrontend(visitasDelProyecto.value) || visitasDelProyecto.value[0]
+  if (canon) {
     const tieneManuales = operacionesAssignment.value.implementos_survey?.some(p => p.requerido || (p.detalle && p.detalle.trim() !== ''))
-    
-    // Si no tiene datos reales guardados o si la visita tiene implementos definidos
     if (!tieneManuales || !operacionesAssignment.value.aparejos_bloqueados_survey) {
-      const parsed = parseAparejosDesdeSurvey(ultimaVisita)
+      const parsed = parseAparejosDesdeSurvey(canon)
       if (parsed.some(p => p.requerido || (p.detalle && p.detalle.trim() !== ''))) {
         operacionesAssignment.value.implementos_survey = parsed
         operacionesAssignment.value.aparejos = parsed
+      }
+    }
+  } else if (visitaManiobraSsot.value?.matriz?.aparejos) {
+    const tieneManuales = operacionesAssignment.value.implementos_survey?.some(p => p.requerido || (p.detalle && p.detalle.trim() !== ''))
+    if (!tieneManuales || !operacionesAssignment.value.aparejos_bloqueados_survey) {
+      const parsed = visitaManiobraSsot.value.matriz.aparejos
+      if (parsed.some(p => p.requerido || (p.detalle && p.detalle.trim() !== ''))) {
+        operacionesAssignment.value.implementos_survey = JSON.parse(JSON.stringify(parsed))
+        operacionesAssignment.value.aparejos = JSON.parse(JSON.stringify(parsed))
       }
     }
   }
@@ -15032,6 +15470,8 @@ const cargarDatosCotizacion = async () => {
           const descComercialUnificada = crm.descripcion || crm.detalle_servicio || p.objetivo_proyecto || p.observacion_proyecto || ''
           opportunity.value.descripcion = descComercialUnificada
           siteVisit.value.detalle_servicio = descComercialUnificada
+          opportunity.value.observaciones_cotizacion = p.observaciones_cotizacion ?? crm.observaciones_cotizacion ?? ''
+          opportunity.value.comentario_interno_comercial = p.comentario_interno_comercial ?? ''
           siteVisit.value.peso_carga = crm.peso_carga || ''
           siteVisit.value.volumen_carga = crm.volumen_carga || ''
           if (crm.dimensiones) {
@@ -15053,8 +15493,15 @@ const cargarDatosCotizacion = async () => {
             if (/^20(2[4-9]|3[0-5])-\d{2}-\d{2}/.test(s)) return `${s.slice(0, 10)}T${defaultTime}`
             return ''
           }
-          siteVisit.value.fecha_hora_inicio = toDatetimeLocal(crm.fecha_hora_inicio || p.fecha_plan_ini, '08:00')
-          siteVisit.value.fecha_hora_termino = toDatetimeLocal(crm.fecha_hora_termino || p.fecha_plan_fin || crm.fecha_hora_inicio || p.fecha_plan_ini, '18:00')
+          opportunity.value.fecha_tentativa = crm.fecha_tentativa ? String(crm.fecha_tentativa).slice(0, 10) : (opportunity.value.fecha_tentativa || '')
+          const rawIniLoad = crm.fecha_hora_inicio || p.fecha_plan_ini || crm.fecha_tentativa || crm.lineas_servicio?.[0]?.fecha_plan_ini
+          const rawFinLoad = crm.fecha_hora_termino || p.fecha_plan_fin || crm.lineas_servicio?.[0]?.fecha_plan_fin || rawIniLoad
+          siteVisit.value.fecha_hora_inicio = toDatetimeLocal(rawIniLoad, '08:00')
+          let finLoadLocal = toDatetimeLocal(rawFinLoad, '18:00')
+          if (siteVisit.value.fecha_hora_inicio && finLoadLocal && finLoadLocal.slice(0, 10) < siteVisit.value.fecha_hora_inicio.slice(0, 10)) {
+            finLoadLocal = `${siteVisit.value.fecha_hora_inicio.slice(0, 10)}T18:00`
+          }
+          siteVisit.value.fecha_hora_termino = finLoadLocal
           siteVisit.value.contacto_terreno_nombre = crm.contacto_terreno_nombre || crm.contacto_visita || ''
           siteVisit.value.contacto_terreno_telefono = crm.contacto_terreno_telefono || crm.telefono_contacto_visita || ''
           siteVisit.value.contacto_terreno_email = crm.contacto_terreno_email || crm.correo_contacto_visita || ''
@@ -15182,6 +15629,7 @@ const cargarDatosCotizacion = async () => {
         // Mapear json_field.ejecucion_v1 si existe
         const ejecucion = jsonField?.ejecucion_v1 || {}
         rawEjecucionJson.value = { ...ejecucion }
+        visitaManiobraSsot.value = p.visita_maniobra_ssot || null
         
         const estadoDb = parseInt(p.id_proyecto_estado) || 1
         
@@ -15799,11 +16247,16 @@ const buildPayload = () => {
     if (!m) return null
     return m[2] ? `${m[1]} ${m[2]}:00` : `${m[1]} ${horaDefault}`
   }
-  const fechaIniCol = normalizarFechaColumna(siteVisit.value.fecha_hora_inicio || opportunity.value.fecha_tentativa, '08:00:00')
-  const fechaFinCol = normalizarFechaColumna(siteVisit.value.fecha_hora_termino || siteVisit.value.fecha_hora_inicio || opportunity.value.fecha_tentativa, '18:00:00')
+  const lineaFechaIni = (lines.value || []).find(l => l?.fecha_plan_ini)?.fecha_plan_ini || null
+  const lineaFechaFin = (lines.value || []).find(l => l?.fecha_plan_fin)?.fecha_plan_fin || null
+  const fechaIniCol = normalizarFechaColumna(siteVisit.value.fecha_hora_inicio || opportunity.value.fecha_tentativa || lineaFechaIni, '08:00:00')
+  let fechaFinCol = normalizarFechaColumna(siteVisit.value.fecha_hora_termino || lineaFechaFin || siteVisit.value.fecha_hora_inicio || opportunity.value.fecha_tentativa || lineaFechaIni, '18:00:00')
+  if (fechaIniCol && fechaFinCol && fechaFinCol.slice(0, 10) < fechaIniCol.slice(0, 10)) {
+    fechaFinCol = `${fechaIniCol.slice(0, 10)} 18:00:00`
+  }
 
   const descUnificada = opportunity.value.descripcion || siteVisit.value.detalle_servicio || ''
-  return {
+  const payloadOut = {
     // Columnas reales de la tabla tpry_proyecto (ver core_entities.md)
     id_empresa:           opportunity.value.id_empresa_emisora,
     id_empresa_cliente:   selectedClient.value?.id_empresa || null,
@@ -15811,6 +16264,7 @@ const buildPayload = () => {
     codi_proyecto:        antecedentes.value.identificador_formal || null,
     objetivo_proyecto:    descUnificada,
     observacion_proyecto: descUnificada || null,
+    observaciones_cotizacion: opportunity.value.observaciones_cotizacion ?? '',
     fecha_plan_ini:       fechaIniCol,
     fecha_plan_fin:       fechaFinCol,
     id_proyecto_estado:   opportunity.value.id_proyecto_estado || 1,
@@ -15828,6 +16282,7 @@ const buildPayload = () => {
         vendedor_telefono:     telEjecutivoResuelto,
         prioridad:             opportunity.value.prioridad,
         descripcion:           descUnificada,
+        observaciones_cotizacion: opportunity.value.observaciones_cotizacion ?? '',
         familia_servicio:      (() => {
           const lMain = (lines.value || []).find(l => !isPersonalLine(l) && !isTrasladoLine(l));
           if (lMain && (lMain.subcategoria || lMain.tipo)) {
@@ -15916,6 +16371,7 @@ const buildPayload = () => {
         obra_ciudad: siteVisit.value.obra_ciudad,
         fecha_hora_inicio: siteVisit.value.fecha_hora_inicio,
         fecha_hora_termino: siteVisit.value.fecha_hora_termino,
+        fecha_tentativa: opportunity.value.fecha_tentativa || '',
         tipo_carga: siteVisit.value.tipo_carga,
         detalle_servicio: descUnificada,
         peso_carga: siteVisit.value.peso_carga,
@@ -15981,7 +16437,7 @@ const buildPayload = () => {
           aparejos_asignados_json: operacionesAssignment.value.implementos_survey || operacionesAssignment.value.aparejos || [],
           implementos_survey: operacionesAssignment.value.implementos_survey || [],
           aparejos: operacionesAssignment.value.implementos_survey || operacionesAssignment.value.aparejos || [],
-          aparejos_bloqueados_survey: true,
+          aparejos_bloqueados_survey: (operacionesAssignment.value.implementos_survey || []).some(p => p.requerido || (p.detalle && String(p.detalle).trim() !== '')),
           cumplimiento_acreditaciones: operacionesAssignment.value.cumplimiento_acreditaciones,
           porcentaje_acreditacion: porcentajeAcreditacionReal.value,
           ot_versiones: ot_versiones.value
@@ -15989,6 +16445,10 @@ const buildPayload = () => {
       })()
     }
   }
+  if (puedeVerComentarioInterno.value) {
+    payloadOut.comentario_interno_comercial = opportunity.value.comentario_interno_comercial ?? ''
+  }
+  return payloadOut
 }
 
 const guardarEnPreventa = async () => {
@@ -17329,6 +17789,7 @@ const archivoRegularizarInputRef = ref(null)
 const formRegularizar = ref({
   fecha_reporte: new Date().toISOString().split('T')[0],
   dia_correlativo: 1,
+  folio_fisico: '',
   id_equipo: null,
   hora_inicio: '08:00',
   hora_termino: '18:00',
@@ -17337,6 +17798,8 @@ const formRegularizar = ref({
   horometro_termino: null,
   odometro_inicio: null,
   odometro_termino: null,
+  horometro_superestructura_ini: null,
+  horometro_superestructura_fin: null,
   cliente_nombre: '',
   cliente_cargo: '',
   observacion_trabajo: ''
@@ -17352,6 +17815,7 @@ const abrirModalRegularizarManual = () => {
   formRegularizar.value = {
     fecha_reporte: new Date().toISOString().split('T')[0],
     dia_correlativo: nextDia,
+    folio_fisico: '',
     id_equipo: firstEq,
     hora_inicio: '08:00',
     hora_termino: '18:00',
@@ -17360,6 +17824,8 @@ const abrirModalRegularizarManual = () => {
     horometro_termino: null,
     odometro_inicio: null,
     odometro_termino: null,
+    horometro_superestructura_ini: null,
+    horometro_superestructura_fin: null,
     cliente_nombre: '',
     cliente_cargo: '',
     observacion_trabajo: ''
@@ -18060,6 +18526,16 @@ const confirmarAsignacionOT = async () => {
       fecha_fin_plan: operacionesAssignment.value.fecha_fin_plan,
       hora_fin_plan: operacionesAssignment.value.hora_fin_plan,
       confirmar_ot: true
+    }
+
+    // Persistir matriz de aparejos y observaciones operativas en tpry_proyecto antes de confirmar OT
+    try {
+      const payloadProy = buildPayload()
+      await apiAxios.put(`/proyectos/${projectId}`, payloadProy, {
+        headers: { Authorization: `Bearer ${token}` }
+      })
+    } catch (errSync) {
+      console.warn('Advertencia persistiendo aparejos/observaciones al confirmar OT:', errSync)
     }
 
     // Guardado Atómico Transaccional en Base de Datos Relacional
