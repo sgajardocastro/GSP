@@ -138,3 +138,15 @@ Los semáforos se presentan como badges compactos en fuente monoespaciada (`🟢
      * **1 documento PDF escaneado:** `id_doc: vm.id_doc_pdf`, `url: '/api/v1/storage/view/' + vm.id_doc_pdf`, `tipo: 'Visita Técnica Manual Escaneada (VM-#' + vm.id_visita_manual + ')'`, `fecha_vencimiento: 'Permanente'`.
      * **Hasta 3 fotografías de respaldo:** Por cada `foto` presente en `vm.fotos` (`id_doc_foto_1..3`), se agrega una hoja con `id_doc: foto.id_doc`, `url: '/api/v1/storage/view/' + foto.id_doc`, `tipo: 'Fotografía ' + foto.slot + '/3 — Visita Técnica Manual (VM-#' + vm.id_visita_manual + ')'`, `fecha_vencimiento: 'Permanente'`.
    * Al reutilizar `mapFilesProyecto` en `dim-biblioteca`, todos los respaldos manuales quedan heredados automáticamente cuando el proceso pasa a Biblioteca REF.
+
+---
+
+## 🔧 9. Indexación Automática de Constancias de Operatividad y de Mantenimiento en `dim-equipos` (`DEV-20` — `SPEC-67 §19`)
+
+1. **Fuente de Datos Lazy-Loaded (`GET /api/mantenimiento/equipo/:id/certificados-operabilidad`):**
+   * En `cargarCertificadosEquipoDirecto(idEquipo)` de `Documentos.vue`, al expandir el nodo de un equipo en `Dimensión 2: Flota y Equipos` (`dim-equipos`), se ejecuta en paralelo dentro de `Promise.allSettled` la consulta a `/mantenimiento/equipo/${idEquipo}/certificados-operabilidad`, almacenando el resultado consolidado en `certsEquiposCache`.
+2. **Cero Duplicación Física (`LG-Storage`):**
+   * Cada constancia emitida por Taller (`OPERATIVIDAD` o `MANTENIMIENTO`) referencia directamente su `id_doc_pdf` en `tfmg_file` (`/u05/LeanDocs/GSP/{env}/certificados/{YYYY}/{MM}/{uuid}.pdf`) y se abre con el helper canónico `getStorageUrl(c.id_doc_pdf)`.
+3. **Semáforo de Vigencia Dimensional:**
+   * Si `c.fecha_vencimiento` es `NULL` ➔ se proyecta como `'Permanente'` (`🟢 Permanente`).
+   * Si `c.fecha_vencimiento` está definida (`YYYY-MM-DD`) ➔ aplica el motor determinístico de 30 días de §4 (`🟢 Vigente` `> 30d`, `🟡 Por Vencer` `0..30d`, `🔴 Vencido` `< 0d`).

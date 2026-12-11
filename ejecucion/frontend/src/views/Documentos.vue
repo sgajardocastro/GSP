@@ -1076,9 +1076,10 @@ const fetchDatosDimensiones = async () => {
 const cargarCertificadosEquipoDirecto = async (idEquipo) => {
   if (certsEquiposCache.value.has(idEquipo)) return
   try {
-    const [certRes, actasRes] = await Promise.allSettled([
+    const [certRes, actasRes, constanciasRes] = await Promise.allSettled([
       apiAxios.get(`/tequ-equipos/${idEquipo}/certificados`),
-      apiAxios.get(`/operaciones/acta-plataforma/equipo/${idEquipo}`)
+      apiAxios.get(`/operaciones/acta-plataforma/equipo/${idEquipo}`),
+      apiAxios.get(`/mantenimiento/equipo/${idEquipo}/certificados-operabilidad`)
     ])
 
     const docsFinales = []
@@ -1095,6 +1096,28 @@ const cargarCertificadosEquipoDirecto = async (idEquipo) => {
           fecha_emision: c.fecha_emision ? c.fecha_emision.split('T')[0] : 'S/I',
           fecha_vencimiento: c.fecha_vencimiento ? c.fecha_vencimiento.split('T')[0] : 'Permanente',
           size: c.path_doc || 'PDF Oficial'
+        })
+      })
+    }
+
+    if (constanciasRes.status === 'fulfilled') {
+      const constancias = Array.isArray(constanciasRes.value?.data?.data) ? constanciasRes.value.data.data : []
+      constancias.forEach(c => {
+        if (!c.id_doc_pdf) return
+        const esMnt = String(c.tipo_certificado || '').toUpperCase() === 'MANTENIMIENTO'
+        docsFinales.push({
+          id_doc: c.id_doc_pdf,
+          name: c.name_doc_orig || (esMnt
+            ? `Constancia_Mantenimiento_NRO_${c.nro_constancia || c.id_certificado_op}.pdf`
+            : `Constancia_Operatividad_${c.folio_certificado}.pdf`),
+          tipo: esMnt
+            ? `Constancia de Mantenimiento (NRO ${c.nro_constancia || c.id_certificado_op})`
+            : `Constancia de Operatividad (${c.folio_certificado})`,
+          emisor: `Taller GSP — ${c.nombre_firmante || 'Jefe de Mantenimiento'}`,
+          empresa_emisora: c.cliente_destinatario ? `Destinatario: ${c.cliente_destinatario}` : null,
+          fecha_emision: c.fecha_emision ? String(c.fecha_emision).split('T')[0] : 'S/I',
+          fecha_vencimiento: c.fecha_vencimiento ? String(c.fecha_vencimiento).split('T')[0] : 'Permanente',
+          size: 'PDF Oficial'
         })
       })
     }

@@ -168,7 +168,9 @@ router.get('/equipo/:id/medidores-log', authOrFallback, (req, res) => mantenimie
 router.get('/equipo/:id/certificado-preview', authOrFallback, (req, res) => mantenimientoController.getPreviewCertificadoOperabilidad(req, res));
 router.get('/equipo/:id/certificados-operabilidad', authOrFallback, (req, res) => mantenimientoController.getCertificadosOperabilidad(req, res));
 router.post('/equipo/:id/certificados-operabilidad', authOrFallback, (req, res) => mantenimientoController.emitirCertificadoOperabilidad(req, res));
+router.get('/certificados-operabilidad/:idCert/pdf', authOrFallback, (req, res) => mantenimientoController.getPdfCertificadoOperabilidad(req, res));
 router.get('/certificados-operabilidad/:idCert/html-print', authOrFallback, (req, res) => mantenimientoController.getHtmlPrintCertificadoOperabilidad(req, res));
+router.put('/certificados-config/firmante', authOrFallback, (req, res) => mantenimientoController.actualizarConfigFirmanteCertificado(req, res));
 
 // =============================================================================
 // 11. DASHBOARD DE INDICADORES ENTERPRISE (KPIS)

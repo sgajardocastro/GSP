@@ -1,5 +1,31 @@
 const mantenimientoModel = require('../models/mantenimientoModel');
 const notificacionService = require('../services/notificacionService');
+const { verificarUsuarioJwtRequest } = require('../middleware/authMiddleware');
+const pool = require('../config/postgresPool');
+
+const ROLES_AUTORIZADOS_CERTIFICADO = new Set([
+  'GSP_TALLER_PROG',
+  'GSP_TALLER_APROB',
+  'ADMIN',
+  'SUPERADMIN',
+  'GSP_ADMIN',
+  'GERENCIA',
+  'OPERACIONES_ADMIN'
+]);
+
+function contieneBase64Prohibido(obj) {
+  if (!obj) return false;
+  if (typeof obj === 'string') {
+    return /data:(image|application\/pdf)\/[a-zA-Z0-9.+-]+;base64,/i.test(obj);
+  }
+  if (Array.isArray(obj)) {
+    return obj.some(item => contieneBase64Prohibido(item));
+  }
+  if (typeof obj === 'object') {
+    return Object.values(obj).some(val => contieneBase64Prohibido(val));
+  }
+  return false;
+}
 
 class MantenimientoController {
   // Helper para resolver id_empresa
@@ -887,11 +913,71 @@ class MantenimientoController {
 
   async emitirCertificadoOperabilidad(req, res) {
     try {
-      const user = req.user || { id_user: 1, id_empresa: 9 };
-      const data = await mantenimientoModel.emitirCertificadoOperabilidad(req.params.id, req.body || {}, user);
-      return res.status(201).json({ success: true, data, message: `Certificado ${data.folio_certificado} emitido.` });
+      if (contieneBase64Prohibido(req.body)) {
+        return res.status(422).json({
+          success: false,
+          code: 'BASE64_PROHIBIDO_LG_STORAGE',
+          error: 'Prohibido enviar archivos o firmas en Base64. Utilice LG-Storage (/v1/storage/upload).'
+        });
+      }
+      const userJwt = await verificarUsuarioJwtRequest(req, pool);
+      if (!userJwt) {
+        return res.status(401).json({ success: false, error: 'Token JWT válido requerido para emitir constancias.' });
+      }
+      const roles = userJwt.roles_names || [];
+      if (!roles.some(r => ROLES_AUTORIZADOS_CERTIFICADO.has(String(r).toUpperCase()))) {
+        return res.status(403).json({
+          success: false,
+          code: 'ROL_NO_AUTORIZADO',
+          error: 'Solo Jefe de Taller o Supervisor pueden emitir constancias oficiales.'
+        });
+      }
+      const userCtx = { ...userJwt, id_empresa: this._getEmpresaId(req) };
+      const data = await mantenimientoModel.emitirCertificadoOperabilidad(req.params.id, req.body || {}, userCtx);
+      return res.status(201).json({ success: true, data, message: `Constancia ${data.folio_certificado} emitida.` });
     } catch (err) {
       return res.status(err.statusCode || 500).json({ success: false, error: err.message });
+    }
+  }
+
+  async actualizarConfigFirmanteCertificado(req, res) {
+    try {
+      if (contieneBase64Prohibido(req.body)) {
+        return res.status(422).json({
+          success: false,
+          code: 'BASE64_PROHIBIDO_LG_STORAGE',
+          error: 'Prohibido enviar firmas en Base64. Suba la imagen vía /v1/storage/upload.'
+        });
+      }
+      const userJwt = await verificarUsuarioJwtRequest(req, pool);
+      if (!userJwt) {
+        return res.status(401).json({ success: false, error: 'Token JWT válido requerido.' });
+      }
+      const roles = userJwt.roles_names || [];
+      if (!roles.some(r => ROLES_AUTORIZADOS_CERTIFICADO.has(String(r).toUpperCase()))) {
+        return res.status(403).json({
+          success: false,
+          code: 'ROL_NO_AUTORIZADO',
+          error: 'Solo Jefe de Taller o Supervisor pueden modificar la configuración del firmante.'
+        });
+      }
+      const empresaId = this._getEmpresaId(req);
+      const data = await mantenimientoModel.actualizarConfigFirmanteCertificado(empresaId, req.body || {}, userJwt);
+      return res.status(200).json({ success: true, data, message: 'Configuración de firmante actualizada.' });
+    } catch (err) {
+      return res.status(err.statusCode || 500).json({ success: false, error: err.message });
+    }
+  }
+
+  async getPdfCertificadoOperabilidad(req, res) {
+    try {
+      const pdfInfo = await mantenimientoModel.obtenerOCrearPdfCertificado(req.params.idCert, req.user || {});
+      if (!pdfInfo) return res.status(404).json({ success: false, error: 'Constancia no encontrada.' });
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `inline; filename="${pdfInfo.nameOrig}"`);
+      return res.sendFile(pdfInfo.filepath);
+    } catch (err) {
+      return res.status(500).json({ success: false, error: err.message });
     }
   }
 

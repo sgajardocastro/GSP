@@ -634,9 +634,9 @@
                 <button
                   @click="abrirModalCertificadoOperabilidad(eq.id_equipo)"
                   class="bg-cyan-500/15 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-500/30 font-bold px-2.5 py-1.5 rounded-xl text-[11px] uppercase tracking-wider inline-flex items-center gap-1"
-                  title="Emitir Certificado de Mantención y Operabilidad"
+                  title="Emitir Constancia de Operatividad o Mantenimiento"
                 >
-                  Cert. Op.
+                  Constancia
                 </button>
                 <button
                   @click="abrirFichaQrWeb(eq.patente)"
@@ -1200,6 +1200,16 @@
             >
               <Printer class="w-4 h-4" />
               Imprimir Pauta
+            </button>
+
+            <button
+              v-if="selectedOt.ot?.estado === 'CERRADA'"
+              @click="abrirModalCertificadoOperabilidad(selectedOt.ot?.id_equipo, { tipoInicial: selectedOt.ot?.tipo_mantenimiento === 'PREVENTIVO' ? 'MANTENIMIENTO' : 'OPERATIVIDAD', otReferencia: selectedOt.ot })"
+              class="bg-cyan-500/15 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-500/30 font-bold px-3.5 py-2.5 rounded-xl text-xs uppercase tracking-wider flex items-center gap-1.5 transition-colors"
+              title="Emitir Constancia Oficial de Operatividad o Mantenimiento"
+            >
+              <ShieldCheck class="w-4 h-4" />
+              Emitir Constancia
             </button>
 
             <button
@@ -3386,61 +3396,15 @@
       </div>
     </div>
 
-    <!-- MODAL CERTIFICADO DE MANTENCIÓN Y OPERABILIDAD (WP-06) -->
-    <div v-if="showCertificadoOpModal" class="fixed inset-0 z-[60] bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4" @click.self="showCertificadoOpModal = false">
-      <div class="bg-slate-900 border border-cyan-500/40 rounded-2xl w-full max-w-2xl p-6 space-y-4 shadow-2xl max-h-[90vh] overflow-y-auto">
-        <div class="flex items-center justify-between border-b border-slate-800 pb-3">
-          <div>
-            <h3 class="text-sm font-black uppercase text-white">Certificado de Mantención y Operabilidad</h3>
-            <p class="text-[11px] text-cyan-400 font-mono">{{ certPreviewData?.equipo?.patente }} — {{ certPreviewData?.equipo?.marca }} {{ certPreviewData?.equipo?.modelo }}</p>
-          </div>
-          <button @click="showCertificadoOpModal = false" class="text-slate-400 hover:text-white">✕</button>
-        </div>
-        <div v-if="certPreviewData?.bloqueado_emision" class="p-3 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-300 text-xs font-bold">
-          Emisión bloqueada por seguridad operacional: {{ certPreviewData.motivo_bloqueo }}
-        </div>
-        <div v-else class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-          <div>
-            <label class="block text-slate-400 font-bold uppercase mb-1">Cliente Destinatario (Opcional)</label>
-            <input v-model="certForm.cliente_destinatario" type="text" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white" />
-          </div>
-          <div>
-            <label class="block text-slate-400 font-bold uppercase mb-1">Faena / Proyecto (Opcional)</label>
-            <input v-model="certForm.faena_proyecto" type="text" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white" />
-          </div>
-          <div>
-            <label class="block text-slate-400 font-bold uppercase mb-1">Estado Certificado</label>
-            <select v-model="certForm.estado_operabilidad" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white">
-              <option value="OPERATIVO">OPERATIVO</option>
-              <option value="OPERATIVO_CON_OBSERVACIONES">OPERATIVO CON OBSERVACIONES</option>
-            </select>
-          </div>
-          <div>
-            <label class="block text-slate-400 font-bold uppercase mb-1">Fecha Vencimiento / Próximo Control</label>
-            <input v-model="certForm.fecha_vencimiento" type="date" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-mono" />
-          </div>
-          <div class="md:col-span-2">
-            <label class="block text-slate-400 font-bold uppercase mb-1">Resumen Técnico de Mantención *</label>
-            <textarea v-model="certForm.resumen_trabajos" rows="3" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white"></textarea>
-          </div>
-          <div class="md:col-span-2">
-            <label class="block text-slate-400 font-bold uppercase mb-1">Observaciones Técnicas</label>
-            <textarea v-model="certForm.observaciones_tecnicas" rows="2" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white"></textarea>
-          </div>
-        </div>
-        <div class="flex justify-end gap-2 pt-3 border-t border-slate-800">
-          <button @click="showCertificadoOpModal = false" class="px-4 py-2 text-xs font-bold text-slate-400 hover:text-white">Cerrar</button>
-          <button
-            v-if="!certPreviewData?.bloqueado_emision"
-            @click="emitirCertificadoOperabilidad"
-            :disabled="guardandoAccionOt || certForm.resumen_trabajos.trim().length < 5"
-            class="px-5 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-black text-xs uppercase disabled:opacity-50"
-          >
-            Emitir e Imprimir Certificado
-          </button>
-        </div>
-      </div>
-    </div>
+    <!-- MODAL CONSTANCIA DE OPERATIVIDAD Y MANTENIMIENTO (DEV-20 / SPEC-67 §19) -->
+    <ModalEmitirConstanciaEquipo
+      :show="showCertificadoOpModal"
+      :id-equipo="certModalEquipoId"
+      :tipo-inicial="certModalTipoInicial"
+      :ot-referencia="certModalOtRef"
+      @close="showCertificadoOpModal = false"
+      @emitido="onConstanciaEmitida"
+    />
 
     <!-- BANNER TOAST NOTIFICACIÓN ENTERPRISE -->
     <div
@@ -3648,6 +3612,7 @@ import { useRouter, useRoute } from 'vue-router'
 import { Wrench, PlusCircle, Eye, Truck, AlertTriangle, ShieldCheck, Clock, RotateCw, FileText, Sliders, ArrowLeft, Camera, QrCode, ExternalLink, Save, Trash2, Maximize2, CheckCircle2, AlertCircle, Printer } from 'lucide-vue-next'
 import apiAxios from '../services/api'
 import { resolverFotoUrl } from '../utils/storage'
+import ModalEmitirConstanciaEquipo from '../components/mantenimiento/ModalEmitirConstanciaEquipo.vue'
 
 const router = useRouter()
 const route = useRoute()
@@ -3961,16 +3926,9 @@ const requiereConfirmarBajaMedidor = computed(() =>
 )
 
 const showCertificadoOpModal = ref(false)
-const certPreviewData = ref(null)
-const certForm = ref({
-  id_equipo: null,
-  cliente_destinatario: '',
-  faena_proyecto: '',
-  estado_operabilidad: 'OPERATIVO',
-  fecha_vencimiento: '',
-  resumen_trabajos: '',
-  observaciones_tecnicas: ''
-})
+const certModalEquipoId = ref(null)
+const certModalTipoInicial = ref('OPERATIVIDAD')
+const certModalOtRef = ref(null)
 
 const abrirModalReasignarMecanico = () => {
   reasignarForm.value = { id_tecnico_nuevo: null, motivo: '' }
@@ -4119,43 +4077,15 @@ const guardarMedidoresEquipoManual = async () => {
   }
 }
 
-const abrirModalCertificadoOperabilidad = async (idEquipo) => {
-  try {
-    const res = await apiAxios.get(`/mantenimiento/equipo/${idEquipo}/certificado-preview`)
-    certPreviewData.value = res.data?.data || null
-    const eq = certPreviewData.value?.equipo || {}
-    const ult = certPreviewData.value?.ultima_ot_cerrada
-    certForm.value = {
-      id_equipo: idEquipo,
-      cliente_destinatario: '',
-      faena_proyecto: '',
-      estado_operabilidad: 'OPERATIVO',
-      fecha_vencimiento: '',
-      resumen_trabajos: ult?.diagnostico_final || ult?.descripcion_falla || `Mantención preventiva y verificación operacional conforme para ${eq.patente || 'equipo'}.`,
-      observaciones_tecnicas: ''
-    }
-    showCertificadoOpModal.value = true
-  } catch (err) {
-    mostrarToast(err.response?.data?.error || 'Error cargando datos del equipo', 'error')
-  }
+const abrirModalCertificadoOperabilidad = (idEquipo, opts = {}) => {
+  certModalEquipoId.value = idEquipo
+  certModalTipoInicial.value = opts.tipoInicial || 'OPERATIVIDAD'
+  certModalOtRef.value = opts.otReferencia || null
+  showCertificadoOpModal.value = true
 }
 
-const emitirCertificadoOperabilidad = async () => {
-  guardandoAccionOt.value = true
-  try {
-    const res = await apiAxios.post(`/mantenimiento/equipo/${certForm.value.id_equipo}/certificados-operabilidad`, certForm.value)
-    const cert = res.data?.data
-    showCertificadoOpModal.value = false
-    mostrarToast(`Certificado ${cert?.folio_certificado || ''} emitido.`, 'success')
-    if (cert?.id_certificado_op) {
-      const baseUrl = apiAxios.defaults.baseURL || '/api'
-      window.open(`${baseUrl}/mantenimiento/certificados-operabilidad/${cert.id_certificado_op}/html-print`, '_blank')
-    }
-  } catch (err) {
-    mostrarToast(err.response?.data?.error || 'Error al emitir certificado', 'error')
-  } finally {
-    guardandoAccionOt.value = false
-  }
+const onConstanciaEmitida = (cert) => {
+  mostrarToast(`Constancia ${cert?.folio_certificado || ''} emitida y guardada en LG-Storage.`, 'success')
 }
 
 const formCierre = ref({

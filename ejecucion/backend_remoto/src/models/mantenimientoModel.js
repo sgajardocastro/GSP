@@ -2942,31 +2942,155 @@ class MantenimientoModel {
     const hv = await this.getHojaVidaEquipo(idEquipo, empresaId);
     if (!hv || !hv.equipo) return null;
     const eq = hv.equipo;
+    const { obtenerConfigCertificadoEmpresa } = require('../services/certificadoOperatividadPdfService');
+
     const esFueraServicio = [eq.estado, eq.estado_mnt]
       .map(v => String(v || '').trim().toUpperCase())
       .includes('FUERA_DE_SERVICIO');
     const hallazgosC1Abiertos = (hv.hallazgos || []).filter(h => h.criticidad === 'C1' && ['ABIERTO', 'EN_GESTION'].includes(h.estado));
     const bloqueadoEmision = esFueraServicio || hallazgosC1Abiertos.length > 0;
-    const ultimaOtCerrada = (hv.ots || []).find(o => o.estado === 'CERRADA') || null;
+    const ots = hv.ots || [];
+    const ultimaOtPreventivaCerrada = ots.find(o => o.estado === 'CERRADA' && o.tipo_mantenimiento === 'PREVENTIVO') || null;
+    const ultimaOtCerrada = ultimaOtPreventivaCerrada || ots.find(o => o.estado === 'CERRADA') || null;
+
+    const eqResuelto = {
+      ...eq,
+      tipo_equipo_resuelto: eq.tipo_equipo || eq.nombre_categoria || eq.nombre_subcategoria || 'Grua',
+      marca: eq.marca_resuelta || eq.marca || '-',
+      modelo: eq.modelo_resuelto || eq.modelo || '-',
+      numero_serie: eq.numero_serie || '0000',
+      codigo_interno: eq.codigo_interno || eq.patente || '-',
+      horometro_actual: Number(eq.horometro_actual || eq.horometro_grua_acumulado || 0),
+      horometro_chasis_actual: Number(eq.horometro_chasis_actual || eq.horometro_chasis_acumulado || 0),
+      odometro_actual: Number(eq.odometro_actual || eq.odometro_acumulado || 0)
+    };
+
+    const empId = Number(eq.id_empresa || empresaId || 9);
+    const [firmanteConfig, paramRowsRes, seqRes, pautaRes, clientesProjRes, clientesEmpRes] = await Promise.all([
+      obtenerConfigCertificadoEmpresa(empId, this.pool),
+      this.pool.query(
+        `SELECT clave, valor FROM tmnt_parametro WHERE id_empresa = $1 AND clave IN ('pm_intervalo_base_horas', 'pm_intervalo_odometro_km')`,
+        [empId]
+      ),
+      this.pool.query(`
+        SELECT GREATEST(
+          COALESCE((SELECT MAX(nro_constancia) FROM tmnt_certificado_operabilidad WHERE id_empresa = $1), 1366) + 1,
+          (SELECT last_value FROM seq_tmnt_constancia_mant_nro)
+        )::int AS siguiente_nro
+      `, [empId]),
+      ultimaOtCerrada?.codigo_pauta
+        ? this.pool.query(
+            `SELECT MAX(unidad_medicion) AS unidad_medicion, MAX(intervalo_valor) AS intervalo_valor
+             FROM tmnt_pauta_tarea WHERE id_empresa = $1 AND codigo_pauta = $2`,
+            [empId, ultimaOtCerrada.codigo_pauta]
+          )
+        : Promise.resolve({ rows: [] }),
+      this.pool.query(`
+        SELECT DISTINCT COALESCE(NULLIF(TRIM(emp.razon_social), ''), emp.name_empresa) AS cliente
+        FROM tpry_rel_equipo re
+        JOIN tpry_proyecto p ON p.id_proyecto = re.id_proyecto
+        JOIN tpar_empresas emp ON emp.id_empresa = p.id_empresa_cliente
+        WHERE re.id_equipo = $1 AND COALESCE(re.activo, true) = true
+        LIMIT 10
+      `, [Number(idEquipo)]).catch(() => ({ rows: [] })),
+      this.pool.query(`
+        SELECT DISTINCT COALESCE(NULLIF(TRIM(razon_social), ''), name_empresa) AS cliente
+        FROM tpar_empresas
+        WHERE flag_externo = true AND COALESCE(NULLIF(TRIM(razon_social), ''), name_empresa) IS NOT NULL
+        ORDER BY 1
+        LIMIT 50
+      `).catch(() => ({ rows: [] }))
+    ]);
+
+    const pMap = {};
+    (paramRowsRes.rows || []).forEach(r => { pMap[r.clave] = r.valor; });
+    const baseHoras = Number(pMap.pm_intervalo_base_horas) || 250;
+    const baseKm = Number(pMap.pm_intervalo_odometro_km) || 10000;
+
+    const pautaInfo = pautaRes.rows?.[0] || {};
+    const unidadPauta = String(pautaInfo.unidad_medicion || 'HORAS').toUpperCase();
+    const intervaloPauta = Number(pautaInfo.intervalo_valor || 0);
+
+    const intervaloHoras = unidadPauta === 'HORAS' && intervaloPauta > 0 ? intervaloPauta : baseHoras;
+    const intervaloKm = unidadPauta === 'KM' && intervaloPauta > 0 ? intervaloPauta : baseKm;
+    const tipoManteTexto = unidadPauta === 'KM' && intervaloPauta > 0
+      ? `Cada ${Number(intervaloKm).toLocaleString('es-CL')} km`
+      : `Cada ${Math.round(intervaloHoras)} horas`;
+
+    const horoActual = eqResuelto.horometro_actual;
+    const odoActual = eqResuelto.odometro_actual;
+    const horoBaseOt = Number(ultimaOtCerrada?.horometro_cierre || ultimaOtCerrada?.horometro_inicio || 0);
+    const horoProx = (horoBaseOt > 0 ? horoBaseOt : horoActual) + intervaloHoras;
+    const horoProxFinal = horoProx < horoActual ? horoActual + intervaloHoras : horoProx;
+    const odoProxFinal = odoActual > 0 ? odoActual + intervaloKm : intervaloKm;
+
+    const fechaMantRaw = ultimaOtCerrada?.fecha_cierre_real || ultimaOtCerrada?.fecha_creacion || new Date();
+    const fechaMantStr = new Date(fechaMantRaw).toISOString().slice(0, 10);
+
+    const clientesSugeridos = [firmanteConfig.destinatario_default || 'SAN PABLO CONTROL DE SERVICIO INTERNO'];
+    for (const r of [...(clientesProjRes.rows || []), ...(clientesEmpRes.rows || [])]) {
+      const c = String(r.cliente || '').trim();
+      if (c && !clientesSugeridos.includes(c)) clientesSugeridos.push(c);
+    }
+
     return {
-      equipo: eq,
+      equipo: eqResuelto,
       ultima_ot_cerrada: ultimaOtCerrada,
       certificaciones_existentes: hv.certificaciones || [],
       hallazgos_c1_abiertos: hallazgosC1Abiertos,
       bloqueado_emision: bloqueadoEmision,
       motivo_bloqueo: bloqueadoEmision
         ? (esFueraServicio ? 'Equipo marcado FUERA DE SERVICIO.' : `Tiene ${hallazgosC1Abiertos.length} hallazgo(s) crítico(s) C1 abierto(s).`)
-        : null
+        : null,
+      firmante_config: firmanteConfig,
+      clientes_sugeridos: clientesSugeridos,
+      sugerencia_mantenimiento: {
+        siguiente_nro_constancia: Number(seqRes.rows?.[0]?.siguiente_nro || 1367),
+        id_ot_referencia: ultimaOtCerrada?.id_ot || null,
+        numero_ot_referencia: ultimaOtCerrada?.numero_ot || null,
+        tipo_mante_texto: tipoManteTexto,
+        fecha_mantencion: fechaMantStr,
+        horometro_actual: horoActual,
+        odometro_actual: odoActual,
+        horometro_prox_mantto: Math.round(horoProxFinal * 100) / 100,
+        odometro_prox_km: Math.round(odoProxFinal),
+        lugar_mantencion: firmanteConfig.ciudad || 'Temuco'
+      }
     };
   }
 
   async getCertificadosOperabilidad(idEquipo) {
     const { rows } = await this.pool.query(`
-      SELECT * FROM tmnt_certificado_operabilidad
-      WHERE id_equipo = $1
-      ORDER BY id_certificado_op DESC;
+      SELECT c.*, f.name_doc_orig, f.path_doc
+      FROM tmnt_certificado_operabilidad c
+      LEFT JOIN tfmg_file f ON f.id_doc = c.id_doc_pdf
+      WHERE c.id_equipo = $1
+      ORDER BY c.id_certificado_op DESC;
     `, [idEquipo]);
     return rows;
+  }
+
+  async actualizarConfigFirmanteCertificado(empresaId = 9, data = {}, user = {}) {
+    const empId = Number(empresaId || 9);
+    const updates = [
+      ['cert_firmante_nombre', String(data.nombre_firmante || 'Alan Sarpi').trim()],
+      ['cert_firmante_cargo_operatividad', String(data.cargo_operatividad || 'Jefe de Mantenimiento').trim()],
+      ['cert_firmante_cargo_mantenimiento', String(data.cargo_mantenimiento || 'Jefe Departamento de Mantención').trim()]
+    ];
+    if (data.id_doc_firma !== undefined) {
+      updates.push(['cert_firmante_id_doc_firma', data.id_doc_firma ? String(Number(data.id_doc_firma)) : '']);
+    }
+    const idUser = user?.id_user ? Number(user.id_user) : null;
+    for (const [clave, valor] of updates) {
+      await this.pool.query(`
+        INSERT INTO tmnt_parametro (id_empresa, clave, valor, fecha_actualizacion, id_user)
+        VALUES ($1, $2, $3, NOW(), $4)
+        ON CONFLICT (id_empresa, clave)
+        DO UPDATE SET valor = EXCLUDED.valor, fecha_actualizacion = NOW(), id_user = EXCLUDED.id_user;
+      `, [empId, clave, valor, idUser]);
+    }
+    const { obtenerConfigCertificadoEmpresa } = require('../services/certificadoOperatividadPdfService');
+    return obtenerConfigCertificadoEmpresa(empId, this.pool);
   }
 
   async emitirCertificadoOperabilidad(idEquipo, data = {}, user = {}) {
@@ -2983,21 +3107,119 @@ class MantenimientoModel {
     }
 
     const eq = preview.equipo;
-    const resumen = String(data.resumen_trabajos || '').trim();
-    if (resumen.length < 5) {
-      const err = new Error('Debe indicar el resumen técnico de mantención / inspección.');
-      err.statusCode = 400;
+    const empId = Number(eq.id_empresa || user.id_empresa || 9);
+    const tipoCertificado = String(data.tipo_certificado || 'OPERATIVIDAD').trim().toUpperCase();
+    if (!['OPERATIVIDAD', 'MANTENIMIENTO'].includes(tipoCertificado)) {
+      const err = new Error('TIPO_CERTIFICADO_INVALIDO: Debe ser OPERATIVIDAD o MANTENIMIENTO.');
+      err.statusCode = 422;
       throw err;
+    }
+
+    const horoGrua = data.horometro_grua !== undefined && data.horometro_grua !== null && data.horometro_grua !== ''
+      ? Number(data.horometro_grua)
+      : Number(eq.horometro_actual || eq.horometro_grua_acumulado || 0);
+    const horoChasis = data.horometro_chasis !== undefined && data.horometro_chasis !== null && data.horometro_chasis !== ''
+      ? Number(data.horometro_chasis)
+      : Number(eq.horometro_chasis_actual || eq.horometro_chasis_acumulado || 0);
+    const odoKm = data.odometro_km !== undefined && data.odometro_km !== null && data.odometro_km !== ''
+      ? Number(data.odometro_km)
+      : Number(eq.odometro_actual || eq.odometro_acumulado || 0);
+
+    let nroConstancia = null;
+    let tipoManteTexto = null;
+    let fechaMantencion = null;
+    let horoProxMantto = null;
+    let odoProxKm = null;
+    let lugarMantencion = null;
+
+    if (tipoCertificado === 'MANTENIMIENTO') {
+      tipoManteTexto = String(data.tipo_mante_texto || '').trim();
+      if (tipoManteTexto.length < 3) {
+        const err = new Error('Debe indicar el Tipo de Mantención (ej: Cada 350 horas).');
+        err.statusCode = 422;
+        throw err;
+      }
+      if (!data.fecha_mantencion || !/^\d{4}-\d{2}-\d{2}/.test(String(data.fecha_mantencion))) {
+        const err = new Error('Debe indicar una Fecha de Mantención válida.');
+        err.statusCode = 422;
+        throw err;
+      }
+      fechaMantencion = String(data.fecha_mantencion).slice(0, 10);
+      lugarMantencion = String(data.lugar_mantencion || preview.firmante_config?.ciudad || 'Temuco').trim();
+      if (!lugarMantencion) {
+        const err = new Error('Debe indicar el Lugar de Mantención.');
+        err.statusCode = 422;
+        throw err;
+      }
+
+      horoProxMantto = data.horometro_prox_mantto !== undefined && data.horometro_prox_mantto !== null && data.horometro_prox_mantto !== ''
+        ? Number(data.horometro_prox_mantto)
+        : null;
+      odoProxKm = data.odometro_prox_km !== undefined && data.odometro_prox_km !== null && data.odometro_prox_km !== ''
+        ? Number(data.odometro_prox_km)
+        : null;
+
+      if (horoProxMantto !== null && horoProxMantto > 0 && horoProxMantto < horoGrua) {
+        const err = new Error(`PROX_HOROMETRO_MENOR_ACTUAL: El horómetro próxima mantención (${horoProxMantto}) no puede ser menor al actual (${horoGrua}).`);
+        err.statusCode = 422;
+        throw err;
+      }
+      if (odoProxKm !== null && odoProxKm > 0 && odoProxKm < odoKm) {
+        const err = new Error(`PROX_KM_MENOR_ACTUAL: El kilometraje próxima mantención (${odoProxKm}) no puede ser menor al actual (${odoKm}).`);
+        err.statusCode = 422;
+        throw err;
+      }
+
+      if (data.nro_constancia !== undefined && data.nro_constancia !== null && String(data.nro_constancia).trim() !== '') {
+        nroConstancia = parseInt(data.nro_constancia, 10);
+        if (!Number.isInteger(nroConstancia) || nroConstancia <= 0) {
+          const err = new Error('El NRO de Constancia debe ser un entero positivo.');
+          err.statusCode = 422;
+          throw err;
+        }
+        const { rows: dupRows } = await this.pool.query(
+          `SELECT id_certificado_op FROM tmnt_certificado_operabilidad WHERE id_empresa = $1 AND tipo_certificado = 'MANTENIMIENTO' AND nro_constancia = $2 LIMIT 1`,
+          [empId, nroConstancia]
+        );
+        if (dupRows.length > 0) {
+          const err = new Error(`NRO_CONSTANCIA_DUPLICADO: Ya existe una Constancia de Mantenimiento con NRO ${nroConstancia}.`);
+          err.statusCode = 422;
+          throw err;
+        }
+        await this.pool.query(
+          `SELECT setval('seq_tmnt_constancia_mant_nro', GREATEST((SELECT last_value FROM seq_tmnt_constancia_mant_nro), $1), true)`,
+          [nroConstancia]
+        );
+      } else {
+        const { rows: nroSeqRows } = await this.pool.query(`SELECT nextval('seq_tmnt_constancia_mant_nro')::int AS n`);
+        nroConstancia = nroSeqRows[0].n;
+      }
     }
 
     const idUser = Number(user.id_user || 1);
     const uRes = await this.pool.query(`SELECT TRIM(CONCAT(name_frst, ' ', COALESCE(apellido_pat, ''))) AS nom, rut, email FROM tsec_users WHERE id_user = $1`, [idUser]);
-    const nombreFirmante = String(data.nombre_firmante || uRes.rows[0]?.nom || uRes.rows[0]?.email || 'Jefe de Taller').trim();
+    const defaultFirmante = preview.firmante_config?.firmante_nombre || uRes.rows[0]?.nom || uRes.rows[0]?.email || 'Alan Sarpi';
+    const nombreFirmante = String(data.nombre_firmante || defaultFirmante).trim();
+    const cargoDefault = tipoCertificado === 'MANTENIMIENTO'
+      ? (preview.firmante_config?.cargo_mantenimiento || 'Jefe Departamento de Mantención')
+      : (preview.firmante_config?.cargo_operatividad || 'Jefe de Mantenimiento');
+    const cargoFirmante = String(data.cargo_firmante || cargoDefault).trim();
     const rutFirmante = data.rut_firmante || uRes.rows[0]?.rut || null;
+    const idDocFirma = data.id_doc_firma ? Number(data.id_doc_firma) : (preview.firmante_config?.id_doc_firma || null);
 
-    const { rows: seqRows } = await this.pool.query(`SELECT nextval('seq_tmnt_cert_operabilidad') AS n`);
     const yymm = new Date().toISOString().slice(2, 7).replace('-', '');
-    const folio = `CERT-OP-${yymm}-${String(seqRows[0].n).padStart(4, '0')}`;
+    let folio;
+    if (tipoCertificado === 'MANTENIMIENTO') {
+      folio = `CERT-MNT-${yymm}-${String(nroConstancia).padStart(4, '0')}`;
+    } else {
+      const { rows: seqRows } = await this.pool.query(`SELECT nextval('seq_tmnt_cert_operabilidad') AS n`);
+      folio = `CERT-OP-${yymm}-${String(seqRows[0].n).padStart(4, '0')}`;
+    }
+
+    const resumenDefault = tipoCertificado === 'MANTENIMIENTO'
+      ? `Constancia de Mantenimiento NRO ${nroConstancia} (${tipoManteTexto}) ejecutada el ${fechaMantencion}.`
+      : `Constancia de Operatividad emitida para ${eq.patente || eq.codigo_interno}.`;
+    const resumen = String(data.resumen_trabajos || resumenDefault).trim();
 
     const { rows } = await this.pool.query(`
       INSERT INTO tmnt_certificado_operabilidad (
@@ -3005,95 +3227,105 @@ class MantenimientoModel {
         fecha_emision, fecha_vencimiento, horometro_grua, horometro_chasis, odometro_km,
         codigo_pauta_aplicada, estado_operabilidad, cliente_destinatario, faena_proyecto,
         resumen_trabajos, observaciones_tecnicas, checklist_sistemas,
-        nombre_firmante, cargo_firmante, rut_firmante, id_user_emite
+        nombre_firmante, cargo_firmante, rut_firmante, id_user_emite,
+        tipo_certificado, nro_constancia,
+        tipo_equipo_snapshot, patente_snapshot, marca_snapshot, modelo_snapshot, numero_serie_snapshot, codigo_interno_snapshot,
+        tipo_mante_texto, fecha_mantencion, horometro_prox_mantto, odometro_prox_km, lugar_mantencion, id_doc_firma
       ) VALUES (
         $1, $2, $3, $4,
         COALESCE($5::date, CURRENT_DATE), $6::date, $7, $8, $9,
         $10, $11, $12, $13,
         $14, $15, $16::jsonb,
-        $17, $18, $19, $20
+        $17, $18, $19, $20,
+        $21, $22,
+        $23, $24, $25, $26, $27, $28,
+        $29, $30::date, $31, $32, $33, $34
       ) RETURNING *;
     `, [
-      Number(eq.id_empresa || user.id_empresa || 9),
+      empId,
       folio,
       Number(idEquipo),
       data.id_ot_referencia ? Number(data.id_ot_referencia) : (preview.ultima_ot_cerrada?.id_ot || null),
       data.fecha_emision || null,
       data.fecha_vencimiento || null,
-      data.horometro_grua !== undefined ? Number(data.horometro_grua) : Number(eq.horometro_grua_acumulado || eq.horometro_actual || 0),
-      data.horometro_chasis !== undefined ? Number(data.horometro_chasis) : Number(eq.horometro_chasis_acumulado || 0),
-      data.odometro_km !== undefined ? Number(data.odometro_km) : Number(eq.odometro_acumulado || 0),
+      horoGrua,
+      horoChasis,
+      odoKm,
       data.codigo_pauta_aplicada || preview.ultima_ot_cerrada?.codigo_pauta || null,
       data.estado_operabilidad === 'OPERATIVO_CON_OBSERVACIONES' ? 'OPERATIVO_CON_OBSERVACIONES' : 'OPERATIVO',
-      data.cliente_destinatario || null,
+      String(data.cliente_destinatario || preview.firmante_config?.destinatario_default || 'SAN PABLO CONTROL DE SERVICIO INTERNO').trim(),
       data.faena_proyecto || null,
       resumen,
       data.observaciones_tecnicas || null,
       JSON.stringify(data.checklist_sistemas || {}),
       nombreFirmante,
-      data.cargo_firmante || 'Jefe de Taller',
+      cargoFirmante,
       rutFirmante,
-      idUser
+      idUser,
+      tipoCertificado,
+      nroConstancia,
+      String(data.tipo_equipo_snapshot || eq.tipo_equipo_resuelto || 'Grua').trim(),
+      String(eq.patente || '-').trim(),
+      String(eq.marca || '-').trim(),
+      String(eq.modelo || '-').trim(),
+      String(data.numero_serie_snapshot || eq.numero_serie || '0000').trim(),
+      String(data.codigo_interno_snapshot || eq.codigo_interno || eq.patente || '-').trim(),
+      tipoManteTexto,
+      fechaMantencion,
+      horoProxMantto,
+      odoProxKm,
+      lugarMantencion,
+      idDocFirma
     ]);
-    return rows[0];
+
+    const certCreado = rows[0];
+    const { generarYGuardarPdfCertificado } = require('../services/certificadoOperatividadPdfService');
+    const pdfResult = await generarYGuardarPdfCertificado(certCreado, user, this.pool);
+
+    return {
+      ...certCreado,
+      id_doc_pdf: pdfResult.doc.id_doc,
+      name_doc_orig: pdfResult.nameOrig,
+      url_view: `/api/v1/storage/view/${pdfResult.doc.id_doc}`
+    };
   }
 
-  async getHtmlPrintCertificadoOperabilidad(idCert) {
+  async obtenerOCrearPdfCertificado(idCert, user = {}) {
     const { rows } = await this.pool.query(`
-      SELECT c.*, e.patente, e.codigo_interno, e.marca, e.modelo, e.capacidad_maxima, e.ano_fabricacion,
-             emp.name_empresa
+      SELECT c.*, f.path_doc, f.name_doc_interno, f.name_doc_orig
       FROM tmnt_certificado_operabilidad c
-      JOIN tequ_equipo e ON e.id_equipo = c.id_equipo
-      LEFT JOIN tpar_empresas emp ON emp.id_empresa = COALESCE(c.id_empresa, e.id_empresa, 9)
-      WHERE c.id_certificado_op = $1;
-    `, [idCert]);
+      LEFT JOIN tfmg_file f ON f.id_doc = c.id_doc_pdf
+      WHERE c.id_certificado_op = $1
+      LIMIT 1;
+    `, [Number(idCert)]);
     if (!rows.length) return null;
     const cert = rows[0];
     const fs = require('fs');
-    const path = require('path');
-    const logos = { 9: 'logo-sanpablo.png', 7: 'logo-bestmaq.png', 8: 'logo-logistica.png', 11: 'logo-royal.png' };
-    const logoFile = logos[Number(cert.id_empresa)] || 'logo-sanpablo.png';
-    let logoB64 = '';
-    for (const p of [path.join(process.cwd(), 'public', logoFile), path.join('/home/nodeadmin/proyectos/lean-services-gsp/public', logoFile)]) {
-      try {
-        if (fs.existsSync(p)) { logoB64 = `data:image/png;base64,${fs.readFileSync(p).toString('base64')}`; break; }
-      } catch (_) {}
+    const { resolveStoragePath } = require('../config/storageConfig');
+    if (cert.id_doc_pdf && cert.name_doc_interno) {
+      const diskPath = resolveStoragePath(cert.path_doc || '', cert.name_doc_interno);
+      if (diskPath && fs.existsSync(diskPath) && fs.statSync(diskPath).isFile()) {
+        return {
+          filepath: diskPath,
+          nameOrig: cert.name_doc_orig || `${cert.folio_certificado}.pdf`,
+          id_doc_pdf: cert.id_doc_pdf
+        };
+      }
     }
-    const sistemas = cert.checklist_sistemas || {};
-    const sistemasHtml = Object.keys(sistemas).length
-      ? Object.entries(sistemas).map(([k, v]) => `<tr><td style="padding:5px 8px;border:1px solid #cbd5e1;">${k}</td><td style="padding:5px 8px;border:1px solid #cbd5e1;font-weight:bold;text-align:center;">${v ? 'CONFORME' : 'N/A'}</td></tr>`).join('')
-      : `<tr><td style="padding:5px 8px;border:1px solid #cbd5e1;">Sistemas de Motor, Hidráulica, Estructura y Seguridad</td><td style="padding:5px 8px;border:1px solid #cbd5e1;font-weight:bold;text-align:center;">CONFORME</td></tr>`;
+    const { generarYGuardarPdfCertificado } = require('../services/certificadoOperatividadPdfService');
+    const pdfResult = await generarYGuardarPdfCertificado(cert, user, this.pool);
+    return {
+      filepath: pdfResult.filepath,
+      nameOrig: pdfResult.nameOrig,
+      id_doc_pdf: pdfResult.doc.id_doc
+    };
+  }
 
-    return `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>Certificado ${cert.folio_certificado}</title>
-      <style>@page{size:A4 portrait;margin:14mm;}body{font-family:Arial,sans-serif;color:#0f172a;font-size:12px;line-height:1.45;} .box{border:1px solid #94a3b8;border-radius:6px;padding:10px;margin-bottom:12px;}</style>
-    </head><body onload="window.print()">
-      <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #0f172a;padding-bottom:10px;margin-bottom:14px;">
-        <div>${logoB64 ? `<img src="${logoB64}" style="height:48px;">` : `<strong>${cert.name_empresa || 'Grúas San Pablo'}</strong>`}</div>
-        <div style="text-align:right;">
-          <div style="font-size:16px;font-weight:900;text-transform:uppercase;">Certificado de Mantención y Operabilidad</div>
-          <div style="font-family:monospace;font-size:13px;font-weight:bold;">Folio: ${cert.folio_certificado} · Fecha: ${String(cert.fecha_emision).slice(0, 10)}</div>
-        </div>
-      </div>
-      <div class="box">
-        <strong>Identificación del Equipo:</strong> ${cert.patente || cert.codigo_interno} — ${cert.marca || ''} ${cert.modelo || ''} (${cert.capacidad_maxima || '-'} TON, Año ${cert.ano_fabricacion || '-'})<br>
-        <strong>Horómetro Grúa:</strong> ${cert.horometro_grua ?? 0} hrs &nbsp;|&nbsp; <strong>Horómetro Chasis:</strong> ${cert.horometro_chasis ?? 0} hrs &nbsp;|&nbsp; <strong>Odómetro:</strong> ${cert.odometro_km ?? 0} km<br>
-        <strong>Estado Certificado:</strong> <span style="font-weight:900;">${cert.estado_operabilidad}</span>
-        ${cert.cliente_destinatario ? `<br><strong>Cliente / Faena:</strong> ${cert.cliente_destinatario} ${cert.faena_proyecto ? '— ' + cert.faena_proyecto : ''}` : ''}
-      </div>
-      <div class="box">
-        <strong>Resumen Técnico de Mantención Realizada:</strong><br>${cert.resumen_trabajos}
-        ${cert.observaciones_tecnicas ? `<br><br><strong>Observaciones:</strong> ${cert.observaciones_tecnicas}` : ''}
-      </div>
-      <table style="width:100%;border-collapse:collapse;margin-bottom:20px;">
-        <thead><tr style="background:#e2e8f0;"><th style="padding:6px 8px;border:1px solid #94a3b8;text-align:left;">Sistema Verificado</th><th style="padding:6px 8px;border:1px solid #94a3b8;">Resultado</th></tr></thead>
-        <tbody>${sistemasHtml}</tbody>
-      </table>
-      <div style="margin-top:42px;text-align:center;">
-        <div style="display:inline-block;border-top:1px solid #0f172a;padding-top:6px;min-width:260px;">
-          <strong>${cert.nombre_firmante}</strong><br>${cert.cargo_firmante}${cert.rut_firmante ? ' · RUT ' + cert.rut_firmante : ''}
-        </div>
-      </div>
-    </body></html>`;
+  async getHtmlPrintCertificadoOperabilidad(idCert) {
+    const { generarHtmlCertificadoDesdeId } = require('../services/certificadoOperatividadPdfService');
+    const rendered = await generarHtmlCertificadoDesdeId(idCert, this.pool);
+    if (!rendered) return null;
+    return rendered.html;
   }
 }
 

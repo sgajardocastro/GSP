@@ -38,7 +38,7 @@
           @click="abrirModalCertHv"
           class="flex items-center gap-1.5 bg-cyan-500/15 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-500/30 font-bold px-3.5 py-2.5 rounded-xl text-xs uppercase tracking-wider"
         >
-          <ShieldCheck class="w-4 h-4" /> Emitir Cert. Operabilidad
+          <ShieldCheck class="w-4 h-4" /> Emitir Constancia
         </button>
         <button
           @click="volverAProgramar"
@@ -411,14 +411,21 @@
           </div>
 
           <div v-if="certificadosOperabilidad.length" class="mt-6 pt-4 border-t border-slate-800 space-y-2">
-            <div class="text-xs font-black uppercase text-cyan-400 font-mono">Certificados de Mantención y Operabilidad Emitidos</div>
-            <div v-for="cert in certificadosOperabilidad" :key="cert.id_certificado_op" class="p-3 bg-slate-950/70 border border-slate-800 rounded-xl flex items-center justify-between text-xs">
-              <div>
-                <div class="font-bold text-white">{{ cert.folio_certificado }} · <span class="text-emerald-400">{{ cert.estado_operabilidad }}</span></div>
-                <div class="text-[11px] text-slate-400 font-mono">Fecha: {{ formatDate(cert.fecha_emision) }} · Horo: {{ cert.horometro_grua ?? 0 }} hrs · Odo: {{ cert.odometro_km ?? 0 }} km · Firmado por: {{ cert.nombre_firmante }}</div>
+            <div class="text-xs font-black uppercase text-cyan-400 font-mono">Constancias de Operatividad y Mantenimiento Emitidas</div>
+            <div v-for="cert in certificadosOperabilidad" :key="cert.id_certificado_op" class="p-3 bg-slate-950/70 border border-slate-800 rounded-xl flex items-center justify-between text-xs gap-2">
+              <div class="min-w-0">
+                <div class="font-bold text-white flex items-center gap-2 flex-wrap">
+                  <span :class="['px-1.5 py-0.5 rounded text-[10px] font-mono uppercase', cert.tipo_certificado === 'MANTENIMIENTO' ? 'bg-amber-500/20 text-amber-300' : 'bg-cyan-500/20 text-cyan-300']">
+                    {{ cert.tipo_certificado === 'MANTENIMIENTO' ? `MANTENIMIENTO NRO ${cert.nro_constancia || cert.id_certificado_op}` : 'OPERATIVIDAD' }}
+                  </span>
+                  <span>{{ cert.folio_certificado }}</span>
+                </div>
+                <div class="text-[11px] text-slate-400 font-mono truncate mt-0.5">
+                  Fecha: {{ formatDate(cert.fecha_emision) }} · Horo: {{ cert.horometro_grua ?? 0 }} hrs · Odo: {{ cert.odometro_km ?? 0 }} km · Firmado por: {{ cert.nombre_firmante }}
+                </div>
               </div>
-              <button @click="imprimirCertificadoHv(cert.id_certificado_op)" class="px-3 py-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-500/30 font-bold uppercase text-[10px]">
-                Imprimir PDF
+              <button @click="imprimirCertificadoHv(cert)" class="px-3 py-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-500/30 font-bold uppercase text-[10px] shrink-0">
+                Abrir PDF
               </button>
             </div>
           </div>
@@ -477,51 +484,14 @@
       </div>
     </div>
 
-    <!-- MODAL CERTIFICADO DE OPERABILIDAD -->
-    <div v-if="showCertHvModal" class="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4" @click.self="showCertHvModal = false">
-      <div class="bg-slate-900 border border-cyan-500/40 rounded-2xl w-full max-w-xl p-6 space-y-4 shadow-2xl">
-        <div class="flex items-center justify-between border-b border-slate-800 pb-3">
-          <h3 class="text-sm font-black uppercase text-white">Emitir Certificado de Mantención y Operabilidad</h3>
-          <button @click="showCertHvModal = false" class="text-slate-400 hover:text-white">✕</button>
-        </div>
-        <div v-if="certHvPreview?.bloqueado_emision" class="p-3 bg-rose-500/15 border border-rose-500/40 rounded-xl text-rose-300 text-xs font-bold">
-          ⛔ Emisión bloqueada: {{ certHvPreview.motivo_bloqueo }}
-        </div>
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
-          <div>
-            <label class="block text-slate-400 font-bold uppercase mb-1">Cliente Destinatario</label>
-            <input v-model="certHvForm.cliente_destinatario" type="text" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white" />
-          </div>
-          <div>
-            <label class="block text-slate-400 font-bold uppercase mb-1">Faena / Proyecto</label>
-            <input v-model="certHvForm.faena_proyecto" type="text" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white" />
-          </div>
-          <div>
-            <label class="block text-slate-400 font-bold uppercase mb-1">Estado Operabilidad</label>
-            <select v-model="certHvForm.estado_operabilidad" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white">
-              <option value="OPERATIVO">OPERATIVO</option>
-              <option value="OPERATIVO_CON_OBSERVACIONES">OPERATIVO CON OBSERVACIONES</option>
-            </select>
-          </div>
-          <div>
-            <label class="block text-slate-400 font-bold uppercase mb-1">Vigencia / Próxima Mantención</label>
-            <input v-model="certHvForm.fecha_vencimiento" type="date" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-mono" />
-          </div>
-          <div class="md:col-span-2">
-            <label class="block text-slate-400 font-bold uppercase mb-1">Resumen Técnico de Mantención *</label>
-            <textarea v-model="certHvForm.resumen_trabajos" rows="3" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white"></textarea>
-          </div>
-          <div class="md:col-span-2">
-            <label class="block text-slate-400 font-bold uppercase mb-1">Observaciones Técnicas</label>
-            <input v-model="certHvForm.observaciones_tecnicas" type="text" placeholder="Opcional" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white" />
-          </div>
-        </div>
-        <div class="flex justify-end gap-2 pt-3 border-t border-slate-800">
-          <button @click="showCertHvModal = false" class="px-4 py-2 text-xs font-bold text-slate-400 hover:text-white">Cerrar</button>
-          <button @click="emitirCertHv" :disabled="certHvPreview?.bloqueado_emision || !certHvForm.resumen_trabajos.trim()" class="px-5 py-2 rounded-xl bg-cyan-500 text-slate-950 font-black text-xs uppercase disabled:opacity-50">Emitir e Imprimir</button>
-        </div>
-      </div>
-    </div>
+    <!-- MODAL CONSTANCIA DE OPERATIVIDAD Y MANTENIMIENTO (DEV-20) -->
+    <ModalEmitirConstanciaEquipo
+      :show="showCertHvModal"
+      :id-equipo="idEquipo"
+      tipo-inicial="OPERATIVIDAD"
+      @close="showCertHvModal = false"
+      @emitido="cargarDatos"
+    />
   </div>
 </template>
 
@@ -530,6 +500,8 @@ import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, Wrench, Clock, AlertTriangle, ShieldAlert, FileText, Truck, ShieldCheck } from 'lucide-vue-next'
 import apiAxios from '../../services/api'
+import { getStorageUrl } from '../../utils/storage'
+import ModalEmitirConstanciaEquipo from '../../components/mantenimiento/ModalEmitirConstanciaEquipo.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -553,8 +525,6 @@ const esBajaMedidorHv = computed(() =>
   Number(medidoresHvForm.value.odometro_km) < Number(medidoresHvForm.value.origOdo)
 )
 const showCertHvModal = ref(false)
-const certHvPreview = ref(null)
-const certHvForm = ref({ cliente_destinatario: '', faena_proyecto: '', estado_operabilidad: 'OPERATIVO', fecha_vencimiento: '', resumen_trabajos: '', observaciones_tecnicas: '' })
 
 const abrirModalMedidoresHv = async () => {
   const hGrua = Number(equipo.value?.horometro_grua_acumulado || equipo.value?.horometro_actual || 0)
@@ -588,38 +558,17 @@ const guardarMedidoresHv = async () => {
   }
 }
 
-const abrirModalCertHv = async () => {
-  certHvPreview.value = null
-  try {
-    const res = await apiAxios.get(`/mantenimiento/equipo/${idEquipo.value}/certificado-preview`)
-    certHvPreview.value = res.data?.data || null
-  } catch (_) {}
-  const ult = certHvPreview.value?.ultima_ot_cerrada || historialOts.value.find(o => o.estado === 'CERRADA')
-  certHvForm.value = {
-    cliente_destinatario: '',
-    faena_proyecto: '',
-    estado_operabilidad: 'OPERATIVO',
-    fecha_vencimiento: '',
-    resumen_trabajos: ult?.diagnostico_final || ult?.descripcion_falla || `Mantención preventiva y verificación operacional conforme para ${equipo.value?.patente || 'equipo'}.`,
-    observaciones_tecnicas: ''
-  }
+const abrirModalCertHv = () => {
   showCertHvModal.value = true
 }
 
-const imprimirCertificadoHv = (idCert) => {
-  const baseUrl = apiAxios.defaults.baseURL || '/api'
-  window.open(`${baseUrl}/mantenimiento/certificados-operabilidad/${idCert}/html-print`, '_blank')
-}
-
-const emitirCertHv = async () => {
-  try {
-    const res = await apiAxios.post(`/mantenimiento/equipo/${idEquipo.value}/certificados-operabilidad`, certHvForm.value)
-    showCertHvModal.value = false
-    await cargarDatos()
-    if (res.data?.data?.id_certificado_op) imprimirCertificadoHv(res.data.data.id_certificado_op)
-  } catch (err) {
-    alert(err.response?.data?.error || 'Error al emitir certificado')
+const imprimirCertificadoHv = (cert) => {
+  if (cert?.id_doc_pdf) {
+    window.open(getStorageUrl(cert.id_doc_pdf), '_blank')
+    return
   }
+  const baseUrl = String(apiAxios.defaults.baseURL || '/api').replace(/\/+$/, '')
+  window.open(`${baseUrl}/mantenimiento/certificados-operabilidad/${cert.id_certificado_op}/pdf`, '_blank')
 }
 
 const costoTotalAcumulado = computed(() => {

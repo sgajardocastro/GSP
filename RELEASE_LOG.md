@@ -2,6 +2,38 @@
 
 Este archivo contiene el historial detallado de versiones y mejoras liberadas en los ambientes del Ecosistema GSP (Web, PWA y Backend).
 
+## [Portal Web GSP y Backend API] - Versión `2.0.39` (Frontend) / `2.0.41` (Backend) (DEV) - DEV-20: Constancias Oficiales de Operatividad y de Mantenimiento (`SPEC-67 §19`, `SPEC-044 §9`, `LG-Storage` + `wkhtmltopdf`)
+- **Ambiente:** `dev` (SOLO DEV — rama `feature/etapa2a-vinculo-cotizador`)
+- **Fecha de Despliegue:** 2026-12-11
+- **Ruta de Despliegue:** `/var/www/html/lg-gsp-dev`, `/home/nodeadmin/proyectos/lean-services-gsp` (PM2 ID 10) y esquema PostgreSQL `sch_leangsp`
+- **Requerimiento Backlog:** `REQ-1244` (`DEV-20`) — Constancias Oficiales de Operatividad y de Mantenimiento homologadas 1:1 con muestras del cliente
+- **Especificación Técnica:**
+  - **[Specs Maestras (`.agents/specs/67_mantenimiento_enterprise_spec.md` §19, `44_gestor_documental_dimensional_tree_spec.md` §9)]**: Contrato E2E de 5 eslabones para ambas modalidades (`CONSTANCIA DE OPERATIVIDAD` y `CONSTANCIA DE MANTENIMIENTO NRO XXXX`) con almacenamiento `LG-Storage` (cero Base64 en BD).
+  - **[BD (`ejecucion/bd/20261211_dev20_certificados_operatividad_mantenimiento_dev.sql`, `schema.prisma`)]**: Secuencia `seq_tmnt_constancia_mant_nro` (`1367`), columnas de modalidad, snapshots de equipo, detalle de mantención, `id_doc_firma`, parámetros `cert_*` y backfill de snapshots en `sch_leangsp`.
+  - **[Backend (`certificadoOperatividadPdfService.js`, `mantenimientoModel.js`, `mantenimientoController.js`, `mantenimientoRoutes.js`)]**: Compilador A4 `wkhtmltopdf`, persistencia en `/u05/LeanDocs/GSP/{env}/certificados/...` + `tfmg_file`, endpoint de respaldo `/pdf`, configuración de firmante `/certificados-config/firmante`, verificación JWT (`verificarUsuarioJwtRequest`) y candado `HTTP 422` anti-Base64.
+  - **[Frontend (`ModalEmitirConstanciaEquipo.vue`, `MantenimientoView.vue`, `HojaVidaEquipoView.vue`, `Documentos.vue`)]**: Modal unificado, botón en Radar de Flota y en Ficha de OT Cerrada, subida de rúbrica `LG-Storage` e indexación automática en `Dimensión 2: Flota y Equipos` (`dim-equipos`).
+
+## [Portal Web GSP y Backend API] - Versión `2.0.38` (Frontend) / `2.0.40` (Backend) (DEV) - DEV-21: Data Warehouse O2C, Reloj de Hitos de Proceso y Exportación Excel BI Incremental para Power BI (`SPEC-138 §3`)
+- **Ambiente:** `dev` (SOLO DEV — rama `feature/etapa2a-vinculo-cotizador`)
+- **Fecha de Despliegue:** 2026-12-11
+- **Ruta de Despliegue:** `/var/www/html/lg-gsp-dev`, `/home/nodeadmin/proyectos/lean-services-gsp` (PM2 ID 10) y esquema PostgreSQL `sch_leangsp`
+- **Requerimiento Backlog:** `REQ-1243` (`DEV-21`) — Data Warehouse / Capa Analítica O2C y Exportación Excel Multi-Hoja Inmutable para Power BI
+- **Especificación Técnica:**
+  - **[Spec Maestra (`.agents/specs/138_dashboard_ejecutivo_comercial_y_rentabilidad_flota_spec.md` §3)]**: Contrato E2E de 5 eslabones e invariantes `INV-BI-01..04` (4 hojas separadas por grano, esquema inmutable *Append-Only* `v1.0`, regla de *"Listo para Facturar"* condicionada a `requiere_oc_hes` + carga de OC y KPIs en días corridos con 2 decimales).
+  - **[BD (`ejecucion/bd/20261211_dev21_datawarehouse_hitos_bi_dev.sql`)]**: Creación de tabla relacional `tpry_hito_proceso` en `sch_leangsp` e inyección idempotente de backfill histórico determinista sin esquemas hardcodeados.
+  - **[Backend (`biDataWarehouseService.js`, `proyectoModel.js`, `asignacionRecursosController.js`, `estadoPagoController.js`, `dashboardEjecutivoController.js`, `dashboardEjecutivoRoutes.js`)]**: Captura automática de timestamps de transiciones de estado (`1..8, 99`), asignación inicial/confirmada de recursos y carga de OC, junto con el endpoint protegido `GET /api/operaciones/dashboard/exportar-bi-excel` que genera el libro `.xlsx` (`00_Diccionario_BI`, `01_Negocios_O2C`, `02_EDP_Facturacion`, `03_Reports_SLA`).
+  - **[Frontend (`Dashboard.vue`)]**: Botón `Exportar BI (.xlsx)` en el encabezado del Dashboard Ejecutivo BI con descarga binaria directa.
+
+## [Portal Web GSP y Backend API] - Versión `2.0.37` (Frontend) / `2.0.39` (Backend) (DEV) - DEV-19: KPIs y Gráficos de Barras de Magnitud de Facturación Pendiente en Dashboard Ejecutivo BI (`SPEC-038 §16`)
+- **Ambiente:** `dev` (SOLO DEV — rama `feature/etapa2a-vinculo-cotizador`)
+- **Fecha de Despliegue:** 2026-12-11
+- **Ruta de Despliegue:** `/var/www/html/lg-gsp-dev`, `/home/nodeadmin/proyectos/lean-services-gsp` (PM2 ID 10) y esquema PostgreSQL `sch_leangsp`
+- **Requerimiento Backlog:** `REQ-1242` (`DEV-19`) — Apertura de Pendiente por Facturar (`LISTO_FACTURAR` vs. `ESPERANDO_OC`) en magnitudes
+- **Especificación Técnica:**
+  - **[Spec Maestra (`.agents/specs/38_liquidacion_edp_y_facturacion_spec.md` §16)]**: Invariante `INV-EDP-25` de corte temporal estricto `[desde, hasta]`, lectura SSOT de OC Mandante en `tpry_proyecto.json_field` y representación cuantitativa en barras (`Highcharts 12`).
+  - **[Backend (`dashboardEjecutivoController.js`)]**: Cálculo de saldo pendiente por facturar por proyecto y ejecutivo dentro de `[desde, hasta]`, separado en `LISTO_FACTURAR` vs. `ESPERANDO_OC`, exponiendo `comercial.pendiente_facturar` y totales por ejecutivo.
+  - **[Frontend (`Dashboard.vue`)]**: Nueva tarjeta KPI `4. Pendiente Facturar` en Pulso Global (6 KPIs), gráficos Highcharts de barras de magnitud (`1C-A` por categoría y `1C-B` por ejecutivo comercial con cross-filtering) y columnas `Espera OC` y `Listo Facturar` en tabla auditable por ejecutivo.
+
 ## [Portal Web GSP y Backend API] - Versión `2.0.35` (Frontend) / `2.0.38` (Backend) (DEV) - Remediación Estructural Unificada Fase 1 (`H-01` a `H-04`) (`SPEC-016 §34`, `SPEC-022 §13`, `SPEC-038 §15`, `SPEC-105 §10`)
 - **Ambiente:** `dev` (SOLO DEV — rama `feature/etapa2a-vinculo-cotizador`)
 - **Fecha de Despliegue:** 2026-12-10
