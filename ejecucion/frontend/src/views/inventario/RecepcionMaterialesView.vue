@@ -222,13 +222,83 @@
                 </select>
               </div>
 
-              <div>
+              <div class="relative">
                 <label class="block text-slate-400 mb-1 font-bold uppercase">Proveedor / Origen *</label>
                 <input
                   v-model="formHeader.proveedor"
+                  @input="campoProvRec = 'nombre'; mostrarSugProvRec = true"
+                  @focus="campoProvRec = 'nombre'; mostrarSugProvRec = true"
+                  @blur="ocultarSugProvRec"
                   type="text"
-                  placeholder="Ej: Distribuidora Hidráulica Sur"
+                  placeholder="Escriba para buscar proveedor o ingrese uno nuevo"
                   class="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-white focus:border-amber-500 outline-none"
+                />
+                <div
+                  v-if="mostrarSugProvRec && proveedoresFiltradosRec.length > 0"
+                  class="absolute z-30 left-0 right-0 mt-1 bg-slate-950 border border-amber-500/40 rounded-xl shadow-2xl max-h-44 overflow-y-auto divide-y divide-slate-800"
+                >
+                  <button
+                    v-for="prov in proveedoresFiltradosRec"
+                    :key="prov.id_proveedor"
+                    type="button"
+                    @mousedown.prevent="seleccionarProveedorRec(prov)"
+                    class="w-full text-left px-3 py-2 hover:bg-amber-500/10 text-xs flex justify-between items-center"
+                  >
+                    <span class="font-bold text-white">{{ prov.razon_social }}</span>
+                    <span class="font-mono text-[10px] text-amber-400">{{ prov.rut_proveedor }}</span>
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label class="block text-slate-400 mb-1 font-bold uppercase">RUT Proveedor</label>
+                <input
+                  v-model="formHeader.rutProveedor"
+                  @input="campoProvRec = 'rut'; mostrarSugProvRec = true"
+                  @focus="campoProvRec = 'rut'; mostrarSugProvRec = true"
+                  @blur="ocultarSugProvRec"
+                  type="text"
+                  placeholder="Ej: 76.543.210-K (busca o memoriza)"
+                  class="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-white font-mono focus:border-amber-500 outline-none"
+                />
+              </div>
+
+              <div>
+                <label class="block text-slate-400 mb-1 font-bold uppercase">Contacto Proveedor</label>
+                <input
+                  v-model="formHeader.contactoProveedor"
+                  type="text"
+                  placeholder="Nombre Ejecutivo / Ventas"
+                  class="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-white focus:border-amber-500 outline-none"
+                />
+              </div>
+
+              <div>
+                <label class="block text-slate-400 mb-1 font-bold uppercase">Teléfono Proveedor</label>
+                <input
+                  v-model="formHeader.telefonoProveedor"
+                  type="text"
+                  placeholder="+56 9 1234 5678"
+                  class="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-white font-mono focus:border-amber-500 outline-none"
+                />
+              </div>
+
+              <div>
+                <label class="block text-slate-400 mb-1 font-bold uppercase">Email Proveedor</label>
+                <input
+                  v-model="formHeader.emailProveedor"
+                  type="email"
+                  placeholder="ventas@proveedor.cl"
+                  class="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-white focus:border-amber-500 outline-none"
+                />
+              </div>
+
+              <div>
+                <label class="block text-slate-400 mb-1 font-bold uppercase">Fecha Compra / Factura</label>
+                <input
+                  v-model="formHeader.fechaDocumento"
+                  type="date"
+                  class="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-white font-mono focus:border-amber-500 outline-none"
                 />
               </div>
 
@@ -321,7 +391,7 @@
                   <th class="p-3.5 text-center">Unidad</th>
                   <th v-if="modoRecepcion === 'CON_OC'" class="p-3.5 text-right">Cant. OC</th>
                   <th class="p-3.5 text-right">Cant. a Ingresar</th>
-                  <th class="p-3.5 text-right">Costo Unit. PMP</th>
+                  <th class="p-3.5 text-right">Valor Unit. Compra</th>
                   <th class="p-3.5 text-right">Subtotal Neto</th>
                   <th class="p-3.5">Casillero de Destino</th>
                   <th class="p-3.5">Lote / N° Serie</th>
@@ -557,13 +627,14 @@
             <thead>
               <tr class="bg-slate-950 text-slate-400 border-b border-slate-800 font-mono uppercase text-[11px]">
                 <th class="p-3.5">Fecha & Hora</th>
-                <th class="p-3.5">Tipo Operación</th>
-                <th class="p-3.5">Documento / Folio</th>
+                <th class="p-3.5">Proveedor</th>
+                <th class="p-3.5">Factura / Guía / Doc</th>
                 <th class="p-3.5">SKU Canónico</th>
                 <th class="p-3.5">Repuesto / Producto</th>
                 <th class="p-3.5">Casillero</th>
                 <th class="p-3.5 text-right">Cant. Ingresada</th>
-                <th class="p-3.5 text-right">Costo Unit. PMP</th>
+                <th class="p-3.5 text-right">Valor Unit. Compra</th>
+                <th class="p-3.5 text-right">PMP Vigente</th>
                 <th class="p-3.5 text-right">Valor Total</th>
                 <th class="p-3.5 text-center">Acción</th>
               </tr>
@@ -571,29 +642,35 @@
             <tbody class="divide-y divide-slate-800/60 font-mono font-medium">
               <tr v-for="h in historialFiltrado" :key="h.id" class="hover:bg-slate-800/40">
                 <td class="p-3.5 text-slate-400">
-                  {{ h.fecha_movimiento ? new Date(h.fecha_movimiento).toLocaleString('es-CL', { dateStyle: 'short', timeStyle: 'short' }) : '—' }}
+                  <div>{{ h.fecha_movimiento ? new Date(h.fecha_movimiento).toLocaleString('es-CL', { dateStyle: 'short', timeStyle: 'short' }) : '—' }}</div>
+                  <div v-if="h.fecha_documento" class="text-[10px] text-slate-500">Doc: {{ h.fecha_documento }}</div>
                 </td>
-                <td class="p-3.5">
-                  <span class="px-2 py-0.5 rounded text-[10px] font-black uppercase bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
-                    {{ h.tipo_movimiento }}
-                  </span>
+                <td class="p-3.5 font-sans">
+                  <div class="font-bold text-white">{{ h.proveedor_nombre || '—' }}</div>
+                  <div v-if="h.rut_proveedor" class="text-[10px] text-slate-400 font-mono">{{ h.rut_proveedor }}</div>
                 </td>
-                <td class="p-3.5 text-white font-bold">{{ h.documento_folio || h.documento_tipo || '—' }}</td>
+                <td class="p-3.5 text-white font-bold">
+                  <div v-if="h.numero_factura" class="text-emerald-400">FACT {{ h.numero_factura }}</div>
+                  <div class="text-[11px] text-slate-300">{{ h.documento_folio || h.documento_tipo || '—' }}</div>
+                </td>
                 <td class="p-3.5 text-amber-400 font-bold">{{ h.sku }}</td>
                 <td class="p-3.5 font-sans font-semibold text-white">{{ h.producto_nombre }}</td>
                 <td class="p-3.5 text-slate-300">📍 {{ h.ubicacion_codigo || 'Bodega' }}</td>
                 <td class="p-3.5 text-right font-black text-emerald-400">
                   +{{ h.cantidad }} {{ h.uom || 'UN' }}
                 </td>
+                <td class="p-3.5 text-right text-amber-300 font-bold">
+                  ${{ Math.round(Number(h.costo_unitario_compra || h.costo_unitario || 0)).toLocaleString('es-CL') }}
+                </td>
                 <td class="p-3.5 text-right text-slate-300">
-                  ${{ Math.round(Number(h.costo_unitario || 0)).toLocaleString('es-CL') }}
+                  ${{ Math.round(Number(h.costo_unitario_pmp || h.costo_unitario || 0)).toLocaleString('es-CL') }}
                 </td>
                 <td class="p-3.5 text-right font-black text-emerald-400">
-                  ${{ Math.round(Number(h.costo_total || (h.cantidad * (h.costo_unitario || 0)))).toLocaleString('es-CL') }}
+                  ${{ Math.round(Number(h.costo_total || (h.cantidad * (h.costo_unitario_compra || h.costo_unitario || 0)))).toLocaleString('es-CL') }}
                 </td>
                 <td class="p-3.5 text-center" @click.stop>
                   <button
-                    @click="imprimirEtiquetaRepuesto(h.sku, h.producto_nombre, h.costo_unitario, h.uom)"
+                    @click="imprimirEtiquetaRepuesto(h.sku, h.producto_nombre, h.costo_unitario_pmp || h.costo_unitario, h.uom)"
                     class="bg-slate-800 hover:bg-slate-700 text-amber-400 font-bold px-2 py-1 rounded text-[10px] border border-slate-700 flex items-center gap-1 transition-all mx-auto"
                     title="Reimprimir etiqueta adhesiva de este repuesto"
                   >
@@ -602,7 +679,7 @@
                 </td>
               </tr>
               <tr v-if="historialFiltrado.length === 0">
-                <td colspan="10" class="p-8 text-center text-slate-500 italic font-sans">
+                <td colspan="11" class="p-8 text-center text-slate-500 italic font-sans">
                   No se registran movimientos de recepción en el Kardex.
                 </td>
               </tr>
@@ -684,6 +761,9 @@ const bodegas = ref([
 const ubicaciones = ref([])
 const catalogoCompleto = ref([])
 const historialRecepciones = ref([])
+const catalogoProveedoresRec = ref([])
+const mostrarSugProvRec = ref(false)
+const campoProvRec = ref('nombre')
 
 // Formulario Cabecera
 const selectedOcId = ref(null)
@@ -691,11 +771,41 @@ const selectedOcData = ref(null)
 const formHeader = ref({
   docReferencia: '',
   proveedor: '',
+  rutProveedor: '',
+  contactoProveedor: '',
+  telefonoProveedor: '',
+  emailProveedor: '',
+  fechaDocumento: new Date().toISOString().slice(0, 10),
   guiaDespacho: '',
   factura: '',
   idBodega: 1,
   observaciones: ''
 })
+
+const proveedoresFiltradosRec = computed(() => {
+  const raw = campoProvRec.value === 'rut' ? formHeader.value.rutProveedor : formHeader.value.proveedor
+  const q = String(raw || '').toLowerCase().trim()
+  const qNorm = q.replace(/[^0-9k]/gi, '')
+  if (!q) return catalogoProveedoresRec.value.slice(0, 8)
+  return catalogoProveedoresRec.value.filter(p =>
+    (p.razon_social || '').toLowerCase().includes(q) ||
+    (p.rut_proveedor || '').toLowerCase().includes(q) ||
+    (qNorm && (p.rut_normalizado || '').toLowerCase().includes(qNorm))
+  ).slice(0, 10)
+})
+
+const seleccionarProveedorRec = (prov) => {
+  formHeader.value.proveedor = prov.razon_social || ''
+  formHeader.value.rutProveedor = prov.rut_proveedor || ''
+  formHeader.value.contactoProveedor = prov.contacto_nombre || ''
+  formHeader.value.telefonoProveedor = prov.telefono || ''
+  formHeader.value.emailProveedor = prov.email || ''
+  mostrarSugProvRec.value = false
+}
+
+const ocultarSugProvRec = () => {
+  setTimeout(() => { mostrarSugProvRec.value = false }, 180)
+}
 
 // Líneas de Recepción
 const lineasRecepcion = ref([])
@@ -729,7 +839,10 @@ const historialFiltrado = computed(() => {
   return historialRecepciones.value.filter(h =>
     (h.sku && h.sku.toLowerCase().includes(q)) ||
     (h.producto_nombre && h.producto_nombre.toLowerCase().includes(q)) ||
-    (h.documento_folio && h.documento_folio.toLowerCase().includes(q))
+    (h.documento_folio && h.documento_folio.toLowerCase().includes(q)) ||
+    (h.proveedor_nombre && h.proveedor_nombre.toLowerCase().includes(q)) ||
+    (h.rut_proveedor && h.rut_proveedor.toLowerCase().includes(q)) ||
+    (h.numero_factura && h.numero_factura.toLowerCase().includes(q))
   )
 })
 
@@ -756,10 +869,11 @@ const cargarDatosOc = async () => {
 
     lineasRecepcion.value = lineas.map(lin => {
       // Buscar producto en catálogo para obtener SKU y ubicación sugerida
-      const p = catalogoCompleto.value.find(prod => prod.id === lin.id_producto || prod.sku === lin.codigo_item)
+      const skuLin = lin.sku_codigo || lin.codigo_item
+      const p = catalogoCompleto.value.find(prod => prod.id === lin.id_producto || (skuLin && prod.sku === skuLin))
       return {
         id_producto: lin.id_producto || p?.id || null,
-        sku: p?.sku || lin.codigo_item || 'GSP-REP',
+        sku: p?.sku || skuLin || 'GSP-REP',
         nombre: lin.descripcion || p?.nombre || 'Repuesto',
         uom: lin.unidad_medida || p?.uom || 'UN',
         cantidad_pedida: Number(lin.cantidad) || 1,
@@ -847,6 +961,11 @@ const limpiarFormulario = () => {
   formHeader.value = {
     docReferencia: '',
     proveedor: '',
+    rutProveedor: '',
+    contactoProveedor: '',
+    telefonoProveedor: '',
+    emailProveedor: '',
+    fechaDocumento: new Date().toISOString().slice(0, 10),
     guiaDespacho: '',
     factura: '',
     idBodega: 1,
@@ -877,8 +996,17 @@ const confirmarRecepcion = async () => {
   try {
     const payload = {
       tipo_ingreso: modoRecepcion.value === 'CON_OC' ? 'COMPRA' : tipoIngresoDirecto.value,
+      id_oc: selectedOcData.value?.id_oc || null,
       documento_referencia: docRef,
       proveedor_o_origen: formHeader.value.proveedor || selectedOcData.value?.razon_social_proveedor || 'Proveedor General',
+      rut_proveedor: formHeader.value.rutProveedor || selectedOcData.value?.rut_proveedor || null,
+      contacto_proveedor: formHeader.value.contactoProveedor || null,
+      telefono_proveedor: formHeader.value.telefonoProveedor || null,
+      email_proveedor: formHeader.value.emailProveedor || null,
+      numero_factura: formHeader.value.factura || null,
+      numero_guia: formHeader.value.guiaDespacho || null,
+      fecha_documento: formHeader.value.fechaDocumento || null,
+      observaciones: formHeader.value.observaciones || null,
       id_bodega: formHeader.value.idBodega,
       lineas: lineasValidas.map(l => ({
         id_producto: l.id_producto,
@@ -897,6 +1025,10 @@ const confirmarRecepcion = async () => {
       repuestosParaEtiquetar.value = [...lineasValidas]
       showSuccessModal.value = true
       loadHistorialKardex()
+      try {
+        const resProv = await apiAxios.get('/compras/proveedores')
+        catalogoProveedoresRec.value = resProv.data?.data || []
+      } catch (_) {}
     }
   } catch (err) {
     console.error('Error al confirmar recepción:', err)
@@ -1042,7 +1174,7 @@ const imprimirEtiquetasLote = () => {
 // Carga de historial de Kardex
 const loadHistorialKardex = async () => {
   try {
-    const res = await apiAxios.get('/inventario/kardex', { params: { limit: 100 } })
+    const res = await apiAxios.get('/inventario/kardex', { params: { flujo: 'INGRESOS', limit: 500 } })
     const data = res.data?.data || res.data?.movimientos || []
     if (Array.isArray(data)) {
       // Filtrar movimientos de entrada / recepciones
@@ -1062,12 +1194,16 @@ const loadHistorialKardex = async () => {
 onMounted(async () => {
   agregarLineaManual()
   try {
-    const [resOc, resP, resU, resB] = await Promise.all([
+    const [resOc, resP, resU, resB, resProv] = await Promise.all([
       apiAxios.get('/compras/ordenes').catch(() => ({ data: { ordenes: [] } })),
       apiAxios.get('/inventario/productos').catch(() => ({ data: [] })),
       apiAxios.get('/inventario/ubicaciones').catch(() => ({ data: [] })),
-      apiAxios.get('/inventario/bodegas').catch(() => ({ data: [] }))
+      apiAxios.get('/inventario/bodegas').catch(() => ({ data: [] })),
+      apiAxios.get('/compras/proveedores').catch(() => ({ data: { data: [] } }))
     ])
+
+    const provs = resProv.data?.data || []
+    if (Array.isArray(provs)) catalogoProveedoresRec.value = provs
 
     const ocs = resOc.data?.ordenes || []
     if (Array.isArray(ocs)) {

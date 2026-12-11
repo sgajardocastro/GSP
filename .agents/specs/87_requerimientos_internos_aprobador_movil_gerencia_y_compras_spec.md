@@ -168,3 +168,17 @@ Para cumplir el compromiso de cerrar el módulo de adquisiciones esta semana:
      * **Semáforo Match de 3 Vías:** `① OC Autorizada` + `② Recepción Bodega WMS (tinv_recepcion)` + `③ Factura Compra DTE en Laudus`.
      * **Ficha Lista para Laudus:** Despliega `Empresa Holding (RUT)`, `Proveedor (RUT)`, `Cuenta Contable Laudus (Código + Nombre)`, `Centro de Costo Laudus`, `Monto Neto / IVA / Total`, botón `[ 📋 Copiar Imputación ]` y exportación **`[ 📥 Exportar Sábana Laudus (.xlsx) ]`**.
      * **Registro de Factura DTE y Folio Laudus (`POST /api/compras/ordenes/:id_oc/sincronizar-its-laudus`):** Captura de `folio_laudus_oc`, `folio_dte_factura_compra`, `fecha_factura_dte`, `codigo_cuenta_laudus` y `centro_costo_laudus`, cambiando el estado a `FACTURADA_LAUDUS` e inyectando el costo neto en el ITS si tiene OT vinculada.
+
+
+---
+
+### 4.3.1. Maestro Persistente de Proveedores con Memoria Automática (`tcmp_proveedor`) — Actualización 2026-12-10 (`BOD-03`, `BOD-04`, `BOD-05`)
+- **Tabla Canónica:** `tcmp_proveedor` (`id_proveedor`, `id_empresa`, `rut_proveedor`, `rut_normalizado` UNIQUE, `razon_social`, `giro`, `contacto_nombre`, `email`, `telefono`, `direccion`, `condicion_pago_default`, `ultima_compra_at`).
+- **Regla de Clave de Memoria con o sin RUT:**
+  - Si se informa un RUT válido (`rutNorm.length >= 7`, excluyendo placeholders `'76.000.000-0'` y `'76.540.320-1'`), `rut_normalizado = UPPER(REGEXP_REPLACE(rut, '[^0-9K]', '', 'gi'))`.
+  - Si en una compra directa / recepción / ingreso desde Maestro el usuario informa `razon_social` pero aún no tiene el RUT, el backend memoriza igualmente al proveedor generando `rut_proveedor = 'SIN-RUT'` y `rut_normalizado = LEFT('SR_' || UPPER(REGEXP_REPLACE(TRIM(razon_social), '[^A-Z0-9]', '', 'gi')), 20)` (si luego se registra con RUT real o se actualiza, preserva/actualiza sus datos de contacto).
+- **Endpoints:**
+  - `GET /api/compras/proveedores?q=`: Búsqueda predictiva bidireccional por RUT o Razón Social ordenada por `ultima_compra_at DESC`.
+  - `POST /api/compras/proveedores`: Upsert explícito de proveedor con todos sus campos (`rut_proveedor`, `razon_social`, `giro`, `contacto_nombre`, `email`, `telefono`, `direccion`, `condicion_pago_default`).
+- **Memoria Automática en las 3 Puertas de Compra:** `comprasModel.crearOrden`, `inventarioModel.crearRecepcion` e `inventarioModel.createProducto` (incluso cuando `stock_inicial = 0` si se informó proveedor) ejecutan `upsert` en `tcmp_proveedor` persistiendo contacto, teléfono, email y giro.
+- **Frontend Homologado (`ComprasOcView.vue`, `RecepcionMaterialesView.vue`, `ProductosView.vue`):** En las 3 vistas se exponen RUT, Razón Social, Contacto, Teléfono y Email con autocompletado bidireccional desde `tcmp_proveedor` y recarga inmediata del catálogo tras guardar. Queda prohibido prellenar RUTs ficticios al convertir Solicitudes de Pedido en OC (`convertirSolicitudEnOC` busca coincidencia real en `catalogoProveedores` o deja `rut_proveedor = ''`).

@@ -75,7 +75,9 @@ class MantenimientoModel {
           COALESCE((SELECT COUNT(*) FROM tmnt_ot_actividad a WHERE a.id_ot = ot.id_ot), 0) AS total_actividades,
           COALESCE((SELECT COUNT(*) FROM tmnt_ot_actividad a WHERE a.id_ot = ot.id_ot AND a.estado = 'COMPLETADA'), 0) AS actividades_completadas,
           -- Conteo de hallazgos
-          COALESCE((SELECT COUNT(*) FROM tmnt_hallazgo hal WHERE hal.id_ot_origen = ot.id_ot), 0) AS total_hallazgos
+          COALESCE((SELECT COUNT(*) FROM tmnt_hallazgo hal WHERE hal.id_ot_origen = ot.id_ot), 0) AS total_hallazgos,
+          -- Conteo de solicitudes de repuestos pendientes/parciales (WP-04)
+          COALESCE((SELECT COUNT(*) FROM tmnt_ot_repuesto rep WHERE rep.id_ot = ot.id_ot AND rep.estado IN ('SOLICITADO', 'PARCIAL')), 0)::int AS solicitudes_repuestos_pendientes
         FROM tmnt_ot ot
         LEFT JOIN tequ_equipo eq ON ot.id_equipo = eq.id_equipo
         WHERE ot.id_empresa = $1
@@ -146,12 +148,29 @@ class MantenimientoModel {
           COALESCE(eq.odometro_acumulado, 0) AS odometro_acumulado,
           eq.fecha_ultima_lectura,
           eq.fuente_ultima_lectura,
-          COALESCE((
-            SELECT rep.horometro_termino 
-            FROM tedp_reporte_avance rep 
-            WHERE rep.id_equipo = eq.id_equipo AND rep.horometro_termino IS NOT NULL 
-            ORDER BY rep.id_reporte_avance DESC LIMIT 1
-          ), 0) AS horometro_actual,
+          CASE
+            WHEN eq.fecha_ajuste_medidor_manual IS NOT NULL THEN
+              GREATEST(
+                COALESCE(eq.horometro_grua_acumulado, 0),
+                COALESCE((
+                  SELECT MAX(GREATEST(COALESCE(rep.horometro_termino, 0), COALESCE(rep.horometro_inicio, 0)))
+                  FROM tedp_reporte_avance rep
+                  WHERE rep.id_equipo = eq.id_equipo
+                    AND COALESCE(rep.estado_reporte, '') <> 'ANULADO'
+                    AND COALESCE(rep.fecha_termino_servicio, rep.fecha_registro) > eq.fecha_ajuste_medidor_manual
+                ), 0)
+              )
+            ELSE
+              GREATEST(
+                COALESCE(eq.horometro_grua_acumulado, 0),
+                COALESCE((
+                  SELECT MAX(GREATEST(COALESCE(rep.horometro_termino, 0), COALESCE(rep.horometro_inicio, 0)))
+                  FROM tedp_reporte_avance rep
+                  WHERE rep.id_equipo = eq.id_equipo
+                    AND COALESCE(rep.estado_reporte, '') <> 'ANULADO'
+                ), 0)
+              )
+          END AS horometro_actual,
           (SELECT u.name_frst || ' ' || u.apellido_pat FROM tsec_users u WHERE u.id_user = ot.id_tecnico_responsable) AS nombre_tecnico,
           (SELECT u.name_frst || ' ' || u.apellido_pat FROM tsec_users u WHERE u.id_user = ot.id_supervisor) AS nombre_supervisor,
           (SELECT u.name_frst || ' ' || u.apellido_pat FROM tsec_users u WHERE u.id_user = ot.id_user_creador) AS nombre_creador,
@@ -181,6 +200,16 @@ class MantenimientoModel {
           r.id_producto,
           COALESCE(r.descripcion_material, p.nombre, 'Material de Taller') AS descripcion_material,
           COALESCE(r.cantidad, r.cantidad_solicitada, 1) AS cantidad,
+          COALESCE(r.cantidad_solicitada, 0) AS cantidad_solicitada,
+          COALESCE(r.cantidad_entregada, 0) AS cantidad_entregada,
+          r.fecha_solicitud,
+          r.id_user_solicita,
+          (SELECT TRIM(CONCAT(us.name_frst, ' ', COALESCE(us.apellido_pat, ''))) FROM tsec_users us WHERE us.id_user = COALESCE(r.id_user_solicita, r.id_user_registro)) AS nombre_solicita,
+          r.fecha_primera_entrega,
+          r.fecha_entrega,
+          r.id_user_entrega,
+          (SELECT TRIM(CONCAT(ue.name_frst, ' ', COALESCE(ue.apellido_pat, ''))) FROM tsec_users ue WHERE ue.id_user = r.id_user_entrega) AS nombre_entrega,
+          COALESCE(r.historial_entregas, '[]'::jsonb) AS historial_entregas,
           COALESCE(r.unidad_medida, p.unidad_medida_base, p.unidad_medida, 'UNIDAD') AS unidad_medida,
           COALESCE(r.costo_unitario, p.costo_pmp_vigente, 0) AS costo_unitario,
           COALESCE(r.costo_total, 0) AS costo_total,
@@ -303,6 +332,10 @@ class MantenimientoModel {
         hallazgos,
         cierre,
         historial_estados: historialEstados,
+        historial_asignaciones: (await this.pool.query(
+          `SELECT * FROM tmnt_ot_asignacion_log WHERE id_ot = $1 ORDER BY fecha_cambio DESC`,
+          [idOt]
+        )).rows,
         surveys_vinculados: surveysVinculados,
         kpis: {
           costo_materiales,
@@ -1077,8 +1110,10 @@ class MantenimientoModel {
             origen_insumo,
             id_ubicacion,
             id_movimiento_kardex,
-            numero_documento_compra
-          ) VALUES ($1, $2, $3, $4, $5, $5, 0, $6, $7, 0, $8, 'SOLICITADO', $9, $10, 'BODEGA_WMS', NULL, NULL, NULL)
+            numero_documento_compra,
+            fecha_solicitud,
+            id_user_solicita
+          ) VALUES ($1, $2, $3, $4, $5, $5, 0, $6, $7, 0, $8, 'SOLICITADO', $9, $10, 'BODEGA_WMS', NULL, NULL, NULL, NOW(), $10)
           RETURNING *;
         `, [
           idEmpresa,
@@ -1102,13 +1137,15 @@ class MantenimientoModel {
       }
 
       // Si es despacho directo desde Bodega (Eduardo Aguirre), validar stock y rebajar Kardex inmediatamente:
+      const { rows: otInfoRows } = await client.query(`SELECT numero_ot FROM tmnt_ot WHERE id_ot = $1`, [idOt]);
+      const folioOtReal = otInfoRows[0]?.numero_ot || `OT-${idOt}`;
       let stockRow;
         if (data.id_ubicacion) {
           const stockRes = await client.query(`
             SELECT s.id_stock, s.id_ubicacion, s.cantidad_fisica, u.id_bodega
             FROM tinv_stock s
             JOIN tinv_ubicacion u ON u.id_ubicacion = s.id_ubicacion
-            WHERE s.id_producto = $1 AND s.id_ubicacion = $2 AND s.id_empresa = $3
+            WHERE s.id_producto = $1 AND s.id_ubicacion = $2 AND s.id_empresa = $3 AND s.estado_stock = 'LIBRE'
             FOR UPDATE OF s
           `, [idProducto, data.id_ubicacion, idEmpresa]);
 
@@ -1126,7 +1163,7 @@ class MantenimientoModel {
             SELECT s.id_stock, s.id_ubicacion, s.cantidad_fisica, u.id_bodega
             FROM tinv_stock s
             JOIN tinv_ubicacion u ON u.id_ubicacion = s.id_ubicacion
-            WHERE s.id_producto = $1 AND s.id_empresa = $2 AND s.cantidad_fisica >= $3
+            WHERE s.id_producto = $1 AND s.id_empresa = $2 AND s.estado_stock = 'LIBRE' AND s.cantidad_fisica >= $3
             ORDER BY s.cantidad_fisica DESC
             LIMIT 1
             FOR UPDATE OF s
@@ -1136,7 +1173,7 @@ class MantenimientoModel {
             const totRes = await client.query(`
               SELECT COALESCE(SUM(cantidad_fisica), 0) AS total_fisico
               FROM tinv_stock
-              WHERE id_producto = $1 AND id_empresa = $2
+              WHERE id_producto = $1 AND id_empresa = $2 AND estado_stock = 'LIBRE'
             `, [idProducto, idEmpresa]);
             const totalFisico = parseFloat(totRes.rows[0].total_fisico);
             const err = new Error(`Stock insuficiente en bodega para el producto ${producto.sku || producto.nombre}. Solicitado: ${cant}, Disponible total: ${totalFisico}.`);
@@ -1162,7 +1199,7 @@ class MantenimientoModel {
 
         const costoTot = cant * costoUnit;
 
-        // Registrar asiento inmutable en tinv_movimiento
+        // Registrar asiento inmutable en tinv_movimiento (cantidad negativa para salida)
         const movRes = await client.query(`
           INSERT INTO tinv_movimiento (
             id_empresa,
@@ -1171,7 +1208,7 @@ class MantenimientoModel {
             tipo_movimiento,
             cantidad,
             referencia,
-            observacion,
+            observaciones,
             stock_anterior,
             stock_nuevo,
             documento_tipo,
@@ -1187,12 +1224,12 @@ class MantenimientoModel {
           idEmpresa,
           idBodega,
           idProducto,
-          cant,
-          `OT-${idOt}`,
-          data.observacion || `Consumo en OT #${idOt} - ${producto.nombre}`,
+          -Math.abs(cant),
+          folioOtReal,
+          data.observacion || `Consumo en ${folioOtReal} - ${producto.nombre}`,
           stockAnterior,
           stockNuevo,
-          `OT-${idOt}`,
+          folioOtReal,
           idUbicacion,
           costoUnit,
           stockNuevo,
@@ -1201,6 +1238,14 @@ class MantenimientoModel {
         ]);
 
         const idMovimientoKardex = movRes.rows[0].id_movimiento;
+        const hitoDirecto = JSON.stringify([{
+          fecha: new Date().toISOString(),
+          cantidad: cant,
+          id_ubicacion: idUbicacion,
+          id_usuario: user.id_user || null,
+          nombre_usuario: user.nombre || user.email || 'Sistema Taller',
+          id_movimiento_kardex: idMovimientoKardex
+        }]);
 
         // Insertar en tmnt_ot_repuesto
         const repRes = await client.query(`
@@ -1222,8 +1267,13 @@ class MantenimientoModel {
             origen_insumo,
             id_ubicacion,
             id_movimiento_kardex,
-            numero_documento_compra
-          ) VALUES ($1, $2, $3, $4, $5, $5, $5, $6, $7, $8, $9, 'ENTREGADO', $10, $11, 'BODEGA_WMS', $12, $13, NULL)
+            numero_documento_compra,
+            fecha_solicitud,
+            fecha_primera_entrega,
+            fecha_entrega,
+            id_user_entrega,
+            historial_entregas
+          ) VALUES ($1, $2, $3, $4, $5, $5, $5, $6, $7, $8, $9, 'ENTREGADO', $10, $11, 'BODEGA_WMS', $12, $13, NULL, NOW(), NOW(), NOW(), $11, $14::jsonb)
           RETURNING *;
         `, [
           idEmpresa,
@@ -1238,7 +1288,8 @@ class MantenimientoModel {
           costoUnit === 0,
           user.id_user || null,
           idUbicacion,
-          idMovimientoKardex
+          idMovimientoKardex,
+          hitoDirecto
         ]);
 
         await client.query('COMMIT');
@@ -1317,92 +1368,105 @@ class MantenimientoModel {
 
       const rep = repRes.rows[0];
 
-      // Si proviene de Bodega WMS y ya fue ENTREGADO (con movimiento Kardex), reintegrar stock y registrar contracuenta
-      if (rep.origen_insumo === 'BODEGA_WMS' && rep.id_producto && rep.estado === 'ENTREGADO' && rep.id_movimiento_kardex) {
-        const cant = parseFloat(rep.cantidad || rep.cantidad_entregada || rep.cantidad_solicitada || 1);
+      // Si proviene de Bodega WMS y ya tuvo entregas (ENTREGADO o PARCIAL), reintegrar stock por cada casillero y registrar contracuenta
+      const cantYaEntregada = parseFloat(rep.cantidad_entregada ?? (rep.estado === 'ENTREGADO' ? rep.cantidad : 0)) || 0;
+      if (rep.origen_insumo === 'BODEGA_WMS' && rep.id_producto && cantYaEntregada > 0 && ['ENTREGADO', 'PARCIAL'].includes(rep.estado)) {
         const idEmpresa = rep.id_empresa || user.id_empresa || 9;
-        const idUbicacion = rep.id_ubicacion;
+        const { rows: otInfoRows } = await client.query(`SELECT numero_ot FROM tmnt_ot WHERE id_ot = $1`, [rep.id_ot]);
+        const folioOtReal = otInfoRows[0]?.numero_ot || `OT-${rep.id_ot}`;
 
-        let stockRes;
-        if (idUbicacion) {
-          stockRes = await client.query(`
+        const tramosMap = new Map();
+        const hist = Array.isArray(rep.historial_entregas) ? rep.historial_entregas : [];
+        if (hist.length > 0) {
+          let restantePorReintegrar = cantYaEntregada;
+          for (const h of hist) {
+            if (restantePorReintegrar <= 0) break;
+            const ub = Number(h.id_ubicacion || rep.id_ubicacion || 1);
+            const c = Math.min(restantePorReintegrar, parseFloat(h.cantidad || 0));
+            if (c > 0) {
+              tramosMap.set(ub, (tramosMap.get(ub) || 0) + c);
+              restantePorReintegrar -= c;
+            }
+          }
+          if (restantePorReintegrar > 0) {
+            const ubDef = Number(rep.id_ubicacion || 1);
+            tramosMap.set(ubDef, (tramosMap.get(ubDef) || 0) + restantePorReintegrar);
+          }
+        } else {
+          tramosMap.set(Number(rep.id_ubicacion || 1), cantYaEntregada);
+        }
+
+        for (const [idUbicacion, cant] of tramosMap.entries()) {
+          if (cant <= 0) continue;
+          const stockRes = await client.query(`
             SELECT s.id_stock, s.cantidad_fisica, u.id_bodega
             FROM tinv_stock s
             JOIN tinv_ubicacion u ON u.id_ubicacion = s.id_ubicacion
-            WHERE s.id_producto = $1 AND s.id_ubicacion = $2 AND s.id_empresa = $3
+            WHERE s.id_producto = $1 AND s.id_ubicacion = $2 AND s.id_empresa = $3 AND s.estado_stock = 'LIBRE'
             FOR UPDATE OF s
           `, [rep.id_producto, idUbicacion, idEmpresa]);
-        }
 
-        let idStock = null;
-        let stockAnterior = 0;
-        let idBodega = null;
+          let stockAnterior = 0;
+          let idBodega = null;
 
-        if (stockRes && stockRes.rows.length > 0) {
-          idStock = stockRes.rows[0].id_stock;
-          stockAnterior = parseFloat(stockRes.rows[0].cantidad_fisica);
-          idBodega = stockRes.rows[0].id_bodega;
+          if (stockRes.rows.length > 0) {
+            stockAnterior = parseFloat(stockRes.rows[0].cantidad_fisica);
+            idBodega = stockRes.rows[0].id_bodega;
+            await client.query(`
+              UPDATE tinv_stock
+              SET cantidad_fisica = cantidad_fisica + $1,
+                  updated_at = NOW()
+              WHERE id_stock = $2
+            `, [cant, stockRes.rows[0].id_stock]);
+          } else {
+            const ubicRes = await client.query(`SELECT id_bodega FROM tinv_ubicacion WHERE id_ubicacion = $1`, [idUbicacion]);
+            idBodega = ubicRes.rows.length > 0 ? ubicRes.rows[0].id_bodega : 1;
+            await client.query(`
+              INSERT INTO tinv_stock (id_empresa, id_producto, id_ubicacion, cantidad_fisica, cantidad_reservada, estado_stock, updated_at)
+              VALUES ($1, $2, $3, $4, 0, 'LIBRE', NOW())
+            `, [idEmpresa, rep.id_producto, idUbicacion, cant]);
+            stockAnterior = 0;
+          }
 
-          // Reintegrar stock a la ubicación física
+          const stockNuevo = stockAnterior + cant;
           await client.query(`
-            UPDATE tinv_stock
-            SET cantidad_fisica = cantidad_fisica + $1,
-                updated_at = NOW()
-            WHERE id_stock = $2
-          `, [cant, idStock]);
-        } else if (idUbicacion) {
-          const ubicRes = await client.query(`SELECT id_bodega FROM tinv_ubicacion WHERE id_ubicacion = $1`, [idUbicacion]);
-          idBodega = ubicRes.rows.length > 0 ? ubicRes.rows[0].id_bodega : 1;
-
-          const newStock = await client.query(`
-            INSERT INTO tinv_stock (id_empresa, id_producto, id_ubicacion, cantidad_fisica, cantidad_reservada, estado_stock, updated_at)
-            VALUES ($1, $2, $3, $4, 0, 'LIBRE', NOW())
-            RETURNING id_stock
-          `, [idEmpresa, rep.id_producto, idUbicacion, cant]);
-          idStock = newStock.rows[0].id_stock;
-          stockAnterior = 0;
+            INSERT INTO tinv_movimiento (
+              id_empresa,
+              id_bodega,
+              id_producto,
+              tipo_movimiento,
+              cantidad,
+              referencia,
+              observaciones,
+              stock_anterior,
+              stock_nuevo,
+              documento_tipo,
+              documento_folio,
+              id_ubicacion,
+              costo_unitario_pmp,
+              stock_posterior,
+              id_usuario,
+              usuario_registro,
+              id_movimiento_reversado
+            ) VALUES ($1, $2, $3, 'DEVOLUCION_OT', $4, $5, $6, $7, $8, 'OT_MNT', $9, $10, $11, $12, $13, $14, $15)
+          `, [
+            idEmpresa,
+            idBodega,
+            rep.id_producto,
+            cant,
+            folioOtReal,
+            `Devolución por eliminación de ítem en ${folioOtReal}`,
+            stockAnterior,
+            stockNuevo,
+            folioOtReal,
+            idUbicacion,
+            parseFloat(rep.costo_unitario) || 0,
+            stockNuevo,
+            user.id_user || null,
+            user.nombre || user.email || 'Sistema Taller',
+            rep.id_movimiento_kardex || null
+          ]);
         }
-
-        const stockNuevo = stockAnterior + cant;
-
-        // Registrar asiento inmutable de devolución en tinv_movimiento
-        await client.query(`
-          INSERT INTO tinv_movimiento (
-            id_empresa,
-            id_bodega,
-            id_producto,
-            tipo_movimiento,
-            cantidad,
-            referencia,
-            observacion,
-            stock_anterior,
-            stock_nuevo,
-            documento_tipo,
-            documento_folio,
-            id_ubicacion,
-            costo_unitario_pmp,
-            stock_posterior,
-            id_usuario,
-            usuario_registro,
-            id_movimiento_reversado
-          ) VALUES ($1, $2, $3, 'DEVOLUCION_OT', $4, $5, $6, $7, $8, 'OT_MNT', $9, $10, $11, $12, $13, $14, $15)
-        `, [
-          idEmpresa,
-          idBodega,
-          rep.id_producto,
-          cant,
-          `OT-${rep.id_ot}`,
-          `Devolución por anulación en OT #${rep.id_ot}`,
-          stockAnterior,
-          stockNuevo,
-          `OT-${rep.id_ot}`,
-          idUbicacion,
-          parseFloat(rep.costo_unitario) || 0,
-          stockNuevo,
-          user.id_user || null,
-          user.nombre || user.email || 'Sistema Taller',
-          rep.id_movimiento_kardex || null
-        ]);
       }
 
       // Eliminar el registro de repuesto de la OT
@@ -1903,6 +1967,9 @@ class MantenimientoModel {
       const sql = `
         SELECT 
           codigo_pauta,
+          MAX(nombre_pauta) AS nombre_pauta,
+          COALESCE(MAX(unidad_medicion), 'HORAS') AS unidad_medicion,
+          MAX(intervalo_valor) AS intervalo_valor,
           familia_equipo,
           COUNT(*) AS total_tareas,
           SUM(horas_estimadas) AS total_hh_estimadas,
@@ -1913,9 +1980,9 @@ class MantenimientoModel {
             'orden', orden
           ) ORDER BY orden ASC) AS tareas
         FROM tmnt_pauta_tarea
-        WHERE id_empresa = $1
+        WHERE id_empresa = $1 AND activo = true
         GROUP BY codigo_pauta, familia_equipo
-        ORDER BY codigo_pauta ASC;
+        ORDER BY COALESCE(MAX(unidad_medicion), 'HORAS') ASC, COALESCE(MAX(intervalo_valor), 999999) ASC, codigo_pauta ASC;
       `;
       const { rows } = await this.pool.query(sql, [empresaId]);
       return rows;
@@ -1956,12 +2023,29 @@ class MantenimientoModel {
           COALESCE(e.odometro_acumulado, 0) AS odometro_acumulado,
           e.fecha_ultima_lectura,
           e.fuente_ultima_lectura,
-          COALESCE(NULLIF(e.horometro_grua_acumulado, 0), (
-            SELECT rep.horometro_termino 
-            FROM tedp_reporte_avance rep 
-            WHERE rep.id_equipo = e.id_equipo AND rep.horometro_termino IS NOT NULL 
-            ORDER BY rep.id_reporte_avance DESC LIMIT 1
-          ), 0) AS horometro_actual,
+          CASE
+            WHEN e.fecha_ajuste_medidor_manual IS NOT NULL THEN
+              GREATEST(
+                COALESCE(e.horometro_grua_acumulado, 0),
+                COALESCE((
+                  SELECT MAX(GREATEST(COALESCE(rep.horometro_termino, 0), COALESCE(rep.horometro_inicio, 0)))
+                  FROM tedp_reporte_avance rep
+                  WHERE rep.id_equipo = e.id_equipo
+                    AND COALESCE(rep.estado_reporte, '') <> 'ANULADO'
+                    AND COALESCE(rep.fecha_termino_servicio, rep.fecha_registro) > e.fecha_ajuste_medidor_manual
+                ), 0)
+              )
+            ELSE
+              GREATEST(
+                COALESCE(e.horometro_grua_acumulado, 0),
+                COALESCE((
+                  SELECT MAX(GREATEST(COALESCE(rep.horometro_termino, 0), COALESCE(rep.horometro_inicio, 0)))
+                  FROM tedp_reporte_avance rep
+                  WHERE rep.id_equipo = e.id_equipo
+                    AND COALESCE(rep.estado_reporte, '') <> 'ANULADO'
+                ), 0)
+              )
+          END AS horometro_actual,
           GREATEST(
             COALESCE((
               SELECT MAX(GREATEST(COALESCE(ot.horometro_grua_cierre, 0), COALESCE(ot.horometro_cierre, 0), COALESCE(ot.horometro_grua_inicio, 0), COALESCE(ot.horometro_inicio, 0)))
@@ -2109,14 +2193,29 @@ class MantenimientoModel {
             e.modelo,
             e.patente
           ) AS equipo_nombre,
-          GREATEST(
-            COALESCE(e.horometro_grua_acumulado, 0),
-            COALESCE((
-              SELECT MAX(GREATEST(COALESCE(rep.horometro_termino, 0), COALESCE(rep.horometro_inicio, 0)))
-              FROM tedp_reporte_avance rep 
-              WHERE rep.id_equipo = e.id_equipo
-            ), 0)
-          ) AS horometro_actual,
+          CASE
+            WHEN e.fecha_ajuste_medidor_manual IS NOT NULL THEN
+              GREATEST(
+                COALESCE(e.horometro_grua_acumulado, 0),
+                COALESCE((
+                  SELECT MAX(GREATEST(COALESCE(rep.horometro_termino, 0), COALESCE(rep.horometro_inicio, 0)))
+                  FROM tedp_reporte_avance rep 
+                  WHERE rep.id_equipo = e.id_equipo
+                    AND COALESCE(rep.estado_reporte, '') <> 'ANULADO'
+                    AND COALESCE(rep.fecha_termino_servicio, rep.fecha_registro) > e.fecha_ajuste_medidor_manual
+                ), 0)
+              )
+            ELSE
+              GREATEST(
+                COALESCE(e.horometro_grua_acumulado, 0),
+                COALESCE((
+                  SELECT MAX(GREATEST(COALESCE(rep.horometro_termino, 0), COALESCE(rep.horometro_inicio, 0)))
+                  FROM tedp_reporte_avance rep 
+                  WHERE rep.id_equipo = e.id_equipo
+                    AND COALESCE(rep.estado_reporte, '') <> 'ANULADO'
+                ), 0)
+              )
+          END AS horometro_actual,
           COALESCE(e.horometro_chasis_acumulado, 0) AS horometro_chasis_actual,
           COALESCE(e.odometro_acumulado, 0) AS odometro_actual
         FROM tequ_equipo e
@@ -2466,6 +2565,535 @@ class MantenimientoModel {
       console.error('Error en MantenimientoModel.getTecnicos:', err);
       throw err;
     }
+  }
+
+  // =========================================================================
+  // 14. MEJORAS TALLER (WP-05, WP-06, WP-08, WP-09)
+  // =========================================================================
+
+  async _verificarOtMutable(idOt, client = this.pool) {
+    const { rows } = await client.query(`SELECT id_ot, estado, numero_ot FROM tmnt_ot WHERE id_ot = $1`, [idOt]);
+    if (!rows.length) {
+      const err = new Error('Orden de Trabajo no encontrada.');
+      err.statusCode = 404;
+      throw err;
+    }
+    if (rows[0].estado === 'CERRADA' || rows[0].estado === 'ANULADA') {
+      const err = new Error(`OT_CERRADA_INMUTABLE: La OT ${rows[0].numero_ot} está ${rows[0].estado}.`);
+      err.statusCode = 422;
+      throw err;
+    }
+    return rows[0];
+  }
+
+  async actualizarObservacionesOt(idOt, observaciones = '') {
+    await this._verificarOtMutable(idOt);
+    const { rows } = await this.pool.query(
+      `UPDATE tmnt_ot SET observaciones = $1 WHERE id_ot = $2 RETURNING id_ot, observaciones;`,
+      [String(observaciones || '').trim(), idOt]
+    );
+    return rows[0];
+  }
+
+  async reasignarMecanicoOt(idOt, data = {}, user = {}) {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const { rows: otRows } = await client.query(
+        `SELECT id_ot, numero_ot, estado, id_tecnico_responsable FROM tmnt_ot WHERE id_ot = $1 FOR UPDATE`,
+        [idOt]
+      );
+      if (!otRows.length) {
+        const err = new Error('Orden de Trabajo no encontrada.');
+        err.statusCode = 404;
+        throw err;
+      }
+      const ot = otRows[0];
+      if (ot.estado === 'CERRADA' || ot.estado === 'ANULADA') {
+        const err = new Error(`OT_CERRADA_INMUTABLE: La OT ${ot.numero_ot} está ${ot.estado}.`);
+        err.statusCode = 422;
+        throw err;
+      }
+
+      const idNuevo = Number(data.id_tecnico_nuevo);
+      const motivo = String(data.motivo || '').trim();
+      if (!idNuevo) {
+        const err = new Error('Debe seleccionar el nuevo mecánico responsable.');
+        err.statusCode = 400;
+        throw err;
+      }
+      if (motivo.length < 3) {
+        const err = new Error('Debe indicar el motivo del cambio de mecánico.');
+        err.statusCode = 400;
+        throw err;
+      }
+      if (Number(ot.id_tecnico_responsable) === idNuevo) {
+        const err = new Error('El nuevo mecánico debe ser distinto al actual.');
+        err.statusCode = 400;
+        throw err;
+      }
+
+      const getNombre = async (uid) => {
+        if (!uid) return 'Sin asignar';
+        const r = await client.query(
+          `SELECT TRIM(CONCAT(name_frst, ' ', COALESCE(apellido_pat, ''))) AS nom, email FROM tsec_users WHERE id_user = $1`,
+          [uid]
+        );
+        return (r.rows[0]?.nom || r.rows[0]?.email || `Usuario #${uid}`).trim();
+      };
+
+      const nombreAnterior = await getNombre(ot.id_tecnico_responsable);
+      const nombreNuevo = await getNombre(idNuevo);
+      const idUserReasigna = Number(user.id_user || 1);
+      const nombreReasigna = await getNombre(idUserReasigna);
+
+      await client.query(`UPDATE tmnt_ot SET id_tecnico_responsable = $1 WHERE id_ot = $2`, [idNuevo, idOt]);
+      const { rows: logRows } = await client.query(`
+        INSERT INTO tmnt_ot_asignacion_log (
+          id_ot, id_tecnico_anterior, nombre_tecnico_anterior,
+          id_tecnico_nuevo, nombre_tecnico_nuevo,
+          id_user_reasigna, nombre_user_reasigna, motivo
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+        RETURNING *;
+      `, [
+        idOt, ot.id_tecnico_responsable || null, nombreAnterior,
+        idNuevo, nombreNuevo,
+        idUserReasigna, nombreReasigna, motivo
+      ]);
+
+      await client.query('COMMIT');
+      return logRows[0];
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  async editarActividad(idActividad, data = {}) {
+    const { rows: actRows } = await this.pool.query(`SELECT id_ot FROM tmnt_ot_actividad WHERE id_actividad = $1`, [idActividad]);
+    if (!actRows.length) {
+      const err = new Error('Actividad no encontrada.');
+      err.statusCode = 404;
+      throw err;
+    }
+    await this._verificarOtMutable(actRows[0].id_ot);
+    const { rows } = await this.pool.query(`
+      UPDATE tmnt_ot_actividad
+      SET descripcion = COALESCE(NULLIF($1, ''), descripcion),
+          horas_estimadas = COALESCE($2, horas_estimadas)
+      WHERE id_actividad = $3
+      RETURNING *;
+    `, [data.descripcion ? String(data.descripcion).trim() : '', data.horas_estimadas !== undefined ? Number(data.horas_estimadas) : null, idActividad]);
+    return rows[0];
+  }
+
+  async editarMaterial(idOtRepuesto, data = {}, user = {}) {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const { rows: repRows } = await client.query(`SELECT * FROM tmnt_ot_repuesto WHERE id_ot_repuesto = $1 FOR UPDATE`, [idOtRepuesto]);
+      if (!repRows.length) {
+        const err = new Error('Ítem de material no encontrado.');
+        err.statusCode = 404;
+        throw err;
+      }
+      const rep = repRows[0];
+      await this._verificarOtMutable(rep.id_ot, client);
+
+      const origen = rep.origen_insumo || 'COMPRA_DIRECTA';
+      const entregado = Number(rep.cantidad_entregada || 0);
+
+      if (origen === 'BODEGA_WMS' && entregado > 0) {
+        const nuevaCantSol = Number(data.cantidad_solicitada ?? data.cantidad ?? rep.cantidad_solicitada);
+        if (nuevaCantSol < entregado) {
+          const err = new Error(`No puede reducir la cantidad solicitada (${nuevaCantSol}) por debajo de lo ya entregado por Bodega (${entregado}). Use Devolución o Eliminación con Reverso.`);
+          err.statusCode = 409;
+          throw err;
+        }
+        const nuevoEstado = nuevaCantSol <= entregado ? 'ENTREGADO' : 'PARCIAL';
+        const { rows } = await client.query(`
+          UPDATE tmnt_ot_repuesto
+          SET cantidad_solicitada = $1, estado = $2
+          WHERE id_ot_repuesto = $3
+          RETURNING *;
+        `, [nuevaCantSol, nuevoEstado, idOtRepuesto]);
+        await client.query('COMMIT');
+        return rows[0];
+      }
+
+      if (origen === 'BODEGA_WMS') {
+        // Estado SOLICITADO (0 entregado): permite cambiar cantidad solicitada o producto
+        const cant = Math.max(0.01, Number(data.cantidad_solicitada ?? data.cantidad ?? rep.cantidad_solicitada ?? 1));
+        let idProd = data.id_producto ? Number(data.id_producto) : rep.id_producto;
+        let desc = rep.descripcion_material;
+        let uom = rep.unidad_medida;
+        let costoUnit = Number(rep.costo_unitario || 0);
+        if (idProd && idProd !== rep.id_producto) {
+          const pRes = await client.query(`SELECT nombre, COALESCE(unidad_medida_base, 'UN') AS uom, COALESCE(costo_pmp_vigente, 0) AS pmp FROM tinv_producto WHERE id_producto = $1`, [idProd]);
+          if (pRes.rows.length) {
+            desc = pRes.rows[0].nombre;
+            uom = pRes.rows[0].uom;
+            costoUnit = Number(pRes.rows[0].pmp || 0);
+          }
+        }
+        const { rows } = await client.query(`
+          UPDATE tmnt_ot_repuesto
+          SET id_producto = $1, descripcion_material = $2, unidad_medida = $3,
+              cantidad = $4, cantidad_solicitada = $4, costo_unitario = $5
+          WHERE id_ot_repuesto = $6
+          RETURNING *;
+        `, [idProd, desc, uom, cant, costoUnit, idOtRepuesto]);
+        await client.query('COMMIT');
+        return rows[0];
+      }
+
+      // COMPRA_DIRECTA
+      const cant = Math.max(0.01, Number(data.cantidad ?? rep.cantidad ?? 1));
+      const costoUnit = Math.max(0, Number(data.costo_unitario ?? rep.costo_unitario ?? 0));
+      const costoTotal = Math.round(cant * costoUnit);
+      const { rows } = await client.query(`
+        UPDATE tmnt_ot_repuesto
+        SET descripcion_material = COALESCE(NULLIF($1, ''), descripcion_material),
+            cantidad = $2,
+            unidad_medida = COALESCE(NULLIF($3, ''), unidad_medida),
+            costo_unitario = $4,
+            costo_total = $5,
+            proveedor_o_documento = COALESCE($6, proveedor_o_documento),
+            numero_documento_compra = COALESCE($7, numero_documento_compra)
+        WHERE id_ot_repuesto = $8
+        RETURNING *;
+      `, [
+        data.descripcion_material ? String(data.descripcion_material).trim() : '',
+        cant,
+        data.unidad_medida ? String(data.unidad_medida).trim() : '',
+        costoUnit,
+        costoTotal,
+        data.proveedor_o_documento ?? null,
+        data.numero_documento_compra ?? null,
+        idOtRepuesto
+      ]);
+      await client.query('COMMIT');
+      return rows[0];
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  async editarHh(idHh, data = {}) {
+    const { rows: hhRows } = await this.pool.query(`SELECT * FROM tmnt_ot_hh WHERE id_hh = $1`, [idHh]);
+    if (!hhRows.length) {
+      const err = new Error('Registro HH no encontrado.');
+      err.statusCode = 404;
+      throw err;
+    }
+    const hh = hhRows[0];
+    await this._verificarOtMutable(hh.id_ot);
+    const horas = Math.max(0.25, Number(data.horas ?? hh.horas));
+    const tarifa = Math.max(0, Number(data.tarifa ?? hh.tarifa ?? 15000));
+    const costo = Math.round(horas * tarifa);
+    const { rows } = await this.pool.query(`
+      UPDATE tmnt_ot_hh
+      SET horas = $1,
+          tarifa = $2,
+          costo_calculado = $3,
+          descripcion_trabajo = COALESCE(NULLIF($4, ''), descripcion_trabajo),
+          fecha_trabajo = COALESCE($5::date, fecha_trabajo)
+      WHERE id_hh = $6
+      RETURNING *;
+    `, [horas, tarifa, costo, data.descripcion_trabajo ? String(data.descripcion_trabajo).trim() : '', data.fecha_trabajo || null, idHh]);
+    return rows[0];
+  }
+
+  async editarServicioExt(idServicioExt, data = {}) {
+    const { rows: sRows } = await this.pool.query(`SELECT * FROM tmnt_ot_servicio_ext WHERE id_servicio_ext = $1`, [idServicioExt]);
+    if (!sRows.length) {
+      const err = new Error('Servicio externo no encontrado.');
+      err.statusCode = 404;
+      throw err;
+    }
+    const s = sRows[0];
+    await this._verificarOtMutable(s.id_ot);
+    const { rows } = await this.pool.query(`
+      UPDATE tmnt_ot_servicio_ext
+      SET proveedor = COALESCE(NULLIF($1, ''), proveedor),
+          descripcion_servicio = COALESCE(NULLIF($2, ''), descripcion_servicio),
+          costo = COALESCE($3, costo),
+          numero_documento_compra = COALESCE($4, numero_documento_compra)
+      WHERE id_servicio_ext = $5
+      RETURNING *;
+    `, [
+      data.proveedor ? String(data.proveedor).trim() : '',
+      (data.descripcion_servicio || data.descripcion) ? String(data.descripcion_servicio || data.descripcion).trim() : '',
+      data.costo !== undefined ? Number(data.costo) : null,
+      data.numero_documento_compra ?? null,
+      idServicioExt
+    ]);
+    return rows[0];
+  }
+
+  async actualizarMedidoresEquipoManual(idEquipo, data = {}, user = {}) {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const motivo = String(data.motivo || '').trim();
+      if (motivo.length < 4) {
+        const err = new Error('Debe indicar el motivo o fuente de lectura (mínimo 4 caracteres).');
+        err.statusCode = 400;
+        throw err;
+      }
+
+      const { rows: eqRows } = await client.query(`
+        SELECT id_equipo, patente, horometro_grua_acumulado, horometro_chasis_acumulado, odometro_acumulado
+        FROM tequ_equipo WHERE id_equipo = $1 FOR UPDATE;
+      `, [idEquipo]);
+      if (!eqRows.length) {
+        const err = new Error('Equipo no encontrado.');
+        err.statusCode = 404;
+        throw err;
+      }
+      const eq = eqRows[0];
+
+      const hGruaAnt = Number(eq.horometro_grua_acumulado || 0);
+      const hChasisAnt = Number(eq.horometro_chasis_acumulado || 0);
+      const odoAnt = Number(eq.odometro_acumulado || 0);
+
+      const hGruaNuevo = data.horometro_grua !== undefined && data.horometro_grua !== null && data.horometro_grua !== ''
+        ? Number(data.horometro_grua) : hGruaAnt;
+      const hChasisNuevo = data.horometro_chasis !== undefined && data.horometro_chasis !== null && data.horometro_chasis !== ''
+        ? Number(data.horometro_chasis) : hChasisAnt;
+      const odoNuevo = data.odometro_km !== undefined && data.odometro_km !== null && data.odometro_km !== ''
+        ? Number(data.odometro_km) : odoAnt;
+
+      const esRectificacionBaja = (hGruaNuevo < hGruaAnt) || (hChasisNuevo < hChasisAnt) || (odoNuevo < odoAnt);
+      if (esRectificacionBaja && !data.confirmar_rectificacion_baja) {
+        const err = new Error('CONFIRMACION_BAJA_REQUERIDA: Uno o más medidores son inferiores al acumulado actual. Confirme la rectificación a la baja.');
+        err.statusCode = 409;
+        err.code = 'CONFIRMACION_BAJA_REQUERIDA';
+        throw err;
+      }
+
+      const idUser = Number(user.id_user || 1);
+      const uRes = await client.query(`SELECT TRIM(CONCAT(name_frst, ' ', COALESCE(apellido_pat, ''))) AS nom, email FROM tsec_users WHERE id_user = $1`, [idUser]);
+      const nombreUsuario = (uRes.rows[0]?.nom || uRes.rows[0]?.email || 'Jefe de Taller').trim();
+
+      await client.query(`
+        UPDATE tequ_equipo
+        SET horometro_grua_acumulado = $1,
+            horometro_chasis_acumulado = $2,
+            odometro_acumulado = $3,
+            tiene_doble_horometro = CASE WHEN $2 > 0 THEN true ELSE tiene_doble_horometro END,
+            fecha_ultima_lectura = NOW(),
+            fuente_ultima_lectura = 'AJUSTE_MANUAL_TALLER',
+            fecha_ajuste_medidor_manual = NOW(),
+            id_user_ajuste_medidor = $4,
+            updated_at = NOW()
+        WHERE id_equipo = $5;
+      `, [hGruaNuevo, hChasisNuevo, odoNuevo, idUser, idEquipo]);
+
+      const { rows: logRows } = await client.query(`
+        INSERT INTO tmnt_equipo_medidor_log (
+          id_empresa, id_equipo,
+          horometro_grua_anterior, horometro_grua_nuevo,
+          horometro_chasis_anterior, horometro_chasis_nuevo,
+          odometro_anterior, odometro_nuevo,
+          es_rectificacion_baja, motivo, id_user, nombre_usuario
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+        RETURNING *;
+      `, [
+        Number(user.id_empresa || 9), idEquipo,
+        hGruaAnt, hGruaNuevo,
+        hChasisAnt, hChasisNuevo,
+        odoAnt, odoNuevo,
+        esRectificacionBaja, motivo, idUser, nombreUsuario
+      ]);
+
+      await client.query('COMMIT');
+      return {
+        id_equipo: Number(idEquipo),
+        horometro_grua_acumulado: hGruaNuevo,
+        horometro_chasis_acumulado: hChasisNuevo,
+        odometro_acumulado: odoNuevo,
+        log: logRows[0]
+      };
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  async getHistorialMedidoresEquipo(idEquipo) {
+    const { rows } = await this.pool.query(`
+      SELECT * FROM tmnt_equipo_medidor_log
+      WHERE id_equipo = $1
+      ORDER BY fecha_registro DESC
+      LIMIT 50;
+    `, [idEquipo]);
+    return rows;
+  }
+
+  async getPreviewCertificadoOperabilidad(idEquipo, empresaId = 9) {
+    const hv = await this.getHojaVidaEquipo(idEquipo, empresaId);
+    if (!hv || !hv.equipo) return null;
+    const eq = hv.equipo;
+    const esFueraServicio = [eq.estado, eq.estado_mnt]
+      .map(v => String(v || '').trim().toUpperCase())
+      .includes('FUERA_DE_SERVICIO');
+    const hallazgosC1Abiertos = (hv.hallazgos || []).filter(h => h.criticidad === 'C1' && ['ABIERTO', 'EN_GESTION'].includes(h.estado));
+    const bloqueadoEmision = esFueraServicio || hallazgosC1Abiertos.length > 0;
+    const ultimaOtCerrada = (hv.ots || []).find(o => o.estado === 'CERRADA') || null;
+    return {
+      equipo: eq,
+      ultima_ot_cerrada: ultimaOtCerrada,
+      certificaciones_existentes: hv.certificaciones || [],
+      hallazgos_c1_abiertos: hallazgosC1Abiertos,
+      bloqueado_emision: bloqueadoEmision,
+      motivo_bloqueo: bloqueadoEmision
+        ? (esFueraServicio ? 'Equipo marcado FUERA DE SERVICIO.' : `Tiene ${hallazgosC1Abiertos.length} hallazgo(s) crítico(s) C1 abierto(s).`)
+        : null
+    };
+  }
+
+  async getCertificadosOperabilidad(idEquipo) {
+    const { rows } = await this.pool.query(`
+      SELECT * FROM tmnt_certificado_operabilidad
+      WHERE id_equipo = $1
+      ORDER BY id_certificado_op DESC;
+    `, [idEquipo]);
+    return rows;
+  }
+
+  async emitirCertificadoOperabilidad(idEquipo, data = {}, user = {}) {
+    const preview = await this.getPreviewCertificadoOperabilidad(idEquipo, user.id_empresa || 9);
+    if (!preview) {
+      const err = new Error('Equipo no encontrado.');
+      err.statusCode = 404;
+      throw err;
+    }
+    if (preview.bloqueado_emision) {
+      const err = new Error(`SEGURIDAD_OPERACIONAL: ${preview.motivo_bloqueo}`);
+      err.statusCode = 422;
+      throw err;
+    }
+
+    const eq = preview.equipo;
+    const resumen = String(data.resumen_trabajos || '').trim();
+    if (resumen.length < 5) {
+      const err = new Error('Debe indicar el resumen técnico de mantención / inspección.');
+      err.statusCode = 400;
+      throw err;
+    }
+
+    const idUser = Number(user.id_user || 1);
+    const uRes = await this.pool.query(`SELECT TRIM(CONCAT(name_frst, ' ', COALESCE(apellido_pat, ''))) AS nom, rut, email FROM tsec_users WHERE id_user = $1`, [idUser]);
+    const nombreFirmante = String(data.nombre_firmante || uRes.rows[0]?.nom || uRes.rows[0]?.email || 'Jefe de Taller').trim();
+    const rutFirmante = data.rut_firmante || uRes.rows[0]?.rut || null;
+
+    const { rows: seqRows } = await this.pool.query(`SELECT nextval('seq_tmnt_cert_operabilidad') AS n`);
+    const yymm = new Date().toISOString().slice(2, 7).replace('-', '');
+    const folio = `CERT-OP-${yymm}-${String(seqRows[0].n).padStart(4, '0')}`;
+
+    const { rows } = await this.pool.query(`
+      INSERT INTO tmnt_certificado_operabilidad (
+        id_empresa, folio_certificado, id_equipo, id_ot_referencia,
+        fecha_emision, fecha_vencimiento, horometro_grua, horometro_chasis, odometro_km,
+        codigo_pauta_aplicada, estado_operabilidad, cliente_destinatario, faena_proyecto,
+        resumen_trabajos, observaciones_tecnicas, checklist_sistemas,
+        nombre_firmante, cargo_firmante, rut_firmante, id_user_emite
+      ) VALUES (
+        $1, $2, $3, $4,
+        COALESCE($5::date, CURRENT_DATE), $6::date, $7, $8, $9,
+        $10, $11, $12, $13,
+        $14, $15, $16::jsonb,
+        $17, $18, $19, $20
+      ) RETURNING *;
+    `, [
+      Number(eq.id_empresa || user.id_empresa || 9),
+      folio,
+      Number(idEquipo),
+      data.id_ot_referencia ? Number(data.id_ot_referencia) : (preview.ultima_ot_cerrada?.id_ot || null),
+      data.fecha_emision || null,
+      data.fecha_vencimiento || null,
+      data.horometro_grua !== undefined ? Number(data.horometro_grua) : Number(eq.horometro_grua_acumulado || eq.horometro_actual || 0),
+      data.horometro_chasis !== undefined ? Number(data.horometro_chasis) : Number(eq.horometro_chasis_acumulado || 0),
+      data.odometro_km !== undefined ? Number(data.odometro_km) : Number(eq.odometro_acumulado || 0),
+      data.codigo_pauta_aplicada || preview.ultima_ot_cerrada?.codigo_pauta || null,
+      data.estado_operabilidad === 'OPERATIVO_CON_OBSERVACIONES' ? 'OPERATIVO_CON_OBSERVACIONES' : 'OPERATIVO',
+      data.cliente_destinatario || null,
+      data.faena_proyecto || null,
+      resumen,
+      data.observaciones_tecnicas || null,
+      JSON.stringify(data.checklist_sistemas || {}),
+      nombreFirmante,
+      data.cargo_firmante || 'Jefe de Taller',
+      rutFirmante,
+      idUser
+    ]);
+    return rows[0];
+  }
+
+  async getHtmlPrintCertificadoOperabilidad(idCert) {
+    const { rows } = await this.pool.query(`
+      SELECT c.*, e.patente, e.codigo_interno, e.marca, e.modelo, e.capacidad_maxima, e.ano_fabricacion,
+             emp.name_empresa
+      FROM tmnt_certificado_operabilidad c
+      JOIN tequ_equipo e ON e.id_equipo = c.id_equipo
+      LEFT JOIN tpar_empresas emp ON emp.id_empresa = COALESCE(c.id_empresa, e.id_empresa, 9)
+      WHERE c.id_certificado_op = $1;
+    `, [idCert]);
+    if (!rows.length) return null;
+    const cert = rows[0];
+    const fs = require('fs');
+    const path = require('path');
+    const logos = { 9: 'logo-sanpablo.png', 7: 'logo-bestmaq.png', 8: 'logo-logistica.png', 11: 'logo-royal.png' };
+    const logoFile = logos[Number(cert.id_empresa)] || 'logo-sanpablo.png';
+    let logoB64 = '';
+    for (const p of [path.join(process.cwd(), 'public', logoFile), path.join('/home/nodeadmin/proyectos/lean-services-gsp/public', logoFile)]) {
+      try {
+        if (fs.existsSync(p)) { logoB64 = `data:image/png;base64,${fs.readFileSync(p).toString('base64')}`; break; }
+      } catch (_) {}
+    }
+    const sistemas = cert.checklist_sistemas || {};
+    const sistemasHtml = Object.keys(sistemas).length
+      ? Object.entries(sistemas).map(([k, v]) => `<tr><td style="padding:5px 8px;border:1px solid #cbd5e1;">${k}</td><td style="padding:5px 8px;border:1px solid #cbd5e1;font-weight:bold;text-align:center;">${v ? 'CONFORME' : 'N/A'}</td></tr>`).join('')
+      : `<tr><td style="padding:5px 8px;border:1px solid #cbd5e1;">Sistemas de Motor, Hidráulica, Estructura y Seguridad</td><td style="padding:5px 8px;border:1px solid #cbd5e1;font-weight:bold;text-align:center;">CONFORME</td></tr>`;
+
+    return `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8"><title>Certificado ${cert.folio_certificado}</title>
+      <style>@page{size:A4 portrait;margin:14mm;}body{font-family:Arial,sans-serif;color:#0f172a;font-size:12px;line-height:1.45;} .box{border:1px solid #94a3b8;border-radius:6px;padding:10px;margin-bottom:12px;}</style>
+    </head><body onload="window.print()">
+      <div style="display:flex;justify-content:space-between;align-items:center;border-bottom:2px solid #0f172a;padding-bottom:10px;margin-bottom:14px;">
+        <div>${logoB64 ? `<img src="${logoB64}" style="height:48px;">` : `<strong>${cert.name_empresa || 'Grúas San Pablo'}</strong>`}</div>
+        <div style="text-align:right;">
+          <div style="font-size:16px;font-weight:900;text-transform:uppercase;">Certificado de Mantención y Operabilidad</div>
+          <div style="font-family:monospace;font-size:13px;font-weight:bold;">Folio: ${cert.folio_certificado} · Fecha: ${String(cert.fecha_emision).slice(0, 10)}</div>
+        </div>
+      </div>
+      <div class="box">
+        <strong>Identificación del Equipo:</strong> ${cert.patente || cert.codigo_interno} — ${cert.marca || ''} ${cert.modelo || ''} (${cert.capacidad_maxima || '-'} TON, Año ${cert.ano_fabricacion || '-'})<br>
+        <strong>Horómetro Grúa:</strong> ${cert.horometro_grua ?? 0} hrs &nbsp;|&nbsp; <strong>Horómetro Chasis:</strong> ${cert.horometro_chasis ?? 0} hrs &nbsp;|&nbsp; <strong>Odómetro:</strong> ${cert.odometro_km ?? 0} km<br>
+        <strong>Estado Certificado:</strong> <span style="font-weight:900;">${cert.estado_operabilidad}</span>
+        ${cert.cliente_destinatario ? `<br><strong>Cliente / Faena:</strong> ${cert.cliente_destinatario} ${cert.faena_proyecto ? '— ' + cert.faena_proyecto : ''}` : ''}
+      </div>
+      <div class="box">
+        <strong>Resumen Técnico de Mantención Realizada:</strong><br>${cert.resumen_trabajos}
+        ${cert.observaciones_tecnicas ? `<br><br><strong>Observaciones:</strong> ${cert.observaciones_tecnicas}` : ''}
+      </div>
+      <table style="width:100%;border-collapse:collapse;margin-bottom:20px;">
+        <thead><tr style="background:#e2e8f0;"><th style="padding:6px 8px;border:1px solid #94a3b8;text-align:left;">Sistema Verificado</th><th style="padding:6px 8px;border:1px solid #94a3b8;">Resultado</th></tr></thead>
+        <tbody>${sistemasHtml}</tbody>
+      </table>
+      <div style="margin-top:42px;text-align:center;">
+        <div style="display:inline-block;border-top:1px solid #0f172a;padding-top:6px;min-width:260px;">
+          <strong>${cert.nombre_firmante}</strong><br>${cert.cargo_firmante}${cert.rut_firmante ? ' · RUT ' + cert.rut_firmante : ''}
+        </div>
+      </div>
+    </body></html>`;
   }
 }
 

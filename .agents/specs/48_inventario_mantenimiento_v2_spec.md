@@ -588,3 +588,19 @@ Para migrar la planilla `Inventario actualizado de bodega al 08-07-2026.xlsx` (2
 
 > *Especificación canónica aprobada y sincronizada con la Maqueta Web `maqueta_inventario_gsp.html` en conformidad con la Constitución Spec-Driven de Grúas San Pablo.*  
 > *Sustituye en su totalidad las versiones previas de Spec 48, Spec 17 y Spec 18.*
+
+
+---
+
+## Actualización v3.1 (2026-12-10): Flujo Real de Rebajas Físicas, Invariantes de Kardex y Trazabilidad Inmutable (`BOD-01`, `BOD-02`, `BOD-06`)
+- **Endpoints Oficiales:**
+  - `POST /api/inventario/bajas`: Descuenta atómicamente `tinv_stock` (`estado_stock = 'LIBRE'`) e inserta asiento inmutable en `tinv_movimiento` (`tipo_movimiento = 'BAJA_INVENTARIO'`, `documento_tipo = 'ACTA_BAJA'`, `documento_folio = 'BAJA-YYMM-XXXX'`), registrando `id_usuario`, `usuario_registro`, `cantidad` (negativa), `fecha_movimiento`, `motivo_baja` (`DANO_OPERACIONAL`, `VENCIMIENTO`, `OBSOLESCENCIA`, `MERMA_EXTRAVIO`, `CONSUMO_INTERNO_TALLER`, `AJUSTE_DIFERENCIA`) y `observaciones`.
+  - `GET /api/inventario/bajas`: Lista la bitácora real desde `tinv_movimiento` con `JOIN tinv_producto`, `JOIN tinv_ubicacion` y `LEFT JOIN tsec_users`.
+  - `GET /api/inventario/ubicaciones`: Debe proyectar tanto `u.id_ubicacion AS id` como `u.id_ubicacion` explícito para compatibilidad transversal con Maestro, Recepciones y Devoluciones.
+- **Invariantes Duras de `tinv_movimiento` y Auth:**
+  - El `CHECK` `tinv_movimiento_tipo_movimiento_check` abarca la totalidad de tipos canónicos: `('RECEPCION_COMPRA', 'CARGA_INICIAL', 'SALIDA_OT', 'DEVOLUCION_OT', 'TRASPASO_SALIDA', 'TRASPASO_ENTRADA', 'SALIDA_TRASPASO', 'ENTRADA_TRASPASO', 'AJUSTE_CONTEO', 'BAJA_OBSOLESCENCIA', 'BAJA_INVENTARIO', 'REVERSO', 'INGRESO', 'EGRESO')`.
+  - Toda salida (`SALIDA_OT`, `BAJA_INVENTARIO`, `SALIDA_TRASPASO`, `TRASPASO_SALIDA`) se registra obligatoriamente con `cantidad < 0` (`-Math.abs(cant)`), columna `observaciones` y `documento_folio` con el `numero_ot` real de la OT.
+  - Si una petición a `/api/inventario` incluye `Authorization: Bearer <token>` expirado o inválido, el middleware responde `401 Unauthorized` (prohibido degradar un token vencido a `fallbackUser` para no falsear `id_usuario` en auditoría).
+- **UI Homologada (`ExistenciasYBajasView.vue`, `BodegasView.vue`, `ProductosView.vue`, `ProcesosInventarioView.vue`, `TraspasosTrasladosView.vue`):**
+  - Buscador predictivo por SKU/nombre/casillero tanto en Rebaja Física (`ExistenciasYBajasView.vue` indexado por `id_stock`) como en Traspasos (`TraspasosTrasladosView.vue` usando `apiAxios`), y Bitácora de Bajas con etiquetas legibles, buscador y filtro de fechas.
+  - Expediente Kardex completo sin truncamiento a 30 filas en `ProductosView.vue`, `BodegasView.vue` y `ProcesosInventarioView.vue` (con reverso conectado a `POST /api/inventario/kardex/:id/reversar`).

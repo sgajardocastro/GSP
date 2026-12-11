@@ -153,3 +153,10 @@ Se incorporan parámetros ergonómicos industriales diseñados específicamente 
 
 ## 6. Actualización v1.1 (REQ-1075 / 26-Oct-2026): Compactación de Impresión de Pauta OTM a 1 Sola Página A4
 - **Regla de Impresión A4 (`#printable-pauta-ot` en `MantenimientoView.vue`):** Se elimina el salto de página forzado (`page-break-before: always`) y se compactan márgenes (`@page { size: A4 portrait; margin: 7mm; }`), cabecera corporativa, grilla de triple medidor (Inicio / Término), tabla de pauta de actividades y checklists, líneas de hallazgos/observaciones en terreno, tabla de repuestos y bloque de doble firma de conformidad para que la Orden de Trabajo impresa quepa íntegramente en **1 sola hoja A4**.
+
+
+---
+
+## 7. Actualización v1.2 (2026-12-10): Observación de Asignación / Instrucciones Técnicas en OT PDF Impresa (`TAL-06`)
+- **Regla de Impresión (`#printable-pauta-ot` en `MantenimientoView.vue`):** La ficha impresa A4 debe renderizar obligatoriamente un bloque destacado con `selectedOt.ot?.observaciones` bajo el título **`Observación de Asignación / Instrucciones Técnicas del Jefe de Taller`**, inmediatamente debajo de la ficha de equipo y falla reportada.
+- **Edición en OT Activa:** Se habilita `PUT /api/mantenimiento/ots/:id/observaciones` para actualizar instrucciones técnicas mientras la OT no esté `CERRADA` ni `ANULADA`.

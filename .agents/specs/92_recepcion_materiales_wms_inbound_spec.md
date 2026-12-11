@@ -134,3 +134,10 @@ Al confirmarse con éxito la entrada en base de datos:
 ## 6. Actualización v1.1 (REQ-1075 / 26-Oct-2026): Buscador Predictivo en Paso 3 y Claridad Compra en Terreno (Paso 1)
 - **Paso 1 (Claridad de Compra en Terreno / Proveedor Directo):** El botón de alternancia para compras directas en terreno sin Orden de Compra se rotula explícitamente como **`Compra en Terreno / Proveedor Directo`** y el selector de proveedor permite **`+ Nuevo Proveedor Rápido (Terreno)`** en modal inline.
 - **Paso 3 (Buscador Predictivo del Catálogo WMS):** En cada línea de recepción se reemplaza el `<select>` estático por un buscador predictivo en tiempo real (`filtrarCatalogoLinea`, `seleccionarProductoCatalogo`, `limpiarProductoLinea`) que filtra los 2.854 ítems por nombre, código SKU o familia, mostrando unidad, stock actual y PMP vigente, con botón **`[Cambiar]`** para rectificar el ítem seleccionado.
+
+
+---
+
+## 7. Actualización v1.2 (2026-12-10): Trazabilidad Completa en Compras y Recepciones (`BOD-05`)
+- **Columnas Persistidas en `tinv_recepcion` y `tinv_movimiento`:** `id_oc`, `id_proveedor`, `rut_proveedor`, `proveedor_nombre`, `numero_factura`, `numero_guia`, `fecha_documento` y `costo_unitario_compra` (valor unitario neto exacto del momento de la compra, separado de `costo_unitario_pmp`).
+- **UI (`RecepcionMaterialesView.vue`):** Autocompletado de proveedor conectado a `tcmp_proveedor`, envío explícito de `numero_factura`, `numero_guia` y `fecha_documento` en `POST /api/inventario/recepciones`, y columnas en Pestaña *Historial de Entradas* para `Proveedor`, `N° Factura / Guía / OC`, `Fecha Compra`, `Valor Unit. Compra` y `PMP Resultante`.

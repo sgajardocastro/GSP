@@ -785,6 +785,126 @@ class MantenimientoController {
       return res.status(500).json({ success: false, error: err.message });
     }
   }
+
+  // =========================================================================
+  // 14. MEJORAS TALLER: EDICIÓN ÍTEMS, REASIGNACIÓN, MEDIDORES & CERTIFICADOS
+  // =========================================================================
+
+  async actualizarObservacionesOt(req, res) {
+    try {
+      const data = await mantenimientoModel.actualizarObservacionesOt(req.params.id, req.body?.observaciones || '');
+      return res.status(200).json({ success: true, data });
+    } catch (err) {
+      return res.status(err.statusCode || 500).json({ success: false, error: err.message });
+    }
+  }
+
+  async reasignarMecanicoOt(req, res) {
+    try {
+      const user = req.user || { id_user: 1 };
+      const data = await mantenimientoModel.reasignarMecanicoOt(req.params.id, req.body || {}, user);
+      return res.status(200).json({ success: true, data, message: 'Mecánico reasignado con registro en bitácora.' });
+    } catch (err) {
+      return res.status(err.statusCode || 500).json({ success: false, error: err.message });
+    }
+  }
+
+  async editarActividad(req, res) {
+    try {
+      const data = await mantenimientoModel.editarActividad(req.params.idActividad, req.body || {});
+      return res.status(200).json({ success: true, data });
+    } catch (err) {
+      return res.status(err.statusCode || 500).json({ success: false, error: err.message });
+    }
+  }
+
+  async editarMaterial(req, res) {
+    try {
+      const user = req.user || { id_user: 1 };
+      const data = await mantenimientoModel.editarMaterial(req.params.idRepuesto, req.body || {}, user);
+      return res.status(200).json({ success: true, data });
+    } catch (err) {
+      return res.status(err.statusCode || 500).json({ success: false, error: err.message });
+    }
+  }
+
+  async editarHh(req, res) {
+    try {
+      const data = await mantenimientoModel.editarHh(req.params.idHh, req.body || {});
+      return res.status(200).json({ success: true, data });
+    } catch (err) {
+      return res.status(err.statusCode || 500).json({ success: false, error: err.message });
+    }
+  }
+
+  async editarServicioExt(req, res) {
+    try {
+      const data = await mantenimientoModel.editarServicioExt(req.params.idServicioExt, req.body || {});
+      return res.status(200).json({ success: true, data });
+    } catch (err) {
+      return res.status(err.statusCode || 500).json({ success: false, error: err.message });
+    }
+  }
+
+  async actualizarMedidoresEquipoManual(req, res) {
+    try {
+      const user = req.user || { id_user: 1 };
+      const data = await mantenimientoModel.actualizarMedidoresEquipoManual(req.params.id, req.body || {}, user);
+      return res.status(200).json({ success: true, data, message: 'Medidores del equipo actualizados y propagados en BD.' });
+    } catch (err) {
+      return res.status(err.statusCode || 500).json({ success: false, code: err.code || null, error: err.message });
+    }
+  }
+
+  async getHistorialMedidoresEquipo(req, res) {
+    try {
+      const data = await mantenimientoModel.getHistorialMedidoresEquipo(req.params.id);
+      return res.status(200).json({ success: true, count: data.length, data });
+    } catch (err) {
+      return res.status(500).json({ success: false, error: err.message });
+    }
+  }
+
+  async getPreviewCertificadoOperabilidad(req, res) {
+    try {
+      const empresaId = this._getEmpresaId(req);
+      const data = await mantenimientoModel.getPreviewCertificadoOperabilidad(req.params.id, empresaId);
+      if (!data) return res.status(404).json({ success: false, error: 'Equipo no encontrado.' });
+      return res.status(200).json({ success: true, data });
+    } catch (err) {
+      return res.status(500).json({ success: false, error: err.message });
+    }
+  }
+
+  async getCertificadosOperabilidad(req, res) {
+    try {
+      const data = await mantenimientoModel.getCertificadosOperabilidad(req.params.id);
+      return res.status(200).json({ success: true, count: data.length, data });
+    } catch (err) {
+      return res.status(500).json({ success: false, error: err.message });
+    }
+  }
+
+  async emitirCertificadoOperabilidad(req, res) {
+    try {
+      const user = req.user || { id_user: 1, id_empresa: 9 };
+      const data = await mantenimientoModel.emitirCertificadoOperabilidad(req.params.id, req.body || {}, user);
+      return res.status(201).json({ success: true, data, message: `Certificado ${data.folio_certificado} emitido.` });
+    } catch (err) {
+      return res.status(err.statusCode || 500).json({ success: false, error: err.message });
+    }
+  }
+
+  async getHtmlPrintCertificadoOperabilidad(req, res) {
+    try {
+      const html = await mantenimientoModel.getHtmlPrintCertificadoOperabilidad(req.params.idCert);
+      if (!html) return res.status(404).send('<h3>Certificado no encontrado</h3>');
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      return res.status(200).send(html);
+    } catch (err) {
+      return res.status(500).send(`<pre>${err.message}</pre>`);
+    }
+  }
 }
 
 module.exports = new MantenimientoController();

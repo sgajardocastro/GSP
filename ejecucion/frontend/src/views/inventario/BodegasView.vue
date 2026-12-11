@@ -662,10 +662,12 @@
                   <tr class="bg-slate-950 text-slate-400 border-b border-slate-800 font-mono text-[11px] uppercase">
                     <th class="p-3">Fecha</th>
                     <th class="p-3">Tipo Operación</th>
-                    <th class="p-3">Documento / Folio</th>
+                    <th class="p-3">Factura / Folio</th>
+                    <th class="p-3">Proveedor / Destino OT</th>
+                    <th class="p-3 text-right">Valor / PMP</th>
                     <th class="p-3 text-right">Cantidad</th>
                     <th class="p-3 text-right">Saldo</th>
-                    <th class="p-3">Observaciones</th>
+                    <th class="p-3">Usuario &amp; Observaciones</th>
                   </tr>
                 </thead>
                 <tbody class="divide-y divide-slate-800/80 font-mono">
@@ -677,21 +679,33 @@
                       <span 
                         :class="[
                           'px-2 py-0.5 rounded text-[10px] font-bold uppercase',
-                          k.tipo_movimiento?.includes('RECEPCION') || k.tipo_movimiento?.includes('ENTRADA') ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' :
+                          Number(k.cantidad) >= 0 ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' :
                           k.tipo_movimiento?.includes('SALIDA') ? 'bg-amber-500/20 text-amber-400 border border-amber-500/30' :
                           k.tipo_movimiento?.includes('DEVOLUCION') ? 'bg-blue-500/20 text-blue-400 border border-blue-500/30' :
-                          'bg-slate-800 text-slate-300'
+                          'bg-rose-500/20 text-rose-400 border border-rose-500/30'
                         ]"
                       >
                         {{ k.tipo_movimiento }}
                       </span>
                     </td>
-                    <td class="p-3 text-white font-bold">{{ k.documento_folio || k.documento_tipo || '—' }}</td>
+                    <td class="p-3 text-white font-bold">
+                      <div v-if="k.numero_factura" class="text-emerald-400 text-[11px]">FACT {{ k.numero_factura }}</div>
+                      <div>{{ k.documento_folio || k.documento_tipo || '—' }}</div>
+                    </td>
+                    <td class="p-3 font-sans text-slate-200">
+                      <div v-if="k.proveedor_nombre" class="font-bold text-white">{{ k.proveedor_nombre }}</div>
+                      <div v-else-if="k.documento_tipo === 'OT_MNT' || k.tipo_movimiento === 'SALIDA_OT'" class="font-mono text-cyan-400 font-bold">OT: {{ k.documento_folio || k.referencia }}</div>
+                      <div v-else class="text-slate-400">{{ k.motivo_baja || k.ubicacion_codigo || '—' }}</div>
+                    </td>
+                    <td class="p-3 text-right text-amber-300 font-bold">${{ Math.round(Number(k.costo_unitario_compra || k.costo_unitario_pmp || 0)).toLocaleString('es-CL') }}</td>
                     <td class="p-3 text-right font-black" :class="Number(k.cantidad) >= 0 ? 'text-emerald-400' : 'text-rose-400'">
                       {{ Number(k.cantidad) >= 0 ? '+' : '' }}{{ k.cantidad }}
                     </td>
-                    <td class="p-3 text-right text-slate-200 font-bold">{{ k.stock_posterior || k.saldo || '—' }}</td>
-                    <td class="p-3 text-slate-400 text-[11px] truncate max-w-xs">{{ k.observaciones || 'Sin observaciones' }}</td>
+                    <td class="p-3 text-right text-slate-200 font-bold">{{ k.stock_posterior ?? k.saldo ?? '—' }}</td>
+                    <td class="p-3 text-slate-300 text-[11px] font-sans max-w-xs">
+                      <div class="text-[10px] text-slate-400 font-bold">{{ k.usuario_registro || 'Sistema' }}</div>
+                      <div class="truncate" :title="k.observaciones">{{ k.observaciones || 'Sin observaciones' }}</div>
+                    </td>
                   </tr>
                 </tbody>
               </table>
@@ -765,7 +779,7 @@ const abrirExpediente = async (item) => {
   loadingKardex.value = true
   try {
     const idProd = item.id_producto || item.id
-    const res = await apiAxios.get('/inventario/kardex', { params: { id_producto: idProd, limit: 30 } })
+    const res = await apiAxios.get('/inventario/kardex', { params: { id_producto: idProd } })
     kardexExpediente.value = res.data?.data || res.data?.movimientos || []
   } catch (err) {
     console.error('Error cargando Kardex del expediente:', err)

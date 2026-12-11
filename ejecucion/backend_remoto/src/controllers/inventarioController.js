@@ -26,8 +26,9 @@ class InventarioController {
 
   async getUbicaciones(req, res) {
     try {
-      const idBodega = parseInt(req.query.id_bodega || 1, 10);
-      const ubicaciones = await inventarioModel.getUbicaciones(idBodega);
+      const empresaId = this._getEmpresaId(req);
+      const idBodega = req.query.id_bodega ? parseInt(req.query.id_bodega, 10) : null;
+      const ubicaciones = await inventarioModel.getUbicaciones(idBodega, empresaId);
       return res.status(200).json({ success: true, count: ubicaciones.length, data: ubicaciones });
     } catch (err) {
       console.error('Error en InventarioController.getUbicaciones:', err);
@@ -78,7 +79,8 @@ class InventarioController {
       if (!data.nombre) {
         return res.status(400).json({ success: false, error: 'El nombre del producto es obligatorio.' });
       }
-      const nuevoProducto = await inventarioModel.createProducto(empresaId, data);
+      const userId = this._getUserId(req);
+      const nuevoProducto = await inventarioModel.createProducto(empresaId, data, userId);
       return res.status(201).json({ success: true, data: nuevoProducto });
     } catch (err) {
       console.error('Error en InventarioController.createProducto:', err);
@@ -95,7 +97,9 @@ class InventarioController {
       const empresaId = this._getEmpresaId(req);
       const filtros = {
         estado_stock: req.query.estado_stock,
-        id_bodega: req.query.id_bodega
+        id_bodega: req.query.id_bodega,
+        id_producto: req.query.id_producto,
+        solo_con_stock: req.query.solo_con_stock
       };
       const existencias = await inventarioModel.getExistencias(empresaId, filtros);
       return res.status(200).json({ success: true, count: existencias.length, data: existencias });
@@ -251,13 +255,42 @@ class InventarioController {
       const empresaId = this._getEmpresaId(req);
       const filtros = {
         id_producto: req.query.id_producto,
-        tipo_movimiento: req.query.tipo_movimiento
+        tipo_movimiento: req.query.tipo_movimiento,
+        flujo: req.query.flujo,
+        fecha_desde: req.query.fecha_desde,
+        fecha_hasta: req.query.fecha_hasta,
+        q: req.query.q,
+        limit: req.query.limit
       };
       const movimientos = await inventarioModel.getKardexMovimientos(empresaId, filtros);
       return res.status(200).json({ success: true, count: movimientos.length, data: movimientos });
     } catch (err) {
       console.error('Error en InventarioController.getKardexMovimientos:', err);
       return res.status(500).json({ success: false, error: err.message });
+    }
+  }
+
+  async getBajas(req, res) {
+    try {
+      const empresaId = this._getEmpresaId(req);
+      const bajas = await inventarioModel.getBajas(empresaId, req.query || {});
+      return res.status(200).json({ success: true, count: bajas.length, data: bajas });
+    } catch (err) {
+      console.error('Error en InventarioController.getBajas:', err);
+      return res.status(500).json({ success: false, error: err.message });
+    }
+  }
+
+  async crearBaja(req, res) {
+    try {
+      const empresaId = this._getEmpresaId(req);
+      const userId = this._getUserId(req);
+      const result = await inventarioModel.crearBaja(empresaId, userId, req.body || {});
+      return res.status(201).json({ success: true, data: result, message: 'Rebaja de stock registrada con trazabilidad.' });
+    } catch (err) {
+      console.error('Error en InventarioController.crearBaja:', err);
+      const status = err.message && (err.message.includes('STOCK_INSUFICIENTE') || err.message.includes('OBLIGATORIO') || err.message.includes('INVALID')) ? 400 : 500;
+      return res.status(status).json({ success: false, error: err.message });
     }
   }
 

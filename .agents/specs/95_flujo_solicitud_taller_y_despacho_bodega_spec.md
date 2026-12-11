@@ -124,3 +124,15 @@ stateDiagram-v2
 ## 5. Actualización v1.1 (REQ-1075 / 26-Oct-2026): Segregación de Valorización (`$ CLP`) entre Taller y Adquisiciones/Bodega
 - **Regla de Negocio:** El personal de Mantenimiento / Taller solicita repuestos por **ítem y cantidad**, sin digitar precios ni costos unitarios manuales. La asignación de valor unitario neto (`$ CLP`) y registro de factura/OC corresponde exclusivamente a **Adquisiciones / Bodega (`adquisiciones@arriendosanpablo.cl`)** al momento de la recepción.
 - **Implementación (`MantenimientoView.vue` y `TallerOtDetalleView.vue`):** Se elimina el input manual `Costo Unitario CLP (Neto)` en el formulario de solicitud/compra de taller (Web y PWA), manteniendo `costo_unitario: 0` por defecto desde Taller y mostrando aviso informativo de valorización centralizada en Adquisiciones/Bodega.
+
+
+---
+
+## 6. Actualización v1.2 (2026-12-10): Hitos Horarios, Entregas Parciales, Reversa Íntegra y Segregación de Solicitados vs Entregados (`TAL-01`, `BOD-01`)
+- **Columnas de Trazabilidad en `tmnt_ot_repuesto`:** `fecha_solicitud`, `id_user_solicita`, `fecha_primera_entrega`, `fecha_entrega`, `id_user_entrega` y `historial_entregas` (`JSONB`).
+- **Estado `PARCIAL` y Folio Canónico:** Si `despacharLineaOt` entrega una cantidad menor a `cantidad_solicitada` (y `cerrar_saldo_pendiente !== true`), la línea pasa a `PARCIAL`, acumula `cantidad_entregada`, **preserva intacta `cantidad_solicitada`**, registra cada hito en `historial_entregas` y asienta `SALIDA_OT` negativa en `tinv_movimiento` con `documento_folio = ot.numero_ot`.
+- **Reversa Íntegra y Devoluciones:**
+  - `mantenimientoModel.eliminarMaterial`: Si `origen_insumo = 'BODEGA_WMS'` y `COALESCE(cantidad_entregada, 0) > 0` (cubre tanto `'ENTREGADO'` como `'PARCIAL'`), reintegra el stock exacto por cada casillero registrado en `historial_entregas` (o `cantidad_entregada` en `id_ubicacion` si es entrega única) y genera contra-asiento `DEVOLUCION_OT`.
+  - `inventarioModel.getConsumosOt` y `devolverOt`: Solo listan y permiten devolver líneas `origen_insumo = 'BODEGA_WMS'` con `COALESCE(cantidad_entregada, 0) > 0` (`estado IN ('ENTREGADO', 'PARCIAL', 'DEVUELTO')`), descontando simultáneamente `cantidad` y `cantidad_entregada` al devolver sobrantes.
+- **Trigger `fn_chk_cierre_ot()`:** Evalúa `COALESCE(estado, 'SOLICITADO') IN ('SOLICITADO', 'PARCIAL', 'PENDIENTE')`.
+- **UI (`MantenimientoView.vue`, `TallerOtDetalleView.vue`, `DespachoConsumoView.vue`):** `DespachoConsumoView.vue` incluye explícitamente OTs en estado `'ESPERA_REPUESTOS'` priorizando aquellas con `solicitudes_repuestos_pendientes > 0`, muestra columnas separadas `Cant. Solicitada` vs `Cant. Entregada`, saldo pendiente en modal de picking y fecha/usuario de entrega en la Bitácora de Consumos WMS.

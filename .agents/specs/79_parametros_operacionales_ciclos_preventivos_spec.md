@@ -171,3 +171,16 @@ En la pestaña **"PARÁMETROS OPERACIONALES"**, el usuario dispone de un centro 
   1. El Radar de Flota recalcula de inmediato los estados y horas faltantes al cambiar los parámetros en la UI.
   2. Los servicios nocturnos de notificación toman los valores de `tmnt_parametro` sin requerir despliegues de código ni reinicios de PM2.
   3. Todas las lecturas de horómetro capturadas en terreno por la PWA impactan en tiempo real en la consola de taller.
+
+
+---
+
+### 2.3. Pautas Preventivas por Kilometraje (`PMK10000`, `PMK20000`, `PMK40000`, `PMK80000`) — Actualización 2026-12-10 (`TAL-04`)
+- `tmnt_pauta_tarea` incorpora `nombre_pauta`, `unidad_medicion` (`'HORAS'` | `'KM'`) e `intervalo_valor`.
+- `GET /api/mantenimiento/pautas` retorna pautas agrupadas con `unidad_medicion` e `intervalo_valor`.
+- En `MantenimientoView.vue` (Modal Nueva OT), el bloque `PREVENTIVO` ofrece selector `Por Horas (Horómetro)` vs `Por Kilómetros (Odómetro)` y carga las pautas correspondientes desde BD junto con `horometro_inicio` y `odometro_inicio`.
+
+### 4.4. Actualización y Rectificación Manual de Horómetros y Km por Jefes de Taller (`TAL-05`)
+- **Tabla de Auditoría:** `tmnt_equipo_medidor_log` y columnas `fecha_ajuste_medidor_manual`, `id_user_ajuste_medidor` en `tequ_equipo`.
+- **Endpoints:** `PUT /api/mantenimiento/equipo/:id/medidores` (roles `GSP_TALLER_PROG`, `GSP_TALLER_APROB`, `ADMIN`, con motivo obligatorio y confirmación explícita si es rectificación a la baja) y `GET /api/mantenimiento/equipo/:id/medidores-log`.
+- **Propagación:** Actualiza `tequ_equipo` directamente y resguarda que `getRadarFlota` / `getHojaVidaEquipo` no sobreescriban una rectificación manual con reportes históricos previos a `fecha_ajuste_medidor_manual`.

@@ -100,6 +100,30 @@ const comprasController = {
     }
   },
 
+  async getProveedores(req, res) {
+    try {
+      const proveedores = await comprasModel.getProveedores(req.query.q || '');
+      return res.status(200).json({ success: true, count: proveedores.length, data: proveedores });
+    } catch (err) {
+      console.error('[ComprasController.getProveedores] Error:', err);
+      return res.status(500).json({ success: false, message: 'Error al listar proveedores', error: err.message });
+    }
+  },
+
+  async upsertProveedor(req, res) {
+    try {
+      const { rut_proveedor, razon_social } = req.body || {};
+      if (!rut_proveedor || !razon_social) {
+        return res.status(400).json({ success: false, message: 'RUT y Razón Social del proveedor son obligatorios' });
+      }
+      const proveedor = await comprasModel.upsertProveedor(req.body);
+      return res.status(200).json({ success: true, data: proveedor });
+    } catch (err) {
+      console.error('[ComprasController.upsertProveedor] Error:', err);
+      return res.status(500).json({ success: false, message: 'Error al guardar proveedor', error: err.message });
+    }
+  },
+
   async getOrdenes(req, res) {
     try {
       const ordenes = await comprasModel.getOrdenes(req.query || {});

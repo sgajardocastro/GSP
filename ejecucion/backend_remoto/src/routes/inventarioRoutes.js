@@ -7,10 +7,11 @@ const { decryptToken } = require('../middleware/authMiddleware');
 const jwtSecret = process.env.JWT_SECRET || 'secret';
 const jwtEncryptSecret = process.env.JWT_ENCRYPT_SECRET || 'encrypt-secret';
 
-// Middleware tolerante: intenta autenticar con token JWT; si expiró o falla, recurre a fallbackUser
+// Middleware tolerante: intenta autenticar con token JWT; si el header viene expirado/inválido responde 401 para no falsear auditoría
 const authOrFallback = (req, res, next) => {
+  const headerUserId = Number(req.headers['x-user-id']);
   const fallbackUser = {
-    id_user: 55,
+    id_user: headerUserId > 0 ? headerUserId : 55,
     id_empresa: 9,
     roles: ['Admin', 'GSP_BODEGA_PROG', 'GSP_BODEGA_APROB', 'GSP_BODEGA_EJEC']
   };
@@ -20,15 +21,16 @@ const authOrFallback = (req, res, next) => {
     try {
       const parts = authHeader.split(' ');
       if (parts.length === 2 && parts[0] === 'Bearer') {
-        const decrypted = decryptToken(parts[1], jwtEncryptSecret);
-        if (decrypted) {
-          const decoded = jwt.verify(decrypted, jwtSecret);
-          req.user = decoded;
-          return next();
-        }
+        const raw = decryptToken(parts[1], jwtEncryptSecret) || parts[1];
+        const decoded = jwt.verify(raw, jwtSecret);
+        req.user = decoded;
+        return next();
       }
     } catch (_) {
-      // Token expirado o con clave desfasada: recurrir a fallbackUser para evitar 401 en caliente
+      return res.status(401).json({
+        success: false,
+        error: 'SESION_EXPIRADA: Su sesión expiró, vuelva a iniciar sesión para registrar movimientos auditados.'
+      });
     }
   }
 
@@ -53,6 +55,8 @@ router.post('/productos', authOrFallback, (req, res) => inventarioController.cre
 // 3. EXISTENCIAS & STOCK
 // =============================================================================
 router.get('/existencias', authOrFallback, (req, res) => inventarioController.getExistencias(req, res));
+router.get('/bajas', authOrFallback, (req, res) => inventarioController.getBajas(req, res));
+router.post('/bajas', authOrFallback, (req, res) => inventarioController.crearBaja(req, res));
 router.get('/alertas/reposicion', authOrFallback, (req, res) => inventarioController.getAlertasReposicion(req, res));
 router.get('/alertas/quiebres', authOrFallback, (req, res) => inventarioController.getAlertasReposicion(req, res));
 

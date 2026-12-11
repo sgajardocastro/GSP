@@ -474,14 +474,20 @@
               <div class="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
                 <div class="sm:col-span-6 space-y-1">
                   <label class="text-[10px] text-slate-400 font-bold uppercase">Repuesto con Stock en Origen *</label>
+                  <input
+                    v-model="searchSkuTraspaso"
+                    type="text"
+                    placeholder="Buscar SKU, nombre o casillero..."
+                    class="w-full bg-slate-900 border border-slate-700 rounded-xl p-2 text-xs text-white focus:outline-none focus:border-amber-500 font-mono mb-1"
+                  />
                   <select
                     v-model="lineaNueva.itemStock"
                     @change="alSeleccionarProductoParaTrp"
                     class="w-full bg-slate-900 border border-slate-700 rounded-xl p-2 text-xs text-white focus:outline-none focus:border-amber-500"
                   >
-                    <option :value="null" disabled>Seleccione repuesto con stock...</option>
+                    <option :value="null" disabled>Seleccione repuesto con stock ({{ stockDisponibleOrigenFiltrado.length }})...</option>
                     <option
-                      v-for="stk in stockDisponibleOrigen"
+                      v-for="stk in stockDisponibleOrigenFiltrado"
                       :key="stk.id"
                       :value="stk"
                     >
@@ -695,7 +701,7 @@
 
 <script setup>
 import { ref, computed, onMounted } from 'vue'
-import axios from 'axios'
+import apiAxios from '../../services/api'
 import {
   Truck,
   Plus,
@@ -712,11 +718,8 @@ import {
   User
 } from 'lucide-vue-next'
 
-// Instancia Axios conectada al endpoint DEV oficial
-const api = axios.create({
-  baseURL: '/lg-gsp-dev/api',
-  timeout: 15000
-})
+// Instancia Axios oficial multi-entorno con interceptor JWT
+const api = apiAxios
 
 // Estados principales
 const loading = ref(false)
@@ -831,11 +834,21 @@ const bodegasDestinoDisponibles = computed(() => {
   return bodegas.value.filter(b => Number(b.id) !== Number(formTrp.value.id_bodega_origen))
 })
 
+const searchSkuTraspaso = ref('')
 const stockDisponibleOrigen = computed(() => {
   if (!formTrp.value.id_bodega_origen) return []
   return existenciasGenerales.value.filter(e => {
     return Number(e.id_bodega) === Number(formTrp.value.id_bodega_origen) && Number(e.cantidad_fisica) > 0
   })
+})
+const stockDisponibleOrigenFiltrado = computed(() => {
+  const q = searchSkuTraspaso.value.trim().toLowerCase()
+  if (!q) return stockDisponibleOrigen.value
+  return stockDisponibleOrigen.value.filter(e =>
+    (e.sku && e.sku.toLowerCase().includes(q)) ||
+    (e.producto_nombre && e.producto_nombre.toLowerCase().includes(q)) ||
+    (e.ubicacion_codigo && e.ubicacion_codigo.toLowerCase().includes(q))
+  )
 })
 
 const totalLineasTemp = computed(() => {

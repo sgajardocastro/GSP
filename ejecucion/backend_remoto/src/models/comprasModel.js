@@ -441,6 +441,85 @@ class ComprasModel {
     return rows[0];
   }
 
+  async getProveedores(q = '') {
+    const query = String(q || '').trim();
+    if (!query) {
+      const { rows } = await this.pool.query(`
+        SELECT * FROM tcmp_proveedor
+        WHERE activo = true
+        ORDER BY ultima_compra_at DESC NULLS LAST, razon_social ASC
+        LIMIT 200;
+      `);
+      return rows;
+    }
+    const qNorm = query.replace(/[^0-9kK]/g, '').toUpperCase();
+    const { rows } = await this.pool.query(`
+      SELECT * FROM tcmp_proveedor
+      WHERE activo = true
+        AND (
+          razon_social ILIKE $1
+          OR rut_proveedor ILIKE $1
+          OR ($2 <> '' AND rut_normalizado ILIKE $3)
+        )
+      ORDER BY ultima_compra_at DESC NULLS LAST, razon_social ASC
+      LIMIT 50;
+    `, [`%${query}%`, qNorm, `%${qNorm}%`]);
+    return rows;
+  }
+
+  async upsertProveedor(data = {}, client = this.pool) {
+    const razonSocial = String(data.razon_social || data.razon_social_proveedor || data.proveedor_o_origen || '').trim();
+    if (!razonSocial || ['PROVEEDOR GENERAL', 'INGRESO DIRECTO MAESTRO'].includes(razonSocial.toUpperCase())) {
+      return null;
+    }
+    const rutRawInput = String(data.rut_proveedor || '').trim();
+    const esPlaceholder = ['76.000.000-0', '760000000', '76.540.320-1', '765403201'].includes(rutRawInput);
+    const rutLimpio = esPlaceholder ? '' : rutRawInput.replace(/[^0-9kK]/g, '').toUpperCase();
+
+    let rutGuardar = 'SIN-RUT';
+    let rutNorm = '';
+    if (rutLimpio.length >= 7) {
+      rutGuardar = rutRawInput;
+      rutNorm = rutLimpio.slice(0, 20);
+    } else {
+      const slugNombre = razonSocial.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
+      if (slugNombre.length < 3) return null;
+      rutNorm = `SR_${slugNombre}`.slice(0, 20);
+    }
+
+    const { rows } = await client.query(`
+      INSERT INTO tcmp_proveedor (
+        id_empresa, rut_proveedor, rut_normalizado, razon_social,
+        giro, contacto_nombre, email, telefono, direccion,
+        condicion_pago_default, ultima_compra_at
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW())
+      ON CONFLICT (rut_normalizado) DO UPDATE SET
+        rut_proveedor = CASE WHEN EXCLUDED.rut_proveedor <> 'SIN-RUT' THEN EXCLUDED.rut_proveedor ELSE tcmp_proveedor.rut_proveedor END,
+        razon_social = EXCLUDED.razon_social,
+        giro = COALESCE(NULLIF(EXCLUDED.giro, ''), tcmp_proveedor.giro),
+        contacto_nombre = COALESCE(NULLIF(EXCLUDED.contacto_nombre, ''), tcmp_proveedor.contacto_nombre),
+        email = COALESCE(NULLIF(EXCLUDED.email, ''), tcmp_proveedor.email),
+        telefono = COALESCE(NULLIF(EXCLUDED.telefono, ''), tcmp_proveedor.telefono),
+        direccion = COALESCE(NULLIF(EXCLUDED.direccion, ''), tcmp_proveedor.direccion),
+        condicion_pago_default = COALESCE(NULLIF(EXCLUDED.condicion_pago_default, ''), tcmp_proveedor.condicion_pago_default),
+        ultima_compra_at = NOW(),
+        updated_at = NOW()
+      RETURNING *;
+    `, [
+      Number(data.id_empresa || 9),
+      rutGuardar,
+      rutNorm,
+      razonSocial,
+      data.giro || data.giro_proveedor || null,
+      data.contacto_nombre || data.contacto_proveedor || null,
+      data.email || data.email_proveedor || null,
+      data.telefono || data.telefono_proveedor || null,
+      data.direccion || null,
+      data.condicion_pago_default || data.condicion_pago || 'Crédito 30 días'
+    ]);
+    return rows[0] || null;
+  }
+
   async getOrdenes(filtros = {}) {
     await this.sincronizarEstadosTokensOC();
 
@@ -624,6 +703,20 @@ class ComprasModel {
       const idUsuarioEmite = Number(data.id_usuario_emite || user.id_user || 55);
       const nombreEmite = data.nombre_emite || user.nombre || 'Eduardo (Adquisiciones GSP)';
 
+      // Memorizar proveedor automáticamente en tcmp_proveedor
+      const proveedorMemorizado = await this.upsertProveedor({
+        id_empresa: idEmpresa,
+        rut_proveedor: data.rut_proveedor,
+        razon_social_proveedor: data.razon_social_proveedor,
+        contacto_proveedor: data.contacto_proveedor,
+        email_proveedor: data.email_proveedor,
+        telefono_proveedor: data.telefono_proveedor,
+        condicion_pago: data.condicion_pago
+      }, client);
+      const idProveedorResuelto = data.id_empresa_proveedor
+        ? Number(data.id_empresa_proveedor)
+        : (proveedorMemorizado?.id_proveedor || null);
+
       const insOcRes = await client.query(`
         INSERT INTO tcmp_orden_compra (
           folio_oc,
@@ -662,7 +755,7 @@ class ComprasModel {
         data.id_proyecto ? Number(data.id_proyecto) : null,
         data.id_ot_mantenimiento ? Number(data.id_ot_mantenimiento) : null,
         data.rubro_its || 'GASTO_EXTRA',
-        data.id_empresa_proveedor ? Number(data.id_empresa_proveedor) : null,
+        idProveedorResuelto,
         (data.rut_proveedor || '76.000.000-0').trim(),
         (data.razon_social_proveedor || 'Proveedor por Definir').trim(),
         data.contacto_proveedor || null,
