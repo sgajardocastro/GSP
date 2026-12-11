@@ -924,7 +924,7 @@ class MantenimientoController {
       if (!userJwt) {
         return res.status(401).json({ success: false, error: 'Token JWT válido requerido para emitir constancias.' });
       }
-      const roles = userJwt.roles_names || [];
+      const roles = userJwt.rolesNames || userJwt.roles_names || userJwt.roles || [];
       if (!roles.some(r => ROLES_AUTORIZADOS_CERTIFICADO.has(String(r).toUpperCase()))) {
         return res.status(403).json({
           success: false,
@@ -953,7 +953,7 @@ class MantenimientoController {
       if (!userJwt) {
         return res.status(401).json({ success: false, error: 'Token JWT válido requerido.' });
       }
-      const roles = userJwt.roles_names || [];
+      const roles = userJwt.rolesNames || userJwt.roles_names || userJwt.roles || [];
       if (!roles.some(r => ROLES_AUTORIZADOS_CERTIFICADO.has(String(r).toUpperCase()))) {
         return res.status(403).json({
           success: false,

@@ -31,7 +31,7 @@ const DEFAULT_EMISOR_CONFIG = {
 };
 
 function esc(val) {
-  return String(val ?? '')
+  return String(val !== null && val !== undefined ? val : '')
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
@@ -604,7 +604,7 @@ async function generarYGuardarPdfCertificado(certRow, user = {}, dbConn = pool) 
     nameOrig,
     fileNameInterno,
     path_relativo,
-    user?.id_user || cert.id_user_emite || null,
+    user && user.id_user ? user.id_user : cert.id_user_emite || null,
     'EMITIDO'
   );
 
