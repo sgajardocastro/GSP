@@ -22,6 +22,7 @@ function decryptToken(encryptedToken, secret) {
 // Middleware de resolución de identidad real (JWT + Header X-User-Id + Payload) sin usuario fijo en duro
 const authOrFallback = async (req, res, next) => {
   let resolvedUser = null;
+  let jwtVerified = false;
 
   const authHeader = req.headers['authorization'];
   if (authHeader) {
@@ -31,8 +32,10 @@ const authOrFallback = async (req, res, next) => {
         const decrypted = decryptToken(parts[1], jwtEncryptSecret) || parts[1];
         try {
           resolvedUser = jwt.verify(decrypted, jwtSecret);
+          jwtVerified = Boolean(resolvedUser && resolvedUser.id_user);
         } catch (_) {
           resolvedUser = jwt.decode(decrypted) || null;
+          jwtVerified = false;
         }
       }
     } catch (_) {
@@ -42,10 +45,10 @@ const authOrFallback = async (req, res, next) => {
 
   // Si viene X-User-Id de la sesión activa o id_user_creador/id_user explícito en el body, priorizar cuando no hay token o difiere
   const explicitUserId = Number(
-    req.body?.id_user_creador ||
-    req.body?.id_user ||
+    (req.body && req.body.id_user_creador) ||
+    (req.body && req.body.id_user) ||
     req.headers['x-user-id'] ||
-    req.query?.id_user ||
+    (req.query && req.query.id_user) ||
     0
   );
 
@@ -53,8 +56,9 @@ const authOrFallback = async (req, res, next) => {
     resolvedUser = {
       ...(resolvedUser || {}),
       id_user: explicitUserId,
-      id_empresa: resolvedUser?.id_empresa || 9
+      id_empresa: (resolvedUser && resolvedUser.id_empresa) || 9
     };
+    jwtVerified = false;
   }
 
   if (resolvedUser && resolvedUser.id_user) {
@@ -76,14 +80,15 @@ const authOrFallback = async (req, res, next) => {
     } catch (_) {
       resolvedUser.roles = resolvedUser.roles || [];
     }
-    req.user = { ...resolvedUser, id_empresa: resolvedUser.id_empresa || 9 };
+    req.user = { ...resolvedUser, id_empresa: resolvedUser.id_empresa || 9, _jwtVerified: jwtVerified };
     return next();
   }
 
   req.user = {
-    id_user: req.body?.id_tecnico_responsable ? Number(req.body.id_tecnico_responsable) : null,
+    id_user: (req.body && req.body.id_tecnico_responsable) ? Number(req.body.id_tecnico_responsable) : null,
     id_empresa: 9,
-    roles: ['GSP_TALLER_EJEC']
+    roles: ['GSP_TALLER_EJEC'],
+    _jwtVerified: false
   };
   next();
 };

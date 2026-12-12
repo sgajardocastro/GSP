@@ -2,6 +2,48 @@
 
 Este archivo contiene el historial detallado de versiones y mejoras liberadas en los ambientes del Ecosistema GSP (Web, PWA y Backend).
 
+## [Portal Web GSP y Backend API] - Versión `2.0.44` (Frontend) / `2.0.46` (Backend) (DEV) - Fix Mantenimiento 2: Certificados de Operatividad y Mantenimiento (`TAL-03` / `DEV-20`) (`SPEC-67 §19`)
+- **Ambiente:** `dev` (SOLO DEV — rama `dev`)
+- **Fecha:** 2026-12-12
+- **Ruta de Despliegue:** `/var/www/html/lg-gsp-dev`, `/home/nodeadmin/proyectos/lean-services-gsp` (PM2 ID 10) y esquema PostgreSQL `sch_leangsp`
+- **Requerimiento Backlog:** `REQ-1250` (`TAL-03` / `DEV-20`) — Remediación estructural del error `401` ("Token JWT válido requerido para emitir constancias.") al emitir constancias en DEV.
+- **Especificación Técnica:**
+  - **[Spec Maestra (`.agents/specs/67_mantenimiento_enterprise_spec.md` §19.4 & §19.5)]**: Contrato de verificación JWT estricta (`_jwtVerified`), códigos diagnósticos `401` y aislamiento de sesión por ambiente.
+  - **[Backend (`authMiddleware.js`, `mantenimientoRoutes.js`, `mantenimientoController.js`, `certificadoOperatividadPdfService.js`)]**: Endurecimiento de `verificarUsuarioJwtRequest` (sin aceptar `jwt.decode` ni `x-user-id` de `authOrFallback`), compatibilidad Node 14/16 sin `?.`/`??`, códigos `TOKEN_FALTANTE` / `TOKEN_NO_DESCIFRABLE` / `TOKEN_EXPIRADO` / `TOKEN_FIRMA_INVALIDA` / `USUARIO_INACTIVO` / `USUARIO_NO_EXISTE`, y sincronización completa de `9e24fcd` en `PM2 ID 10`.
+  - **[Frontend (`authSession.js`, `useAuth.js`, `api.js`, `router/index.js`, `Sidebar.vue`, `Enrolamiento.vue`, `ModalEmitirConstanciaEquipo.vue`)]**: Aislamiento de claves `localStorage` por ambiente (`dev`/`qa`/`prod`) para evitar colisión de tokens entre `/lg-gsp-prod` y `/lg-gsp-dev`, interceptor HTTP `401` (excluyendo `PIN_INVALIDO`) y botón `"Renovar Sesión"` en el modal de constancias.
+
+## [Portal Web GSP, PWA y Backend API] - Versión `2.0.44` (Frontend) / `2.0.15` (PWA) / `2.0.46` (Backend) (DEV) - Fix Mantenimiento 1: Taller OTs (`TAL-01` y `TAL-05`) (`SPEC-67 §20`)
+- **Ambiente:** `dev` (SOLO DEV — rama `dev`)
+- **Fecha:** 2026-12-12
+- **Requerimiento Backlog:** `REQ-1249` — Corrección estructural de buscador de repuestos WMS desde OT de Taller (`TAL-01`) y corrección de km/horómetro por un valor más bajo (`TAL-05`).
+- **Especificación Técnica:**
+  - **[Spec Maestra (`.agents/specs/67_mantenimiento_enterprise_spec.md` §20)]**: Contrato E2E de 5 eslabones para `TAL-01` y `TAL-05`.
+  - **[BD (`ejecucion/bd/20261212_req1249_fix_taller_tal01_tal05_dev.sql`)]**: Aseguramiento idempotente de `tequ_equipo.fecha_ajuste_medidor_manual`, `id_user_ajuste_medidor`, tabla `tmnt_equipo_medidor_log` y permisos `GRANT` en `sch_leangsp`.
+  - **[Backend (`inventarioRoutes.js`, `inventarioController.js`, `inventarioModel.js`, `mantenimientoModel.js`, `mantenimientoController.js`)]**: Fallback JWT tolerante en `GET /inventario/*` con `id_empresa = 9`, búsqueda tokenizada multi-palabra en `getProductos`, corrección de `actualizarMedidoresEquipoManual` (remoción de `updated_at` inexistente, validación `>= 0`) y soporte de rectificación a la baja con motivo + confirmación en `actualizarMedidoresInicio`.
+  - **[Frontend Web & PWA (`MantenimientoView.vue`, `HojaVidaEquipoView.vue`, `TallerOtDetalleView.vue`)]**: Precarga de catálogo WMS en modal de repuestos, estado vacío/error explícito, lectura actual en BD y confirmación obligatoria al rectificar km/horómetro a la baja en Radar, Hoja de Vida y Medidores de Entrada OT.
+
+## [Portal Web GSP y Backend API] - Versión `2.0.42` (Frontend) / `2.0.44` (Backend) (DEV) - Fix Mantenimiento 3: Despacho de Solicitudes de Taller (`BOD-01`) y Datos Completos de Facturación de Proveedores en Compras/OC (`BOD-03`) (`SPEC-095 §7`, `SPEC-087 §4.3.2`)
+- **Ambiente:** `dev` (SOLO DEV — rama `dev`)
+- **Fecha de Despliegue:** 2026-12-12
+- **Ruta de Despliegue:** `/var/www/html/lg-gsp-dev`, `/home/nodeadmin/proyectos/lean-services-gsp` (PM2 ID 10) y esquema PostgreSQL `sch_leangsp`
+- **Requerimiento Backlog:** `REQ-1251` — Fix Mantenimiento 3: Bodega y Adquisiciones (`BOD-01` y `BOD-03`, observaciones Alfonso Porperello)
+- **Especificación Técnica:**
+  - **[Specs Maestras (`.agents/specs/95_flujo_solicitud_taller_y_despacho_bodega_spec.md` §7, `87_requerimientos_internos_aprobador_movil_gerencia_y_compras_spec.md` §4.3.2)]**: Invariantes de despacho WMS para solicitudes de taller y contrato de 5 eslabones E2E de facturación de proveedores.
+  - **[BD DEV (`ejecucion/bd/20261212_req1251_bod01_bod03_proveedores_facturacion_dev.sql`)]**: Ampliación idempotente de `tcmp_proveedor` y `tcmp_orden_compra` en `sch_leangsp` con backfill histórico de giro, dirección, comuna, ciudad y email de facturación.
+  - **[Backend (`inventarioModel.js`, `comprasModel.js`, `comprasController.js`, `comprasRoutes.js`)]**: Remediación de `despacharLineaOt` habilitando rebaja/despacho total o parcial de ítems solicitados desde Taller (`SOLICITADO`/`PARCIAL`); persistencia/enriquecimiento de datos de facturación en proveedores y OCs, endpoint `PUT /api/compras/proveedores/:id_proveedor` e impresión en documento A4 oficial (`html-print`).
+  - **[Frontend (`ComprasOcView.vue`, `DespachoConsumoView.vue`, `RecepcionMaterialesView.vue`, `AprobacionGerenciaView.vue`)]**: Modal Directorio de Proveedores (alta/edición), campos completos de facturación y autocompletado en emisión de OC y recepción directa, exportación CSV Laudus enriquecida y badge de solicitudes de taller pendientes en Despacho a OT.
+
+## [Portal Web GSP y Backend API] - Versión `2.0.41` (Frontend) / `2.0.43` (Backend) (DEV) - DEV-23: Respeto Determinista de `cantidad × tarifa` en Edición Manual de Líneas Horarias Mínimas (`SPEC-038 §12 INV-EDP-22`)
+- **Ambiente:** `dev` (SOLO DEV — rama `dev`)
+- **Fecha:** 2026-12-11
+- **Requerimiento Backlog:** `REQ-1246` (`DEV-23`) — Corrección Doble Equipo / subtotal duplicado en `Horas Diarias Minima` y `Horas Mes Minimas`. Caso testigo `LDS-2612-00004` (`EDP-199-01`).
+- **Especificación Técnica:**
+  - **[Spec Maestra (`.agents/specs/38_liquidacion_edp_y_facturacion_spec.md` §12 `INV-EDP-22`)]**: En edición manual toda unidad horaria (`HORA`/`HRS`, incluidas mínimas diarias y mensuales) calcula `Math.round(cantidad × valorUnitario)`; excluye `TRASLADO`, `FLETE`, `FIJO`, `ALZADA`, `MENSUAL` y `DIARIO` puro.
+  - **[Frontend (`ModalCaratulaEDP.vue`)]**: `calcularSubtotalLinea` prioriza la regla de edición manual antes del bloque `DIARIO`/`DIA` y del fallback de horas facturables; el input de `unidad` invoca `marcarTarifaEditada`.
+  - **[Backend (`estadoPagoController.js` — `guardarEdicionManualEdp`)]**: `esHoraDirecta` reconoce `HRS` y las unidades mínimas; recalcula `cantidad × precio_unitario` de forma determinista para `tedp_estado_pago_detalle` y totales de `tedp_estado_pago`.
+  - **[PDF (`edpPdfService.js`)]**: `esUnidadHora` reconoce `HRS`, imprimiendo `N.N hrs` para `Hrs Diarias Min.` / `Hrs Mes Min.`.
+- **Nota:** el código ya estaba en el commit `84d0ac9`; este bloque documenta versión y trazabilidad. Barrido SQL transversal y prueba empírica del caso testigo pendientes.
+
 ## [Portal Web GSP y Backend API] - Versión `2.0.40` (Frontend) / `2.0.42` (Backend) (DEV) - DEV-17: Reversión Controlada y Auditable de ITS y EDP con Candado Tributario DTE y Trazabilidad FES (`SPEC-046 §15`, `SPEC-038 §16`)
 - **Ambiente:** `dev` (SOLO DEV — rama `feature/etapa2a-vinculo-cotizador`)
 - **Fecha de Despliegue:** 2026-12-11

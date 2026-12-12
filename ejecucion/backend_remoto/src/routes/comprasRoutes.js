@@ -39,6 +39,7 @@ router.post('/ordenes', authOrFallback, (req, res) => comprasController.crearOrd
 // =============================================================================
 router.get('/proveedores', authOrFallback, (req, res) => comprasController.getProveedores(req, res));
 router.post('/proveedores', authOrFallback, (req, res) => comprasController.upsertProveedor(req, res));
+router.put('/proveedores/:id_proveedor', authOrFallback, (req, res) => comprasController.updateProveedor(req, res));
 
 // =============================================================================
 // 4. VISACIÓN MÓVIL DE GERENCIA (OMAR - WEB TOKEN DE 1 USO)

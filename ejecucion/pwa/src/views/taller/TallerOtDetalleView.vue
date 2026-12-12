@@ -1737,9 +1737,11 @@ const formMaterialCompra = ref({
   numero_documento_compra: ''
 })
 
+const errorBusquedaRepuestoPwa = ref('')
 let timerBusquedaPwa = null
 function onBuscarRepuestoInput() {
   clearTimeout(timerBusquedaPwa)
+  errorBusquedaRepuestoPwa.value = ''
   timerBusquedaPwa = setTimeout(async () => {
     const q = busquedaRepuesto.value.trim()
     if (!q) {
@@ -1754,6 +1756,7 @@ function onBuscarRepuestoInput() {
     } catch (e) {
       console.error('Error buscando productos WMS:', e)
       productosSugeridos.value = []
+      errorBusquedaRepuestoPwa.value = e.response?.data?.error || 'Error al buscar productos en Bodega WMS.'
     } finally {
       buscandoProductos.value = false
     }
@@ -1814,22 +1817,27 @@ const guardarMedidoresInicio = async () => {
   const minChasis = Number(otActual.horometro_chasis_inicio || 0)
   const minOdo = Number(otActual.odometro_inicio || 0)
 
-  if (minGrua > 0 && Number(formMedidoresInicio.value.horometro_grua_inicio || 0) < minGrua) {
-    alert(`El horómetro de grúa (${formMedidoresInicio.value.horometro_grua_inicio} hrs) no puede ser menor al registrado (${minGrua} hrs).`)
-    return
-  }
-  if (minChasis > 0 && Number(formMedidoresInicio.value.horometro_chasis_inicio || 0) < minChasis) {
-    alert(`El horómetro de chasis (${formMedidoresInicio.value.horometro_chasis_inicio} hrs) no puede ser menor al registrado (${minChasis} hrs).`)
-    return
-  }
-  if (minOdo > 0 && Number(formMedidoresInicio.value.odometro_inicio || 0) < minOdo) {
-    alert(`El odómetro de entrada (${formMedidoresInicio.value.odometro_inicio} km) no puede ser menor al registrado (${minOdo} km).`)
-    return
+  const esBaja =
+    (minGrua > 0 && Number(formMedidoresInicio.value.horometro_grua_inicio ?? 0) < minGrua) ||
+    (minChasis > 0 && Number(formMedidoresInicio.value.horometro_chasis_inicio ?? 0) < minChasis) ||
+    (minOdo > 0 && Number(formMedidoresInicio.value.odometro_inicio ?? 0) < minOdo)
+
+  let payload = { ...formMedidoresInicio.value }
+  if (esBaja) {
+    const confirma = confirm('Uno o más medidores son inferiores al valor registrado. ¿Confirma la rectificación a la baja?')
+    if (!confirma) return
+    const motivo = prompt('Ingrese el motivo de la rectificación a la baja (mínimo 4 caracteres):')
+    if (!motivo || motivo.trim().length < 4) {
+      alert('Debe indicar un motivo válido (mínimo 4 caracteres).')
+      return
+    }
+    payload.confirmar_rectificacion_baja = true
+    payload.motivo = motivo.trim()
   }
 
   guardandoMedidores.value = true
   try {
-    const res = await api.put(`/mantenimiento/ots/${idOt.value}/medidores-inicio`, formMedidoresInicio.value)
+    const res = await api.put(`/mantenimiento/ots/${idOt.value}/medidores-inicio`, payload)
     if (res.data?.success || res.status === 200) {
       alert('¡Medidores de entrada guardados correctamente!')
       cargarDetalleOt()

@@ -54,17 +54,21 @@ class InventarioModel {
     const { rows } = await client.query(`
       INSERT INTO tcmp_proveedor (
         id_empresa, rut_proveedor, rut_normalizado, razon_social,
-        giro, contacto_nombre, email, telefono, direccion,
+        giro, contacto_nombre, email, email_facturacion, telefono,
+        direccion, comuna, ciudad,
         condicion_pago_default, ultima_compra_at
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW())
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NOW())
       ON CONFLICT (rut_normalizado) DO UPDATE SET
         rut_proveedor = CASE WHEN EXCLUDED.rut_proveedor <> 'SIN-RUT' THEN EXCLUDED.rut_proveedor ELSE tcmp_proveedor.rut_proveedor END,
         razon_social = EXCLUDED.razon_social,
         giro = COALESCE(NULLIF(EXCLUDED.giro, ''), tcmp_proveedor.giro),
         contacto_nombre = COALESCE(NULLIF(EXCLUDED.contacto_nombre, ''), tcmp_proveedor.contacto_nombre),
         email = COALESCE(NULLIF(EXCLUDED.email, ''), tcmp_proveedor.email),
+        email_facturacion = COALESCE(NULLIF(EXCLUDED.email_facturacion, ''), EXCLUDED.email, tcmp_proveedor.email_facturacion),
         telefono = COALESCE(NULLIF(EXCLUDED.telefono, ''), tcmp_proveedor.telefono),
         direccion = COALESCE(NULLIF(EXCLUDED.direccion, ''), tcmp_proveedor.direccion),
+        comuna = COALESCE(NULLIF(EXCLUDED.comuna, ''), tcmp_proveedor.comuna),
+        ciudad = COALESCE(NULLIF(EXCLUDED.ciudad, ''), tcmp_proveedor.ciudad),
         ultima_compra_at = NOW(),
         updated_at = NOW()
       RETURNING id_proveedor;
@@ -76,8 +80,11 @@ class InventarioModel {
       data.giro || data.giro_proveedor || null,
       data.contacto_nombre || data.contacto_proveedor || null,
       data.email || data.email_proveedor || null,
+      data.email_facturacion || data.email_facturacion_proveedor || data.email || data.email_proveedor || null,
       data.telefono || data.telefono_proveedor || null,
-      data.direccion || null,
+      data.direccion || data.direccion_proveedor || null,
+      data.comuna || data.comuna_proveedor || null,
+      data.ciudad || data.ciudad_proveedor || null,
       data.condicion_pago_default || data.condicion_pago || 'Crédito 30 días'
     ]);
     return rows[0]?.id_proveedor || null;
@@ -126,18 +133,21 @@ class InventarioModel {
     let params = [empresaId];
     let paramIdx = 2;
 
-    if (filtros.search) {
-      whereClauses.push(`(
-        p.nombre ILIKE $${paramIdx} OR 
-        p.sku ILIKE $${paramIdx} OR 
-        p.codigo_legado ILIKE $${paramIdx} OR
-        EXISTS (
-          SELECT 1 FROM tinv_producto_referencia pr 
-          WHERE pr.id_producto = p.id_producto AND pr.codigo_referencia ILIKE $${paramIdx}
-        )
-      )`);
-      params.push(`%${filtros.search}%`);
-      paramIdx++;
+    if (filtros.search && String(filtros.search).trim()) {
+      const tokens = String(filtros.search).trim().split(/\s+/).filter(Boolean);
+      for (const tk of tokens) {
+        whereClauses.push(`(
+          p.nombre ILIKE $${paramIdx} OR 
+          p.sku ILIKE $${paramIdx} OR 
+          COALESCE(p.codigo_legado, '') ILIKE $${paramIdx} OR
+          EXISTS (
+            SELECT 1 FROM tinv_producto_referencia pr 
+            WHERE pr.id_producto = p.id_producto AND pr.codigo_referencia ILIKE $${paramIdx}
+          )
+        )`);
+        params.push(`%${tk}%`);
+        paramIdx++;
+      }
     }
 
     if (filtros.familia) {
@@ -156,6 +166,8 @@ class InventarioModel {
       whereClauses.push(`p.estado = $${paramIdx}`);
       params.push(filtros.estado);
       paramIdx++;
+    } else {
+      whereClauses.push(`COALESCE(p.estado, 'ACTIVO') = 'ACTIVO'`);
     }
 
     const query = `
@@ -189,7 +201,7 @@ class InventarioModel {
       LEFT JOIN tinv_stock s ON p.id_producto = s.id_producto AND s.estado_stock = 'LIBRE'
       WHERE ${whereClauses.join(' AND ')}
       GROUP BY p.id_producto
-      ORDER BY p.id_producto ASC;
+      ORDER BY (COALESCE(SUM(s.cantidad_fisica), 0) - COALESCE(SUM(s.cantidad_reservada), 0)) DESC, p.id_producto ASC;
     `;
     const { rows } = await this.pool.query(query, params);
     return rows;
@@ -809,27 +821,28 @@ class InventarioModel {
       if (!id_ot_repuesto) throw new Error('ID_OT_REPUESTO_REQUERIDO');
       if (!id_ubicacion) throw new Error('ID_UBICACION_REQUERIDO');
 
-      // 1. Obtener la fila de repuesto solicitada con lock
+      // 1. Obtener la fila de repuesto solicitada con lock exclusivo en tmnt_ot_repuesto
       const { rows: repRows } = await client.query(`
         SELECT r.*, ot.numero_ot, ot.id_ot
         FROM tmnt_ot_repuesto r
         JOIN tmnt_ot ot ON r.id_ot = ot.id_ot
-        WHERE r.id_ot_repuesto = $1 FOR UPDATE;
+        WHERE r.id_ot_repuesto = $1
+        FOR UPDATE OF r;
       `, [id_ot_repuesto]);
 
       if (!repRows.length) throw new Error('REPUESTO_NO_ENCONTRADO');
       const rep = repRows[0];
 
-      const cantEntregadaActual = Number(rep.cantidad_entregada ?? rep.cantidad ?? 0);
-      if (rep.origen_insumo !== 'BODEGA_WMS' || rep.estado === 'SOLICITADO' || cantEntregadaActual <= 0) {
-        throw new Error('DEVOLUCION_INVALIDA: Solo se pueden devolver a bodega repuestos WMS efectivamente entregados.');
-      }
-      if (cantDev > cantEntregadaActual) {
-        throw new Error(`CANTIDAD_EXCEDE_ENTREGADO: No puede devolver ${cantDev}; entregado vigente: ${cantEntregadaActual}.`);
+      if (rep.origen_insumo !== 'BODEGA_WMS' || !rep.id_producto) {
+        throw new Error('ORIGEN_NO_DESPACHABLE: Solo se pueden despachar desde pañol repuestos con origen BODEGA_WMS y producto catalogado.');
       }
 
-      if (rep.estado === 'ENTREGADO') {
-        throw new Error('LINEA_YA_DESPACHADA');
+      const estadoActual = String(rep.estado || 'SOLICITADO').toUpperCase();
+      if (estadoActual === 'ENTREGADO') {
+        throw new Error('LINEA_YA_DESPACHADA: Este requerimiento de taller ya fue despachado en su totalidad.');
+      }
+      if (['DEVUELTO', 'CANCELADO'].includes(estadoActual)) {
+        throw new Error(`LINEA_NO_DESPACHABLE: No se puede despachar una línea en estado ${estadoActual}.`);
       }
 
       const cantSolicitada = parseFloat(rep.cantidad_solicitada || rep.cantidad || 1);

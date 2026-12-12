@@ -345,11 +345,11 @@ const router = createRouter({
   ]
 })
 
+import { syncActiveEnvSession } from '../utils/authSession'
+
 // Middleware de verificación de sesión
 router.beforeEach((to, from, next) => {
-  const token = localStorage.getItem('token')
-  const userStr = localStorage.getItem('user')
-  const user = userStr ? JSON.parse(userStr) : null
+  const { token, user } = syncActiveEnvSession()
 
   if (to.name === 'login') {
     return next()

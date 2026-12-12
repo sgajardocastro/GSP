@@ -266,8 +266,16 @@
         </div>
 
         <!-- FEEDBACK ERROR -->
-        <div v-if="errorMsg" class="p-3 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-300 font-bold">
-          {{ errorMsg }}
+        <div v-if="errorMsg" class="p-3 rounded-xl bg-rose-500/15 border border-rose-500/40 text-rose-300 font-bold flex flex-wrap items-center justify-between gap-2">
+          <span>{{ errorMsg }}</span>
+          <button
+            v-if="requiereReautenticacion"
+            type="button"
+            @click="renovarSesionAhora"
+            class="px-3 py-1 rounded-lg bg-rose-500 hover:bg-rose-400 text-slate-950 font-black text-[10px] uppercase shrink-0"
+          >
+            Renovar Sesión
+          </button>
         </div>
 
         <!-- BOTONES DE ACCIÓN -->
@@ -329,6 +337,7 @@
 import { ref, computed, watch } from 'vue'
 import apiAxios from '../../services/api'
 import { getStorageUrl } from '../../utils/storage'
+import { getAuthToken, clearAuthSession } from '../../utils/authSession'
 
 const props = defineProps({
   show: { type: Boolean, default: false },
@@ -346,8 +355,17 @@ const guardandoConfig = ref(false)
 const mostrarObs = ref(false)
 const cargoEditadoManual = ref(false)
 const errorMsg = ref('')
+const requiereReautenticacion = ref(false)
 const preview = ref(null)
 const historial = ref([])
+
+const renovarSesionAhora = () => {
+  clearAuthSession()
+  window.dispatchEvent(new Event('auth-change'))
+  const base = String(import.meta.env.BASE_URL || '/').replace(/\/+$/, '')
+  const redirect = encodeURIComponent(window.location.pathname + window.location.search)
+  window.location.assign(`${base}/login?expired=1&redirect=${redirect}`)
+}
 
 const form = ref({
   tipo_certificado: 'OPERATIVIDAD',
@@ -416,8 +434,13 @@ const cargarDatos = async () => {
   if (!props.idEquipo) return
   cargando.value = true
   errorMsg.value = ''
+  requiereReautenticacion.value = false
   cargoEditadoManual.value = false
   mostrarObs.value = false
+  if (!getAuthToken()) {
+    requiereReautenticacion.value = true
+    errorMsg.value = 'No hay una sesión JWT activa para este ambiente. Inicia sesión nuevamente para emitir constancias.'
+  }
   try {
     const [prevRes, histRes] = await Promise.all([
       apiAxios.get(`/mantenimiento/equipo/${props.idEquipo}/certificado-preview`),
@@ -514,6 +537,9 @@ const guardarConfigFirmante = async () => {
       preview.value.firmante_config = data.data
     }
   } catch (err) {
+    if (err.response?.status === 401) {
+      requiereReautenticacion.value = true
+    }
     errorMsg.value = err.response?.data?.error || 'No se pudo guardar la configuración del firmante.'
   } finally {
     guardandoConfig.value = false
@@ -536,6 +562,9 @@ const emitirConstancia = async () => {
       emit('close')
     }
   } catch (err) {
+    if (err.response?.status === 401) {
+      requiereReautenticacion.value = true
+    }
     errorMsg.value = err.response?.data?.error || 'Error al emitir la constancia oficial.'
   } finally {
     emitiendo.value = false

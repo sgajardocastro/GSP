@@ -294,6 +294,26 @@
               </div>
 
               <div>
+                <label class="block text-slate-400 mb-1 font-bold uppercase">Giro Proveedor</label>
+                <input
+                  v-model="formHeader.giroProveedor"
+                  type="text"
+                  placeholder="Ej: Venta de Repuestos y Maquinaria"
+                  class="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-white focus:border-amber-500 outline-none"
+                />
+              </div>
+
+              <div>
+                <label class="block text-slate-400 mb-1 font-bold uppercase">Dirección / Ciudad Proveedor</label>
+                <input
+                  v-model="formHeader.direccionProveedor"
+                  type="text"
+                  placeholder="Ej: Av. Caupolicán 1450, Temuco"
+                  class="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-white focus:border-amber-500 outline-none"
+                />
+              </div>
+
+              <div>
                 <label class="block text-slate-400 mb-1 font-bold uppercase">Fecha Compra / Factura</label>
                 <input
                   v-model="formHeader.fechaDocumento"
@@ -775,6 +795,8 @@ const formHeader = ref({
   contactoProveedor: '',
   telefonoProveedor: '',
   emailProveedor: '',
+  giroProveedor: '',
+  direccionProveedor: '',
   fechaDocumento: new Date().toISOString().slice(0, 10),
   guiaDespacho: '',
   factura: '',
@@ -800,6 +822,8 @@ const seleccionarProveedorRec = (prov) => {
   formHeader.value.contactoProveedor = prov.contacto_nombre || ''
   formHeader.value.telefonoProveedor = prov.telefono || ''
   formHeader.value.emailProveedor = prov.email || ''
+  formHeader.value.giroProveedor = prov.giro || ''
+  formHeader.value.direccionProveedor = [prov.direccion, prov.comuna, prov.ciudad].filter(Boolean).join(', ') || ''
   mostrarSugProvRec.value = false
 }
 
@@ -965,6 +989,8 @@ const limpiarFormulario = () => {
     contactoProveedor: '',
     telefonoProveedor: '',
     emailProveedor: '',
+    giroProveedor: '',
+    direccionProveedor: '',
     fechaDocumento: new Date().toISOString().slice(0, 10),
     guiaDespacho: '',
     factura: '',
@@ -1003,6 +1029,8 @@ const confirmarRecepcion = async () => {
       contacto_proveedor: formHeader.value.contactoProveedor || null,
       telefono_proveedor: formHeader.value.telefonoProveedor || null,
       email_proveedor: formHeader.value.emailProveedor || null,
+      giro_proveedor: formHeader.value.giroProveedor || null,
+      direccion: formHeader.value.direccionProveedor || null,
       numero_factura: formHeader.value.factura || null,
       numero_guia: formHeader.value.guiaDespacho || null,
       fecha_documento: formHeader.value.fechaDocumento || null,

@@ -1330,6 +1330,7 @@
                       v-model.number="formMedidoresWeb.horometro_grua_inicio"
                       type="number"
                       step="0.1"
+                      min="0"
                       :disabled="selectedOt.ot?.estado === 'CERRADA'"
                       placeholder="0.0"
                       class="w-full bg-slate-900 border border-slate-700 focus:border-amber-400 rounded-lg px-3 py-2 text-sm font-mono font-bold text-amber-400 focus:outline-none disabled:opacity-50"
@@ -1351,6 +1352,7 @@
                       v-model.number="formMedidoresWeb.horometro_chasis_inicio"
                       type="number"
                       step="0.1"
+                      min="0"
                       :disabled="selectedOt.ot?.estado === 'CERRADA'"
                       placeholder="0.0"
                       class="w-full bg-slate-900 border border-slate-700 focus:border-amber-400 rounded-lg px-3 py-2 text-sm font-mono font-bold text-slate-200 focus:outline-none disabled:opacity-50"
@@ -1372,6 +1374,7 @@
                       v-model.number="formMedidoresWeb.odometro_inicio"
                       type="number"
                       step="1"
+                      min="0"
                       :disabled="selectedOt.ot?.estado === 'CERRADA'"
                       placeholder="0"
                       class="w-full bg-slate-900 border border-slate-700 focus:border-amber-400 rounded-lg px-3 py-2 text-sm font-mono font-bold text-slate-200 focus:outline-none disabled:opacity-50"
@@ -1381,10 +1384,23 @@
                 </div>
               </div>
 
+              <div v-if="requiereConfirmarBajaInicioOt && selectedOt.ot?.estado !== 'CERRADA'" class="p-3 bg-amber-500/10 border border-amber-500/30 rounded-xl space-y-2 text-xs text-amber-300">
+                <label class="flex items-center gap-2 cursor-pointer font-bold">
+                  <input type="checkbox" v-model="formMedidoresWeb.confirmar_rectificacion_baja" class="rounded border-slate-700" />
+                  <span>Confirmo rectificación a la baja respecto al registro previo del equipo.</span>
+                </label>
+                <input
+                  v-model="formMedidoresWeb.motivo"
+                  type="text"
+                  placeholder="Motivo obligatorio de rectificación (mín. 4 caracteres)..."
+                  class="w-full bg-slate-950 border border-slate-700 rounded-lg p-2 text-white text-xs"
+                />
+              </div>
+
               <div v-if="selectedOt.ot?.estado !== 'CERRADA'" class="flex justify-end gap-3 pt-1 border-t border-slate-800/60">
                 <button
                   @click="guardarMedidoresInicioWeb"
-                  :disabled="guardandoMedidoresWeb"
+                  :disabled="guardandoMedidoresWeb || (requiereConfirmarBajaInicioOt && (!formMedidoresWeb.confirmar_rectificacion_baja || String(formMedidoresWeb.motivo || '').trim().length < 4))"
                   class="bg-amber-500 hover:bg-amber-400 text-slate-950 font-black px-4 py-2.5 rounded-xl text-xs uppercase tracking-wider flex items-center gap-2 transition-colors disabled:opacity-50 shadow-lg shadow-amber-500/10"
                 >
                   <Save class="w-4 h-4" />
@@ -2730,12 +2746,17 @@
             <div class="relative">
               <input
                 v-model="busquedaProductoWeb"
+                @focus="onFocusBuscarProductoWeb"
                 @input="onBuscarProductoWeb"
                 type="text"
                 placeholder="Escriba SKU, Nombre o Código..."
                 class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white text-xs focus:outline-none focus:border-emerald-500"
               />
               <span v-if="cargandoProductosWeb" class="absolute right-3 top-2.5 text-xs text-slate-400">⏳</span>
+            </div>
+
+            <div v-if="errorBusquedaProductosWeb" class="mt-1 p-2 bg-rose-500/10 border border-rose-500/30 rounded-lg text-[11px] text-rose-300">
+              ⚠️ {{ errorBusquedaProductosWeb }}
             </div>
 
             <!-- Sugerencias Dropdown -->
@@ -2776,6 +2797,12 @@
                   <div class="text-[10px] text-slate-500">PMP</div>
                 </div>
               </div>
+            </div>
+            <div
+              v-else-if="!cargandoProductosWeb && !errorBusquedaProductosWeb && !productoSeleccionadoWeb && busquedaProductoWeb.trim().length > 0 && sugerenciasProductosWeb.length === 0"
+              class="mt-1 p-2.5 bg-slate-950 border border-slate-800 rounded-xl text-[11px] text-slate-400"
+            >
+              No se encontraron repuestos en Bodega WMS que coincidan con "{{ busquedaProductoWeb }}".
             </div>
           </div>
 
@@ -3350,15 +3377,18 @@
           <div class="grid grid-cols-3 gap-2">
             <div>
               <label class="block text-slate-400 font-bold uppercase mb-1">Horo. Grúa (hrs)</label>
-              <input v-model.number="medidoresEquipoForm.horometro_grua" type="number" step="0.1" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-mono" />
+              <input v-model.number="medidoresEquipoForm.horometro_grua" type="number" step="0.1" min="0" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-mono" />
+              <span class="text-[10px] text-slate-500 font-mono">Actual BD: {{ medidoresEquipoForm.origGrua }} hrs</span>
             </div>
             <div>
               <label class="block text-slate-400 font-bold uppercase mb-1">Horo. Chasis (hrs)</label>
-              <input v-model.number="medidoresEquipoForm.horometro_chasis" type="number" step="0.1" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-mono" />
+              <input v-model.number="medidoresEquipoForm.horometro_chasis" type="number" step="0.1" min="0" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-mono" />
+              <span class="text-[10px] text-slate-500 font-mono">Actual BD: {{ medidoresEquipoForm.origChasis }} hrs</span>
             </div>
             <div>
               <label class="block text-slate-400 font-bold uppercase mb-1">Odómetro (km)</label>
-              <input v-model.number="medidoresEquipoForm.odometro_km" type="number" step="1" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-mono" />
+              <input v-model.number="medidoresEquipoForm.odometro_km" type="number" step="1" min="0" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-mono" />
+              <span class="text-[10px] text-slate-500 font-mono">Actual BD: {{ medidoresEquipoForm.origOdo }} km</span>
             </div>
           </div>
           <div v-if="requiereConfirmarBajaMedidor" class="p-2.5 bg-amber-500/10 border border-amber-500/30 rounded-xl text-amber-300">
@@ -3389,7 +3419,11 @@
         </div>
         <div class="flex justify-end gap-2 pt-3 border-t border-slate-800">
           <button @click="showMedidoresEquipoModal = false" class="px-4 py-2 text-xs font-bold text-slate-400 hover:text-white">Cancelar</button>
-          <button @click="guardarMedidoresEquipoManual" :disabled="guardandoAccionOt || medidoresEquipoForm.motivo.trim().length < 4" class="px-5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs uppercase disabled:opacity-50">
+          <button
+            @click="guardarMedidoresEquipoManual"
+            :disabled="guardandoAccionOt || medidoresEquipoForm.motivo.trim().length < 4 || (requiereConfirmarBajaMedidor && !medidoresEquipoForm.confirmar_rectificacion_baja)"
+            class="px-5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs uppercase disabled:opacity-50"
+          >
             Propagar a BD
           </button>
         </div>
@@ -3776,9 +3810,20 @@ const listaTecnicos = ref([])
 const formMedidoresWeb = ref({
   horometro_grua_inicio: 0,
   horometro_chasis_inicio: 0,
-  odometro_inicio: 0
+  odometro_inicio: 0,
+  confirmar_rectificacion_baja: false,
+  motivo: ''
 })
 const guardandoMedidoresWeb = ref(false)
+const requiereConfirmarBajaInicioOt = computed(() => {
+  const otActual = selectedOt.value?.ot || {}
+  const minGrua = Math.max(Number(otActual.horometro_grua_inicio || otActual.horometro_inicio || 0), Number(otActual.horometro_grua_acumulado || 0))
+  const minChasis = Math.max(Number(otActual.horometro_chasis_inicio || 0), Number(otActual.horometro_chasis_acumulado || 0))
+  const minOdo = Math.max(Number(otActual.odometro_inicio || 0), Number(otActual.odometro_acumulado || 0))
+  return (minGrua > 0 && Number(formMedidoresWeb.value.horometro_grua_inicio ?? 0) < minGrua) ||
+         (minChasis > 0 && Number(formMedidoresWeb.value.horometro_chasis_inicio ?? 0) < minChasis) ||
+         (minOdo > 0 && Number(formMedidoresWeb.value.odometro_inicio ?? 0) < minOdo)
+})
 
 // Fotos 360 Web (Spec 71)
 const ranurasFotos360Web = [
@@ -4064,11 +4109,18 @@ const abrirModalMedidoresManual = async (eq) => {
 }
 
 const guardarMedidoresEquipoManual = async () => {
+  if (requiereConfirmarBajaMedidor.value && !medidoresEquipoForm.value.confirmar_rectificacion_baja) {
+    mostrarToast('Debe confirmar la rectificación a la baja.', 'error')
+    return
+  }
   guardandoAccionOt.value = true
   try {
     await apiAxios.put(`/mantenimiento/equipo/${medidoresEquipoForm.value.id_equipo}/medidores`, medidoresEquipoForm.value)
     showMedidoresEquipoModal.value = false
     await fetchRealData()
+    if (selectedOt.value?.ot?.id_equipo === medidoresEquipoForm.value.id_equipo) {
+      await recargarSelectedOt()
+    }
     mostrarToast('Horómetros / Odómetro actualizados en BD.', 'success')
   } catch (err) {
     mostrarToast(err.response?.data?.error || 'Error al actualizar medidores', 'error')
@@ -4160,6 +4212,8 @@ const modoInsumoWeb = ref('wms')
 const busquedaProductoWeb = ref('')
 const cargandoProductosWeb = ref(false)
 const sugerenciasProductosWeb = ref([])
+const catalogoProductosWmsCache = ref([])
+const errorBusquedaProductosWeb = ref('')
 const productoSeleccionadoWeb = ref(null)
 
 const formMaterialWebWms = ref({
@@ -4174,10 +4228,11 @@ const formMaterialWebCompra = ref({
   numero_documento_compra: ''
 })
 
-const abrirModalNuevoRepuestoWeb = () => {
+const abrirModalNuevoRepuestoWeb = async () => {
   modoInsumoWeb.value = 'wms'
   busquedaProductoWeb.value = ''
   sugerenciasProductosWeb.value = []
+  errorBusquedaProductosWeb.value = ''
   productoSeleccionadoWeb.value = null
   formMaterialWebWms.value.cantidad = 1
   formMaterialWebCompra.value = {
@@ -4188,15 +4243,37 @@ const abrirModalNuevoRepuestoWeb = () => {
     numero_documento_compra: ''
   }
   showNuevoRepuestoModal.value = true
+  if (catalogoProductosWmsCache.value.length === 0) {
+    cargandoProductosWeb.value = true
+    try {
+      const res = await apiAxios.get('/inventario/productos')
+      const data = res.data?.data || res.data || []
+      catalogoProductosWmsCache.value = Array.isArray(data) ? data : []
+      sugerenciasProductosWeb.value = catalogoProductosWmsCache.value.slice(0, 20)
+    } catch (e) {
+      errorBusquedaProductosWeb.value = e.response?.data?.error || 'No se pudo cargar el catálogo de Bodega WMS.'
+    } finally {
+      cargandoProductosWeb.value = false
+    }
+  } else {
+    sugerenciasProductosWeb.value = catalogoProductosWmsCache.value.slice(0, 20)
+  }
+}
+
+const onFocusBuscarProductoWeb = () => {
+  if (!busquedaProductoWeb.value.trim() && !productoSeleccionadoWeb.value && catalogoProductosWmsCache.value.length > 0) {
+    sugerenciasProductosWeb.value = catalogoProductosWmsCache.value.slice(0, 20)
+  }
 }
 
 let timerBusquedaWeb = null
 const onBuscarProductoWeb = () => {
   clearTimeout(timerBusquedaWeb)
+  errorBusquedaProductosWeb.value = ''
   timerBusquedaWeb = setTimeout(async () => {
     const q = busquedaProductoWeb.value.trim()
     if (!q) {
-      sugerenciasProductosWeb.value = []
+      sugerenciasProductosWeb.value = catalogoProductosWmsCache.value.slice(0, 20)
       return
     }
     cargandoProductosWeb.value = true
@@ -4206,11 +4283,20 @@ const onBuscarProductoWeb = () => {
       sugerenciasProductosWeb.value = Array.isArray(data) ? data : []
     } catch (e) {
       console.error('Error buscando productos WMS:', e)
-      sugerenciasProductosWeb.value = []
+      if (catalogoProductosWmsCache.value.length > 0) {
+        const tokens = q.toLowerCase().split(/\s+/).filter(Boolean)
+        sugerenciasProductosWeb.value = catalogoProductosWmsCache.value.filter(p => {
+          const haystack = `${p.sku || ''} ${p.nombre || ''} ${p.codigo_legado || ''}`.toLowerCase()
+          return tokens.every(t => haystack.includes(t))
+        }).slice(0, 25)
+      } else {
+        sugerenciasProductosWeb.value = []
+        errorBusquedaProductosWeb.value = e.response?.data?.error || 'Error al buscar productos en Bodega WMS.'
+      }
     } finally {
       cargandoProductosWeb.value = false
     }
-  }, 250)
+  }, 200)
 }
 
 const seleccionarProductoWeb = (p) => {
@@ -4574,7 +4660,9 @@ const abrirDetalleOt = async (ot) => {
       formMedidoresWeb.value = {
         horometro_grua_inicio: Number(dataOt.horometro_grua_inicio || dataOt.horometro_inicio || 0),
         horometro_chasis_inicio: Number(dataOt.horometro_chasis_inicio || 0),
-        odometro_inicio: Number(dataOt.odometro_inicio || 0)
+        odometro_inicio: Number(dataOt.odometro_inicio || 0),
+        confirmar_rectificacion_baja: false,
+        motivo: ''
       }
 
       // Cargar fotos 360 desde backend si existen, o desde localStorage
@@ -4600,22 +4688,15 @@ const abrirDetalleOt = async (ot) => {
 
 const guardarMedidoresInicioWeb = async () => {
   if (!selectedOt.value?.ot?.id_ot) return
-  const otActual = selectedOt.value.ot
-  const minGrua = Number(otActual.horometro_grua_inicio || otActual.horometro_inicio || 0)
-  const minChasis = Number(otActual.horometro_chasis_inicio || 0)
-  const minOdo = Number(otActual.odometro_inicio || 0)
-
-  if (minGrua > 0 && Number(formMedidoresWeb.value.horometro_grua_inicio || 0) < minGrua) {
-    mostrarToast(`El horómetro de grúa (${formMedidoresWeb.value.horometro_grua_inicio} hrs) no puede ser menor al registrado (${minGrua} hrs).`, 'error')
-    return
-  }
-  if (minChasis > 0 && Number(formMedidoresWeb.value.horometro_chasis_inicio || 0) < minChasis) {
-    mostrarToast(`El horómetro de chasis (${formMedidoresWeb.value.horometro_chasis_inicio} hrs) no puede ser menor al registrado (${minChasis} hrs).`, 'error')
-    return
-  }
-  if (minOdo > 0 && Number(formMedidoresWeb.value.odometro_inicio || 0) < minOdo) {
-    mostrarToast(`El odómetro de entrada (${formMedidoresWeb.value.odometro_inicio} km) no puede ser menor al registrado (${minOdo} km).`, 'error')
-    return
+  if (requiereConfirmarBajaInicioOt.value) {
+    if (!formMedidoresWeb.value.confirmar_rectificacion_baja) {
+      mostrarToast('Confirme la rectificación a la baja respecto al valor anterior.', 'error')
+      return
+    }
+    if (String(formMedidoresWeb.value.motivo || '').trim().length < 4) {
+      mostrarToast('Indique un motivo válido (mínimo 4 caracteres) para la rectificación a la baja.', 'error')
+      return
+    }
   }
 
   guardandoMedidoresWeb.value = true
@@ -4623,12 +4704,10 @@ const guardarMedidoresInicioWeb = async () => {
     const id = selectedOt.value.ot.id_ot
     const res = await apiAxios.put(`/mantenimiento/ots/${id}/medidores-inicio`, formMedidoresWeb.value)
     if (res.data?.success) {
-      if (selectedOt.value.ot) {
-        selectedOt.value.ot.horometro_inicio = formMedidoresWeb.value.horometro_grua_inicio
-        selectedOt.value.ot.horometro_grua_inicio = formMedidoresWeb.value.horometro_grua_inicio
-        selectedOt.value.ot.horometro_chasis_inicio = formMedidoresWeb.value.horometro_chasis_inicio
-        selectedOt.value.ot.odometro_inicio = formMedidoresWeb.value.odometro_inicio
-      }
+      formMedidoresWeb.value.confirmar_rectificacion_baja = false
+      formMedidoresWeb.value.motivo = ''
+      await recargarSelectedOt()
+      await fetchRealData()
       mostrarToast('¡Medidores de entrada actualizados correctamente!', 'success')
     }
   } catch (err) {

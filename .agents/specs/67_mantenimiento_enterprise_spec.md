@@ -573,10 +573,11 @@ Crear el servicio dedicado **`ejecucion/backend_remoto/src/services/certificadoO
 
 ### 19.4 Eslabón 2 — Contratos API Backend (`/api/mantenimiento/*`)
 
-1. **Autenticación y RBAC Criptográfico (`H-02` / `authMiddleware.js`):**
+1. **Autenticación y RBAC Criptográfico (`H-02` / `authMiddleware.js` / `REQ-1250`):**
    - Los endpoints de mutación (`POST /equipo/:id/certificados-operabilidad` y `PUT /certificados-config/firmante`) DEBEN validar el token mediante `verificarUsuarioJwtRequest(req)` de `src/middleware/authMiddleware.js`.
-   - Si no hay JWT válido ➔ `HTTP 401`.
-   - Roles autorizados para emitir o configurar firmante: `GSP_TALLER_PROG`, `GSP_TALLER_APROB` o roles administradores globales (`ADMIN`, `SUPERADMIN`, `GSP_ADMIN`, `GERENCIA`, `OPERACIONES_ADMIN`). Si el usuario solo posee `GSP_TALLER_EJEC` (Mecánico) ➔ `HTTP 403 { success: false, code: 'ROL_NO_AUTORIZADO', error: 'Solo Jefe de Taller o Supervisor pueden emitir constancias oficiales.' }`.
+   - `verificarUsuarioJwtRequest` **no acepta** `req.user` pre-poblado por `authOrFallback` (ni `jwt.decode`, ni `x-user-id`) salvo que porte la marca criptográfica interna `req.user._jwtVerified === true`; en caso contrario, valida firma y vigencia (`decryptToken` + `jwt.verify`) y expone en `HTTP 401` un `code` diagnóstico explícito (`TOKEN_FALTANTE`, `TOKEN_NO_DESCIFRABLE`, `TOKEN_EXPIRADO`, `TOKEN_FIRMA_INVALIDA`, `TOKEN_SIN_USUARIO`, `USUARIO_INACTIVO`, `USUARIO_NO_EXISTE`).
+   - Roles autorizados para emitir o configurar firmante: `GSP_TALLER_PROG`, `GSP_TALLER_APROB` o roles administradores globales (`ADMIN`, `SUPER_ADMIN`, `SUPERADMIN`, `ADMINISTRADOR`, `GSP_ADMIN`, `GERENCIA`, `OPERACIONES_ADMIN`). Si el usuario solo posee `GSP_TALLER_EJEC` (Mecánico) ➔ `HTTP 403 { success: false, code: 'ROL_NO_AUTORIZADO', error: 'Solo Jefe de Taller o Supervisor pueden emitir constancias oficiales.' }`.
+   - En Frontend (`src/utils/authSession.js`, `src/services/api.js`, `src/router/index.js`, `src/composables/useAuth.js`), la sesión `localStorage` se aísla por ambiente (`dev`, `qa`, `prod`) para evitar colisión de tokens en el mismo origen `https://servidor.leanglobal.cl`, y `apiAxios` intercepta `HTTP 401` de sesión inválida/expirada (excluyendo `PIN_INVALIDO`) para limpiar la sesión del ambiente activo y redirigir a re-autenticación limpia.
 
 2. **`GET /api/mantenimiento/equipo/:id/certificado-preview`** (Lectura enriquecida):
    - Retorna `HTTP 200`:
@@ -783,3 +784,31 @@ Crear el servicio dedicado **`ejecucion/backend_remoto/src/services/certificadoO
 4. **Trazabilidad Transversal en 3 Vistas:**
    - Confirmar apertura del mismo `id_doc_pdf` (`GET /api/v1/storage/view/:id_doc` = `HTTP 200 application/pdf`) desde: (a) `MantenimientoView.vue`, (b) `HojaVidaEquipoView.vue` y (c) `Documentos.vue` (`Dimensión Flota y Equipos`).
 5. **Persistencia Sin Teardown (Art. 8.5):** Ambos casos testigo deben permanecer vivos en `sch_leangsp` (DEV) con evidencia guardada en `QA/`.
+
+---
+
+## 20. Remediación `REQ-1249` (`TAL-01` y `TAL-05`) — Buscador de Repuestos WMS en OT y Rectificación a la Baja de Medidores
+
+> **Alcance:** Rama `dev` y ambiente **DEV** (`sch_leangsp`).
+
+### 20.1 `TAL-01` — Buscador de Repuestos WMS desde OT de Taller
+1. **Eslabón 1 (Captura UI — `MantenimientoView.vue` y `TallerOtDetalleView.vue`):**
+   - Al abrir el modal de registro de repuestos (`abrirModalNuevoRepuestoWeb`), precargar el catálogo WMS (`GET /api/inventario/productos`) en caché local y mostrar listado inicial al enfocar el buscador cuando el input esté vacío.
+   - Al escribir en el buscador, ejecutar búsqueda reactiva (`GET /api/inventario/productos?search=...`) con fallback de filtrado local sobre el catálogo precargado si aplica.
+   - Mostrar estado de error explícito (toast + mensaje visible en dropdown) ante HTTP `401`/`500` en lugar de silenciar excepciones, y mostrar mensaje vacío explícito cuando no haya coincidencias.
+2. **Eslabón 2 (Contrato API — `inventarioRoutes.js`, `inventarioController.js`):**
+   - En `inventarioRoutes.js`, homologar `id_empresa: req.user?.id_empresa || 9` y permitir lectura (`GET`) de catálogo de productos/bodegas/ubicaciones/existencias con decodificación JWT tolerante (mismo criterio que `mantenimientoRoutes.js`) manteniendo `HTTP 401` estricto para mutaciones (`POST/PUT/DELETE`).
+   - En `inventarioController._getEmpresaId(req)`, evitar colisión con `_id_empresa=0` y resolver `> 0 ? ... : 9`.
+3. **Eslabón 3 (Persistencia / SQL — `inventarioModel.js`):**
+   - En `getProductos(empresaId, filtros)`: tokenizar `filtros.search` por espacios para búsqueda multi-palabra (`AND` entre tokens contra `nombre`, `sku`, `codigo_legado` y `tinv_producto_referencia`), filtrar `COALESCE(p.estado, 'ACTIVO') = 'ACTIVO'` por defecto y ordenar priorizando coincidencia exacta y stock disponible. Sin prefijos de esquema SQL.
+
+### 20.2 `TAL-05` — Corrección de Odómetro (km) y Horómetros por un Valor Más Bajo
+1. **Eslabón 1 (Captura UI — `MantenimientoView.vue`, `HojaVidaEquipoView.vue`, `TallerOtDetalleView.vue`):**
+   - En los modales de ajuste manual de medidores (`showMedidoresEquipoModal` y `showMedidoresHvModal`), mostrar el valor actual en BD bajo cada input, deshabilitar `Propagar a BD` mientras `motivo.trim().length < 4` o falte marcar `confirmar_rectificacion_baja` cuando algún medidor baje respecto a su valor original, y recargar también `selectedOt` tras propagar.
+   - En **Medidores de Entrada / Recepción en Taller** de una OT (`guardarMedidoresInicioWeb` en Web y `guardarMedidoresInicio` en PWA), cuando el usuario ingrese un valor menor al previo (`horometro_grua_inicio`, `horometro_chasis_inicio` u `odometro_inicio`), habilitar confirmación explícita de rectificación a la baja + motivo obligatorio (`>= 4` chars) en lugar de bloquear absolutamente.
+2. **Eslabón 2 y 3 (API & BD — `mantenimientoModel.js` y `20261212_req1249_fix_taller_tal01_tal05_dev.sql`):**
+   - En `actualizarMedidoresEquipoManual`: validar numéricamente (`Number.isFinite` y `>= 0`, permitiendo `0` explícito), remover `updated_at = NOW()` de `UPDATE tequ_equipo` para evitar fallos si la columna no existe en la tabla, actualizar `fecha_ajuste_medidor_manual = NOW()` y registrar en `tmnt_equipo_medidor_log`.
+   - En `actualizarMedidoresInicio`: aceptar `{ confirmar_rectificacion_baja: true, motivo }` cuando haya reducción, propagar a `tequ_equipo` fijando `fecha_ajuste_medidor_manual = NOW()` y auditar en `tmnt_equipo_medidor_log`.
+   - Migración SQL idempotente asegurando `tequ_equipo.fecha_ajuste_medidor_manual`, `tequ_equipo.id_user_ajuste_medidor`, `tmnt_equipo_medidor_log` y permisos `GRANT` en `sch_leangsp`.
+3. **Eslabón 4 y 5 (Consola Web / PWA / PDF):**
+   - Reflejo inmediato en Radar de Flota, Hoja de Vida, cabecera de OT e impresión de Pauta/Constancias.

@@ -23,6 +23,14 @@
 
       <div class="flex flex-wrap items-center gap-2.5">
         <button
+          @click="abrirModalProveedores()"
+          class="px-3.5 py-2.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500 text-emerald-300 hover:text-slate-950 border border-emerald-500/30 text-xs font-black uppercase tracking-wider flex items-center gap-2 transition-all shadow cursor-pointer"
+          title="Directorio de proveedores, dirección, giro y datos de facturación"
+        >
+          <Building2 class="w-4 h-4" />
+          <span>Proveedores ({{ catalogoProveedores.length }})</span>
+        </button>
+        <button
           @click="mostrarModalPlanCuentas = true"
           class="px-3.5 py-2.5 rounded-xl bg-indigo-500/15 hover:bg-indigo-500 text-indigo-300 hover:text-white border border-indigo-500/30 text-xs font-black uppercase tracking-wider flex items-center gap-2 transition-all shadow cursor-pointer"
           title="Ver, editar o pegar con Ctrl+V el Plan de Cuentas traído de Laudus ERP"
@@ -449,6 +457,20 @@
               <td class="p-3.5 align-top">
                 <div class="font-bold text-white">{{ oc.razon_social_proveedor }}</div>
                 <div class="text-[11px] font-mono text-slate-400">RUT: {{ oc.rut_proveedor }}</div>
+                <div v-if="oc.giro_proveedor" class="text-[10px] text-slate-300 mt-0.5 truncate max-w-[230px]" :title="oc.giro_proveedor">
+                  Giro: {{ oc.giro_proveedor }}
+                </div>
+                <div v-if="oc.direccion_proveedor || oc.ciudad_proveedor" class="text-[10px] text-slate-400 truncate max-w-[230px]" :title="[oc.direccion_proveedor, oc.comuna_proveedor, oc.ciudad_proveedor].filter(Boolean).join(', ')">
+                  Dir: {{ [oc.direccion_proveedor, oc.comuna_proveedor, oc.ciudad_proveedor].filter(Boolean).join(', ') }}
+                </div>
+                <button
+                  v-if="!oc.giro_proveedor || !oc.direccion_proveedor"
+                  type="button"
+                  @click="abrirModalProveedoresDesdeOc(oc)"
+                  class="mt-1 text-[10px] text-amber-400 hover:text-amber-300 underline font-semibold cursor-pointer"
+                >
+                  ✏️ Completar facturación
+                </button>
                 <div class="text-[10px] text-slate-400 mt-0.5">
                   Pago: <strong class="text-slate-200">{{ oc.condicion_pago }}</strong> ({{ oc.moneda || 'CLP' }})
                 </div>
@@ -601,6 +623,10 @@
               <td class="p-3.5 align-top">
                 <div class="font-bold text-white">{{ oc.razon_social_proveedor }}</div>
                 <div class="text-[10px] font-mono text-slate-400">{{ oc.rut_proveedor }}</div>
+                <div v-if="oc.giro_proveedor" class="text-[10px] text-slate-400 truncate max-w-[200px]" :title="oc.giro_proveedor">{{ oc.giro_proveedor }}</div>
+                <div v-if="oc.direccion_proveedor || oc.ciudad_proveedor" class="text-[10px] text-slate-500 truncate max-w-[200px]">
+                  {{ [oc.direccion_proveedor, oc.comuna_proveedor, oc.ciudad_proveedor].filter(Boolean).join(', ') }}
+                </div>
               </td>
 
               <td class="p-3.5 align-top">
@@ -1054,11 +1080,66 @@
               >
                 <div>
                   <div class="font-bold text-white">{{ prov.razon_social }}</div>
-                  <div class="text-[10px] text-slate-400 font-mono">{{ prov.rut_proveedor }} · {{ prov.email || 'Sin email' }}</div>
+                  <div class="text-[10px] text-slate-400 font-mono">
+                    {{ prov.rut_proveedor }} · {{ prov.giro || 'Sin giro' }}
+                  </div>
+                  <div class="text-[10px] text-slate-500 truncate max-w-[360px]">
+                    {{ [prov.direccion, prov.comuna, prov.ciudad].filter(Boolean).join(', ') || 'Sin dirección' }} · {{ prov.email_facturacion || prov.email || 'Sin email' }}
+                  </div>
                 </div>
                 <span class="text-[10px] text-amber-400 font-bold uppercase shrink-0">Usar</span>
               </button>
             </div>
+          </div>
+
+          <div class="md:col-span-2">
+            <label class="block text-slate-400 font-bold uppercase mb-1">Giro Comercial / Actividad Económica</label>
+            <input
+              v-model="formOC.giro_proveedor"
+              type="text"
+              placeholder="Ej: Venta de Repuestos, Lubricantes y Maquinaria"
+              class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white focus:border-amber-500 outline-none"
+            />
+          </div>
+
+          <div>
+            <label class="block text-slate-400 font-bold uppercase mb-1">Email Facturación DTE / Cobranza</label>
+            <input
+              v-model="formOC.email_facturacion_proveedor"
+              type="email"
+              placeholder="facturacion@proveedor.cl"
+              class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white focus:border-amber-500 outline-none"
+            />
+          </div>
+
+          <div>
+            <label class="block text-slate-400 font-bold uppercase mb-1">Dirección de Facturación</label>
+            <input
+              v-model="formOC.direccion_proveedor"
+              type="text"
+              placeholder="Ej: Av. Caupolicán 1450"
+              class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white focus:border-amber-500 outline-none"
+            />
+          </div>
+
+          <div>
+            <label class="block text-slate-400 font-bold uppercase mb-1">Comuna</label>
+            <input
+              v-model="formOC.comuna_proveedor"
+              type="text"
+              placeholder="Ej: Temuco"
+              class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white focus:border-amber-500 outline-none"
+            />
+          </div>
+
+          <div>
+            <label class="block text-slate-400 font-bold uppercase mb-1">Ciudad</label>
+            <input
+              v-model="formOC.ciudad_proveedor"
+              type="text"
+              placeholder="Ej: Temuco"
+              class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white focus:border-amber-500 outline-none"
+            />
           </div>
 
           <div>
@@ -1573,6 +1654,162 @@
       </div>
     </div>
 
+    <!-- ======================================================================= -->
+    <!-- MODAL 6: DIRECTORIO Y DATOS DE FACTURACIÓN DE PROVEEDORES               -->
+    <!-- ======================================================================= -->
+    <div
+      v-if="showModalProveedores"
+      class="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto"
+    >
+      <div class="bg-slate-900 border border-emerald-500/40 rounded-2xl max-w-5xl w-full p-6 shadow-2xl space-y-5 my-8 max-h-[92vh] overflow-y-auto">
+        <div class="flex items-center justify-between border-b border-slate-800 pb-4">
+          <div>
+            <h3 class="text-base font-black text-white uppercase font-mono flex items-center gap-2">
+              <Building2 class="w-5 h-5 text-emerald-400" />
+              <span>Directorio y Datos de Facturación de Proveedores ({{ catalogoProveedores.length }})</span>
+            </h3>
+            <p class="text-xs text-slate-400 mt-0.5">
+              Complete dirección, comuna, ciudad, giro, correo DTE y condiciones de pago. Se autocompletan al emitir Órdenes de Compra y recepciones.
+            </p>
+          </div>
+          <button @click="showModalProveedores = false" class="text-slate-400 hover:text-white p-1">
+            <X class="w-5 h-5" />
+          </button>
+        </div>
+
+        <!-- Formulario Alta / Edición de Proveedor -->
+        <div class="bg-slate-950/80 border border-slate-800 rounded-xl p-4 space-y-3 text-xs">
+          <div class="flex items-center justify-between">
+            <span class="font-bold uppercase font-mono text-emerald-400">
+              {{ formProveedor.id_proveedor ? 'Editando Proveedor #' + formProveedor.id_proveedor : '+ Nuevo Proveedor / Facturación' }}
+            </span>
+            <button
+              v-if="formProveedor.id_proveedor"
+              type="button"
+              @click="limpiarFormProveedor()"
+              class="text-[11px] text-slate-400 hover:text-white underline cursor-pointer"
+            >
+              Limpiar para crear nuevo
+            </button>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div>
+              <label class="block text-slate-400 font-bold uppercase mb-1 text-[10px]">RUT Proveedor *</label>
+              <input v-model="formProveedor.rut_proveedor" type="text" placeholder="Ej: 76.543.210-K" class="w-full bg-slate-900 border border-slate-800 rounded-lg p-2 text-white font-mono" />
+            </div>
+            <div class="md:col-span-2">
+              <label class="block text-slate-400 font-bold uppercase mb-1 text-[10px]">Razón Social *</label>
+              <input v-model="formProveedor.razon_social" type="text" placeholder="Razón social legal del proveedor" class="w-full bg-slate-900 border border-slate-800 rounded-lg p-2 text-white" />
+            </div>
+            <div class="md:col-span-2">
+              <label class="block text-slate-400 font-bold uppercase mb-1 text-[10px]">Giro Comercial</label>
+              <input v-model="formProveedor.giro" type="text" placeholder="Giro o actividad económica SII" class="w-full bg-slate-900 border border-slate-800 rounded-lg p-2 text-white" />
+            </div>
+            <div>
+              <label class="block text-slate-400 font-bold uppercase mb-1 text-[10px]">Email Facturación DTE</label>
+              <input v-model="formProveedor.email_facturacion" type="email" placeholder="dte@proveedor.cl" class="w-full bg-slate-900 border border-slate-800 rounded-lg p-2 text-white" />
+            </div>
+            <div>
+              <label class="block text-slate-400 font-bold uppercase mb-1 text-[10px]">Dirección Facturación</label>
+              <input v-model="formProveedor.direccion" type="text" placeholder="Calle y número" class="w-full bg-slate-900 border border-slate-800 rounded-lg p-2 text-white" />
+            </div>
+            <div>
+              <label class="block text-slate-400 font-bold uppercase mb-1 text-[10px]">Comuna</label>
+              <input v-model="formProveedor.comuna" type="text" placeholder="Ej: Temuco" class="w-full bg-slate-900 border border-slate-800 rounded-lg p-2 text-white" />
+            </div>
+            <div>
+              <label class="block text-slate-400 font-bold uppercase mb-1 text-[10px]">Ciudad</label>
+              <input v-model="formProveedor.ciudad" type="text" placeholder="Ej: Temuco" class="w-full bg-slate-900 border border-slate-800 rounded-lg p-2 text-white" />
+            </div>
+            <div>
+              <label class="block text-slate-400 font-bold uppercase mb-1 text-[10px]">Contacto Ejecutivo</label>
+              <input v-model="formProveedor.contacto_nombre" type="text" placeholder="Nombre ejecutivo" class="w-full bg-slate-900 border border-slate-800 rounded-lg p-2 text-white" />
+            </div>
+            <div>
+              <label class="block text-slate-400 font-bold uppercase mb-1 text-[10px]">Email Comercial</label>
+              <input v-model="formProveedor.email" type="email" placeholder="ventas@proveedor.cl" class="w-full bg-slate-900 border border-slate-800 rounded-lg p-2 text-white" />
+            </div>
+            <div>
+              <label class="block text-slate-400 font-bold uppercase mb-1 text-[10px]">Teléfono</label>
+              <input v-model="formProveedor.telefono" type="text" placeholder="+56 9 ..." class="w-full bg-slate-900 border border-slate-800 rounded-lg p-2 text-white font-mono" />
+            </div>
+            <div>
+              <label class="block text-slate-400 font-bold uppercase mb-1 text-[10px]">Condición de Pago Default</label>
+              <select v-model="formProveedor.condicion_pago_default" class="w-full bg-slate-900 border border-slate-800 rounded-lg p-2 text-white">
+                <option value="Contado / Transferencia">Contado / Transferencia</option>
+                <option value="Crédito 30 días">Crédito 30 días</option>
+                <option value="Crédito 45 días">Crédito 45 días</option>
+                <option value="Crédito 60 días">Crédito 60 días</option>
+                <option value="Contra Entrega / Recepción">Contra Entrega / Recepción</option>
+              </select>
+            </div>
+            <div class="md:col-span-2 flex items-end justify-end gap-2">
+              <button
+                type="button"
+                @click="guardarProveedorDirectorio()"
+                :disabled="guardandoProveedor"
+                class="px-5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black uppercase text-xs disabled:opacity-50 cursor-pointer"
+              >
+                {{ guardandoProveedor ? 'Guardando...' : (formProveedor.id_proveedor ? 'Actualizar Proveedor' : 'Guardar Proveedor') }}
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Buscador y Tabla del Directorio -->
+        <div class="space-y-2">
+          <input
+            v-model="busquedaDirectorioProv"
+            type="text"
+            placeholder="Filtrar directorio por RUT, razón social, giro o ciudad..."
+            class="w-full bg-slate-950 border border-slate-800 rounded-xl px-3.5 py-2 text-xs text-white placeholder-slate-500 focus:border-emerald-500 outline-none"
+          />
+          <div class="max-h-72 overflow-y-auto border border-slate-800 rounded-xl">
+            <table class="w-full text-left border-collapse text-xs">
+              <thead class="bg-slate-950 text-slate-400 font-mono uppercase text-[10px] sticky top-0">
+                <tr>
+                  <th class="p-2.5">RUT / Razón Social</th>
+                  <th class="p-2.5">Giro</th>
+                  <th class="p-2.5">Dirección / Ciudad</th>
+                  <th class="p-2.5">Contacto &amp; DTE</th>
+                  <th class="p-2.5 text-right">Acción</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-slate-800/60">
+                <tr v-for="prov in proveedoresDirectorioFiltrados" :key="prov.id_proveedor" class="hover:bg-slate-800/40">
+                  <td class="p-2.5">
+                    <div class="font-bold text-white">{{ prov.razon_social }}</div>
+                    <div class="font-mono text-[10px] text-amber-400">{{ prov.rut_proveedor }}</div>
+                  </td>
+                  <td class="p-2.5 text-slate-300 text-[11px]">{{ prov.giro || '—' }}</td>
+                  <td class="p-2.5 text-slate-300 text-[11px]">
+                    {{ [prov.direccion, prov.comuna, prov.ciudad].filter(Boolean).join(', ') || '—' }}
+                  </td>
+                  <td class="p-2.5 text-[11px] text-slate-400">
+                    <div>{{ prov.email_facturacion || prov.email || '—' }}</div>
+                    <div class="text-[10px]">{{ [prov.contacto_nombre, prov.telefono].filter(Boolean).join(' · ') }}</div>
+                  </td>
+                  <td class="p-2.5 text-right">
+                    <button
+                      type="button"
+                      @click="editarProveedorEnDirectorio(prov)"
+                      class="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-emerald-300 border border-emerald-500/30 font-bold text-[10px] uppercase cursor-pointer"
+                    >
+                      Editar
+                    </button>
+                  </td>
+                </tr>
+                <tr v-if="proveedoresDirectorioFiltrados.length === 0">
+                  <td colspan="5" class="p-6 text-center text-slate-500 font-mono">Sin proveedores coincidentes.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <!-- Datalist de Centros de Costo Laudus (Equipos + Sucursales) -->
     <datalist id="centros-costo-laudus-list">
       <option value="CASA MATRIZ TEMUCO">Sucursal / Administración Temuco</option>
@@ -1657,10 +1894,126 @@ const proveedoresFiltradosOc = computed(() => {
     .filter(p =>
       (p.razon_social || '').toLowerCase().includes(q) ||
       (p.rut_proveedor || '').toLowerCase().includes(q) ||
+      (p.giro || '').toLowerCase().includes(q) ||
+      (p.ciudad || '').toLowerCase().includes(q) ||
       (qNorm && (p.rut_normalizado || '').toLowerCase().includes(qNorm))
     )
     .slice(0, 12)
 })
+
+const showModalProveedores = ref(false)
+const busquedaDirectorioProv = ref('')
+const guardandoProveedor = ref(false)
+const formProveedor = reactive({
+  id_proveedor: null,
+  rut_proveedor: '',
+  razon_social: '',
+  giro: '',
+  direccion: '',
+  comuna: '',
+  ciudad: '',
+  email_facturacion: '',
+  contacto_nombre: '',
+  email: '',
+  telefono: '',
+  condicion_pago_default: 'Crédito 30 días'
+})
+
+const proveedoresDirectorioFiltrados = computed(() => {
+  const q = busquedaDirectorioProv.value.trim().toLowerCase()
+  if (!q) return catalogoProveedores.value
+  return catalogoProveedores.value.filter(p =>
+    (p.razon_social || '').toLowerCase().includes(q) ||
+    (p.rut_proveedor || '').toLowerCase().includes(q) ||
+    (p.giro || '').toLowerCase().includes(q) ||
+    (p.ciudad || '').toLowerCase().includes(q) ||
+    (p.comuna || '').toLowerCase().includes(q)
+  )
+})
+
+function limpiarFormProveedor() {
+  formProveedor.id_proveedor = null
+  formProveedor.rut_proveedor = ''
+  formProveedor.razon_social = ''
+  formProveedor.giro = ''
+  formProveedor.direccion = ''
+  formProveedor.comuna = ''
+  formProveedor.ciudad = ''
+  formProveedor.email_facturacion = ''
+  formProveedor.contacto_nombre = ''
+  formProveedor.email = ''
+  formProveedor.telefono = ''
+  formProveedor.condicion_pago_default = 'Crédito 30 días'
+}
+
+function editarProveedorEnDirectorio(prov) {
+  formProveedor.id_proveedor = prov.id_proveedor || null
+  formProveedor.rut_proveedor = prov.rut_proveedor || ''
+  formProveedor.razon_social = prov.razon_social || ''
+  formProveedor.giro = prov.giro || ''
+  formProveedor.direccion = prov.direccion || ''
+  formProveedor.comuna = prov.comuna || ''
+  formProveedor.ciudad = prov.ciudad || ''
+  formProveedor.email_facturacion = prov.email_facturacion || prov.email || ''
+  formProveedor.contacto_nombre = prov.contacto_nombre || ''
+  formProveedor.email = prov.email || ''
+  formProveedor.telefono = prov.telefono || ''
+  formProveedor.condicion_pago_default = prov.condicion_pago_default || 'Crédito 30 días'
+}
+
+function abrirModalProveedores(provEditar = null) {
+  limpiarFormProveedor()
+  if (provEditar) editarProveedorEnDirectorio(provEditar)
+  showModalProveedores.value = true
+}
+
+function abrirModalProveedoresDesdeOc(oc) {
+  const rutNorm = String(oc.rut_proveedor || '').replace(/[^0-9kK]/g, '').toUpperCase()
+  const match = catalogoProveedores.value.find(p =>
+    (oc.id_empresa_proveedor && Number(p.id_proveedor) === Number(oc.id_empresa_proveedor)) ||
+    (rutNorm && p.rut_normalizado === rutNorm)
+  )
+  if (match) {
+    abrirModalProveedores(match)
+  } else {
+    abrirModalProveedores({
+      id_proveedor: oc.id_empresa_proveedor || null,
+      rut_proveedor: oc.rut_proveedor || '',
+      razon_social: oc.razon_social_proveedor || '',
+      giro: oc.giro_proveedor || '',
+      direccion: oc.direccion_proveedor || '',
+      comuna: oc.comuna_proveedor || '',
+      ciudad: oc.ciudad_proveedor || '',
+      email_facturacion: oc.email_facturacion_proveedor || oc.email_proveedor || '',
+      contacto_nombre: oc.contacto_proveedor || '',
+      email: oc.email_proveedor || '',
+      telefono: oc.telefono_proveedor || '',
+      condicion_pago_default: oc.condicion_pago || 'Crédito 30 días'
+    })
+  }
+}
+
+async function guardarProveedorDirectorio() {
+  if (!formProveedor.rut_proveedor.trim() || !formProveedor.razon_social.trim()) {
+    alert('RUT y Razón Social del proveedor son obligatorios.')
+    return
+  }
+  guardandoProveedor.value = true
+  try {
+    if (formProveedor.id_proveedor) {
+      await apiAxios.put(`/compras/proveedores/${formProveedor.id_proveedor}`, formProveedor)
+    } else {
+      await apiAxios.post('/compras/proveedores', formProveedor)
+    }
+    await cargarProveedores()
+    await cargarTodo()
+    limpiarFormProveedor()
+  } catch (err) {
+    alert(err.response?.data?.message || 'Error al guardar datos del proveedor')
+  } finally {
+    guardandoProveedor.value = false
+  }
+}
 
 function onBuscarProveedorOc(campo = 'nombre') {
   campoActivoProvOc.value = campo
@@ -1669,8 +2022,14 @@ function onBuscarProveedorOc(campo = 'nombre') {
 }
 
 function seleccionarProveedorOc(prov) {
+  formOC.id_empresa_proveedor = prov.id_proveedor || null
   formOC.rut_proveedor = prov.rut_proveedor || ''
   formOC.razon_social_proveedor = prov.razon_social || ''
+  formOC.giro_proveedor = prov.giro || ''
+  formOC.direccion_proveedor = prov.direccion || ''
+  formOC.comuna_proveedor = prov.comuna || ''
+  formOC.ciudad_proveedor = prov.ciudad || ''
+  formOC.email_facturacion_proveedor = prov.email_facturacion || prov.email || ''
   formOC.contacto_proveedor = prov.contacto_nombre || ''
   formOC.email_proveedor = prov.email || ''
   formOC.telefono_proveedor = prov.telefono || ''
@@ -1945,8 +2304,14 @@ const formOC = reactive({
   rubro_its: 'FLETE_EXTERNO',
   codigo_cuenta_laudus: '5102-01',
   centro_costo_laudus: 'CASA MATRIZ TEMUCO',
+  id_empresa_proveedor: null,
   rut_proveedor: '',
   razon_social_proveedor: '',
+  giro_proveedor: '',
+  direccion_proveedor: '',
+  comuna_proveedor: '',
+  ciudad_proveedor: '',
+  email_facturacion_proveedor: '',
   contacto_proveedor: '',
   email_proveedor: '',
   telefono_proveedor: '',
@@ -2140,8 +2505,14 @@ function abrirModalNuevaOC() {
   formOC.rubro_its = 'FLETE_EXTERNO'
   formOC.codigo_cuenta_laudus = '5102-01'
   formOC.centro_costo_laudus = 'CASA MATRIZ TEMUCO'
+  formOC.id_empresa_proveedor = null
   formOC.rut_proveedor = ''
   formOC.razon_social_proveedor = ''
+  formOC.giro_proveedor = ''
+  formOC.direccion_proveedor = ''
+  formOC.comuna_proveedor = ''
+  formOC.ciudad_proveedor = ''
+  formOC.email_facturacion_proveedor = ''
   formOC.contacto_proveedor = ''
   formOC.email_proveedor = ''
   formOC.telefono_proveedor = ''
@@ -2160,8 +2531,14 @@ function convertirSolicitudEnOC(sol) {
   formOC.rubro_its = sol.rubro_its || 'GASTO_EXTRA'
   formOC.codigo_cuenta_laudus = sol.codigo_cuenta_laudus || getCuentaSugeridaPorRubro(sol.rubro_its)?.codigo_cuenta || '5101-01'
   formOC.centro_costo_laudus = sol.centro_costo_laudus || sol.equipo_patente || sol.codi_proyecto || 'CASA MATRIZ TEMUCO'
+  formOC.id_empresa_proveedor = null
   formOC.rut_proveedor = ''
   formOC.razon_social_proveedor = sol.proveedor_sugerido || ''
+  formOC.giro_proveedor = ''
+  formOC.direccion_proveedor = ''
+  formOC.comuna_proveedor = ''
+  formOC.ciudad_proveedor = ''
+  formOC.email_facturacion_proveedor = ''
   formOC.contacto_proveedor = ''
   formOC.email_proveedor = ''
   formOC.telefono_proveedor = ''
@@ -2347,6 +2724,11 @@ function exportarPreImputacionLaudusCSV() {
     'Estado_OC',
     'RUT_Proveedor',
     'Razon_Social_Proveedor',
+    'Giro_Proveedor',
+    'Direccion_Proveedor',
+    'Comuna_Proveedor',
+    'Ciudad_Proveedor',
+    'Email_Facturacion_Proveedor',
     'Codigo_Cuenta_Laudus',
     'Nombre_Cuenta_Laudus',
     'Centro_Costo_Laudus',
@@ -2369,6 +2751,11 @@ function exportarPreImputacionLaudusCSV() {
       o.estado_oc,
       o.rut_proveedor,
       `"${(o.razon_social_proveedor || '').replace(/"/g, '""')}"`,
+      `"${(o.giro_proveedor || '').replace(/"/g, '""')}"`,
+      `"${(o.direccion_proveedor || '').replace(/"/g, '""')}"`,
+      `"${(o.comuna_proveedor || '').replace(/"/g, '""')}"`,
+      `"${(o.ciudad_proveedor || '').replace(/"/g, '""')}"`,
+      `"${(o.email_facturacion_proveedor || o.email_proveedor || '').replace(/"/g, '""')}"`,
       codCta,
       `"${nomCta.replace(/"/g, '""')}"`,
       `"${cCosto.replace(/"/g, '""')}"`,

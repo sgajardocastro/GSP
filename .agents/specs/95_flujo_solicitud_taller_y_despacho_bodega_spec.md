@@ -136,3 +136,12 @@ stateDiagram-v2
   - `inventarioModel.getConsumosOt` y `devolverOt`: Solo listan y permiten devolver líneas `origen_insumo = 'BODEGA_WMS'` con `COALESCE(cantidad_entregada, 0) > 0` (`estado IN ('ENTREGADO', 'PARCIAL', 'DEVUELTO')`), descontando simultáneamente `cantidad` y `cantidad_entregada` al devolver sobrantes.
 - **Trigger `fn_chk_cierre_ot()`:** Evalúa `COALESCE(estado, 'SOLICITADO') IN ('SOLICITADO', 'PARCIAL', 'PENDIENTE')`.
 - **UI (`MantenimientoView.vue`, `TallerOtDetalleView.vue`, `DespachoConsumoView.vue`):** `DespachoConsumoView.vue` incluye explícitamente OTs en estado `'ESPERA_REPUESTOS'` priorizando aquellas con `solicitudes_repuestos_pendientes > 0`, muestra columnas separadas `Cant. Solicitada` vs `Cant. Entregada`, saldo pendiente en modal de picking y fecha/usuario de entrega en la Bitácora de Consumos WMS.
+
+---
+
+## 7. Actualización v1.3 (`REQ-1251` / `BOD-01`): Invariante de Despacho de Solicitudes de Taller en `despacharLineaOt`
+- **Separación Estricta de Guardas (`despacharLineaOt` vs `devolverOt`):**
+  - `inventarioModel.despacharLineaOt` (`POST /api/inventario/despacho-linea-ot`) opera **exclusivamente** sobre líneas con `origen_insumo = 'BODEGA_WMS'`, `id_producto IS NOT NULL` y `COALESCE(estado, 'SOLICITADO') IN ('SOLICITADO', 'PARCIAL')` (permitiendo `cantidad_entregada = 0` en el primer picking).
+  - Rechaza únicamente estados terminales (`'ENTREGADO'`, `'DEVUELTO'`, `'CANCELADO'`) o insumos sin `id_producto` / de `'COMPRA_DIRECTA'`, bloqueando exclusivamente la fila `FOR UPDATE OF r`.
+  - La validación `DEVOLUCION_INVALIDA` (`estado === 'SOLICITADO' || cantEntregadaActual <= 0`) reside únicamente en `inventarioModel.devolverOt`.
+- **Visibilidad en Consola Bodega (`DespachoConsumoView.vue`):** Las tarjetas de OTs activas en la columna izquierda exhiben badge explícito con el conteo `solicitudes_repuestos_pendientes` cuando existen repuestos solicitados desde Taller pendientes de despacho.

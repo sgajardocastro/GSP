@@ -444,15 +444,18 @@
           <div class="grid grid-cols-3 gap-2">
             <div>
               <label class="block text-slate-400 font-bold uppercase mb-1">Horo. Grúa</label>
-              <input v-model.number="medidoresHvForm.horometro_grua" type="number" step="0.1" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-mono" />
+              <input v-model.number="medidoresHvForm.horometro_grua" type="number" step="0.1" min="0" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-mono" />
+              <span class="text-[10px] text-slate-500 font-mono">Actual BD: {{ medidoresHvForm.origGrua }} hrs</span>
             </div>
             <div>
               <label class="block text-slate-400 font-bold uppercase mb-1">Horo. Chasis</label>
-              <input v-model.number="medidoresHvForm.horometro_chasis" type="number" step="0.1" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-mono" />
+              <input v-model.number="medidoresHvForm.horometro_chasis" type="number" step="0.1" min="0" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-mono" />
+              <span class="text-[10px] text-slate-500 font-mono">Actual BD: {{ medidoresHvForm.origChasis }} hrs</span>
             </div>
             <div>
               <label class="block text-slate-400 font-bold uppercase mb-1">Odómetro (km)</label>
-              <input v-model.number="medidoresHvForm.odometro_km" type="number" step="1" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-mono" />
+              <input v-model.number="medidoresHvForm.odometro_km" type="number" step="1" min="0" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-mono" />
+              <span class="text-[10px] text-slate-500 font-mono">Actual BD: {{ medidoresHvForm.origOdo }} km</span>
             </div>
           </div>
           <label v-if="esBajaMedidorHv" class="flex items-center gap-2 p-2.5 bg-amber-500/10 border border-amber-500/30 rounded-xl text-amber-300 cursor-pointer font-bold">
@@ -479,7 +482,13 @@
         </div>
         <div class="flex justify-end gap-2 pt-3 border-t border-slate-800">
           <button @click="showMedidoresHvModal = false" class="px-4 py-2 text-xs font-bold text-slate-400 hover:text-white">Cancelar</button>
-          <button @click="guardarMedidoresHv" :disabled="!medidoresHvForm.motivo.trim()" class="px-5 py-2 rounded-xl bg-amber-500 text-slate-950 font-black text-xs uppercase disabled:opacity-50">Propagar a BD</button>
+          <button
+            @click="guardarMedidoresHv"
+            :disabled="medidoresHvForm.motivo.trim().length < 4 || (esBajaMedidorHv && !medidoresHvForm.confirmar_rectificacion_baja)"
+            class="px-5 py-2 rounded-xl bg-amber-500 text-slate-950 font-black text-xs uppercase disabled:opacity-50"
+          >
+            Propagar a BD
+          </button>
         </div>
       </div>
     </div>

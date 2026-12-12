@@ -188,6 +188,7 @@ import {
 } from 'lucide-vue-next'
 import { navStore } from '../stores/navStore'
 import apiAxios from '../services/api'
+import { clearAuthSession, getAuthToken, saveAuthSession } from '../utils/authSession'
 
 const router = useRouter()
 const route = useRoute()
@@ -241,7 +242,13 @@ const loadUserRoles = async () => {
       const prevStr = JSON.stringify(localRoles)
       const nextStr = JSON.stringify(userRoles.value)
       if (prevStr !== nextStr) {
-        localStorage.setItem('user', JSON.stringify({ ...parsed, roles: userRoles.value }))
+        const updatedUser = { ...parsed, roles: userRoles.value }
+        const tok = getAuthToken()
+        if (tok) {
+          saveAuthSession(tok, updatedUser)
+        } else {
+          localStorage.setItem('user', JSON.stringify(updatedUser))
+        }
         window.dispatchEvent(new Event('auth-change'))
       }
     }
@@ -336,8 +343,7 @@ const fetchRealData = async () => {
 }
 
 const logout = () => {
-  localStorage.removeItem('token')
-  localStorage.removeItem('user')
+  clearAuthSession()
   if (window.google?.accounts?.id) {
     window.google.accounts.id.disableAutoSelect()
   }

@@ -175,6 +175,12 @@
                 <span class="truncate">Téc: {{ ot.nombre_tecnico || 'Por Asignar' }}</span>
                 <span>{{ ot.estado || 'ABIERTA' }}</span>
               </div>
+              <div
+                v-if="Number(ot.solicitudes_repuestos_pendientes) > 0"
+                class="mt-1.5 px-2 py-0.5 rounded bg-amber-500/15 border border-amber-500/40 text-amber-300 text-[10px] font-mono font-black inline-flex items-center gap-1"
+              >
+                ⏳ {{ ot.solicitudes_repuestos_pendientes }} solicitud(es) de Taller pendiente(s)
+              </div>
             </div>
 
             <div v-if="filteredOts.length === 0" class="text-center py-8 text-xs text-slate-500">
@@ -1279,8 +1285,11 @@ const abrirModalDespachoLinea = async (rep) => {
   modalDespachoLineaTarget.value = rep
   const sol = Number(rep.cantidad_solicitada || rep.cantidad || 1)
   const ent = Number(rep.cantidad_entregada || 0)
+  const saldo = Math.max(0, sol - ent)
   despachoLineaForm.value.id_ot_repuesto = rep.id_ot_repuesto
-  despachoLineaForm.value.cantidad_despachar = Math.max(0.1, sol - ent)
+  despachoLineaForm.value.cantidad_despachar = esUnidadDiscreta(rep.unidad_medida)
+    ? Math.max(1, Math.round(saldo || 1))
+    : Math.max(0.01, Number((saldo || 0.1).toFixed(2)))
   despachoLineaForm.value.id_ubicacion = ''
   despachoLineaForm.value.cerrar_saldo_pendiente = false
   ubicacionesLinea.value = []

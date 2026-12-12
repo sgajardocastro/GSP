@@ -612,37 +612,61 @@ class MantenimientoModel {
     }
   }
 
-  // 1.4.1 Actualizar Medidores de Entrada / Recepción
-  async actualizarMedidoresInicio(idOt, data, empresaId = 9) {
+  // 1.4.1 Actualizar Medidores de Entrada / Recepción (soporta rectificación a la baja con motivo y confirmación)
+  async actualizarMedidoresInicio(idOt, data, empresaId = 9, user = {}) {
+    const client = await this.pool.connect();
     try {
+      await client.query('BEGIN');
       const hGruaRaw = data.horometro_grua_inicio !== undefined ? data.horometro_grua_inicio : data.horometro_inicio;
       const hGrua = (hGruaRaw !== undefined && hGruaRaw !== null && hGruaRaw !== '') ? parseFloat(hGruaRaw) : null;
       const hChasis = (data.horometro_chasis_inicio !== undefined && data.horometro_chasis_inicio !== null && data.horometro_chasis_inicio !== '') ? parseFloat(data.horometro_chasis_inicio) : null;
       const odo = (data.odometro_inicio !== undefined && data.odometro_inicio !== null && data.odometro_inicio !== '') ? parseFloat(data.odometro_inicio) : null;
 
-      const { rows: otPreRows } = await this.pool.query(
+      if ((hGrua !== null && (!Number.isFinite(hGrua) || hGrua < 0)) ||
+          (hChasis !== null && (!Number.isFinite(hChasis) || hChasis < 0)) ||
+          (odo !== null && (!Number.isFinite(odo) || odo < 0))) {
+        const err = new Error('Los medidores deben ser valores numéricos iguales o mayores a 0.');
+        err.statusCode = 400;
+        throw err;
+      }
+
+      const { rows: otPreRows } = await client.query(
         `SELECT o.id_equipo, o.horometro_grua_inicio, o.horometro_chasis_inicio, o.odometro_inicio,
                 COALESCE(e.horometro_grua_acumulado, 0) AS h_grua_acum,
                 COALESCE(e.horometro_chasis_acumulado, 0) AS h_chasis_acum,
                 COALESCE(e.odometro_acumulado, 0) AS odo_acum
          FROM tmnt_ot o
          LEFT JOIN tequ_equipo e ON e.id_equipo = o.id_equipo
-         WHERE o.id_ot = $1`,
+         WHERE o.id_ot = $1 FOR UPDATE OF o`,
         [idOt]
       );
-      if (otPreRows.length === 0) throw new Error('OT no encontrada');
+      if (otPreRows.length === 0) {
+        const err = new Error('OT no encontrada');
+        err.statusCode = 404;
+        throw err;
+      }
       const pre = otPreRows[0];
       const minGrua = Math.max(Number(pre.horometro_grua_inicio || 0), Number(pre.h_grua_acum || 0));
       const minChasis = Math.max(Number(pre.horometro_chasis_inicio || 0), Number(pre.h_chasis_acum || 0));
       const minOdo = Math.max(Number(pre.odometro_inicio || 0), Number(pre.odo_acum || 0));
-      if (hGrua !== null && minGrua > 0 && hGrua < minGrua) {
-        throw new Error(`El Horómetro Grúa (${hGrua}) no puede ser menor al registro previo del equipo (${minGrua} hrs).`);
+
+      const esBaja =
+        (hGrua !== null && minGrua > 0 && hGrua < minGrua) ||
+        (hChasis !== null && minChasis > 0 && hChasis < minChasis) ||
+        (odo !== null && minOdo > 0 && odo < minOdo);
+
+      if (esBaja && !data.confirmar_rectificacion_baja) {
+        const err = new Error('CONFIRMACION_BAJA_REQUERIDA: Uno o más medidores son inferiores al registro previo. Confirme la rectificación a la baja e indique el motivo.');
+        err.statusCode = 409;
+        err.code = 'CONFIRMACION_BAJA_REQUERIDA';
+        throw err;
       }
-      if (hChasis !== null && minChasis > 0 && hChasis < minChasis) {
-        throw new Error(`El Horómetro Chasis (${hChasis}) no puede ser menor al registro previo del equipo (${minChasis} hrs).`);
-      }
-      if (odo !== null && minOdo > 0 && odo < minOdo) {
-        throw new Error(`El Odómetro (${odo}) no puede ser menor al registro previo del equipo (${minOdo} km).`);
+
+      const motivo = String(data.motivo || '').trim();
+      if (esBaja && motivo.length < 4) {
+        const err = new Error('Debe indicar el motivo de la rectificación a la baja (mínimo 4 caracteres).');
+        err.statusCode = 400;
+        throw err;
       }
 
       const sql = `
@@ -655,25 +679,68 @@ class MantenimientoModel {
         WHERE id_ot = $4
         RETURNING *
       `;
-      const { rows } = await this.pool.query(sql, [hGrua, hChasis, odo, idOt]);
-      if (rows.length === 0) throw new Error('OT no encontrada');
+      const { rows } = await client.query(sql, [hGrua, hChasis, odo, idOt]);
       const otActualizada = rows[0];
-      if (otActualizada.id_equipo && (hGrua || hChasis || odo)) {
-        await this.pool.query(`
-          UPDATE tequ_equipo
-          SET
-            horometro_grua_acumulado = GREATEST(COALESCE(horometro_grua_acumulado, 0), COALESCE($1::numeric, 0)),
-            horometro_chasis_acumulado = GREATEST(COALESCE(horometro_chasis_acumulado, 0), COALESCE($2::numeric, 0)),
-            odometro_acumulado = GREATEST(COALESCE(odometro_acumulado, 0), COALESCE($3::numeric, 0)),
-            fecha_ultima_lectura = CURRENT_TIMESTAMP,
-            fuente_ultima_lectura = 'OT_RECEPCION'
-          WHERE id_equipo = $4
-        `, [hGrua || 0, hChasis || 0, odo || 0, otActualizada.id_equipo]);
+
+      if (otActualizada.id_equipo && (hGrua !== null || hChasis !== null || odo !== null)) {
+        const idUser = Number(user.id_user || 1);
+        if (esBaja) {
+          const hGruaFinal = hGrua !== null ? hGrua : Number(pre.h_grua_acum || 0);
+          const hChasisFinal = hChasis !== null ? hChasis : Number(pre.h_chasis_acum || 0);
+          const odoFinal = odo !== null ? odo : Number(pre.odo_acum || 0);
+
+          await client.query(`
+            UPDATE tequ_equipo
+            SET horometro_grua_acumulado = $1,
+                horometro_chasis_acumulado = $2,
+                odometro_acumulado = $3,
+                fecha_ultima_lectura = NOW(),
+                fuente_ultima_lectura = 'AJUSTE_MANUAL_TALLER',
+                fecha_ajuste_medidor_manual = NOW(),
+                id_user_ajuste_medidor = $4
+            WHERE id_equipo = $5
+          `, [hGruaFinal, hChasisFinal, odoFinal, idUser, otActualizada.id_equipo]);
+
+          const uRes = await client.query(`SELECT TRIM(CONCAT(name_frst, ' ', COALESCE(apellido_pat, ''))) AS nom, email FROM tsec_users WHERE id_user = $1`, [idUser]);
+          const nombreUsuario = (uRes.rows[0]?.nom || uRes.rows[0]?.email || 'Jefe de Taller').trim();
+
+          await client.query(`
+            INSERT INTO tmnt_equipo_medidor_log (
+              id_empresa, id_equipo,
+              horometro_grua_anterior, horometro_grua_nuevo,
+              horometro_chasis_anterior, horometro_chasis_nuevo,
+              odometro_anterior, odometro_nuevo,
+              es_rectificacion_baja, motivo, id_user, nombre_usuario
+            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, true, $9, $10, $11)
+          `, [
+            Number(empresaId || 9), otActualizada.id_equipo,
+            Number(pre.h_grua_acum || 0), hGruaFinal,
+            Number(pre.h_chasis_acum || 0), hChasisFinal,
+            Number(pre.odo_acum || 0), odoFinal,
+            motivo, idUser, nombreUsuario
+          ]);
+        } else {
+          await client.query(`
+            UPDATE tequ_equipo
+            SET
+              horometro_grua_acumulado = GREATEST(COALESCE(horometro_grua_acumulado, 0), COALESCE($1::numeric, 0)),
+              horometro_chasis_acumulado = GREATEST(COALESCE(horometro_chasis_acumulado, 0), COALESCE($2::numeric, 0)),
+              odometro_acumulado = GREATEST(COALESCE(odometro_acumulado, 0), COALESCE($3::numeric, 0)),
+              fecha_ultima_lectura = CURRENT_TIMESTAMP,
+              fuente_ultima_lectura = 'OT_RECEPCION'
+            WHERE id_equipo = $4
+          `, [hGrua || 0, hChasis || 0, odo || 0, otActualizada.id_equipo]);
+        }
       }
-      return rows[0];
+
+      await client.query('COMMIT');
+      return otActualizada;
     } catch (err) {
+      await client.query('ROLLBACK');
       console.error('Error en MantenimientoModel.actualizarMedidoresInicio:', err);
       throw err;
+    } finally {
+      client.release();
     }
   }
 
@@ -2869,6 +2936,14 @@ class MantenimientoModel {
       const odoNuevo = data.odometro_km !== undefined && data.odometro_km !== null && data.odometro_km !== ''
         ? Number(data.odometro_km) : odoAnt;
 
+      if (!Number.isFinite(hGruaNuevo) || hGruaNuevo < 0 ||
+          !Number.isFinite(hChasisNuevo) || hChasisNuevo < 0 ||
+          !Number.isFinite(odoNuevo) || odoNuevo < 0) {
+        const err = new Error('Los medidores deben ser valores numéricos iguales o mayores a 0.');
+        err.statusCode = 400;
+        throw err;
+      }
+
       const esRectificacionBaja = (hGruaNuevo < hGruaAnt) || (hChasisNuevo < hChasisAnt) || (odoNuevo < odoAnt);
       if (esRectificacionBaja && !data.confirmar_rectificacion_baja) {
         const err = new Error('CONFIRMACION_BAJA_REQUERIDA: Uno o más medidores son inferiores al acumulado actual. Confirme la rectificación a la baja.');
@@ -2890,8 +2965,7 @@ class MantenimientoModel {
             fecha_ultima_lectura = NOW(),
             fuente_ultima_lectura = 'AJUSTE_MANUAL_TALLER',
             fecha_ajuste_medidor_manual = NOW(),
-            id_user_ajuste_medidor = $4,
-            updated_at = NOW()
+            id_user_ajuste_medidor = $4
         WHERE id_equipo = $5;
       `, [hGruaNuevo, hChasisNuevo, odoNuevo, idUser, idEquipo]);
 

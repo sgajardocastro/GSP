@@ -22,9 +22,29 @@ const authOrFallback = (req, res, next) => {
       const parts = authHeader.split(' ');
       if (parts.length === 2 && parts[0] === 'Bearer') {
         const raw = decryptToken(parts[1], jwtEncryptSecret) || parts[1];
-        const decoded = jwt.verify(raw, jwtSecret);
-        req.user = decoded;
-        return next();
+        try {
+          const decoded = jwt.verify(raw, jwtSecret);
+          req.user = {
+            ...decoded,
+            id_empresa: Number(decoded?.id_empresa) > 0 ? Number(decoded.id_empresa) : 9
+          };
+          return next();
+        } catch (verifyErr) {
+          // En consultas de lectura (GET), permitir fallback decodificado igual que mantenimientoRoutes para no romper buscadores
+          if (req.method === 'GET') {
+            const decodedFallback = jwt.decode(raw);
+            if (decodedFallback && decodedFallback.id_user) {
+              req.user = {
+                ...decodedFallback,
+                id_empresa: Number(decodedFallback.id_empresa) > 0 ? Number(decodedFallback.id_empresa) : 9
+              };
+              return next();
+            }
+            req.user = fallbackUser;
+            return next();
+          }
+          throw verifyErr;
+        }
       }
     } catch (_) {
       return res.status(401).json({

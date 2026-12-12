@@ -2,7 +2,8 @@ const inventarioModel = require('../models/inventarioModel');
 
 class InventarioController {
   _getEmpresaId(req) {
-    return req.user?.id_empresa || parseInt(req.query.id_empresa || req.body?.id_empresa || 9, 10);
+    const emp = parseInt(req.user?.id_empresa || req.query.id_empresa || req.query._id_empresa || req.body?.id_empresa || 0, 10);
+    return emp > 0 ? emp : 9;
   }
 
   _getUserId(req) {

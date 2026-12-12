@@ -124,6 +124,24 @@ const comprasController = {
     }
   },
 
+  async updateProveedor(req, res) {
+    try {
+      const idProveedor = Number(req.params.id_proveedor);
+      if (!idProveedor) {
+        return res.status(400).json({ success: false, message: 'ID de proveedor inválido' });
+      }
+      const { rut_proveedor, razon_social } = req.body || {};
+      if (!rut_proveedor || !razon_social) {
+        return res.status(400).json({ success: false, message: 'RUT y Razón Social del proveedor son obligatorios' });
+      }
+      const proveedor = await comprasModel.upsertProveedor({ ...req.body, id_proveedor: idProveedor });
+      return res.status(200).json({ success: true, message: 'Datos de facturación del proveedor actualizados', data: proveedor });
+    } catch (err) {
+      console.error('[ComprasController.updateProveedor] Error:', err);
+      return res.status(500).json({ success: false, message: 'Error al actualizar proveedor', error: err.message });
+    }
+  },
+
   async getOrdenes(req, res) {
     try {
       const ordenes = await comprasModel.getOrdenes(req.query || {});
@@ -279,6 +297,8 @@ const comprasController = {
 
       const emp = oc.empresa_info || comprasModel.EMPRESAS_GRUPO[9];
       const logoDataUri = cargarLogoBase64(emp.logo);
+      const direccionCompletaProv = [oc.direccion_proveedor, oc.comuna_proveedor, oc.ciudad_proveedor].filter(Boolean).join(', ') || '-';
+      const emailFactProv = oc.email_facturacion_proveedor || oc.email_proveedor || '-';
 
       const estaAutorizada = ['AUTORIZADA', 'AUTORIZADA_CON_OBS', 'ENVIADA_PROVEEDOR', 'RECEPCIONADA_BODEGA', 'FACTURADA_LAUDUS'].includes(oc.estado_oc);
       const estaRechazada = oc.estado_oc === 'RECHAZADA';
@@ -591,11 +611,13 @@ const comprasController = {
 
     <div class="section-grid">
       <div class="info-card">
-        <h3>1. Datos del Proveedor</h3>
+        <h3>1. Datos de Facturación del Proveedor</h3>
         <div class="info-row"><span class="lbl">Razón Social:</span><span class="val">${oc.razon_social_proveedor}</span></div>
         <div class="info-row"><span class="lbl">RUT Proveedor:</span><span class="val">${oc.rut_proveedor}</span></div>
-        <div class="info-row"><span class="lbl">Contacto:</span><span class="val">${oc.contacto_proveedor || '-'}</span></div>
-        <div class="info-row"><span class="lbl">Email / Teléfono:</span><span class="val">${[oc.email_proveedor, oc.telefono_proveedor].filter(Boolean).join(' · ') || '-'}</span></div>
+        <div class="info-row"><span class="lbl">Giro Comercial:</span><span class="val">${oc.giro_proveedor || '-'}</span></div>
+        <div class="info-row"><span class="lbl">Dirección / Ciudad:</span><span class="val">${direccionCompletaProv}</span></div>
+        <div class="info-row"><span class="lbl">Email Facturación DTE:</span><span class="val">${emailFactProv}</span></div>
+        <div class="info-row"><span class="lbl">Contacto / Teléfono:</span><span class="val">${[oc.contacto_proveedor, oc.telefono_proveedor].filter(Boolean).join(' · ') || '-'}</span></div>
         <div class="info-row"><span class="lbl">Condición de Pago:</span><span class="val">${oc.condicion_pago} (${oc.moneda || 'CLP'})</span></div>
       </div>
 

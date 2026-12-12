@@ -80,7 +80,16 @@ class ComprasModel {
         ALTER TABLE tcmp_orden_compra
           ADD COLUMN IF NOT EXISTS codigo_cuenta_laudus VARCHAR(40),
           ADD COLUMN IF NOT EXISTS nombre_cuenta_laudus VARCHAR(150),
-          ADD COLUMN IF NOT EXISTS centro_costo_laudus VARCHAR(120);
+          ADD COLUMN IF NOT EXISTS centro_costo_laudus VARCHAR(120),
+          ADD COLUMN IF NOT EXISTS giro_proveedor VARCHAR(200),
+          ADD COLUMN IF NOT EXISTS direccion_proveedor VARCHAR(250),
+          ADD COLUMN IF NOT EXISTS comuna_proveedor VARCHAR(100),
+          ADD COLUMN IF NOT EXISTS ciudad_proveedor VARCHAR(100),
+          ADD COLUMN IF NOT EXISTS email_facturacion_proveedor VARCHAR(150);
+        ALTER TABLE tcmp_proveedor
+          ADD COLUMN IF NOT EXISTS comuna VARCHAR(100),
+          ADD COLUMN IF NOT EXISTS ciudad VARCHAR(100),
+          ADD COLUMN IF NOT EXISTS email_facturacion VARCHAR(150);
       `);
       this._schemaReady = true;
     } catch (_) {}
@@ -442,6 +451,7 @@ class ComprasModel {
   }
 
   async getProveedores(q = '') {
+    await this.ensureLaudusColumns();
     const query = String(q || '').trim();
     if (!query) {
       const { rows } = await this.pool.query(`
@@ -459,6 +469,11 @@ class ComprasModel {
         AND (
           razon_social ILIKE $1
           OR rut_proveedor ILIKE $1
+          OR COALESCE(giro, '') ILIKE $1
+          OR COALESCE(direccion, '') ILIKE $1
+          OR COALESCE(comuna, '') ILIKE $1
+          OR COALESCE(ciudad, '') ILIKE $1
+          OR COALESCE(email_facturacion, '') ILIKE $1
           OR ($2 <> '' AND rut_normalizado ILIKE $3)
         )
       ORDER BY ultima_compra_at DESC NULLS LAST, razon_social ASC
@@ -468,6 +483,7 @@ class ComprasModel {
   }
 
   async upsertProveedor(data = {}, client = this.pool) {
+    await this.ensureLaudusColumns();
     const razonSocial = String(data.razon_social || data.razon_social_proveedor || data.proveedor_o_origen || '').trim();
     if (!razonSocial || ['PROVEEDOR GENERAL', 'INGRESO DIRECTO MAESTRO'].includes(razonSocial.toUpperCase())) {
       return null;
@@ -487,20 +503,79 @@ class ComprasModel {
       rutNorm = `SR_${slugNombre}`.slice(0, 20);
     }
 
+    const giroVal = data.giro !== undefined ? (String(data.giro || '').trim() || null) : (data.giro_proveedor !== undefined ? (String(data.giro_proveedor || '').trim() || null) : null);
+    const contactoVal = data.contacto_nombre !== undefined ? (String(data.contacto_nombre || '').trim() || null) : (data.contacto_proveedor !== undefined ? (String(data.contacto_proveedor || '').trim() || null) : null);
+    const emailVal = data.email !== undefined ? (String(data.email || '').trim() || null) : (data.email_proveedor !== undefined ? (String(data.email_proveedor || '').trim() || null) : null);
+    const emailFactVal = data.email_facturacion !== undefined
+      ? (String(data.email_facturacion || '').trim() || null)
+      : (data.email_facturacion_proveedor !== undefined ? (String(data.email_facturacion_proveedor || '').trim() || null) : null);
+    const telVal = data.telefono !== undefined ? (String(data.telefono || '').trim() || null) : (data.telefono_proveedor !== undefined ? (String(data.telefono_proveedor || '').trim() || null) : null);
+    const dirVal = data.direccion !== undefined ? (String(data.direccion || '').trim() || null) : (data.direccion_proveedor !== undefined ? (String(data.direccion_proveedor || '').trim() || null) : null);
+    const comunaVal = data.comuna !== undefined ? (String(data.comuna || '').trim() || null) : (data.comuna_proveedor !== undefined ? (String(data.comuna_proveedor || '').trim() || null) : null);
+    const ciudadVal = data.ciudad !== undefined ? (String(data.ciudad || '').trim() || null) : (data.ciudad_proveedor !== undefined ? (String(data.ciudad_proveedor || '').trim() || null) : null);
+    const condPagoVal = String(data.condicion_pago_default || data.condicion_pago || 'Crédito 30 días').trim();
+
+    const idProveedorEdit = Number(data.id_proveedor || 0);
+    if (idProveedorEdit > 0) {
+      const { rows: existId } = await client.query(`SELECT id_proveedor, rut_normalizado FROM tcmp_proveedor WHERE id_proveedor = $1`, [idProveedorEdit]);
+      if (existId.length > 0) {
+        const { rows: colision } = await client.query(`SELECT id_proveedor FROM tcmp_proveedor WHERE rut_normalizado = $1 AND id_proveedor <> $2`, [rutNorm, idProveedorEdit]);
+        const rutNormFinal = colision.length > 0 ? existId[0].rut_normalizado : rutNorm;
+        const { rows: updated } = await client.query(`
+          UPDATE tcmp_proveedor
+          SET
+            rut_proveedor = CASE WHEN $2 <> 'SIN-RUT' THEN $2 ELSE rut_proveedor END,
+            rut_normalizado = $3,
+            razon_social = $4,
+            giro = $5,
+            contacto_nombre = $6,
+            email = $7,
+            email_facturacion = $8,
+            telefono = $9,
+            direccion = $10,
+            comuna = $11,
+            ciudad = $12,
+            condicion_pago_default = $13,
+            updated_at = NOW()
+          WHERE id_proveedor = $1
+          RETURNING *;
+        `, [
+          idProveedorEdit,
+          rutGuardar,
+          rutNormFinal,
+          razonSocial,
+          giroVal,
+          contactoVal,
+          emailVal,
+          emailFactVal,
+          telVal,
+          dirVal,
+          comunaVal,
+          ciudadVal,
+          condPagoVal
+        ]);
+        return updated[0] || null;
+      }
+    }
+
     const { rows } = await client.query(`
       INSERT INTO tcmp_proveedor (
         id_empresa, rut_proveedor, rut_normalizado, razon_social,
-        giro, contacto_nombre, email, telefono, direccion,
+        giro, contacto_nombre, email, email_facturacion, telefono,
+        direccion, comuna, ciudad,
         condicion_pago_default, ultima_compra_at
-      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW())
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NOW())
       ON CONFLICT (rut_normalizado) DO UPDATE SET
         rut_proveedor = CASE WHEN EXCLUDED.rut_proveedor <> 'SIN-RUT' THEN EXCLUDED.rut_proveedor ELSE tcmp_proveedor.rut_proveedor END,
         razon_social = EXCLUDED.razon_social,
         giro = COALESCE(NULLIF(EXCLUDED.giro, ''), tcmp_proveedor.giro),
         contacto_nombre = COALESCE(NULLIF(EXCLUDED.contacto_nombre, ''), tcmp_proveedor.contacto_nombre),
         email = COALESCE(NULLIF(EXCLUDED.email, ''), tcmp_proveedor.email),
+        email_facturacion = COALESCE(NULLIF(EXCLUDED.email_facturacion, ''), tcmp_proveedor.email_facturacion, EXCLUDED.email),
         telefono = COALESCE(NULLIF(EXCLUDED.telefono, ''), tcmp_proveedor.telefono),
         direccion = COALESCE(NULLIF(EXCLUDED.direccion, ''), tcmp_proveedor.direccion),
+        comuna = COALESCE(NULLIF(EXCLUDED.comuna, ''), tcmp_proveedor.comuna),
+        ciudad = COALESCE(NULLIF(EXCLUDED.ciudad, ''), tcmp_proveedor.ciudad),
         condicion_pago_default = COALESCE(NULLIF(EXCLUDED.condicion_pago_default, ''), tcmp_proveedor.condicion_pago_default),
         ultima_compra_at = NOW(),
         updated_at = NOW()
@@ -510,17 +585,21 @@ class ComprasModel {
       rutGuardar,
       rutNorm,
       razonSocial,
-      data.giro || data.giro_proveedor || null,
-      data.contacto_nombre || data.contacto_proveedor || null,
-      data.email || data.email_proveedor || null,
-      data.telefono || data.telefono_proveedor || null,
-      data.direccion || null,
-      data.condicion_pago_default || data.condicion_pago || 'Crédito 30 días'
+      giroVal,
+      contactoVal,
+      emailVal,
+      emailFactVal || emailVal,
+      telVal,
+      dirVal,
+      comunaVal,
+      ciudadVal,
+      condPagoVal
     ]);
     return rows[0] || null;
   }
 
   async getOrdenes(filtros = {}) {
+    await this.ensureLaudusColumns();
     await this.sincronizarEstadosTokensOC();
 
     const params = [];
@@ -548,6 +627,14 @@ class ComprasModel {
     const query = `
       SELECT
         oc.*,
+        COALESCE(NULLIF(oc.giro_proveedor, ''), prov.giro) AS giro_proveedor,
+        COALESCE(NULLIF(oc.direccion_proveedor, ''), prov.direccion) AS direccion_proveedor,
+        COALESCE(NULLIF(oc.comuna_proveedor, ''), prov.comuna) AS comuna_proveedor,
+        COALESCE(NULLIF(oc.ciudad_proveedor, ''), prov.ciudad) AS ciudad_proveedor,
+        COALESCE(NULLIF(oc.email_facturacion_proveedor, ''), prov.email_facturacion, NULLIF(oc.email_proveedor, ''), prov.email) AS email_facturacion_proveedor,
+        COALESCE(NULLIF(oc.contacto_proveedor, ''), prov.contacto_nombre) AS contacto_proveedor,
+        COALESCE(NULLIF(oc.email_proveedor, ''), prov.email) AS email_proveedor,
+        COALESCE(NULLIF(oc.telefono_proveedor, ''), prov.telefono) AS telefono_proveedor,
         p.codi_proyecto,
         p.nombre_proyecto,
         COALESCE(clt.razon_social, clt.name_empresa, p.json_field->'crm_v1'->>'cliente_nombre', '') AS cliente_nombre,
@@ -584,6 +671,14 @@ class ComprasModel {
           '[]'::json
         ) AS lineas
       FROM tcmp_orden_compra oc
+      LEFT JOIN tcmp_proveedor prov ON (
+        oc.id_empresa_proveedor = prov.id_proveedor
+        OR (
+          oc.id_empresa_proveedor IS NULL
+          AND oc.rut_proveedor IS NOT NULL
+          AND prov.rut_normalizado = UPPER(REGEXP_REPLACE(TRIM(oc.rut_proveedor), '[^0-9K]', '', 'gi'))
+        )
+      )
       LEFT JOIN tpry_proyecto p ON oc.id_proyecto = p.id_proyecto
       LEFT JOIN tpar_empresas clt ON p.id_empresa_cliente = clt.id_empresa
       LEFT JOIN tmnt_ot ot ON oc.id_ot_mantenimiento = ot.id_ot
@@ -604,12 +699,21 @@ class ComprasModel {
   }
 
   async getOrdenById(idOc) {
+    await this.ensureLaudusColumns();
     await this.sincronizarEstadosTokensOC();
     const isProd = process.env.APP_ENV === 'prod' || process.env.NODE_ENV === 'production' || process.env.DB_SCHEMA === 'sch_leangsp_prod';
     const prefixPath = isProd ? '/lg-gsp-prod' : '/lg-gsp-dev';
     const { rows } = await this.pool.query(`
       SELECT
         oc.*,
+        COALESCE(NULLIF(oc.giro_proveedor, ''), prov.giro) AS giro_proveedor,
+        COALESCE(NULLIF(oc.direccion_proveedor, ''), prov.direccion) AS direccion_proveedor,
+        COALESCE(NULLIF(oc.comuna_proveedor, ''), prov.comuna) AS comuna_proveedor,
+        COALESCE(NULLIF(oc.ciudad_proveedor, ''), prov.ciudad) AS ciudad_proveedor,
+        COALESCE(NULLIF(oc.email_facturacion_proveedor, ''), prov.email_facturacion, NULLIF(oc.email_proveedor, ''), prov.email) AS email_facturacion_proveedor,
+        COALESCE(NULLIF(oc.contacto_proveedor, ''), prov.contacto_nombre) AS contacto_proveedor,
+        COALESCE(NULLIF(oc.email_proveedor, ''), prov.email) AS email_proveedor,
+        COALESCE(NULLIF(oc.telefono_proveedor, ''), prov.telefono) AS telefono_proveedor,
         p.codi_proyecto,
         p.nombre_proyecto,
         COALESCE(clt.razon_social, clt.name_empresa, p.json_field->'crm_v1'->>'cliente_nombre', '') AS cliente_nombre,
@@ -626,6 +730,14 @@ class ComprasModel {
         tk.firma_hash_fes,
         tk.ip_resolucion
       FROM tcmp_orden_compra oc
+      LEFT JOIN tcmp_proveedor prov ON (
+        oc.id_empresa_proveedor = prov.id_proveedor
+        OR (
+          oc.id_empresa_proveedor IS NULL
+          AND oc.rut_proveedor IS NOT NULL
+          AND prov.rut_normalizado = UPPER(REGEXP_REPLACE(TRIM(oc.rut_proveedor), '[^0-9K]', '', 'gi'))
+        )
+      )
       LEFT JOIN tpry_proyecto p ON oc.id_proyecto = p.id_proyecto
       LEFT JOIN tpar_empresas clt ON p.id_empresa_cliente = clt.id_empresa
       LEFT JOIN tmnt_ot ot ON oc.id_ot_mantenimiento = ot.id_ot
@@ -708,6 +820,11 @@ class ComprasModel {
         id_empresa: idEmpresa,
         rut_proveedor: data.rut_proveedor,
         razon_social_proveedor: data.razon_social_proveedor,
+        giro_proveedor: data.giro_proveedor,
+        direccion_proveedor: data.direccion_proveedor,
+        comuna_proveedor: data.comuna_proveedor,
+        ciudad_proveedor: data.ciudad_proveedor,
+        email_facturacion_proveedor: data.email_facturacion_proveedor,
         contacto_proveedor: data.contacto_proveedor,
         email_proveedor: data.email_proveedor,
         telefono_proveedor: data.telefono_proveedor,
@@ -728,6 +845,11 @@ class ComprasModel {
           id_empresa_proveedor,
           rut_proveedor,
           razon_social_proveedor,
+          giro_proveedor,
+          direccion_proveedor,
+          comuna_proveedor,
+          ciudad_proveedor,
+          email_facturacion_proveedor,
           contacto_proveedor,
           email_proveedor,
           telefono_proveedor,
@@ -745,7 +867,7 @@ class ComprasModel {
           nombre_cuenta_laudus,
           centro_costo_laudus
         ) VALUES (
-          $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, 'BORRADOR', $20, $21, $22, $23, $24
+          $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, 'BORRADOR', $25, $26, $27, $28, $29
         )
         RETURNING *;
       `, [
@@ -758,9 +880,14 @@ class ComprasModel {
         idProveedorResuelto,
         (data.rut_proveedor || '76.000.000-0').trim(),
         (data.razon_social_proveedor || 'Proveedor por Definir').trim(),
-        data.contacto_proveedor || null,
-        data.email_proveedor || null,
-        data.telefono_proveedor || null,
+        data.giro_proveedor || proveedorMemorizado?.giro || null,
+        data.direccion_proveedor || proveedorMemorizado?.direccion || null,
+        data.comuna_proveedor || proveedorMemorizado?.comuna || null,
+        data.ciudad_proveedor || proveedorMemorizado?.ciudad || null,
+        data.email_facturacion_proveedor || proveedorMemorizado?.email_facturacion || data.email_proveedor || proveedorMemorizado?.email || null,
+        data.contacto_proveedor || proveedorMemorizado?.contacto_nombre || null,
+        data.email_proveedor || proveedorMemorizado?.email || null,
+        data.telefono_proveedor || proveedorMemorizado?.telefono || null,
         data.condicion_pago || 'Crédito 30 días',
         data.moneda || 'CLP',
         montoNeto,
@@ -860,6 +987,13 @@ class ComprasModel {
         rut_emisora: empInfo.rut,
         proveedor_nombre: oc.razon_social_proveedor,
         proveedor_rut: oc.rut_proveedor,
+        razon_social_proveedor: oc.razon_social_proveedor,
+        rut_proveedor: oc.rut_proveedor,
+        giro_proveedor: oc.giro_proveedor || null,
+        direccion_proveedor: oc.direccion_proveedor || null,
+        comuna_proveedor: oc.comuna_proveedor || null,
+        ciudad_proveedor: oc.ciudad_proveedor || null,
+        email_facturacion_proveedor: oc.email_facturacion_proveedor || oc.email_proveedor || null,
         contacto_proveedor: oc.contacto_proveedor,
         condicion_pago: oc.condicion_pago,
         moneda: oc.moneda || 'CLP',

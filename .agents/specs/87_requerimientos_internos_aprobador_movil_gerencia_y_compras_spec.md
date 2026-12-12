@@ -182,3 +182,21 @@ Para cumplir el compromiso de cerrar el módulo de adquisiciones esta semana:
   - `POST /api/compras/proveedores`: Upsert explícito de proveedor con todos sus campos (`rut_proveedor`, `razon_social`, `giro`, `contacto_nombre`, `email`, `telefono`, `direccion`, `condicion_pago_default`).
 - **Memoria Automática en las 3 Puertas de Compra:** `comprasModel.crearOrden`, `inventarioModel.crearRecepcion` e `inventarioModel.createProducto` (incluso cuando `stock_inicial = 0` si se informó proveedor) ejecutan `upsert` en `tcmp_proveedor` persistiendo contacto, teléfono, email y giro.
 - **Frontend Homologado (`ComprasOcView.vue`, `RecepcionMaterialesView.vue`, `ProductosView.vue`):** En las 3 vistas se exponen RUT, Razón Social, Contacto, Teléfono y Email con autocompletado bidireccional desde `tcmp_proveedor` y recarga inmediata del catálogo tras guardar. Queda prohibido prellenar RUTs ficticios al convertir Solicitudes de Pedido en OC (`convertirSolicitudEnOC` busca coincidencia real en `catalogoProveedores` o deja `rut_proveedor = ''`).
+
+#### 4.3.2. Datos Completos de Facturación del Proveedor en Compras/OC (`REQ-1251` / `BOD-03` — 5 Eslabones E2E)
+- **Eslabón 1 (UI):**
+  - En `ComprasOcView.vue`:
+    1. Modal **Emitir Orden de Compra**: captura y autocompleta `rut_proveedor`, `razon_social_proveedor`, `giro_proveedor`, `direccion_proveedor`, `comuna_proveedor`, `ciudad_proveedor`, `email_facturacion_proveedor`, `contacto_proveedor`, `telefono_proveedor`, `email_proveedor` y `condicion_pago`.
+    2. Nuevo **Modal Directorio y Facturación de Proveedores** (`Proveedores (N)` en cabecera): listado buscable, alta y edición directa de todos los campos tributarios/comerciales de `tcmp_proveedor`.
+  - En `RecepcionMaterialesView.vue` (Modo Ingreso Directo): captura y autocompletado de `giro` y `direccion` del proveedor.
+  - En `AprobacionGerenciaView.vue`: visualización de `giro` y `direccion`/`ciudad` del proveedor en la tarjeta móvil de visación de OC para Gerencia.
+- **Eslabón 2 (Contrato API):**
+  - `GET /api/compras/proveedores?q=` retorna todas las columnas de `tcmp_proveedor` incluyendo `giro`, `direccion`, `comuna`, `ciudad`, `email_facturacion`.
+  - `POST /api/compras/proveedores` crea/actualiza por `rut_normalizado`.
+  - `PUT /api/compras/proveedores/:id_proveedor` actualiza explícitamente la ficha completa de un proveedor existente por su PK `id_proveedor`.
+  - `POST /api/compras/ordenes` recibe, memoriza en `tcmp_proveedor` y persiste como snapshot en `tcmp_orden_compra` los campos `giro_proveedor`, `direccion_proveedor`, `comuna_proveedor`, `ciudad_proveedor`, `email_facturacion_proveedor`.
+- **Eslabón 3 (Persistencia PostgreSQL):**
+  - `tcmp_proveedor`: columnas `giro VARCHAR(200)`, `direccion VARCHAR(250)`, `comuna VARCHAR(100)`, `ciudad VARCHAR(100)`, `email_facturacion VARCHAR(150)`.
+  - `tcmp_orden_compra`: columnas snapshot `giro_proveedor VARCHAR(200)`, `direccion_proveedor VARCHAR(250)`, `comuna_proveedor VARCHAR(100)`, `ciudad_proveedor VARCHAR(100)`, `email_facturacion_proveedor VARCHAR(150)`.
+- **Eslabón 4 (Visualización Consola Web):** Tab 2 (Bandeja OC), Tab 3 (Integración Laudus + CSV/portapapeles) y Modal Directorio de Proveedores en `ComprasOcView.vue` (con `LEFT JOIN tcmp_proveedor` + `COALESCE` para enriquecer también OCs históricas).
+- **Eslabón 5 (Salida A4 / PDF / Token Móvil):** `GET /api/compras/ordenes/:id_oc/html-print` imprime `Giro`, `Dirección` (`Dirección, Comuna, Ciudad`) y `Email Facturación DTE` en la tarjeta `1. Datos de Facturación del Proveedor`, y `enviarVbOmar` los sella en `tapr_gerencia_token.resumen_variables`.

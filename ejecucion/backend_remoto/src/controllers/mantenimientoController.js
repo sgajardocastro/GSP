@@ -7,11 +7,28 @@ const ROLES_AUTORIZADOS_CERTIFICADO = new Set([
   'GSP_TALLER_PROG',
   'GSP_TALLER_APROB',
   'ADMIN',
+  'SUPER_ADMIN',
   'SUPERADMIN',
+  'ADMINISTRADOR',
   'GSP_ADMIN',
   'GERENCIA',
   'OPERACIONES_ADMIN'
 ]);
+
+function buildJwtErrorResponse(req, defaultMsg) {
+  const code = (req && req._jwtAuthError) ? req._jwtAuthError : 'TOKEN_INVALIDO';
+  let error = defaultMsg;
+  if (code === 'TOKEN_EXPIRADO') {
+    error = 'Su sesión ha expirado (vigencia 24h). Cierre sesión e inicie nuevamente para emitir constancias.';
+  } else if (code === 'TOKEN_NO_DESCIFRABLE' || code === 'TOKEN_FIRMA_INVALIDA') {
+    error = 'Su token de sesión pertenece a otro ambiente o es inválido. Cierre sesión e inicie nuevamente en este ambiente.';
+  } else if (code === 'USUARIO_INACTIVO') {
+    error = 'Su cuenta de usuario figura inactiva en el sistema. Contacte al Administrador.';
+  } else if (code === 'USUARIO_NO_EXISTE') {
+    error = 'El usuario de la sesión no existe en la base de datos de este ambiente. Cierre sesión e inicie nuevamente.';
+  }
+  return { success: false, code, error };
+}
 
 function contieneBase64Prohibido(obj) {
   if (!obj) return false;
@@ -30,7 +47,7 @@ function contieneBase64Prohibido(obj) {
 class MantenimientoController {
   // Helper para resolver id_empresa
   _getEmpresaId(req) {
-    return req.user?.id_empresa || parseInt(req.query.id_empresa || req.body?.id_empresa || 9, 10);
+    return (req.user && req.user.id_empresa) || parseInt(req.query.id_empresa || (req.body && req.body.id_empresa) || 9, 10);
   }
 
   // =========================================================================
@@ -178,13 +195,14 @@ class MantenimientoController {
   async actualizarMedidoresInicio(req, res) {
     try {
       const { id } = req.params;
-      const data = req.body;
+      const data = req.body || {};
       const empresaId = this._getEmpresaId(req);
-      const resultado = await mantenimientoModel.actualizarMedidoresInicio(id, data, empresaId);
+      const user = req.user || { id_user: 1 };
+      const resultado = await mantenimientoModel.actualizarMedidoresInicio(id, data, empresaId, user);
       return res.status(200).json({ success: true, message: 'Medidores de entrada actualizados', data: resultado });
     } catch (err) {
       console.error('Error en MantenimientoController.actualizarMedidoresInicio:', err);
-      return res.status(422).json({ success: false, error: err.message });
+      return res.status(err.statusCode || 422).json({ success: false, code: err.code || null, error: err.message });
     }
   }
 
@@ -818,7 +836,7 @@ class MantenimientoController {
 
   async actualizarObservacionesOt(req, res) {
     try {
-      const data = await mantenimientoModel.actualizarObservacionesOt(req.params.id, req.body?.observaciones || '');
+      const data = await mantenimientoModel.actualizarObservacionesOt(req.params.id, (req.body && req.body.observaciones) || '');
       return res.status(200).json({ success: true, data });
     } catch (err) {
       return res.status(err.statusCode || 500).json({ success: false, error: err.message });
@@ -922,7 +940,7 @@ class MantenimientoController {
       }
       const userJwt = await verificarUsuarioJwtRequest(req, pool);
       if (!userJwt) {
-        return res.status(401).json({ success: false, error: 'Token JWT válido requerido para emitir constancias.' });
+        return res.status(401).json(buildJwtErrorResponse(req, 'Token JWT válido requerido para emitir constancias.'));
       }
       const roles = userJwt.rolesNames || userJwt.roles_names || userJwt.roles || [];
       if (!roles.some(r => ROLES_AUTORIZADOS_CERTIFICADO.has(String(r).toUpperCase()))) {
@@ -951,7 +969,7 @@ class MantenimientoController {
       }
       const userJwt = await verificarUsuarioJwtRequest(req, pool);
       if (!userJwt) {
-        return res.status(401).json({ success: false, error: 'Token JWT válido requerido.' });
+        return res.status(401).json(buildJwtErrorResponse(req, 'Token JWT válido requerido.'));
       }
       const roles = userJwt.rolesNames || userJwt.roles_names || userJwt.roles || [];
       if (!roles.some(r => ROLES_AUTORIZADOS_CERTIFICADO.has(String(r).toUpperCase()))) {
