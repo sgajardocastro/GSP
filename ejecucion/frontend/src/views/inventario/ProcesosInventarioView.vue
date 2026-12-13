@@ -333,46 +333,42 @@ const kardexMoves = ref([
   { id: 10454, f: '11-10-2026 12:10', tipo: 'DEVOLUCION_OT', doc: 'MNT-2610-009', nombre: 'Manguera hidráulica 1/2" 2SN', ub: 'E7-B1', cant: 4.5, cu: 6900, sa: 58, sd: 62.5, u: 'bodega.ejec', reversado: false }
 ])
 
-const reversarMovimiento = (m) => {
-  if (!isAprob.value) return
-  m.reversado = true
-  kardexMoves.value.unshift({
-    id: Date.now() % 100000,
-    f: '12-10-2026 17:15',
-    tipo: 'REVERSO',
-    doc: `Reversa #${m.id}`,
-    nombre: m.nombre,
-    ub: m.ub,
-    cant: -m.cant,
-    cu: m.cu,
-    sa: m.sd,
-    sd: m.sa,
-    u: 'supervisor.aprob',
-    reversado: false
-  })
-  alert(`Movimiento #${m.id} reversado con éxito: se generó un asiento de compensación inmutable en el Kardex.`)
-}
-
-onMounted(async () => {
+const cargarKardexReal = async () => {
   try {
-    const res = await apiAxios.get('/inventario/kardex')
+    const res = await apiAxios.get('/inventario/kardex', { params: { limit: 250 } })
     const data = res.data?.data || res.data
     if (Array.isArray(data) && data.length > 0) {
-      kardexMoves.value = data.slice(0, 30).map(m => ({
+      kardexMoves.value = data.map(m => ({
         id: m.id,
         f: m.fecha_movimiento ? new Date(m.fecha_movimiento).toLocaleString('es-CL', { dateStyle: 'short', timeStyle: 'short' }) : '—',
         tipo: m.tipo_movimiento,
-        doc: m.documento_folio || m.documento_referencia || `OT-${m.id}`,
+        doc: m.numero_factura ? `FACT-${m.numero_factura}` : (m.documento_folio || m.documento_referencia || `MOV-${m.id}`),
         nombre: m.producto_nombre || 'Repuesto MRO',
         ub: m.ubicacion_codigo || 'Pañol',
         cant: Number(m.cantidad || 0),
-        cu: Number(m.costo_unitario || m.costo_unitario_pmp || 0),
+        cu: Number(m.costo_unitario_compra || m.costo_unitario || m.costo_unitario_pmp || 0),
         sa: Number(m.stock_anterior || 0),
-        sd: Number(m.stock_posterior || 0),
-        u: m.usuario_registro || m.usuario_nombre || 'Eduardo Bodega',
+        sd: Number(m.stock_posterior ?? 0),
+        u: m.usuario_registro || m.usuario_nombre || 'Sistema',
+        obs: m.observaciones || '',
         reversado: Boolean(m.id_movimiento_reversado)
       }))
     }
   } catch (err) {}
-})
+}
+
+const reversarMovimiento = async (m) => {
+  if (!isAprob.value) return
+  const motivo = prompt(`Indique motivo para reversar movimiento #${m.id} (${m.nombre}):`, 'Corrección operativa de bodega')
+  if (!motivo || !motivo.trim()) return
+  try {
+    await apiAxios.post(`/inventario/kardex/${m.id}/reversar`, { motivo: motivo.trim() })
+    await cargarKardexReal()
+    alert(`Movimiento #${m.id} reversado con éxito en el Kardex inmutable.`)
+  } catch (err) {
+    alert(err.response?.data?.error || err.message || 'Error al reversar movimiento')
+  }
+}
+
+onMounted(cargarKardexReal)
 </script>

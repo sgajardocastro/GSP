@@ -525,7 +525,7 @@
             <v-select
               v-model="formNuevaOt.alcance_mantenimiento"
               :items="[
-                { title: '🏗️ Grúa (Izaje)', value: 'SUPERESTRUCTURA_GRUA' },
+                { title: 'Grúa (Izaje)', value: 'SUPERESTRUCTURA_GRUA' },
                 { title: '🚚 Tracto (Chasis)', value: 'CHASIS_TRACTO' },
                 { title: '⚙️ Integral (Ambos)', value: 'INTEGRAL_AMBOS' }
               ]"
@@ -535,6 +535,22 @@
               hide-details
             ></v-select>
           </div>
+        </div>
+
+        <!-- Pauta Preventiva por Horas o Kilómetros (TAL-04) -->
+        <div v-if="formNuevaOt.tipo_mantenimiento === 'PREVENTIVO'" class="p-3 bg-slate-900 rounded-xl mb-3 border border-white/10 space-y-2">
+          <div class="flex items-center justify-between">
+            <span class="text-[10px] text-emerald-400 uppercase font-mono font-bold">Pauta Preventiva</span>
+            <div class="flex gap-1">
+              <button type="button" @click="seleccionarModoPautaPwa('HORAS')" :class="modoPautaPwa === 'HORAS' ? 'bg-amber-500 text-slate-950 font-black' : 'bg-slate-800 text-slate-300'" class="px-2 py-0.5 rounded text-[10px]">Por Horas</button>
+              <button type="button" @click="seleccionarModoPautaPwa('KM')" :class="modoPautaPwa === 'KM' ? 'bg-cyan-500 text-slate-950 font-black' : 'bg-slate-800 text-slate-300'" class="px-2 py-0.5 rounded text-[10px]">Por KM</button>
+            </div>
+          </div>
+          <select v-model="formNuevaOt.codigo_pauta" class="w-full bg-slate-950 border border-white/20 rounded-xl px-3 py-2 text-xs font-mono text-white">
+            <option v-for="p in pautasFiltradasPwa" :key="p.codigo_pauta" :value="p.codigo_pauta">
+              {{ p.codigo_pauta }} · {{ p.nombre || p.descripcion || '' }} ({{ p.intervalo_valor || '' }} {{ p.unidad_medicion || modoPautaPwa }})
+            </option>
+          </select>
         </div>
 
         <!-- Inputs de Horómetros / Odómetro Adaptativos -->
@@ -555,8 +571,8 @@
               />
             </div>
 
-            <div v-if="equipoParaOt?.tiene_doble_horometro">
-              <label class="block text-[10px] font-bold text-slate-300 uppercase mb-1">Odómetro Tracto (km)</label>
+            <div v-if="equipoParaOt?.tiene_doble_horometro || modoPautaPwa === 'KM' || formNuevaOt.alcance_mantenimiento === 'CHASIS_TRACTO'">
+              <label class="block text-[10px] font-bold text-slate-300 uppercase mb-1">Odómetro (km)</label>
               <input
                 v-model.number="formNuevaOt.odometro_inicio"
                 type="number"
@@ -616,6 +632,17 @@
             v-model="formNuevaOt.descripcion_falla"
             rows="3"
             placeholder="Describa el trabajo a realizar o falla detectada..."
+            class="w-full bg-slate-950 border border-white/20 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-amber-400 leading-relaxed"
+          ></textarea>
+        </div>
+
+        <!-- Observación de Asignación / Instrucciones Técnicas (TAL-06) -->
+        <div class="mb-3">
+          <label class="block text-[11px] font-bold text-slate-300 uppercase mb-1">Observación de Asignación / Instrucciones Técnicas</label>
+          <textarea
+            v-model="formNuevaOt.observaciones"
+            rows="2"
+            placeholder="Instrucciones específicas para el mecánico (se imprimirán en la OT PDF)..."
             class="w-full bg-slate-950 border border-white/20 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-amber-400 leading-relaxed"
           ></textarea>
         </div>
@@ -895,16 +922,29 @@ const alSeleccionarEquipoBuscador = (eq) => {
 const equipoParaOt = ref(null)
 const guardandoNuevaOt = ref(false)
 const errorNuevaOt = ref('')
+const pautasCatalogoPwa = ref([])
+const modoPautaPwa = ref('HORAS')
+const pautasFiltradasPwa = computed(() =>
+  pautasCatalogoPwa.value.filter(p => (p.unidad_medicion || (String(p.codigo_pauta || '').startsWith('PMK') ? 'KM' : 'HORAS')) === modoPautaPwa.value)
+)
+const seleccionarModoPautaPwa = (modo) => {
+  modoPautaPwa.value = modo
+  const first = pautasFiltradasPwa.value[0]
+  formNuevaOt.value.codigo_pauta = first ? first.codigo_pauta : (modo === 'KM' ? 'PMK10000' : 'PM250')
+}
+
 const formNuevaOt = ref({
   id_equipo: null,
   tipo_mantenimiento: 'PREVENTIVO',
+  codigo_pauta: 'PM250',
   alcance_mantenimiento: 'SUPERESTRUCTURA_GRUA',
   horometro_grua_inicio: 0,
   horometro_chasis_inicio: 0,
   odometro_inicio: 0,
   id_tecnico_responsable: null,
   prioridad: 2,
-  descripcion_falla: ''
+  descripcion_falla: '',
+  observaciones: ''
 })
 
 // Aviso State
@@ -981,11 +1021,15 @@ const otsFiltradasFinal = computed(() => {
 const cargarDatos = async () => {
   cargando.value = true
   try {
-    const [resOts, resRadar, resTecnicos] = await Promise.all([
+    const [resOts, resRadar, resTecnicos, resPautas] = await Promise.all([
       api.get('/mantenimiento/ots').catch(() => ({ data: { data: [] } })),
       api.get('/mantenimiento/flota/radar').catch(() => ({ data: { data: [] } })),
-      api.get('/mantenimiento/tecnicos').catch(() => ({ data: { data: [] } }))
+      api.get('/mantenimiento/tecnicos').catch(() => ({ data: { data: [] } })),
+      api.get('/mantenimiento/pautas').catch(() => ({ data: { data: [] } }))
     ])
+    if (Array.isArray(resPautas.data?.data)) {
+      pautasCatalogoPwa.value = resPautas.data.data
+    }
 
     if (Array.isArray(resOts.data?.data)) {
       ots.value = resOts.data.data
@@ -1179,6 +1223,8 @@ const crearNuevaOtSubmit = async () => {
 
     const payload = {
       ...formNuevaOt.value,
+      codigo_pauta: formNuevaOt.value.tipo_mantenimiento === 'PREVENTIVO' ? formNuevaOt.value.codigo_pauta : null,
+      unidad_pauta: formNuevaOt.value.tipo_mantenimiento === 'PREVENTIVO' ? modoPautaPwa.value : null,
       horometro_inicio: formNuevaOt.value.horometro_grua_inicio,
       id_user: idUserSesion,
       id_user_creador: idUserSesion

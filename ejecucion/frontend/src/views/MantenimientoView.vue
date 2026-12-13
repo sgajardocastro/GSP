@@ -402,7 +402,12 @@
               <td class="p-3.5">
                 <div class="font-bold text-white">{{ ot.patente || `Equipo #${ot.id_equipo}` }}</div>
                 <div class="text-[10px] text-slate-400 font-mono">{{ ot.equipo_nombre || ot.marca_modelo }}</div>
-                <div class="text-[10px] text-amber-400/90 font-mono mt-0.5">⏱️ {{ ot.horometro_inicio || 0 }} hrs</div>
+                <div class="text-[10px] text-amber-400/90 font-mono mt-0.5">
+                  ⏱️ {{ ot.horometro_inicio || 0 }} hrs
+                  <span v-if="Number(ot.odometro_inicio) > 0 || String(ot.codigo_pauta || '').startsWith('PMK')" class="text-cyan-400 ml-1">
+                    • {{ Number(ot.odometro_inicio || 0).toLocaleString('es-CL') }} km
+                  </span>
+                </div>
               </td>
               <td class="p-3.5 max-w-[220px]">
                 <div class="flex items-center gap-1.5">
@@ -618,7 +623,21 @@
                   {{ eq.ot_activa_folio ? 'EN_MANTENCION' : (eq.estado || 'OPERATIVO') }}
                 </span>
               </td>
-              <td class="p-4 text-right space-x-2">
+              <td class="p-4 text-right space-x-1.5 whitespace-nowrap">
+                <button
+                  @click="abrirModalMedidoresManual(eq)"
+                  class="bg-amber-500/15 hover:bg-amber-500/30 text-amber-300 border border-amber-500/30 font-bold px-2.5 py-1.5 rounded-xl text-[11px] uppercase tracking-wider inline-flex items-center gap-1"
+                  title="Actualizar manualmente Horómetros y Odómetro (km) en BD"
+                >
+                  Horo / Km
+                </button>
+                <button
+                  @click="abrirModalCertificadoOperabilidad(eq.id_equipo)"
+                  class="bg-cyan-500/15 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-500/30 font-bold px-2.5 py-1.5 rounded-xl text-[11px] uppercase tracking-wider inline-flex items-center gap-1"
+                  title="Emitir Constancia de Operatividad o Mantenimiento"
+                >
+                  Constancia
+                </button>
                 <button
                   @click="abrirFichaQrWeb(eq.patente)"
                   class="bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-400 border border-emerald-500/30 font-bold px-2.5 py-1.5 rounded-xl text-[11px] uppercase tracking-wider inline-flex items-center gap-1"
@@ -1116,17 +1135,53 @@
 
             <!-- Franja de Trazabilidad Completa: Equipo, Creador, Mecánico, Inicio, Fin y Duración -->
             <div class="text-xs text-slate-400 mt-2 font-mono flex flex-wrap items-center gap-x-4 gap-y-1">
-              <span>Equipo: <strong class="text-white">{{ selectedOt.ot?.patente }}</strong> ({{ selectedOt.ot?.marca || selectedOt.ot?.equipo_marca }} {{ selectedOt.ot?.modelo || selectedOt.ot?.equipo_modelo }}) • <strong class="text-amber-400">{{ selectedOt.ot?.horometro_inicio || 0 }} hrs</strong></span>
+              <span>Equipo: <strong class="text-white">{{ selectedOt.ot?.patente }}</strong> ({{ selectedOt.ot?.marca || selectedOt.ot?.equipo_marca }} {{ selectedOt.ot?.modelo || selectedOt.ot?.equipo_modelo }}) • <strong class="text-amber-400">{{ selectedOt.ot?.horometro_inicio || 0 }} hrs</strong><span v-if="Number(selectedOt.ot?.odometro_inicio) > 0 || String(selectedOt.ot?.codigo_pauta || '').startsWith('PMK')" class="text-cyan-400 ml-1">• <strong>{{ Number(selectedOt.ot?.odometro_inicio || 0).toLocaleString('es-CL') }} km</strong></span></span>
               <span>👤 Creada por: <strong class="text-white">{{ selectedOt.ot?.nombre_creador || selectedOt.ot?.nombre_supervisor || 'Sistema' }}</strong></span>
-              <span>👷 Mecánico: <strong class="text-amber-400">{{ selectedOt.ot?.nombre_tecnico || 'Sin asignar' }}</strong></span>
+              <span class="inline-flex items-center gap-1.5">
+                👷 Mecánico: <strong class="text-amber-400">{{ selectedOt.ot?.nombre_tecnico || 'Sin asignar' }}</strong>
+                <button
+                  v-if="selectedOt.ot?.estado !== 'CERRADA' && selectedOt.ot?.estado !== 'ANULADA'"
+                  @click="abrirModalReasignarMecanico"
+                  class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-700 text-[10px] font-bold uppercase"
+                  title="Cambiar asignación de mecánico con registro y motivo"
+                >
+                  Cambiar
+                </button>
+                <span v-if="selectedOt.historial_asignaciones?.length" class="text-[10px] text-cyan-400">({{ selectedOt.historial_asignaciones.length }} cambio(s))</span>
+              </span>
               <span>📅 Inicio: <strong class="text-slate-200">{{ formatDateTime(selectedOt.ot?.fecha_creacion || selectedOt.ot?.fecha_programada) }}</strong></span>
               <span>🏁 Término: <strong :class="selectedOt.ot?.estado === 'CERRADA' ? 'text-emerald-400' : 'text-amber-400'">{{ selectedOt.ot?.estado === 'CERRADA' ? formatDateTime(selectedOt.ot?.fecha_cierre || selectedOt.ot?.fecha_cierre_real) : 'En curso' }}</strong></span>
               <span>⏱️ Duración: <strong class="text-cyan-400">{{ calcularDuracionOt(selectedOt.ot) }}</strong></span>
             </div>
 
-            <div v-if="selectedOt.ot?.observaciones" class="mt-2 px-3 py-1.5 bg-amber-500/10 border border-amber-500/20 rounded-xl text-xs text-amber-200">
-              <span class="font-bold text-amber-400 uppercase text-[10px]">📝 Observación de Asignación:</span>
-              {{ selectedOt.ot?.observaciones }}
+            <div v-if="selectedOt.ot?.observaciones || (selectedOt.ot?.estado !== 'CERRADA' && selectedOt.ot?.estado !== 'ANULADA')" class="mt-2 px-3 py-2 bg-amber-500/10 border border-amber-500/20 rounded-xl text-xs text-amber-200">
+              <div class="flex items-center justify-between gap-2">
+                <span class="font-bold text-amber-400 uppercase text-[10px]">📝 Observación de Asignación / Instrucciones Técnicas:</span>
+                <button
+                  v-if="!editandoObsOt && selectedOt.ot?.estado !== 'CERRADA' && selectedOt.ot?.estado !== 'ANULADA'"
+                  @click="abrirEditarObsOt"
+                  class="px-2 py-0.5 rounded bg-slate-800 hover:bg-slate-700 text-amber-300 border border-slate-700 text-[10px] font-bold uppercase"
+                >
+                  {{ selectedOt.ot?.observaciones ? 'Editar Instrucciones' : '+ Agregar Instrucciones' }}
+                </button>
+              </div>
+              <div v-if="!editandoObsOt" class="mt-1 whitespace-pre-line">
+                {{ selectedOt.ot?.observaciones || 'Sin instrucciones específicas registradas para el mecánico.' }}
+              </div>
+              <div v-else class="mt-2 space-y-2">
+                <textarea
+                  v-model="obsOtDraft"
+                  rows="2"
+                  placeholder="Escriba las instrucciones específicas para el mecánico (se imprimirán en la OT PDF)..."
+                  class="w-full bg-slate-950 border border-slate-700 rounded-lg p-2 text-xs text-white focus:outline-none focus:border-amber-500"
+                ></textarea>
+                <div class="flex justify-end gap-2">
+                  <button @click="editandoObsOt = false" class="px-3 py-1 text-[11px] text-slate-400 hover:text-white">Cancelar</button>
+                  <button @click="guardarObservacionesOt" :disabled="guardandoAccionOt" class="px-3 py-1 rounded bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-[11px] uppercase disabled:opacity-50">
+                    Guardar Instrucciones
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -1145,6 +1200,16 @@
             >
               <Printer class="w-4 h-4" />
               Imprimir Pauta
+            </button>
+
+            <button
+              v-if="selectedOt.ot?.estado === 'CERRADA'"
+              @click="abrirModalCertificadoOperabilidad(selectedOt.ot?.id_equipo, { tipoInicial: selectedOt.ot?.tipo_mantenimiento === 'PREVENTIVO' ? 'MANTENIMIENTO' : 'OPERATIVIDAD', otReferencia: selectedOt.ot })"
+              class="bg-cyan-500/15 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-500/30 font-bold px-3.5 py-2.5 rounded-xl text-xs uppercase tracking-wider flex items-center gap-1.5 transition-colors"
+              title="Emitir Constancia Oficial de Operatividad o Mantenimiento"
+            >
+              <ShieldCheck class="w-4 h-4" />
+              Emitir Constancia
             </button>
 
             <button
@@ -1265,6 +1330,7 @@
                       v-model.number="formMedidoresWeb.horometro_grua_inicio"
                       type="number"
                       step="0.1"
+                      min="0"
                       :disabled="selectedOt.ot?.estado === 'CERRADA'"
                       placeholder="0.0"
                       class="w-full bg-slate-900 border border-slate-700 focus:border-amber-400 rounded-lg px-3 py-2 text-sm font-mono font-bold text-amber-400 focus:outline-none disabled:opacity-50"
@@ -1286,6 +1352,7 @@
                       v-model.number="formMedidoresWeb.horometro_chasis_inicio"
                       type="number"
                       step="0.1"
+                      min="0"
                       :disabled="selectedOt.ot?.estado === 'CERRADA'"
                       placeholder="0.0"
                       class="w-full bg-slate-900 border border-slate-700 focus:border-amber-400 rounded-lg px-3 py-2 text-sm font-mono font-bold text-slate-200 focus:outline-none disabled:opacity-50"
@@ -1307,6 +1374,7 @@
                       v-model.number="formMedidoresWeb.odometro_inicio"
                       type="number"
                       step="1"
+                      min="0"
                       :disabled="selectedOt.ot?.estado === 'CERRADA'"
                       placeholder="0"
                       class="w-full bg-slate-900 border border-slate-700 focus:border-amber-400 rounded-lg px-3 py-2 text-sm font-mono font-bold text-slate-200 focus:outline-none disabled:opacity-50"
@@ -1316,10 +1384,23 @@
                 </div>
               </div>
 
+              <div v-if="requiereConfirmarBajaInicioOt && selectedOt.ot?.estado !== 'CERRADA'" class="p-3 bg-amber-500/10 border border-amber-500/30 rounded-xl space-y-2 text-xs text-amber-300">
+                <label class="flex items-center gap-2 cursor-pointer font-bold">
+                  <input type="checkbox" v-model="formMedidoresWeb.confirmar_rectificacion_baja" class="rounded border-slate-700" />
+                  <span>Confirmo rectificación a la baja respecto al registro previo del equipo.</span>
+                </label>
+                <input
+                  v-model="formMedidoresWeb.motivo"
+                  type="text"
+                  placeholder="Motivo obligatorio de rectificación (mín. 4 caracteres)..."
+                  class="w-full bg-slate-950 border border-slate-700 rounded-lg p-2 text-white text-xs"
+                />
+              </div>
+
               <div v-if="selectedOt.ot?.estado !== 'CERRADA'" class="flex justify-end gap-3 pt-1 border-t border-slate-800/60">
                 <button
                   @click="guardarMedidoresInicioWeb"
-                  :disabled="guardandoMedidoresWeb"
+                  :disabled="guardandoMedidoresWeb || (requiereConfirmarBajaInicioOt && (!formMedidoresWeb.confirmar_rectificacion_baja || String(formMedidoresWeb.motivo || '').trim().length < 4))"
                   class="bg-amber-500 hover:bg-amber-400 text-slate-950 font-black px-4 py-2.5 rounded-xl text-xs uppercase tracking-wider flex items-center gap-2 transition-colors disabled:opacity-50 shadow-lg shadow-amber-500/10"
                 >
                   <Save class="w-4 h-4" />
@@ -1469,12 +1550,28 @@
                 </div>
               </div>
 
-              <span :class="[
-                'px-2.5 py-1 rounded-md text-[10px] font-mono uppercase font-bold border tracking-wider',
-                act.estado === 'COMPLETADA' ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30' : 'bg-amber-500/10 text-amber-400 border-amber-500/30'
-              ]">
-                {{ act.estado }}
-              </span>
+              <div class="flex items-center gap-2">
+                <span :class="[
+                  'px-2.5 py-1 rounded-md text-[10px] font-mono uppercase font-bold border tracking-wider',
+                  act.estado === 'COMPLETADA' ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30' : 'bg-amber-500/10 text-amber-400 border-amber-500/30'
+                ]">
+                  {{ act.estado }}
+                </span>
+                <button
+                  v-if="selectedOt.ot?.estado !== 'CERRADA' && selectedOt.ot?.estado !== 'ANULADA'"
+                  @click="abrirModalEditarItem('actividad', act)"
+                  class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[10px] font-bold"
+                >
+                  Editar
+                </button>
+                <button
+                  v-if="selectedOt.ot?.estado !== 'CERRADA' && selectedOt.ot?.estado !== 'ANULADA'"
+                  @click="eliminarItemOt('actividad', act)"
+                  class="px-2 py-1 rounded bg-rose-500/15 hover:bg-rose-500/30 text-rose-300 text-[10px] font-bold"
+                >
+                  Eliminar
+                </button>
+              </div>
             </div>
 
             <!-- Galería de Evidencias Fotográficas -->
@@ -1611,6 +1708,7 @@
                 <th class="p-3">Horas Reales</th>
                 <th class="p-3">Tarifa HH</th>
                 <th class="p-3 text-right">Costo Calculado</th>
+                <th v-if="selectedOt.ot?.estado !== 'CERRADA' && selectedOt.ot?.estado !== 'ANULADA'" class="p-3 text-right">Acciones</th>
               </tr>
             </thead>
             <tbody class="divide-y divide-slate-800">
@@ -1620,6 +1718,10 @@
                 <td class="p-3 font-mono">{{ hh.horas_reales }} hrs</td>
                 <td class="p-3 font-mono">${{ formatClp(hh.tarifa_hora || 15000) }}</td>
                 <td class="p-3 text-right font-mono font-bold text-emerald-400">${{ formatClp(hh.costo_calculado) }}</td>
+                <td v-if="selectedOt.ot?.estado !== 'CERRADA' && selectedOt.ot?.estado !== 'ANULADA'" class="p-3 text-right space-x-1 whitespace-nowrap">
+                  <button @click="abrirModalEditarItem('hh', hh)" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[10px] font-bold">Editar</button>
+                  <button @click="eliminarItemOt('hh', hh)" class="px-2 py-1 rounded bg-rose-500/15 hover:bg-rose-500/30 text-rose-300 text-[10px] font-bold">Eliminar</button>
+                </td>
               </tr>
             </tbody>
           </table>
@@ -1645,12 +1747,14 @@
           <table class="w-full text-left text-xs">
             <thead>
               <tr class="bg-slate-900 text-slate-400 border-b border-slate-800 font-mono">
-                <th class="p-3">Origen / Modo</th>
+                <th class="p-3">Origen / Estado</th>
                 <th class="p-3">Descripción Insumo / Repuesto</th>
-                <th class="p-3">Cantidad</th>
-                <th class="p-3">Unidad</th>
-                <th class="p-3">Costo Unitario</th>
+                <th class="p-3 text-center">Solicitado</th>
+                <th class="p-3 text-center">Entregado</th>
+                <th class="p-3">Hitos Horarios</th>
+                <th class="p-3">Costo Unit.</th>
                 <th class="p-3 text-right">Total</th>
+                <th v-if="selectedOt.ot?.estado !== 'CERRADA' && selectedOt.ot?.estado !== 'ANULADA'" class="p-3 text-right">Acciones</th>
               </tr>
             </thead>
             <tbody class="divide-y divide-slate-800">
@@ -1660,11 +1764,13 @@
                     v-if="rep.origen_insumo === 'BODEGA_WMS' || rep.id_producto"
                     :class="[
                       'inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold border',
-                      rep.estado === 'SOLICITADO' ? 'bg-amber-500/10 text-amber-400 border-amber-500/30' : 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
+                      rep.estado === 'SOLICITADO' ? 'bg-amber-500/10 text-amber-400 border-amber-500/30' :
+                      rep.estado === 'PARCIAL' ? 'bg-cyan-500/10 text-cyan-400 border-cyan-500/30' :
+                      'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
                     ]"
                   >
                     <span>{{ rep.estado === 'SOLICITADO' ? '⏳' : '📦' }}</span>
-                    <span>{{ rep.estado === 'SOLICITADO' ? 'SOLICITADO A BODEGA' : 'BODEGA WMS' }}</span>
+                    <span>{{ rep.estado === 'SOLICITADO' ? 'SOLICITADO' : rep.estado === 'PARCIAL' ? 'ENTREGA PARCIAL' : 'ENTREGADO WMS' }}</span>
                     <span v-if="rep.sku" class="font-mono text-xs opacity-90">[{{ rep.sku }}]</span>
                     <span v-if="rep.codigo_ubicacion" class="text-slate-400 text-[10px]">📍 {{ rep.codigo_ubicacion }}</span>
                   </span>
@@ -1679,13 +1785,32 @@
                   </span>
                 </td>
                 <td class="p-3 font-bold text-white">{{ rep.descripcion_material }}</td>
-                <td class="p-3 font-mono">{{ rep.cantidad }}</td>
-                <td class="p-3 font-mono">{{ rep.unidad_medida }}</td>
+                <td class="p-3 text-center font-mono text-amber-300 font-bold">
+                  {{ rep.cantidad_solicitada > 0 ? `${rep.cantidad_solicitada} ${rep.unidad_medida}` : '—' }}
+                </td>
+                <td class="p-3 text-center font-mono text-emerald-300 font-bold">
+                  {{ rep.cantidad_entregada ?? (rep.origen_insumo === 'COMPRA_DIRECTA' ? rep.cantidad : 0) }} {{ rep.unidad_medida }}
+                </td>
+                <td class="p-3 text-[10px] text-slate-300 space-y-0.5">
+                  <div v-if="rep.fecha_solicitud">
+                    <span class="text-amber-400 font-bold">Sol:</span> {{ formatDateTime(rep.fecha_solicitud) }}
+                    <span v-if="rep.nombre_solicita" class="text-slate-400">({{ rep.nombre_solicita }})</span>
+                  </div>
+                  <div v-if="rep.fecha_entrega">
+                    <span class="text-emerald-400 font-bold">Ent:</span> {{ formatDateTime(rep.fecha_entrega) }}
+                    <span v-if="rep.nombre_entrega" class="text-slate-400">({{ rep.nombre_entrega }})</span>
+                  </div>
+                  <span v-if="!rep.fecha_solicitud && !rep.fecha_entrega" class="text-slate-500">—</span>
+                </td>
                 <td class="p-3 font-mono">${{ formatClp(rep.costo_unitario) }}</td>
                 <td class="p-3 text-right font-mono font-bold text-emerald-400">${{ formatClp(rep.costo_total) }}</td>
+                <td v-if="selectedOt.ot?.estado !== 'CERRADA' && selectedOt.ot?.estado !== 'ANULADA'" class="p-3 text-right space-x-1 whitespace-nowrap">
+                  <button @click="abrirModalEditarItem('material', rep)" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[10px] font-bold">Editar</button>
+                  <button @click="eliminarItemOt('material', rep)" class="px-2 py-1 rounded bg-rose-500/15 hover:bg-rose-500/30 text-rose-300 text-[10px] font-bold">Eliminar</button>
+                </td>
               </tr>
               <tr v-if="!selectedOt.repuestos_manuales?.length">
-                <td colspan="6" class="p-6 text-center text-slate-500 italic">
+                <td colspan="8" class="p-6 text-center text-slate-500 italic">
                   No hay insumos o repuestos registrados en esta Orden de Trabajo.
                 </td>
               </tr>
@@ -1717,6 +1842,7 @@
                 <th class="p-3">Nº Factura / Doc</th>
                 <th class="p-3">Descripción</th>
                 <th class="p-3 text-right">Costo Neto</th>
+                <th v-if="selectedOt.ot?.estado !== 'CERRADA' && selectedOt.ot?.estado !== 'ANULADA'" class="p-3 text-right">Acciones</th>
               </tr>
             </thead>
             <tbody class="divide-y divide-slate-800">
@@ -1725,6 +1851,10 @@
                 <td class="p-3 font-mono text-amber-400">{{ srv.numero_documento_compra }}</td>
                 <td class="p-3 text-slate-300">{{ srv.descripcion_servicio }}</td>
                 <td class="p-3 text-right font-mono font-bold text-emerald-400">${{ formatClp(srv.costo) }}</td>
+                <td v-if="selectedOt.ot?.estado !== 'CERRADA' && selectedOt.ot?.estado !== 'ANULADA'" class="p-3 text-right space-x-1 whitespace-nowrap">
+                  <button @click="abrirModalEditarItem('servicio', srv)" class="px-2 py-1 rounded bg-slate-800 hover:bg-slate-700 text-slate-200 text-[10px] font-bold">Editar</button>
+                  <button @click="eliminarItemOt('servicio', srv)" class="px-2 py-1 rounded bg-rose-500/15 hover:bg-rose-500/30 text-rose-300 text-[10px] font-bold">Eliminar</button>
+                </td>
               </tr>
             </tbody>
           </table>
@@ -1989,21 +2119,48 @@
         </div>
       </div>
 
-      <!-- SUBTAB 8: AUDITORÍA DE ESTADOS -->
-      <div v-if="activeOtSubTab === 'historial'" class="space-y-3 font-mono text-xs">
-        <div
-          v-for="log in selectedOt.historialEstados"
-          :key="log.id_log"
-          class="p-3 bg-slate-900/40 border border-slate-800 rounded-xl flex items-center justify-between"
-        >
-          <div>
-            <span class="text-slate-400">{{ formatDateTime(log.fecha) }}: </span>
-            <span class="text-amber-400">{{ log.estado_anterior }}</span>
-            <span class="text-slate-500"> ➔ </span>
-            <span class="text-emerald-400 font-bold">{{ log.estado_nuevo }}</span>
-            <span class="text-slate-400 ml-2">({{ log.nombre_usuario || 'Sistema' }})</span>
+      <!-- SUBTAB 8: AUDITORÍA DE ESTADOS Y REASIGNACIONES -->
+      <div v-if="activeOtSubTab === 'historial'" class="space-y-4 font-mono text-xs">
+        <div class="space-y-2">
+          <div class="text-[11px] font-bold uppercase text-slate-400">Transiciones de Estado OT</div>
+          <div
+            v-for="log in (selectedOt.historial_estados || selectedOt.historialEstados || [])"
+            :key="log.id_log"
+            class="p-3 bg-slate-900/40 border border-slate-800 rounded-xl flex items-center justify-between"
+          >
+            <div>
+              <span class="text-slate-400">{{ formatDateTime(log.fecha) }}: </span>
+              <span class="text-amber-400">{{ log.estado_anterior }}</span>
+              <span class="text-slate-500"> ➔ </span>
+              <span class="text-emerald-400 font-bold">{{ log.estado_nuevo }}</span>
+              <span class="text-slate-400 ml-2">({{ log.nombre_usuario || 'Sistema' }})</span>
+            </div>
+            <div class="text-slate-500 text-[11px]">{{ log.motivo || 'Transición FSM' }}</div>
           </div>
-          <div class="text-slate-500 text-[11px]">{{ log.motivo || 'Transición FSM' }}</div>
+          <div v-if="!(selectedOt.historial_estados || selectedOt.historialEstados || []).length" class="p-3 bg-slate-900/20 border border-slate-800/60 rounded-xl text-slate-500 italic">
+            Sin transiciones de estado registradas.
+          </div>
+        </div>
+
+        <div class="space-y-2 pt-2 border-t border-slate-800">
+          <div class="text-[11px] font-bold uppercase text-cyan-400">Bitácora de Asignación y Cambios de Mecánico</div>
+          <div
+            v-for="asig in (selectedOt.historial_asignaciones || [])"
+            :key="asig.id_asignacion_log"
+            class="p-3 bg-slate-900/40 border border-slate-800 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+          >
+            <div>
+              <span class="text-slate-400">{{ formatDateTime(asig.fecha_cambio) }}: </span>
+              <span class="text-slate-300">{{ asig.nombre_tecnico_anterior || 'Sin asignar' }}</span>
+              <span class="text-slate-500"> ➔ </span>
+              <span class="text-amber-400 font-bold">{{ asig.nombre_tecnico_nuevo }}</span>
+              <span class="text-slate-400 ml-2">({{ asig.nombre_usuario_cambio || 'Jefe de Taller' }})</span>
+            </div>
+            <div class="text-slate-300 text-[11px] font-sans">Motivo: {{ asig.motivo }}</div>
+          </div>
+          <div v-if="!(selectedOt.historial_asignaciones || []).length" class="p-3 bg-slate-900/20 border border-slate-800/60 rounded-xl text-slate-500 italic">
+            No se registran cambios de mecánico en esta OT.
+          </div>
         </div>
       </div>
         </div>
@@ -2058,20 +2215,46 @@
             </div>
           </div>
 
-          <div v-if="formNuevaOt.tipo_mantenimiento === 'PREVENTIVO'">
-            <label class="block text-slate-400 mb-1 font-bold uppercase">Pauta Cíclica Fabricante</label>
-            <select v-model="formNuevaOt.codigo_pauta" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-mono text-xs">
-              <option value="PM250">PM250 — Servicio Básico 250 hrs (Filtros, Motor, Niveles)</option>
-              <option value="PM500">PM500 — Servicio Intermedio 500 hrs (Transmisión, Dirección, Engrase)</option>
-              <option value="PM1000">PM1000 — Servicio Mayor 1.000 hrs (Hidráulica General, Malacate)</option>
-              <option value="PM2000">PM2000 — Overhaul Pluma y Cables 2.000 hrs</option>
-            </select>
-            <p class="text-[10px] text-slate-500 mt-1 font-mono">Inyecta automáticamente el checklist de tareas correspondiente al guardar.</p>
+          <div v-if="formNuevaOt.tipo_mantenimiento === 'PREVENTIVO'" class="space-y-2">
+            <div class="flex items-center justify-between gap-2">
+              <label class="block text-slate-400 font-bold uppercase">Base de Control Preventivo</label>
+              <div class="flex rounded-lg overflow-hidden border border-slate-700 text-[11px] font-bold">
+                <button
+                  type="button"
+                  @click="cambiarUnidadPautaNuevaOt('HORAS')"
+                  :class="['px-3 py-1', modoPautaNuevaOt === 'HORAS' ? 'bg-amber-500 text-slate-950' : 'bg-slate-950 text-slate-400 hover:text-white']"
+                >
+                  Por Horas (Horómetro)
+                </button>
+                <button
+                  type="button"
+                  @click="cambiarUnidadPautaNuevaOt('KM')"
+                  :class="['px-3 py-1', modoPautaNuevaOt === 'KM' ? 'bg-cyan-500 text-slate-950' : 'bg-slate-950 text-slate-400 hover:text-white']"
+                >
+                  Por Kilómetros (KM)
+                </button>
+              </div>
+            </div>
+            <div>
+              <label class="block text-slate-400 mb-1 font-bold uppercase">Pauta Cíclica Fabricante ({{ modoPautaNuevaOt }})</label>
+              <select v-model="formNuevaOt.codigo_pauta" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-mono text-xs">
+                <option v-for="p in pautasFiltradasNuevaOt" :key="p.codigo_pauta" :value="p.codigo_pauta">
+                  {{ p.codigo_pauta }} — {{ p.nombre_pauta || p.codigo_pauta }} ({{ p.total_tareas || 0 }} tareas · {{ p.total_hh_estimadas || 0 }} HH)
+                </option>
+              </select>
+              <p class="text-[10px] text-slate-500 mt-1 font-mono">Inyecta automáticamente el checklist de tareas correspondiente al guardar.</p>
+            </div>
           </div>
 
-          <div>
-            <label class="block text-slate-400 mb-1 font-bold uppercase">Horómetro de Inicio *</label>
-            <input v-model.number="formNuevaOt.horometro_inicio" type="number" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-mono" />
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="block text-slate-400 mb-1 font-bold uppercase">Horómetro de Inicio {{ modoPautaNuevaOt === 'HORAS' ? '*' : '(hrs)' }}</label>
+              <input v-model.number="formNuevaOt.horometro_inicio" type="number" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-mono" />
+            </div>
+            <div>
+              <label class="block text-slate-400 mb-1 font-bold uppercase">Odómetro de Inicio {{ modoPautaNuevaOt === 'KM' ? '*' : '(km)' }}</label>
+              <input v-model.number="formNuevaOt.odometro_inicio" type="number" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-mono" />
+            </div>
           </div>
 
           <div>
@@ -2563,12 +2746,17 @@
             <div class="relative">
               <input
                 v-model="busquedaProductoWeb"
+                @focus="onFocusBuscarProductoWeb"
                 @input="onBuscarProductoWeb"
                 type="text"
                 placeholder="Escriba SKU, Nombre o Código..."
                 class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white text-xs focus:outline-none focus:border-emerald-500"
               />
               <span v-if="cargandoProductosWeb" class="absolute right-3 top-2.5 text-xs text-slate-400">⏳</span>
+            </div>
+
+            <div v-if="errorBusquedaProductosWeb" class="mt-1 p-2 bg-rose-500/10 border border-rose-500/30 rounded-lg text-[11px] text-rose-300">
+              ⚠️ {{ errorBusquedaProductosWeb }}
             </div>
 
             <!-- Sugerencias Dropdown -->
@@ -2609,6 +2797,12 @@
                   <div class="text-[10px] text-slate-500">PMP</div>
                 </div>
               </div>
+            </div>
+            <div
+              v-else-if="!cargandoProductosWeb && !errorBusquedaProductosWeb && !productoSeleccionadoWeb && busquedaProductoWeb.trim().length > 0 && sugerenciasProductosWeb.length === 0"
+              class="mt-1 p-2.5 bg-slate-950 border border-slate-800 rounded-xl text-[11px] text-slate-400"
+            >
+              No se encontraron repuestos en Bodega WMS que coincidan con "{{ busquedaProductoWeb }}".
             </div>
           </div>
 
@@ -3047,6 +3241,205 @@
       @change="alSeleccionarFotoAvisoWeb"
     />
 
+    <!-- MODAL REASIGNAR MECÁNICO CON MOTIVO E HISTORIAL (WP-09) -->
+    <div v-if="showReasignarMecanicoModal" class="fixed inset-0 z-[60] bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4" @click.self="showReasignarMecanicoModal = false">
+      <div class="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-lg p-6 space-y-4 shadow-2xl">
+        <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+          <h3 class="text-sm font-black uppercase text-white">Cambiar Mecánico Asignado</h3>
+          <button @click="showReasignarMecanicoModal = false" class="text-slate-400 hover:text-white">✕</button>
+        </div>
+        <div class="space-y-3 text-xs">
+          <div class="p-2.5 bg-slate-950 rounded-xl border border-slate-800">
+            <span class="text-slate-400">Mecánico Actual:</span> <strong class="text-amber-400 ml-1">{{ selectedOt?.ot?.nombre_tecnico || 'Sin asignar' }}</strong>
+          </div>
+          <div>
+            <label class="block text-slate-400 font-bold uppercase mb-1">Nuevo Mecánico Responsable *</label>
+            <select v-model="reasignarForm.id_tecnico_nuevo" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white">
+              <option :value="null" disabled>-- Seleccionar Mecánico --</option>
+              <option v-for="t in listaTecnicos" :key="t.id_user" :value="t.id_user" :disabled="Number(t.id_user) === Number(selectedOt?.ot?.id_tecnico_responsable)">
+                {{ t.nombre_completo }}
+              </option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-slate-400 font-bold uppercase mb-1">Motivo del Cambio *</label>
+            <textarea v-model="reasignarForm.motivo" rows="2" placeholder="Indique por qué se cambia al mecánico..." class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white"></textarea>
+          </div>
+          <div v-if="selectedOt?.historial_asignaciones?.length" class="pt-2 border-t border-slate-800 max-h-40 overflow-y-auto space-y-1.5">
+            <div class="text-[10px] font-bold uppercase text-slate-400">Historial de Cambios</div>
+            <div v-for="h in selectedOt.historial_asignaciones" :key="h.id_asignacion_log" class="p-2 bg-slate-950/70 rounded-lg border border-slate-800 text-[11px]">
+              <div class="font-bold text-white">{{ h.nombre_tecnico_anterior || 'Sin asignar' }} → <span class="text-amber-400">{{ h.nombre_tecnico_nuevo }}</span></div>
+              <div class="text-slate-300">{{ h.motivo }}</div>
+              <div class="text-[10px] text-slate-500 font-mono">{{ formatDateTime(h.fecha_cambio) }} · Por: {{ h.nombre_user_reasigna }}</div>
+            </div>
+          </div>
+        </div>
+        <div class="flex justify-end gap-2 pt-3 border-t border-slate-800">
+          <button @click="showReasignarMecanicoModal = false" class="px-4 py-2 text-xs font-bold text-slate-400 hover:text-white">Cancelar</button>
+          <button @click="confirmarReasignarMecanico" :disabled="guardandoAccionOt || !reasignarForm.id_tecnico_nuevo || reasignarForm.motivo.trim().length < 3" class="px-5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs uppercase disabled:opacity-50">
+            Guardar Cambio
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL EDITAR ÍTEM DE OT (WP-05) -->
+    <div v-if="showEditarItemOtModal" class="fixed inset-0 z-[60] bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4" @click.self="showEditarItemOtModal = false">
+      <div class="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-lg p-6 space-y-4 shadow-2xl">
+        <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+          <h3 class="text-sm font-black uppercase text-white">Editar Ítem de OT ({{ editarItemForm.tipo }})</h3>
+          <button @click="showEditarItemOtModal = false" class="text-slate-400 hover:text-white">✕</button>
+        </div>
+        <div class="space-y-3 text-xs">
+          <template v-if="editarItemForm.tipo === 'actividad'">
+            <div>
+              <label class="block text-slate-400 font-bold uppercase mb-1">Descripción *</label>
+              <textarea v-model="editarItemForm.descripcion" rows="2" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white"></textarea>
+            </div>
+            <div>
+              <label class="block text-slate-400 font-bold uppercase mb-1">Horas Estimadas</label>
+              <input v-model.number="editarItemForm.horas_estimadas" type="number" step="0.5" min="0.5" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-mono" />
+            </div>
+          </template>
+          <template v-else-if="editarItemForm.tipo === 'material'">
+            <div v-if="editarItemForm.origen_insumo === 'COMPRA_DIRECTA'">
+              <label class="block text-slate-400 font-bold uppercase mb-1">Descripción Material *</label>
+              <input v-model="editarItemForm.descripcion_material" type="text" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white" />
+            </div>
+            <div class="grid grid-cols-2 gap-3">
+              <div>
+                <label class="block text-slate-400 font-bold uppercase mb-1">Cantidad {{ editarItemForm.origen_insumo === 'BODEGA_WMS' ? 'Solicitada' : '' }} *</label>
+                <input v-model.number="editarItemForm.cantidad" type="number" step="any" min="0.01" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-mono" />
+              </div>
+              <div v-if="editarItemForm.origen_insumo === 'COMPRA_DIRECTA'">
+                <label class="block text-slate-400 font-bold uppercase mb-1">Costo Unitario ($ CLP)</label>
+                <input v-model.number="editarItemForm.costo_unitario" type="number" min="0" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-mono" />
+              </div>
+            </div>
+          </template>
+          <template v-else-if="editarItemForm.tipo === 'hh'">
+            <div>
+              <label class="block text-slate-400 font-bold uppercase mb-1">Labor Realizada *</label>
+              <textarea v-model="editarItemForm.descripcion_trabajo" rows="2" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white"></textarea>
+            </div>
+            <div class="grid grid-cols-2 gap-3">
+              <div>
+                <label class="block text-slate-400 font-bold uppercase mb-1">Horas Reales *</label>
+                <input v-model.number="editarItemForm.horas" type="number" step="0.5" min="0.25" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-mono" />
+              </div>
+              <div>
+                <label class="block text-slate-400 font-bold uppercase mb-1">Tarifa HH ($)</label>
+                <input v-model.number="editarItemForm.tarifa" type="number" min="0" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-mono" />
+              </div>
+            </div>
+          </template>
+          <template v-else-if="editarItemForm.tipo === 'servicio'">
+            <div>
+              <label class="block text-slate-400 font-bold uppercase mb-1">Proveedor *</label>
+              <input v-model="editarItemForm.proveedor" type="text" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white" />
+            </div>
+            <div>
+              <label class="block text-slate-400 font-bold uppercase mb-1">Descripción *</label>
+              <input v-model="editarItemForm.descripcion" type="text" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white" />
+            </div>
+            <div class="grid grid-cols-2 gap-3">
+              <div>
+                <label class="block text-slate-400 font-bold uppercase mb-1">Costo Neto ($)</label>
+                <input v-model.number="editarItemForm.costo" type="number" min="0" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-mono" />
+              </div>
+              <div>
+                <label class="block text-slate-400 font-bold uppercase mb-1">N° Factura / OC / Doc.</label>
+                <input v-model="editarItemForm.numero_documento_compra" type="text" placeholder="Opcional" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-mono" />
+              </div>
+            </div>
+          </template>
+        </div>
+        <div class="flex justify-end gap-2 pt-3 border-t border-slate-800">
+          <button @click="showEditarItemOtModal = false" class="px-4 py-2 text-xs font-bold text-slate-400 hover:text-white">Cancelar</button>
+          <button @click="confirmarEditarItemOt" :disabled="guardandoAccionOt" class="px-5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs uppercase disabled:opacity-50">
+            Guardar Cambios
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL ACTUALIZACIÓN MANUAL DE HORÓMETROS Y KM POR JEFES DE TALLER (WP-08) -->
+    <div v-if="showMedidoresEquipoModal" class="fixed inset-0 z-[60] bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4" @click.self="showMedidoresEquipoModal = false">
+      <div class="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-lg p-6 space-y-4 shadow-2xl">
+        <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+          <div>
+            <h3 class="text-sm font-black uppercase text-white">Actualizar Horómetros & Odómetro (km)</h3>
+            <p class="text-[11px] text-amber-400 font-mono">{{ medidoresEquipoForm.patente }}</p>
+          </div>
+          <button @click="showMedidoresEquipoModal = false" class="text-slate-400 hover:text-white">✕</button>
+        </div>
+        <div class="space-y-3 text-xs">
+          <div class="grid grid-cols-3 gap-2">
+            <div>
+              <label class="block text-slate-400 font-bold uppercase mb-1">Horo. Grúa (hrs)</label>
+              <input v-model.number="medidoresEquipoForm.horometro_grua" type="number" step="0.1" min="0" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-mono" />
+              <span class="text-[10px] text-slate-500 font-mono">Actual BD: {{ medidoresEquipoForm.origGrua }} hrs</span>
+            </div>
+            <div>
+              <label class="block text-slate-400 font-bold uppercase mb-1">Horo. Chasis (hrs)</label>
+              <input v-model.number="medidoresEquipoForm.horometro_chasis" type="number" step="0.1" min="0" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-mono" />
+              <span class="text-[10px] text-slate-500 font-mono">Actual BD: {{ medidoresEquipoForm.origChasis }} hrs</span>
+            </div>
+            <div>
+              <label class="block text-slate-400 font-bold uppercase mb-1">Odómetro (km)</label>
+              <input v-model.number="medidoresEquipoForm.odometro_km" type="number" step="1" min="0" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-mono" />
+              <span class="text-[10px] text-slate-500 font-mono">Actual BD: {{ medidoresEquipoForm.origOdo }} km</span>
+            </div>
+          </div>
+          <div v-if="requiereConfirmarBajaMedidor" class="p-2.5 bg-amber-500/10 border border-amber-500/30 rounded-xl text-amber-300">
+            <label class="flex items-center gap-2 cursor-pointer font-bold">
+              <input type="checkbox" v-model="medidoresEquipoForm.confirmar_rectificacion_baja" class="rounded border-slate-700" />
+              <span>Confirmo rectificación a la baja respecto a la lectura anterior en BD.</span>
+            </label>
+          </div>
+          <div>
+            <label class="block text-slate-400 font-bold uppercase mb-1">Motivo / Fuente de Lectura *</label>
+            <input v-model="medidoresEquipoForm.motivo" type="text" placeholder="Ej: Toma física de tablero en patio Temuco" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white" />
+          </div>
+          <div v-if="historialMedidoresModal.length > 0" class="pt-2 border-t border-slate-800">
+            <div class="text-[10px] font-bold uppercase text-slate-400 mb-1.5">Últimos Ajustes Manuales Registrados</div>
+            <div class="max-h-36 overflow-y-auto space-y-1.5 pr-1">
+              <div v-for="ml in historialMedidoresModal" :key="ml.id_medidor_log" class="p-2 bg-slate-950/70 border border-slate-800 rounded-lg text-[10px] font-mono">
+                <div class="flex justify-between text-slate-400">
+                  <span>{{ formatDateTime(ml.fecha_registro) }}</span>
+                  <span class="text-cyan-400 font-sans font-bold">{{ ml.nombre_usuario }}</span>
+                </div>
+                <div class="text-slate-200 mt-0.5">
+                  Grúa: {{ ml.horometro_grua_anterior }}➔{{ ml.horometro_grua_nuevo }} hrs | Chasis: {{ ml.horometro_chasis_anterior }}➔{{ ml.horometro_chasis_nuevo }} hrs | Km: {{ ml.odometro_anterior }}➔{{ ml.odometro_nuevo }}
+                </div>
+                <div class="text-amber-300 font-sans">Motivo: {{ ml.motivo }}</div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="flex justify-end gap-2 pt-3 border-t border-slate-800">
+          <button @click="showMedidoresEquipoModal = false" class="px-4 py-2 text-xs font-bold text-slate-400 hover:text-white">Cancelar</button>
+          <button
+            @click="guardarMedidoresEquipoManual"
+            :disabled="guardandoAccionOt || medidoresEquipoForm.motivo.trim().length < 4 || (requiereConfirmarBajaMedidor && !medidoresEquipoForm.confirmar_rectificacion_baja)"
+            class="px-5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs uppercase disabled:opacity-50"
+          >
+            Propagar a BD
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL CONSTANCIA DE OPERATIVIDAD Y MANTENIMIENTO (DEV-20 / SPEC-67 §19) -->
+    <ModalEmitirConstanciaEquipo
+      :show="showCertificadoOpModal"
+      :id-equipo="certModalEquipoId"
+      :tipo-inicial="certModalTipoInicial"
+      :ot-referencia="certModalOtRef"
+      @close="showCertificadoOpModal = false"
+      @emitido="onConstanciaEmitida"
+    />
+
     <!-- BANNER TOAST NOTIFICACIÓN ENTERPRISE -->
     <div
       v-if="toast.show"
@@ -3081,12 +3474,16 @@
 
     <!-- Ficha del Activo y Asignación Compacta -->
     <div class="border border-black rounded-lg p-2 mb-2 bg-slate-50 grid grid-cols-2 gap-x-3 gap-y-1 text-[11px]">
-      <div><strong class="text-slate-900">Equipo:</strong> <span class="font-black text-black ml-1">{{ selectedOt.ot?.patente }}</span> ({{ selectedOt.ot?.marca }} {{ selectedOt.ot?.modelo }})</div>
+      <div><strong class="text-slate-900">Equipo:</strong> <span class="font-black text-black ml-1">{{ selectedOt.ot?.patente }}</span> ({{ selectedOt.ot?.equipo_marca || selectedOt.ot?.marca || '' }} {{ selectedOt.ot?.equipo_modelo || selectedOt.ot?.modelo || '' }})</div>
       <div><strong class="text-slate-900">Jefe de Taller:</strong> <span class="font-bold text-black ml-1">{{ selectedOt.ot?.nombre_supervisor || 'Allan / Leonel Vergara' }}</span></div>
       <div><strong class="text-slate-900">Alcance:</strong> <span class="font-medium text-slate-800 ml-1">{{ selectedOt.ot?.alcance_mantenimiento || 'Superestructura / Chasis' }}</span></div>
       <div><strong class="text-slate-900">Mecánico(s):</strong> <span class="font-bold text-black ml-1">{{ selectedOt.ot?.nombre_tecnico || 'Por asignar en patio' }}</span></div>
       <div class="col-span-2 pt-1 border-t border-slate-300" v-if="selectedOt.ot?.descripcion_falla || selectedOt.ot?.falla_reportada">
         <strong class="text-slate-900">Motivo / Falla Reportada:</strong> <span class="font-medium text-black ml-1">{{ selectedOt.ot?.descripcion_falla || selectedOt.ot?.falla_reportada }}</span>
+      </div>
+      <div class="col-span-2 pt-1.5 mt-0.5 border-t-2 border-black bg-slate-100 p-1.5 rounded" v-if="selectedOt.ot?.observaciones">
+        <div class="text-[10px] font-black uppercase tracking-wider text-black">Observación de Asignación / Instrucciones Técnicas del Jefe de Taller:</div>
+        <div class="font-bold text-black whitespace-pre-line mt-0.5">{{ selectedOt.ot.observaciones }}</div>
       </div>
     </div>
 
@@ -3204,9 +3601,9 @@
           <tbody>
             <tr v-for="(rep, rIdx) in (selectedOt.repuestos || []).slice(0, 3)" :key="'rep-real-' + rIdx" class="border-b border-slate-300">
               <td class="text-center py-0.5 border-r border-black font-mono">{{ rIdx + 1 }}</td>
-              <td class="py-0.5 px-2 border-r border-black font-semibold">{{ rep.nombre_repuesto || rep.descripcion }}</td>
-              <td class="text-center py-0.5 border-r border-black font-mono">{{ rep.cantidad }} {{ rep.unidad || 'UN' }}</td>
-              <td class="text-center py-0.5 font-mono text-[9px]">{{ rep.origen || 'BODEGA' }}</td>
+              <td class="py-0.5 px-2 border-r border-black font-semibold">{{ rep.descripcion_material || rep.nombre_repuesto || rep.descripcion || 'Repuesto' }}</td>
+              <td class="text-center py-0.5 border-r border-black font-mono">{{ rep.cantidad_entregada || rep.cantidad_solicitada || rep.cantidad }} {{ rep.unidad_medida || rep.unidad || 'UN' }}</td>
+              <td class="text-center py-0.5 font-mono text-[9px]">{{ rep.origen_insumo || rep.origen || 'BODEGA_WMS' }}</td>
             </tr>
             <tr v-for="i in Math.max(1, 2 - (selectedOt.repuestos?.length || 0))" :key="'rep-pad-' + i" class="border-b border-slate-300">
               <td class="text-center py-1 border-r border-black font-mono text-slate-400">{{ (selectedOt.repuestos?.length || 0) + i }}</td>
@@ -3249,6 +3646,7 @@ import { useRouter, useRoute } from 'vue-router'
 import { Wrench, PlusCircle, Eye, Truck, AlertTriangle, ShieldCheck, Clock, RotateCw, FileText, Sliders, ArrowLeft, Camera, QrCode, ExternalLink, Save, Trash2, Maximize2, CheckCircle2, AlertCircle, Printer } from 'lucide-vue-next'
 import apiAxios from '../services/api'
 import { resolverFotoUrl } from '../utils/storage'
+import ModalEmitirConstanciaEquipo from '../components/mantenimiento/ModalEmitirConstanciaEquipo.vue'
 
 const router = useRouter()
 const route = useRoute()
@@ -3412,9 +3810,20 @@ const listaTecnicos = ref([])
 const formMedidoresWeb = ref({
   horometro_grua_inicio: 0,
   horometro_chasis_inicio: 0,
-  odometro_inicio: 0
+  odometro_inicio: 0,
+  confirmar_rectificacion_baja: false,
+  motivo: ''
 })
 const guardandoMedidoresWeb = ref(false)
+const requiereConfirmarBajaInicioOt = computed(() => {
+  const otActual = selectedOt.value?.ot || {}
+  const minGrua = Math.max(Number(otActual.horometro_grua_inicio || otActual.horometro_inicio || 0), Number(otActual.horometro_grua_acumulado || 0))
+  const minChasis = Math.max(Number(otActual.horometro_chasis_inicio || 0), Number(otActual.horometro_chasis_acumulado || 0))
+  const minOdo = Math.max(Number(otActual.odometro_inicio || 0), Number(otActual.odometro_acumulado || 0))
+  return (minGrua > 0 && Number(formMedidoresWeb.value.horometro_grua_inicio ?? 0) < minGrua) ||
+         (minChasis > 0 && Number(formMedidoresWeb.value.horometro_chasis_inicio ?? 0) < minChasis) ||
+         (minOdo > 0 && Number(formMedidoresWeb.value.odometro_inicio ?? 0) < minOdo)
+})
 
 // Fotos 360 Web (Spec 71)
 const ranurasFotos360Web = [
@@ -3456,6 +3865,32 @@ const abrirPreviewFotoWebModal = (url) => {
 }
 
 // Formularios
+const catalogoPautas = ref([])
+const modoPautaNuevaOt = ref('HORAS')
+const pautasFiltradasNuevaOt = computed(() => {
+  const list = catalogoPautas.value.filter(p => (p.unidad_medicion || 'HORAS') === modoPautaNuevaOt.value)
+  if (list.length > 0) return list
+  if (modoPautaNuevaOt.value === 'KM') {
+    return [
+      { codigo_pauta: 'PMK10000', nombre_pauta: 'Servicio Preventivo 10.000 km', total_tareas: 3, total_hh_estimadas: 4.5 },
+      { codigo_pauta: 'PMK20000', nombre_pauta: 'Servicio Intermedio 20.000 km', total_tareas: 3, total_hh_estimadas: 6.5 },
+      { codigo_pauta: 'PMK40000', nombre_pauta: 'Servicio Mayor 40.000 km', total_tareas: 2, total_hh_estimadas: 6.0 }
+    ]
+  }
+  return [
+    { codigo_pauta: 'PM250', nombre_pauta: 'Servicio Básico 250 hrs', total_tareas: 7, total_hh_estimadas: 4.0 },
+    { codigo_pauta: 'PM500', nombre_pauta: 'Servicio Intermedio 500 hrs', total_tareas: 5, total_hh_estimadas: 5.5 },
+    { codigo_pauta: 'PM1000', nombre_pauta: 'Servicio Mayor 1.000 hrs', total_tareas: 5, total_hh_estimadas: 8.0 },
+    { codigo_pauta: 'PM2000', nombre_pauta: 'Overhaul Pluma y Cables 2.000 hrs', total_tareas: 4, total_hh_estimadas: 12.0 }
+  ]
+})
+
+const cambiarUnidadPautaNuevaOt = (unidad) => {
+  modoPautaNuevaOt.value = unidad
+  const first = pautasFiltradasNuevaOt.value[0]
+  if (first) formNuevaOt.value.codigo_pauta = first.codigo_pauta
+}
+
 const formNuevaOt = ref({
   id_equipo: null,
   patente: '',
@@ -3463,12 +3898,247 @@ const formNuevaOt = ref({
   codigo_pauta: 'PM250',
   prioridad: 3,
   horometro_inicio: 0,
+  odometro_inicio: 0,
   descripcion_falla: '',
   id_tecnico_responsable: null,
   fecha_programada: '',
   observaciones: '',
   forzar_creacion: false
 })
+
+const guardandoAccionOt = ref(false)
+const showReasignarMecanicoModal = ref(false)
+const reasignarForm = ref({ id_tecnico_nuevo: null, motivo: '' })
+
+const showEditarItemOtModal = ref(false)
+const editarItemForm = ref({
+  tipo: '',
+  id: null,
+  descripcion: '',
+  horas_estimadas: 1,
+  origen_insumo: 'COMPRA_DIRECTA',
+  descripcion_material: '',
+  cantidad: 1,
+  costo_unitario: 0,
+  descripcion_trabajo: '',
+  horas: 1,
+  tarifa: 15000,
+  proveedor: '',
+  costo: 0
+})
+
+const showMedidoresEquipoModal = ref(false)
+const historialMedidoresModal = ref([])
+const editandoObsOt = ref(false)
+const obsOtDraft = ref('')
+const abrirEditarObsOt = () => {
+  obsOtDraft.value = selectedOt.value?.ot?.observaciones || ''
+  editandoObsOt.value = true
+}
+const guardarObservacionesOt = async () => {
+  if (!selectedOt.value?.ot?.id_ot) return
+  guardandoAccionOt.value = true
+  try {
+    await apiAxios.put(`/mantenimiento/ots/${selectedOt.value.ot.id_ot}/observaciones`, {
+      observaciones: obsOtDraft.value
+    })
+    editandoObsOt.value = false
+    await recargarSelectedOt()
+    await fetchRealData()
+    mostrarToast('Instrucciones técnicas actualizadas en la OT.', 'success')
+  } catch (err) {
+    mostrarToast(err.response?.data?.error || 'Error al guardar instrucciones', 'error')
+  } finally {
+    guardandoAccionOt.value = false
+  }
+}
+const medidoresEquipoForm = ref({
+  id_equipo: null,
+  patente: '',
+  horometro_grua: 0,
+  horometro_chasis: 0,
+  odometro_km: 0,
+  motivo: '',
+  confirmar_rectificacion_baja: false,
+  origGrua: 0,
+  origChasis: 0,
+  origOdo: 0
+})
+const requiereConfirmarBajaMedidor = computed(() =>
+  Number(medidoresEquipoForm.value.horometro_grua) < Number(medidoresEquipoForm.value.origGrua) ||
+  Number(medidoresEquipoForm.value.horometro_chasis) < Number(medidoresEquipoForm.value.origChasis) ||
+  Number(medidoresEquipoForm.value.odometro_km) < Number(medidoresEquipoForm.value.origOdo)
+)
+
+const showCertificadoOpModal = ref(false)
+const certModalEquipoId = ref(null)
+const certModalTipoInicial = ref('OPERATIVIDAD')
+const certModalOtRef = ref(null)
+
+const abrirModalReasignarMecanico = () => {
+  reasignarForm.value = { id_tecnico_nuevo: null, motivo: '' }
+  showReasignarMecanicoModal.value = true
+}
+
+const confirmarReasignarMecanico = async () => {
+  if (!selectedOt.value?.ot?.id_ot) return
+  guardandoAccionOt.value = true
+  try {
+    await apiAxios.put(`/mantenimiento/ots/${selectedOt.value.ot.id_ot}/reasignar-mecanico`, reasignarForm.value)
+    showReasignarMecanicoModal.value = false
+    await recargarSelectedOt()
+    await fetchRealData()
+    mostrarToast('Mecánico reasignado y registrado en bitácora.', 'success')
+  } catch (err) {
+    mostrarToast(err.response?.data?.error || 'Error al reasignar mecánico', 'error')
+  } finally {
+    guardandoAccionOt.value = false
+  }
+}
+
+const abrirModalEditarItem = (tipo, item) => {
+  if (tipo === 'actividad') {
+    editarItemForm.value = { tipo, id: item.id_actividad, descripcion: item.descripcion, horas_estimadas: Number(item.horas_estimadas || 1) }
+  } else if (tipo === 'material') {
+    editarItemForm.value = {
+      tipo,
+      id: item.id_ot_repuesto,
+      origen_insumo: item.origen_insumo || 'COMPRA_DIRECTA',
+      descripcion_material: item.descripcion_material,
+      cantidad: Number(item.cantidad_solicitada || item.cantidad || 1),
+      costo_unitario: Number(item.costo_unitario || 0)
+    }
+  } else if (tipo === 'hh') {
+    editarItemForm.value = {
+      tipo,
+      id: item.id_hh,
+      descripcion_trabajo: item.descripcion_trabajo,
+      horas: Number(item.horas_reales || item.horas || 1),
+      tarifa: Number(item.tarifa_hora || item.tarifa || 15000)
+    }
+  } else if (tipo === 'servicio') {
+    editarItemForm.value = {
+      tipo,
+      id: item.id_servicio_ext,
+      proveedor: item.proveedor,
+      descripcion: item.descripcion_servicio || item.descripcion,
+      costo: Number(item.costo || 0),
+      numero_documento_compra: item.numero_documento_compra || ''
+    }
+  }
+  showEditarItemOtModal.value = true
+}
+
+const confirmarEditarItemOt = async () => {
+  if (!selectedOt.value?.ot?.id_ot) return
+  guardandoAccionOt.value = true
+  try {
+    const f = editarItemForm.value
+    if (f.tipo === 'actividad') {
+      await apiAxios.put(`/mantenimiento/actividades/${f.id}`, { descripcion: f.descripcion, horas_estimadas: f.horas_estimadas })
+    } else if (f.tipo === 'material') {
+      await apiAxios.put(`/mantenimiento/materiales/${f.id}`, {
+        descripcion_material: f.descripcion_material,
+        cantidad: f.cantidad,
+        cantidad_solicitada: f.cantidad,
+        costo_unitario: f.costo_unitario
+      })
+    } else if (f.tipo === 'hh') {
+      await apiAxios.put(`/mantenimiento/hh/${f.id}`, { descripcion_trabajo: f.descripcion_trabajo, horas: f.horas, tarifa: f.tarifa })
+    } else if (f.tipo === 'servicio') {
+      await apiAxios.put(`/mantenimiento/servicios-externos/${f.id}`, {
+        proveedor: f.proveedor,
+        descripcion_servicio: f.descripcion,
+        descripcion: f.descripcion,
+        costo: f.costo,
+        numero_documento_compra: f.numero_documento_compra || null
+      })
+    }
+    showEditarItemOtModal.value = false
+    await recargarSelectedOt()
+    await fetchRealData()
+    mostrarToast('Ítem actualizado correctamente.', 'success')
+  } catch (err) {
+    mostrarToast(err.response?.data?.error || 'Error al editar ítem', 'error')
+  } finally {
+    guardandoAccionOt.value = false
+  }
+}
+
+const eliminarItemOt = async (tipo, item) => {
+  if (!selectedOt.value?.ot?.id_ot) return
+  const msg = tipo === 'material' && item.origen_insumo === 'BODEGA_WMS' && Number(item.cantidad_entregada || 0) > 0
+    ? 'Este repuesto ya fue entregado desde Bodega. Al eliminarlo se reintegrará el stock al Kardex. ¿Continuar?'
+    : '¿Confirma eliminar este ítem de la Orden de Trabajo?'
+  if (!confirm(msg)) return
+  try {
+    if (tipo === 'actividad') await apiAxios.delete(`/mantenimiento/actividades/${item.id_actividad}`)
+    if (tipo === 'material') await apiAxios.delete(`/mantenimiento/materiales/${item.id_ot_repuesto}`)
+    if (tipo === 'hh') await apiAxios.delete(`/mantenimiento/hh/${item.id_hh}`)
+    if (tipo === 'servicio') await apiAxios.delete(`/mantenimiento/servicios-externos/${item.id_servicio_ext}`)
+    await recargarSelectedOt()
+    await fetchRealData()
+    mostrarToast('Ítem eliminado.', 'success')
+  } catch (err) {
+    mostrarToast(err.response?.data?.error || 'Error al eliminar ítem', 'error')
+  }
+}
+
+const abrirModalMedidoresManual = async (eq) => {
+  const hGrua = Number(eq.horometro_grua_acumulado || eq.horometro_actual || 0)
+  const hChasis = Number(eq.horometro_chasis_acumulado || 0)
+  const odo = Number(eq.odometro_acumulado || 0)
+  medidoresEquipoForm.value = {
+    id_equipo: eq.id_equipo,
+    patente: eq.patente,
+    horometro_grua: hGrua,
+    horometro_chasis: hChasis,
+    odometro_km: odo,
+    motivo: '',
+    confirmar_rectificacion_baja: false,
+    origGrua: hGrua,
+    origChasis: hChasis,
+    origOdo: odo
+  }
+  historialMedidoresModal.value = []
+  showMedidoresEquipoModal.value = true
+  try {
+    const { data } = await apiAxios.get(`/mantenimiento/equipo/${eq.id_equipo}/medidores-log`)
+    historialMedidoresModal.value = data?.data || data || []
+  } catch (_) {}
+}
+
+const guardarMedidoresEquipoManual = async () => {
+  if (requiereConfirmarBajaMedidor.value && !medidoresEquipoForm.value.confirmar_rectificacion_baja) {
+    mostrarToast('Debe confirmar la rectificación a la baja.', 'error')
+    return
+  }
+  guardandoAccionOt.value = true
+  try {
+    await apiAxios.put(`/mantenimiento/equipo/${medidoresEquipoForm.value.id_equipo}/medidores`, medidoresEquipoForm.value)
+    showMedidoresEquipoModal.value = false
+    await fetchRealData()
+    if (selectedOt.value?.ot?.id_equipo === medidoresEquipoForm.value.id_equipo) {
+      await recargarSelectedOt()
+    }
+    mostrarToast('Horómetros / Odómetro actualizados en BD.', 'success')
+  } catch (err) {
+    mostrarToast(err.response?.data?.error || 'Error al actualizar medidores', 'error')
+  } finally {
+    guardandoAccionOt.value = false
+  }
+}
+
+const abrirModalCertificadoOperabilidad = (idEquipo, opts = {}) => {
+  certModalEquipoId.value = idEquipo
+  certModalTipoInicial.value = opts.tipoInicial || 'OPERATIVIDAD'
+  certModalOtRef.value = opts.otReferencia || null
+  showCertificadoOpModal.value = true
+}
+
+const onConstanciaEmitida = (cert) => {
+  mostrarToast(`Constancia ${cert?.folio_certificado || ''} emitida y guardada en LG-Storage.`, 'success')
+}
 
 const formCierre = ref({
   pin: '',
@@ -3542,6 +4212,8 @@ const modoInsumoWeb = ref('wms')
 const busquedaProductoWeb = ref('')
 const cargandoProductosWeb = ref(false)
 const sugerenciasProductosWeb = ref([])
+const catalogoProductosWmsCache = ref([])
+const errorBusquedaProductosWeb = ref('')
 const productoSeleccionadoWeb = ref(null)
 
 const formMaterialWebWms = ref({
@@ -3556,10 +4228,11 @@ const formMaterialWebCompra = ref({
   numero_documento_compra: ''
 })
 
-const abrirModalNuevoRepuestoWeb = () => {
+const abrirModalNuevoRepuestoWeb = async () => {
   modoInsumoWeb.value = 'wms'
   busquedaProductoWeb.value = ''
   sugerenciasProductosWeb.value = []
+  errorBusquedaProductosWeb.value = ''
   productoSeleccionadoWeb.value = null
   formMaterialWebWms.value.cantidad = 1
   formMaterialWebCompra.value = {
@@ -3570,15 +4243,37 @@ const abrirModalNuevoRepuestoWeb = () => {
     numero_documento_compra: ''
   }
   showNuevoRepuestoModal.value = true
+  if (catalogoProductosWmsCache.value.length === 0) {
+    cargandoProductosWeb.value = true
+    try {
+      const res = await apiAxios.get('/inventario/productos')
+      const data = res.data?.data || res.data || []
+      catalogoProductosWmsCache.value = Array.isArray(data) ? data : []
+      sugerenciasProductosWeb.value = catalogoProductosWmsCache.value.slice(0, 20)
+    } catch (e) {
+      errorBusquedaProductosWeb.value = e.response?.data?.error || 'No se pudo cargar el catálogo de Bodega WMS.'
+    } finally {
+      cargandoProductosWeb.value = false
+    }
+  } else {
+    sugerenciasProductosWeb.value = catalogoProductosWmsCache.value.slice(0, 20)
+  }
+}
+
+const onFocusBuscarProductoWeb = () => {
+  if (!busquedaProductoWeb.value.trim() && !productoSeleccionadoWeb.value && catalogoProductosWmsCache.value.length > 0) {
+    sugerenciasProductosWeb.value = catalogoProductosWmsCache.value.slice(0, 20)
+  }
 }
 
 let timerBusquedaWeb = null
 const onBuscarProductoWeb = () => {
   clearTimeout(timerBusquedaWeb)
+  errorBusquedaProductosWeb.value = ''
   timerBusquedaWeb = setTimeout(async () => {
     const q = busquedaProductoWeb.value.trim()
     if (!q) {
-      sugerenciasProductosWeb.value = []
+      sugerenciasProductosWeb.value = catalogoProductosWmsCache.value.slice(0, 20)
       return
     }
     cargandoProductosWeb.value = true
@@ -3588,11 +4283,20 @@ const onBuscarProductoWeb = () => {
       sugerenciasProductosWeb.value = Array.isArray(data) ? data : []
     } catch (e) {
       console.error('Error buscando productos WMS:', e)
-      sugerenciasProductosWeb.value = []
+      if (catalogoProductosWmsCache.value.length > 0) {
+        const tokens = q.toLowerCase().split(/\s+/).filter(Boolean)
+        sugerenciasProductosWeb.value = catalogoProductosWmsCache.value.filter(p => {
+          const haystack = `${p.sku || ''} ${p.nombre || ''} ${p.codigo_legado || ''}`.toLowerCase()
+          return tokens.every(t => haystack.includes(t))
+        }).slice(0, 25)
+      } else {
+        sugerenciasProductosWeb.value = []
+        errorBusquedaProductosWeb.value = e.response?.data?.error || 'Error al buscar productos en Bodega WMS.'
+      }
     } finally {
       cargandoProductosWeb.value = false
     }
-  }, 250)
+  }, 200)
 }
 
 const seleccionarProductoWeb = (p) => {
@@ -3811,15 +4515,17 @@ const cambiarEstadoOtRapido = async (nuevoEstado) => {
 const fetchRealData = async () => {
   loadingData.value = true
   try {
-    const [kpiRes, radarRes, otsRes, aviRes, halRes, parRes, tecRes] = await Promise.all([
+    const [kpiRes, radarRes, otsRes, aviRes, halRes, parRes, tecRes, pauRes] = await Promise.all([
       apiAxios.get('/mantenimiento/kpis').catch(() => ({ data: { data: null } })),
       apiAxios.get('/mantenimiento/flota/radar').catch(() => ({ data: { data: [] } })),
       apiAxios.get('/mantenimiento/ots').catch(() => ({ data: { data: [] } })),
       apiAxios.get('/mantenimiento/avisos').catch(() => ({ data: { data: [] } })),
       apiAxios.get('/mantenimiento/hallazgos').catch(() => ({ data: { data: [] } })),
       apiAxios.get('/mantenimiento/parametros').catch(() => ({ data: { data: [] } })),
-      apiAxios.get('/mantenimiento/tecnicos').catch(() => ({ data: { data: [] } }))
+      apiAxios.get('/mantenimiento/tecnicos').catch(() => ({ data: { data: [] } })),
+      apiAxios.get('/mantenimiento/pautas').catch(() => ({ data: { data: [] } }))
     ])
+    if (Array.isArray(pauRes.data?.data)) catalogoPautas.value = pauRes.data.data
 
     if (kpiRes.data?.data) kpisData.value = kpiRes.data.data
     if (Array.isArray(radarRes.data?.data)) flotaEquipos.value = radarRes.data.data
@@ -3863,6 +4569,7 @@ const abrirModalNuevaOt = (equipo = null) => {
     formNuevaOt.value.id_equipo = equipo.id_equipo
     formNuevaOt.value.patente = equipo.patente
     formNuevaOt.value.horometro_inicio = Number(equipo.horometro_actual || 0)
+    formNuevaOt.value.odometro_inicio = Number(equipo.odometro_acumulado || 0)
     if (equipo.ot_activa_folio) {
       alertaEquipoConOt.value = equipo.ot_activa_folio
     }
@@ -3870,6 +4577,7 @@ const abrirModalNuevaOt = (equipo = null) => {
     formNuevaOt.value.id_equipo = null
     formNuevaOt.value.patente = ''
     formNuevaOt.value.horometro_inicio = 0
+    formNuevaOt.value.odometro_inicio = 0
   }
   formNuevaOt.value.id_tecnico_responsable = null
   formNuevaOt.value.fecha_programada = localIso
@@ -3882,6 +4590,7 @@ const alSeleccionarEquipoModal = () => {
   if (eq) {
     formNuevaOt.value.patente = eq.patente
     formNuevaOt.value.horometro_inicio = Number(eq.horometro_actual || 0)
+    formNuevaOt.value.odometro_inicio = Number(eq.odometro_acumulado || 0)
     alertaEquipoConOt.value = eq.ot_activa_folio || ''
   }
 }
@@ -3903,6 +4612,10 @@ const submitNuevaOt = async () => {
     nuevaOtError.value = `El horómetro de ingreso (${formNuevaOt.value.horometro_inicio} hrs) no puede ser menor al horómetro acumulado del equipo (${minHoroActual} hrs).`
     return
   }
+  if (formNuevaOt.value.tipo_mantenimiento === 'PREVENTIVO' && modoPautaNuevaOt.value === 'KM' && Number(formNuevaOt.value.odometro_inicio || 0) <= 0) {
+    nuevaOtError.value = 'Para pautas preventivas por kilómetros debe ingresar el odómetro actual (> 0 km).'
+    return
+  }
 
   if (creandoOt.value) return
   creandoOt.value = true
@@ -3914,6 +4627,8 @@ const submitNuevaOt = async () => {
       codigo_pauta: formNuevaOt.value.tipo_mantenimiento === 'PREVENTIVO' ? formNuevaOt.value.codigo_pauta : null,
       prioridad: formNuevaOt.value.prioridad,
       horometro_inicio: formNuevaOt.value.horometro_inicio,
+      odometro_inicio: formNuevaOt.value.odometro_inicio,
+      unidad_pauta: formNuevaOt.value.tipo_mantenimiento === 'PREVENTIVO' ? modoPautaNuevaOt.value : null,
       descripcion_falla: formNuevaOt.value.descripcion_falla || 'Mantenimiento preventivo programado',
       id_tecnico_responsable: formNuevaOt.value.id_tecnico_responsable,
       fecha_programada: formNuevaOt.value.fecha_programada || new Date(),
@@ -3945,7 +4660,9 @@ const abrirDetalleOt = async (ot) => {
       formMedidoresWeb.value = {
         horometro_grua_inicio: Number(dataOt.horometro_grua_inicio || dataOt.horometro_inicio || 0),
         horometro_chasis_inicio: Number(dataOt.horometro_chasis_inicio || 0),
-        odometro_inicio: Number(dataOt.odometro_inicio || 0)
+        odometro_inicio: Number(dataOt.odometro_inicio || 0),
+        confirmar_rectificacion_baja: false,
+        motivo: ''
       }
 
       // Cargar fotos 360 desde backend si existen, o desde localStorage
@@ -3971,22 +4688,15 @@ const abrirDetalleOt = async (ot) => {
 
 const guardarMedidoresInicioWeb = async () => {
   if (!selectedOt.value?.ot?.id_ot) return
-  const otActual = selectedOt.value.ot
-  const minGrua = Number(otActual.horometro_grua_inicio || otActual.horometro_inicio || 0)
-  const minChasis = Number(otActual.horometro_chasis_inicio || 0)
-  const minOdo = Number(otActual.odometro_inicio || 0)
-
-  if (minGrua > 0 && Number(formMedidoresWeb.value.horometro_grua_inicio || 0) < minGrua) {
-    mostrarToast(`El horómetro de grúa (${formMedidoresWeb.value.horometro_grua_inicio} hrs) no puede ser menor al registrado (${minGrua} hrs).`, 'error')
-    return
-  }
-  if (minChasis > 0 && Number(formMedidoresWeb.value.horometro_chasis_inicio || 0) < minChasis) {
-    mostrarToast(`El horómetro de chasis (${formMedidoresWeb.value.horometro_chasis_inicio} hrs) no puede ser menor al registrado (${minChasis} hrs).`, 'error')
-    return
-  }
-  if (minOdo > 0 && Number(formMedidoresWeb.value.odometro_inicio || 0) < minOdo) {
-    mostrarToast(`El odómetro de entrada (${formMedidoresWeb.value.odometro_inicio} km) no puede ser menor al registrado (${minOdo} km).`, 'error')
-    return
+  if (requiereConfirmarBajaInicioOt.value) {
+    if (!formMedidoresWeb.value.confirmar_rectificacion_baja) {
+      mostrarToast('Confirme la rectificación a la baja respecto al valor anterior.', 'error')
+      return
+    }
+    if (String(formMedidoresWeb.value.motivo || '').trim().length < 4) {
+      mostrarToast('Indique un motivo válido (mínimo 4 caracteres) para la rectificación a la baja.', 'error')
+      return
+    }
   }
 
   guardandoMedidoresWeb.value = true
@@ -3994,12 +4704,10 @@ const guardarMedidoresInicioWeb = async () => {
     const id = selectedOt.value.ot.id_ot
     const res = await apiAxios.put(`/mantenimiento/ots/${id}/medidores-inicio`, formMedidoresWeb.value)
     if (res.data?.success) {
-      if (selectedOt.value.ot) {
-        selectedOt.value.ot.horometro_inicio = formMedidoresWeb.value.horometro_grua_inicio
-        selectedOt.value.ot.horometro_grua_inicio = formMedidoresWeb.value.horometro_grua_inicio
-        selectedOt.value.ot.horometro_chasis_inicio = formMedidoresWeb.value.horometro_chasis_inicio
-        selectedOt.value.ot.odometro_inicio = formMedidoresWeb.value.odometro_inicio
-      }
+      formMedidoresWeb.value.confirmar_rectificacion_baja = false
+      formMedidoresWeb.value.motivo = ''
+      await recargarSelectedOt()
+      await fetchRealData()
       mostrarToast('¡Medidores de entrada actualizados correctamente!', 'success')
     }
   } catch (err) {

@@ -101,8 +101,9 @@ exports.getDashboardEjecutivo = async (req, res) => {
       pool.query(`
         SELECT p.id_proyecto, p.codi_proyecto, p.nombre_proyecto, p.id_empresa, p.id_proyecto_estado,
                p.id_usuario_creacion, p.id_usuario_jefe_proyecto, p.es_interno,
-               to_char(COALESCE(p.fecha_plan_ini, p.fecha_creacion)::date, 'YYYY-MM-DD') AS fecha_ref,
-               to_char(p.fecha_creacion::date, 'YYYY-MM-DD') AS fecha_creacion,
+               COALESCE(p.archivado_biblioteca, false) AS archivado_biblioteca,
+               to_char(COALESCE(p.fecha_plan_ini, p.fecha_creacion) AT TIME ZONE 'America/Santiago', 'YYYY-MM-DD') AS fecha_ref,
+               to_char(p.fecha_creacion AT TIME ZONE 'America/Santiago', 'YYYY-MM-DD') AS fecha_creacion,
                p.json_field
         FROM tpry_proyecto p
         WHERE ($1::int IS NULL OR p.id_empresa = $1)
@@ -120,15 +121,18 @@ exports.getDashboardEjecutivo = async (req, res) => {
         ORDER BY e.tipo_equipo NULLS LAST, e.patente ASC
       `, [idEmpresaParam]),
       pool.query(`
-        SELECT r.id_reporte_avance, r.id_proyecto, r.id_equipo, r.fecha_reporte::date AS fecha_reporte,
+        SELECT r.id_reporte_avance, r.id_proyecto, r.id_equipo, r.id_edp, r.fecha_reporte::date AS fecha_reporte,
                COALESCE(r.horas_facturables, r.horas_operadas, 0)::numeric AS horas_fact,
                COALESCE(r.horas_operadas, 0)::numeric AS horas_op,
                COALESCE(r.horas_sobretiempo, 0)::numeric AS horas_st,
                COALESCE(r.horas_standby_cliente, 0)::numeric AS standby_cli,
                COALESCE(r.horas_standby_gsp, 0)::numeric AS standby_gsp,
-               r.estado_reporte
+               r.estado_reporte,
+               er.estado_edp AS rep_edp_estado
         FROM tedp_reporte_avance r
-        WHERE COALESCE(r.estado_reporte, '') != 'ANULADO'
+        LEFT JOIN tedp_estado_pago er ON r.id_edp = er.id_edp
+        WHERE COALESCE(r.estado_reporte, '') NOT IN ('ANULADO', 'JORNADA_EN_CURSO')
+          AND COALESCE(r.es_reporte_interno, false) = false
           AND r.fecha_reporte::date BETWEEN $1::date AND $2::date
       `, [desde, hasta]),
       pool.query(`
@@ -137,10 +141,16 @@ exports.getDashboardEjecutivo = async (req, res) => {
                COALESCE(total_ingresos_facturables, 0)::numeric AS total_ingresos,
                COALESCE(total_costos_operacionales, 0)::numeric AS total_costos,
                COALESCE(utilidad_bruta, 0)::numeric AS utilidad_bruta,
-               fecha_creacion::date AS fecha_creacion
+               (fecha_creacion AT TIME ZONE 'America/Santiago')::date AS fecha_creacion,
+               EXISTS (
+                 SELECT 1 FROM tedp_reporte_avance rp_prev
+                 WHERE rp_prev.id_proyecto = tits_informe_termino.id_proyecto
+                   AND COALESCE(rp_prev.estado_reporte, '') NOT IN ('ANULADO', 'JORNADA_EN_CURSO')
+                   AND rp_prev.fecha_reporte::date < $1::date
+               ) AS tiene_reports_previos
         FROM tits_informe_termino
         WHERE COALESCE(estado_its, '') != 'ANULADO'
-          AND fecha_creacion::date BETWEEN $1::date AND $2::date
+          AND (fecha_creacion AT TIME ZONE 'America/Santiago')::date BETWEEN $1::date AND $2::date
         ORDER BY id_proyecto, version DESC, id_its DESC
       `, [desde, hasta]),
       pool.query(`
@@ -151,17 +161,17 @@ exports.getDashboardEjecutivo = async (req, res) => {
         FROM tits_costo_operacional c
         JOIN tits_informe_termino it ON it.id_its = c.id_its
         WHERE COALESCE(it.estado_its, '') != 'ANULADO'
-          AND COALESCE(c.fecha, it.fecha_creacion)::date BETWEEN $1::date AND $2::date
+          AND COALESCE(c.fecha, (it.fecha_creacion AT TIME ZONE 'America/Santiago')::date) BETWEEN $1::date AND $2::date
       `, [desde, hasta]),
       pool.query(`
-        SELECT ot.id_ot, ot.id_equipo, ot.fecha_creacion::date AS fecha_ot,
+        SELECT ot.id_ot, ot.id_equipo, (ot.fecha_creacion AT TIME ZONE 'America/Santiago')::date AS fecha_ot,
                COALESCE(ot.costo_total_calculado, 0)::numeric AS costo_ot_cab,
                COALESCE((SELECT SUM(COALESCE(r.costo_total, 0)) FROM tmnt_ot_repuesto r WHERE r.id_ot = ot.id_ot), 0)::numeric AS costo_rep,
                COALESCE((SELECT SUM(COALESCE(s.costo, 0)) FROM tmnt_ot_servicio_ext s WHERE s.id_ot = ot.id_ot), 0)::numeric AS costo_srv,
                COALESCE((SELECT SUM(COALESCE(h.costo_calculado, 0)) FROM tmnt_ot_hh h WHERE h.id_ot = ot.id_ot), 0)::numeric AS costo_hh
         FROM tmnt_ot ot
         WHERE COALESCE(ot.estado, '') != 'ANULADA'
-          AND ot.fecha_creacion::date BETWEEN $1::date AND $2::date
+          AND (ot.fecha_creacion AT TIME ZONE 'America/Santiago')::date BETWEEN $1::date AND $2::date
           AND ($3::int IS NULL OR ot.id_empresa = $3)
       `, [desde, hasta, idEmpresaParam]),
       pool.query(`
@@ -173,13 +183,15 @@ exports.getDashboardEjecutivo = async (req, res) => {
           AND d.fecha_emision::date BETWEEN $1::date AND $2::date
       `, [desde, hasta]),
       pool.query(`
-        SELECT e.id_edp, e.id_proyecto, e.numero_edp, e.estado_edp,
+        SELECT e.id_edp, e.id_proyecto, e.numero_edp, e.estado_edp, e.folio_factura_erp,
                COALESCE(e.monto_neto, 0)::numeric AS monto_neto,
-               COALESCE(e.fecha_corte_fin, e.fecha_emision)::date AS fecha_edp
+               COALESCE((SELECT SUM(COALESCE(d2.monto_neto, 0)) FROM tedp_factura_dte d2 WHERE d2.id_edp = e.id_edp), 0)::numeric AS monto_facturado_dte_edp,
+               (SELECT COUNT(*)::int FROM tedp_factura_dte d3 WHERE d3.id_edp = e.id_edp) AS dtes_edp_count,
+               (COALESCE(e.fecha_corte_fin, e.fecha_emision) AT TIME ZONE 'America/Santiago')::date AS fecha_edp
         FROM tedp_estado_pago e
-        WHERE COALESCE(e.estado_edp, '') != 'ANULADO'
-          AND COALESCE(e.naturaleza_edp, 'DE_COBRO') != 'INFORMATIVO'
-          AND COALESCE(e.fecha_corte_fin, e.fecha_emision)::date BETWEEN $1::date AND $2::date
+        WHERE COALESCE(e.estado_edp, '') NOT IN ('ANULADO', 'EMITIDO_INFORMATIVO')
+          AND COALESCE(e.naturaleza_edp, 'DE_COBRO') = 'DE_COBRO'
+          AND (COALESCE(e.fecha_corte_fin, e.fecha_emision) AT TIME ZONE 'America/Santiago')::date BETWEEN $1::date AND $2::date
       `, [desde, hasta])
     ]);
 
@@ -203,11 +215,16 @@ exports.getDashboardEjecutivo = async (req, res) => {
       edpsByProj.get(pid).push(e);
     }
 
-    // Agrupar reports por proyecto y por equipo
+    // Agrupar reports por proyecto y por equipo (respetando incluirInternos y filtro id_empresa)
     const repsByProj = new Map();
     const repsByEq = new Map();
     for (const r of repsRes.rows) {
       const pid = Number(r.id_proyecto);
+      const proyRef = proysMap.get(pid);
+      if (!proyRef) continue;
+      const esInternoRep = Boolean(proyRef.es_interno) || String(proyRef.codi_proyecto || '').toUpperCase().startsWith('INT-');
+      if (!incluirInternos && esInternoRep) continue;
+
       if (!repsByProj.has(pid)) repsByProj.set(pid, []);
       repsByProj.get(pid).push(r);
 
@@ -237,7 +254,13 @@ exports.getDashboardEjecutivo = async (req, res) => {
           edp_count: 0,
           monto_edp_neto: 0,
           facturas_count: 0,
-          monto_facturado_neto: 0
+          monto_facturado_neto: 0,
+          pendiente_facturar_total_neto: 0,
+          pendiente_facturar_total_count: 0,
+          pendiente_listo_facturar_neto: 0,
+          pendiente_listo_facturar_count: 0,
+          pendiente_espera_oc_neto: 0,
+          pendiente_espera_oc_count: 0
         });
       }
       return comercialesMap.get(key);
@@ -314,7 +337,7 @@ exports.getDashboardEjecutivo = async (req, res) => {
           devengadoP += calcularDevengadoLineaEquipo(eqObj, lineasEval, infoRep, montoCot);
         }
         if (montoCot > 0 && devengadoP > montoCot) devengadoP = montoCot;
-      } else if (its && Number(its.total_ingresos) > 0) {
+      } else if (its && !its.tiene_reports_previos && Number(its.total_ingresos) > 0) {
         devengadoP = Math.round(Number(its.total_ingresos));
       }
       row.monto_devengado_neto += devengadoP;
@@ -336,6 +359,62 @@ exports.getDashboardEjecutivo = async (req, res) => {
         row.facturas_count += dtesP.length;
         row.monto_facturado_neto += Math.round(montoFact);
       }
+
+      // Apertura de Pendiente por Facturar en el período [desde, hasta] (DEV-19 / REQ-1242)
+      const esDesestimado = esCancelado || Boolean(crm.motivo_desestimacion || jf.motivo_desestimacion || crm.razon_no_asignada);
+      if (st >= 3 && !esDesestimado && !Boolean(p.archivado_biblioteca)) {
+        const ordenesCompra = Array.isArray(jf.ordenes_compra)
+          ? jf.ordenes_compra
+          : (Array.isArray(crm.ordenes_compra) ? crm.ordenes_compra : []);
+        const requiereOcHes = Boolean(crm.requiere_oc_hes ?? jf.datos_generales?.requiere_oc_hes ?? false);
+        const tieneOc = ordenesCompra.length > 0 || Boolean(jf.oc_v1?.numero_oc);
+
+        let saldoPendienteP = 0;
+        if (edpsP.length > 0) {
+          const todosCerradoInterno = edpsP.every((e) => e.estado_edp === 'CERRADO_INTERNO');
+          const edpsCobrables = edpsP.filter(
+            (e) => !['CERRADO_INTERNO', 'DEVUELTO_CONTABILIDAD', 'OBSERVADO_CONTABILIDAD'].includes(String(e.estado_edp || ''))
+          );
+          if (!todosCerradoInterno && edpsCobrables.length > 0) {
+            for (const e of edpsCobrables) {
+              const montoNetoE = Math.round(Number(e.monto_neto || 0));
+              const sumaDtesE = Math.round(Number(e.monto_facturado_dte_edp || 0));
+              const cntDtesE = Number(e.dtes_edp_count || 0);
+              const tieneFolioLegacySinDte =
+                cntDtesE === 0 &&
+                Boolean(e.folio_factura_erp) &&
+                e.folio_factura_erp !== 'SERVICIO INTERNO' &&
+                e.estado_edp === 'FACTURADO_CONFORME';
+              const facturadoE = sumaDtesE > 0 ? sumaDtesE : (tieneFolioLegacySinDte ? montoNetoE : 0);
+              saldoPendienteP += Math.max(0, montoNetoE - facturadoE);
+            }
+            if (edpsCobrables.every((e) => Number(e.dtes_edp_count || 0) === 0 && !e.folio_factura_erp) && montoFact > 0) {
+              saldoPendienteP = Math.max(0, saldoPendienteP - Math.round(montoFact));
+            }
+          }
+        } else if (st !== 7) {
+          const repsNoFacturados = repsP.filter(
+            (r) => !['FACTURADO_CONFORME', 'CERRADO_INTERNO'].includes(String(r.rep_edp_estado || ''))
+          );
+          if (repsNoFacturados.length > 0 || Boolean(its)) {
+            const montoItsBase = its ? Math.round(Number(its.total_ingresos || devengadoP || 0)) : 0;
+            const baseLiberadaP = montoItsBase > 0 ? montoItsBase : devengadoP;
+            saldoPendienteP = Math.max(0, baseLiberadaP - Math.round(montoFact));
+          }
+        }
+
+        if (saldoPendienteP > 0) {
+          row.pendiente_facturar_total_neto += saldoPendienteP;
+          row.pendiente_facturar_total_count += 1;
+          if (requiereOcHes && !tieneOc) {
+            row.pendiente_espera_oc_neto += saldoPendienteP;
+            row.pendiente_espera_oc_count += 1;
+          } else {
+            row.pendiente_listo_facturar_neto += saldoPendienteP;
+            row.pendiente_listo_facturar_count += 1;
+          }
+        }
+      }
     }
 
     const comerciales = Array.from(comercialesMap.values())
@@ -344,7 +423,13 @@ exports.getDashboardEjecutivo = async (req, res) => {
         horas_reportadas: Number(c.horas_reportadas.toFixed(1)),
         ratio_cierre_pct: c.cotizaciones_count > 0 ? Number(((c.ventas_count / c.cotizaciones_count) * 100).toFixed(1)) : 0,
         ratio_monto_pct: c.monto_cotizado_neto > 0 ? Number(((c.monto_vendido_neto / c.monto_cotizado_neto) * 100).toFixed(1)) : 0,
-        ratio_facturado_pct: c.monto_vendido_neto > 0 ? Number(((c.monto_facturado_neto / c.monto_vendido_neto) * 100).toFixed(1)) : 0
+        ratio_facturado_pct: c.monto_vendido_neto > 0 ? Number(((c.monto_facturado_neto / c.monto_vendido_neto) * 100).toFixed(1)) : 0,
+        pendiente_listo_facturar_pct: c.pendiente_facturar_total_neto > 0
+          ? Number(((c.pendiente_listo_facturar_neto / c.pendiente_facturar_total_neto) * 100).toFixed(1))
+          : 0,
+        pendiente_espera_oc_pct: c.pendiente_facturar_total_neto > 0
+          ? Number(((c.pendiente_espera_oc_neto / c.pendiente_facturar_total_neto) * 100).toFixed(1))
+          : 0
       }))
       .sort((a, b) => b.monto_vendido_neto - a.monto_vendido_neto);
 
@@ -363,19 +448,69 @@ exports.getDashboardEjecutivo = async (req, res) => {
         t.monto_edp_neto += c.monto_edp_neto;
         t.facturas_count += c.facturas_count;
         t.monto_facturado_neto += c.monto_facturado_neto;
+        t.pendiente_facturar_total_neto += c.pendiente_facturar_total_neto;
+        t.pendiente_facturar_total_count += c.pendiente_facturar_total_count;
+        t.pendiente_listo_facturar_neto += c.pendiente_listo_facturar_neto;
+        t.pendiente_listo_facturar_count += c.pendiente_listo_facturar_count;
+        t.pendiente_espera_oc_neto += c.pendiente_espera_oc_neto;
+        t.pendiente_espera_oc_count += c.pendiente_espera_oc_count;
         return t;
       },
       {
         cotizaciones_count: 0, monto_cotizado_neto: 0, ventas_count: 0, monto_vendido_neto: 0,
         reports_count: 0, horas_reportadas: 0, monto_devengado_neto: 0,
         its_count: 0, monto_its_neto: 0, edp_count: 0, monto_edp_neto: 0,
-        facturas_count: 0, monto_facturado_neto: 0
+        facturas_count: 0, monto_facturado_neto: 0,
+        pendiente_facturar_total_neto: 0, pendiente_facturar_total_count: 0,
+        pendiente_listo_facturar_neto: 0, pendiente_listo_facturar_count: 0,
+        pendiente_espera_oc_neto: 0, pendiente_espera_oc_count: 0
       }
     );
     totalesComercial.horas_reportadas = Number(totalesComercial.horas_reportadas.toFixed(1));
     totalesComercial.ratio_cierre_pct = totalesComercial.cotizaciones_count > 0 ? Number(((totalesComercial.ventas_count / totalesComercial.cotizaciones_count) * 100).toFixed(1)) : 0;
     totalesComercial.ratio_monto_pct = totalesComercial.monto_cotizado_neto > 0 ? Number(((totalesComercial.monto_vendido_neto / totalesComercial.monto_cotizado_neto) * 100).toFixed(1)) : 0;
     totalesComercial.ratio_facturado_pct = totalesComercial.monto_vendido_neto > 0 ? Number(((totalesComercial.monto_facturado_neto / totalesComercial.monto_vendido_neto) * 100).toFixed(1)) : 0;
+    totalesComercial.pendiente_listo_facturar_pct = totalesComercial.pendiente_facturar_total_neto > 0
+      ? Number(((totalesComercial.pendiente_listo_facturar_neto / totalesComercial.pendiente_facturar_total_neto) * 100).toFixed(1))
+      : 0;
+    totalesComercial.pendiente_espera_oc_pct = totalesComercial.pendiente_facturar_total_neto > 0
+      ? Number(((totalesComercial.pendiente_espera_oc_neto / totalesComercial.pendiente_facturar_total_neto) * 100).toFixed(1))
+      : 0;
+
+    const pendienteFacturarResumen = {
+      total_neto: totalesComercial.pendiente_facturar_total_neto,
+      total_count: totalesComercial.pendiente_facturar_total_count,
+      listo_facturar: {
+        key: 'LISTO_FACTURAR',
+        label: 'Listo para Facturar',
+        monto_neto: totalesComercial.pendiente_listo_facturar_neto,
+        count: totalesComercial.pendiente_listo_facturar_count,
+        pct: totalesComercial.pendiente_listo_facturar_pct
+      },
+      esperando_oc: {
+        key: 'ESPERANDO_OC',
+        label: 'A la Espera de Orden de Compra',
+        monto_neto: totalesComercial.pendiente_espera_oc_neto,
+        count: totalesComercial.pendiente_espera_oc_count,
+        pct: totalesComercial.pendiente_espera_oc_pct
+      },
+      categorias: [
+        {
+          key: 'LISTO_FACTURAR',
+          label: 'Listo para Facturar',
+          monto_neto: totalesComercial.pendiente_listo_facturar_neto,
+          count: totalesComercial.pendiente_listo_facturar_count,
+          pct: totalesComercial.pendiente_listo_facturar_pct
+        },
+        {
+          key: 'ESPERANDO_OC',
+          label: 'A la Espera de Orden de Compra',
+          monto_neto: totalesComercial.pendiente_espera_oc_neto,
+          count: totalesComercial.pendiente_espera_oc_count,
+          pct: totalesComercial.pendiente_espera_oc_pct
+        }
+      ]
+    };
 
     // ─── PERSPECTIVA 2: PRODUCCIÓN, UTILIZACIÓN Y COSTO POR EQUIPO ───
     const costoOpByEq = new Map();
@@ -429,6 +564,8 @@ exports.getDashboardEjecutivo = async (req, res) => {
       for (const [pid, infoRep] of repsPorPry.entries()) {
         const proy = proysMap.get(pid);
         if (!proy) continue;
+        const esInternoFlota = Boolean(proy.es_interno) || String(proy.codi_proyecto || '').toUpperCase().startsWith('INT-');
+        if (!incluirInternos && esInternoFlota) continue;
         const jf = proy.json_field || {};
         const crm = jf.crm_v1 || {};
         const lineas = crm.lineas_servicio || jf.ejecucion_v1?.snapshot_comercial?.lines || [];
@@ -532,7 +669,7 @@ exports.getDashboardEjecutivo = async (req, res) => {
     return res.status(200).json({
       success: true,
       periodo: { desde, hasta, dias_habiles: diasHabilesPeriodo, dias_calendario: diasCalendarioPeriodo, incluir_internos: incluirInternos },
-      comercial: { totales: totalesComercial, ejecutivos: comerciales },
+      comercial: { totales: totalesComercial, pendiente_facturar: pendienteFacturarResumen, ejecutivos: comerciales },
       flota: { totales: totalesFlota, equipos }
     });
   } catch (error) {
@@ -561,4 +698,11 @@ exports.actualizarCostoFijoEquipo = async (req, res) => {
     console.error('[DASHBOARD-COSTO-FIJO] Error:', error);
     return res.status(500).json({ success: false, message: 'Error actualizando costo fijo', error: error.message });
   }
+};
+
+exports.exportarDataWarehouseBIExcel = async (req, res) => {
+  return res.status(501).json({
+    success: false,
+    message: 'Exportación Excel Data Warehouse BI (DEV-21) aún no habilitada en Producción.'
+  });
 };

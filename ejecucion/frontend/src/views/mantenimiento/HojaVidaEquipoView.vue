@@ -27,7 +27,19 @@
         </div>
       </div>
 
-      <div class="flex items-center gap-3">
+      <div class="flex flex-wrap items-center gap-2.5">
+        <button
+          @click="abrirModalMedidoresHv"
+          class="flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 text-amber-300 border border-amber-500/30 font-bold px-3.5 py-2.5 rounded-xl text-xs uppercase tracking-wider"
+        >
+          Actualizar Horo / Km
+        </button>
+        <button
+          @click="abrirModalCertHv"
+          class="flex items-center gap-1.5 bg-cyan-500/15 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-500/30 font-bold px-3.5 py-2.5 rounded-xl text-xs uppercase tracking-wider"
+        >
+          <ShieldCheck class="w-4 h-4" /> Emitir Constancia
+        </button>
         <button
           @click="volverAProgramar"
           class="flex items-center gap-2 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 font-black px-4 py-2.5 rounded-xl transition-all duration-200 shadow-xl shadow-amber-500/20 text-xs uppercase tracking-wider"
@@ -397,9 +409,98 @@
               </span>
             </div>
           </div>
+
+          <div v-if="certificadosOperabilidad.length" class="mt-6 pt-4 border-t border-slate-800 space-y-2">
+            <div class="text-xs font-black uppercase text-cyan-400 font-mono">Constancias de Operatividad y Mantenimiento Emitidas</div>
+            <div v-for="cert in certificadosOperabilidad" :key="cert.id_certificado_op" class="p-3 bg-slate-950/70 border border-slate-800 rounded-xl flex items-center justify-between text-xs gap-2">
+              <div class="min-w-0">
+                <div class="font-bold text-white flex items-center gap-2 flex-wrap">
+                  <span :class="['px-1.5 py-0.5 rounded text-[10px] font-mono uppercase', cert.tipo_certificado === 'MANTENIMIENTO' ? 'bg-amber-500/20 text-amber-300' : 'bg-cyan-500/20 text-cyan-300']">
+                    {{ cert.tipo_certificado === 'MANTENIMIENTO' ? `MANTENIMIENTO NRO ${cert.nro_constancia || cert.id_certificado_op}` : 'OPERATIVIDAD' }}
+                  </span>
+                  <span>{{ cert.folio_certificado }}</span>
+                </div>
+                <div class="text-[11px] text-slate-400 font-mono truncate mt-0.5">
+                  Fecha: {{ formatDate(cert.fecha_emision) }} · Horo: {{ cert.horometro_grua ?? 0 }} hrs · Odo: {{ cert.odometro_km ?? 0 }} km · Firmado por: {{ cert.nombre_firmante }}
+                </div>
+              </div>
+              <button @click="imprimirCertificadoHv(cert)" class="px-3 py-1.5 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-500/30 font-bold uppercase text-[10px] shrink-0">
+                Abrir PDF
+              </button>
+            </div>
+          </div>
         </div>
       </div>
     </div>
+
+    <!-- MODAL ACTUALIZAR MEDIDORES -->
+    <div v-if="showMedidoresHvModal" class="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-md flex items-center justify-center p-4" @click.self="showMedidoresHvModal = false">
+      <div class="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-lg p-6 space-y-4 shadow-2xl">
+        <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+          <h3 class="text-sm font-black uppercase text-white">Actualizar Horómetros y Odómetro (km)</h3>
+          <button @click="showMedidoresHvModal = false" class="text-slate-400 hover:text-white">✕</button>
+        </div>
+        <div class="space-y-3 text-xs">
+          <div class="grid grid-cols-3 gap-2">
+            <div>
+              <label class="block text-slate-400 font-bold uppercase mb-1">Horo. Grúa</label>
+              <input v-model.number="medidoresHvForm.horometro_grua" type="number" step="0.1" min="0" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-mono" />
+              <span class="text-[10px] text-slate-500 font-mono">Actual BD: {{ medidoresHvForm.origGrua }} hrs</span>
+            </div>
+            <div>
+              <label class="block text-slate-400 font-bold uppercase mb-1">Horo. Chasis</label>
+              <input v-model.number="medidoresHvForm.horometro_chasis" type="number" step="0.1" min="0" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-mono" />
+              <span class="text-[10px] text-slate-500 font-mono">Actual BD: {{ medidoresHvForm.origChasis }} hrs</span>
+            </div>
+            <div>
+              <label class="block text-slate-400 font-bold uppercase mb-1">Odómetro (km)</label>
+              <input v-model.number="medidoresHvForm.odometro_km" type="number" step="1" min="0" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white font-mono" />
+              <span class="text-[10px] text-slate-500 font-mono">Actual BD: {{ medidoresHvForm.origOdo }} km</span>
+            </div>
+          </div>
+          <label v-if="esBajaMedidorHv" class="flex items-center gap-2 p-2.5 bg-amber-500/10 border border-amber-500/30 rounded-xl text-amber-300 cursor-pointer font-bold">
+            <input type="checkbox" v-model="medidoresHvForm.confirmar_rectificacion_baja" class="rounded border-slate-700" />
+            <span>Confirmo rectificación a la baja respecto al valor anterior</span>
+          </label>
+          <div>
+            <label class="block text-slate-400 font-bold uppercase mb-1">Motivo / Fuente *</label>
+            <input v-model="medidoresHvForm.motivo" type="text" placeholder="Ej: Toma física de tablero" class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-white" />
+          </div>
+          <div v-if="historialMedidoresHv.length > 0" class="pt-2 border-t border-slate-800">
+            <div class="text-[10px] font-bold uppercase text-slate-400 mb-1.5">Últimos Ajustes Manuales</div>
+            <div class="max-h-32 overflow-y-auto space-y-1.5 pr-1 font-mono text-[10px]">
+              <div v-for="ml in historialMedidoresHv" :key="ml.id_medidor_log" class="p-2 bg-slate-950/70 border border-slate-800 rounded-lg">
+                <div class="flex justify-between text-slate-400">
+                  <span>{{ formatFecha(ml.fecha_registro) }}</span>
+                  <span class="text-cyan-400 font-sans font-bold">{{ ml.nombre_usuario }}</span>
+                </div>
+                <div class="text-slate-200">Grúa: {{ ml.horometro_grua_anterior }}➔{{ ml.horometro_grua_nuevo }} | Km: {{ ml.odometro_anterior }}➔{{ ml.odometro_nuevo }}</div>
+                <div class="text-amber-300 font-sans">{{ ml.motivo }}</div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="flex justify-end gap-2 pt-3 border-t border-slate-800">
+          <button @click="showMedidoresHvModal = false" class="px-4 py-2 text-xs font-bold text-slate-400 hover:text-white">Cancelar</button>
+          <button
+            @click="guardarMedidoresHv"
+            :disabled="medidoresHvForm.motivo.trim().length < 4 || (esBajaMedidorHv && !medidoresHvForm.confirmar_rectificacion_baja)"
+            class="px-5 py-2 rounded-xl bg-amber-500 text-slate-950 font-black text-xs uppercase disabled:opacity-50"
+          >
+            Propagar a BD
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL CONSTANCIA DE OPERATIVIDAD Y MANTENIMIENTO (DEV-20) -->
+    <ModalEmitirConstanciaEquipo
+      :show="showCertHvModal"
+      :id-equipo="idEquipo"
+      tipo-inicial="OPERATIVIDAD"
+      @close="showCertHvModal = false"
+      @emitido="cargarDatos"
+    />
   </div>
 </template>
 
@@ -408,6 +509,8 @@ import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowLeft, Wrench, Clock, AlertTriangle, ShieldAlert, FileText, Truck, ShieldCheck } from 'lucide-vue-next'
 import apiAxios from '../../services/api'
+import { getStorageUrl } from '../../utils/storage'
+import ModalEmitirConstanciaEquipo from '../../components/mantenimiento/ModalEmitirConstanciaEquipo.vue'
 
 const route = useRoute()
 const router = useRouter()
@@ -421,6 +524,61 @@ const equipo = ref(null)
 const historialOts = ref([])
 const historialHallazgos = ref([])
 const historialAvisos = ref([])
+const certificadosOperabilidad = ref([])
+const showMedidoresHvModal = ref(false)
+const historialMedidoresHv = ref([])
+const medidoresHvForm = ref({ horometro_grua: 0, horometro_chasis: 0, odometro_km: 0, motivo: '', confirmar_rectificacion_baja: false, origGrua: 0, origChasis: 0, origOdo: 0 })
+const esBajaMedidorHv = computed(() =>
+  Number(medidoresHvForm.value.horometro_grua) < Number(medidoresHvForm.value.origGrua) ||
+  Number(medidoresHvForm.value.horometro_chasis) < Number(medidoresHvForm.value.origChasis) ||
+  Number(medidoresHvForm.value.odometro_km) < Number(medidoresHvForm.value.origOdo)
+)
+const showCertHvModal = ref(false)
+
+const abrirModalMedidoresHv = async () => {
+  const hGrua = Number(equipo.value?.horometro_grua_acumulado || equipo.value?.horometro_actual || 0)
+  const hChasis = Number(equipo.value?.horometro_chasis_acumulado || equipo.value?.horometro_chasis_actual || 0)
+  const odo = Number(equipo.value?.odometro_acumulado || equipo.value?.odometro_actual || 0)
+  medidoresHvForm.value = {
+    horometro_grua: hGrua,
+    horometro_chasis: hChasis,
+    odometro_km: odo,
+    motivo: '',
+    confirmar_rectificacion_baja: false,
+    origGrua: hGrua,
+    origChasis: hChasis,
+    origOdo: odo
+  }
+  historialMedidoresHv.value = []
+  showMedidoresHvModal.value = true
+  try {
+    const res = await apiAxios.get(`/mantenimiento/equipo/${idEquipo.value}/medidores-log`)
+    historialMedidoresHv.value = res.data?.data || res.data || []
+  } catch (_) {}
+}
+
+const guardarMedidoresHv = async () => {
+  try {
+    await apiAxios.put(`/mantenimiento/equipo/${idEquipo.value}/medidores`, medidoresHvForm.value)
+    showMedidoresHvModal.value = false
+    await cargarDatos()
+  } catch (err) {
+    alert(err.response?.data?.error || 'Error al actualizar medidores')
+  }
+}
+
+const abrirModalCertHv = () => {
+  showCertHvModal.value = true
+}
+
+const imprimirCertificadoHv = (cert) => {
+  if (cert?.id_doc_pdf) {
+    window.open(getStorageUrl(cert.id_doc_pdf), '_blank')
+    return
+  }
+  const baseUrl = String(apiAxios.defaults.baseURL || '/api').replace(/\/+$/, '')
+  window.open(`${baseUrl}/mantenimiento/certificados-operabilidad/${cert.id_certificado_op}/pdf`, '_blank')
+}
 
 const costoTotalAcumulado = computed(() => {
   return historialOts.value.reduce((acc, ot) => {
@@ -476,6 +634,12 @@ const cargarDatos = async () => {
     const { data: aviRes } = await apiAxios.get('/mantenimiento/avisos')
     if (aviRes?.success && Array.isArray(aviRes.data)) {
       historialAvisos.value = aviRes.data.filter(a => String(a.id_equipo) === String(idEquipo.value))
+    }
+
+    // 5. Certificados de operabilidad emitidos
+    const { data: certRes } = await apiAxios.get(`/mantenimiento/equipo/${idEquipo.value}/certificados-operabilidad`).catch(() => ({ data: { data: [] } }))
+    if (Array.isArray(certRes?.data)) {
+      certificadosOperabilidad.value = certRes.data
     }
 
     if (!equipo.value) {

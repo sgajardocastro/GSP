@@ -194,6 +194,7 @@ import { ShieldCheck, Loader2 } from 'lucide-vue-next'
 import apiAxios from '@/services/api'
 import FirmaConsentimientoModal from '@/components/FirmaConsentimientoModal.vue'
 import { getStorageUrl } from '@/utils/storage'
+import { clearAuthSession } from '@/utils/authSession'
 
 const router = useRouter()
 const route = useRoute()
@@ -281,15 +282,13 @@ onMounted(async () => {
 })
 
 const desconectarParaEnrolar = () => {
-  localStorage.removeItem('token')
-  localStorage.removeItem('user')
+  clearAuthSession()
   Object.keys(localUser).forEach(k => delete localUser[k])
   window.location.reload()
 }
 
 const cerrarSesion = () => {
-  localStorage.removeItem('token')
-  localStorage.removeItem('user')
+  clearAuthSession()
   router.push('/login')
 }
 

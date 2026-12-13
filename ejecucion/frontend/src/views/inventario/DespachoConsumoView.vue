@@ -175,6 +175,12 @@
                 <span class="truncate">Téc: {{ ot.nombre_tecnico || 'Por Asignar' }}</span>
                 <span>{{ ot.estado || 'ABIERTA' }}</span>
               </div>
+              <div
+                v-if="Number(ot.solicitudes_repuestos_pendientes) > 0"
+                class="mt-1.5 px-2 py-0.5 rounded bg-amber-500/15 border border-amber-500/40 text-amber-300 text-[10px] font-mono font-black inline-flex items-center gap-1"
+              >
+                ⏳ {{ ot.solicitudes_repuestos_pendientes }} solicitud(es) de Taller pendiente(s)
+              </div>
             </div>
 
             <div v-if="filteredOts.length === 0" class="text-center py-8 text-xs text-slate-500">
@@ -253,8 +259,10 @@
                   <tr class="bg-slate-950 text-slate-400 border-b border-slate-800 font-mono font-bold uppercase">
                     <th class="p-3">Insumo / Descripción</th>
                     <th class="p-3">Origen / Casillero</th>
-                    <th class="p-3 text-center">Cantidad</th>
-                    <th class="p-3 text-right">Costo Unitario</th>
+                    <th class="p-3 text-center">Solicitado</th>
+                    <th class="p-3 text-center">Entregado</th>
+                    <th class="p-3">Hitos (Solicitud / Entrega)</th>
+                    <th class="p-3 text-right">Costo Unit.</th>
                     <th class="p-3 text-right">Total Imputado</th>
                     <th class="p-3 text-center">Estado</th>
                     <th class="p-3 text-right">Acción</th>
@@ -280,8 +288,26 @@
                         📝 Compra Faena: {{ rep.numero_documento_compra || 'S/D' }}
                       </span>
                     </td>
-                    <td class="p-3 text-center text-white font-bold">
-                      {{ formatCantidad(rep.cantidad, rep.unidad_medida) }}
+                    <td class="p-3 text-center font-mono">
+                      <span v-if="rep.cantidad_solicitada > 0" class="text-amber-300 font-bold">
+                        {{ formatCantidad(rep.cantidad_solicitada, rep.unidad_medida) }}
+                      </span>
+                      <span v-else class="text-slate-500">—</span>
+                    </td>
+                    <td class="p-3 text-center font-mono">
+                      <span class="text-white font-bold">{{ formatCantidad(rep.cantidad_entregada ?? rep.cantidad, rep.unidad_medida) }}</span>
+                      <div v-if="rep.cantidad_solicitada > 0 && Number(rep.cantidad_entregada || 0) < Number(rep.cantidad_solicitada)" class="text-[10px] text-amber-400">
+                        Pend: {{ formatCantidad(Number(rep.cantidad_solicitada) - Number(rep.cantidad_entregada || 0), rep.unidad_medida) }}
+                      </div>
+                    </td>
+                    <td class="p-3 text-[10px] font-sans text-slate-300 space-y-0.5">
+                      <div v-if="rep.fecha_solicitud">
+                        <span class="text-amber-400 font-bold">Sol:</span> {{ formatDateShort(rep.fecha_solicitud) }} <span v-if="rep.nombre_solicita" class="text-slate-400">({{ rep.nombre_solicita }})</span>
+                      </div>
+                      <div v-if="rep.fecha_entrega">
+                        <span class="text-emerald-400 font-bold">Ent:</span> {{ formatDateShort(rep.fecha_entrega) }} <span v-if="rep.nombre_entrega" class="text-slate-400">({{ rep.nombre_entrega }})</span>
+                      </div>
+                      <span v-if="!rep.fecha_solicitud && !rep.fecha_entrega" class="text-slate-500">—</span>
                     </td>
                     <td class="p-3 text-right text-slate-300">
                       {{ formatCurrency(rep.costo_unitario) }}
@@ -294,22 +320,23 @@
                         :class="[
                           'px-2 py-0.5 rounded text-[10px] font-black uppercase border',
                           rep.estado === 'SOLICITADO' ? 'bg-amber-500/10 text-amber-400 border-amber-500/30 animate-pulse' :
+                          rep.estado === 'PARCIAL' ? 'bg-cyan-500/10 text-cyan-400 border-cyan-500/30' :
                           rep.estado === 'DEVUELTO' ? 'bg-purple-500/10 text-purple-400 border-purple-500/30' :
                           'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
                         ]"
                       >
-                        {{ rep.estado === 'SOLICITADO' ? '⏳ SOLICITADO' : (rep.estado || 'ENTREGADO') }}
+                        {{ rep.estado === 'SOLICITADO' ? '⏳ SOLICITADO' : rep.estado === 'PARCIAL' ? '📦 PARCIAL' : (rep.estado || 'ENTREGADO') }}
                       </span>
                     </td>
                     <td class="p-3 text-right">
                       <button
-                        v-if="rep.estado === 'SOLICITADO'"
+                        v-if="rep.estado === 'SOLICITADO' || rep.estado === 'PARCIAL'"
                         @click="abrirModalDespachoLinea(rep)"
                         class="px-2.5 py-1 rounded bg-amber-500 hover:bg-amber-400 text-slate-950 text-[10px] font-black uppercase tracking-wider whitespace-nowrap shadow-sm shadow-amber-500/20 flex items-center gap-1 ml-auto"
                         title="Realizar picking y despachar físicamente a la OT"
                       >
                         <Package class="w-3.5 h-3.5" />
-                        <span>Despachar</span>
+                        <span>{{ rep.estado === 'PARCIAL' ? 'Completar' : 'Despachar' }}</span>
                       </button>
                       <button
                         v-else-if="rep.origen_insumo === 'BODEGA_WMS' && rep.estado === 'ENTREGADO' && Number(rep.cantidad) > 0"
@@ -327,7 +354,7 @@
                   </tr>
 
                   <tr v-if="repuestosOtActual.length === 0">
-                    <td colspan="7" class="p-8 text-center text-slate-500 font-sans">
+                    <td colspan="9" class="p-8 text-center text-slate-500 font-sans">
                       <Package class="w-8 h-8 mx-auto mb-2 text-slate-600" />
                       <p class="font-bold text-white">No se han despachado repuestos a esta OT todavía.</p>
                       <p class="text-xs text-slate-400 mt-1">Presione el botón "+ Despachar Repuesto" para realizar picking desde pañol central.</p>
@@ -392,6 +419,7 @@
                 <th class="p-3">Repuesto Insumo</th>
                 <th class="p-3">Casillero Salida</th>
                 <th class="p-3 text-center">Cant. Despachada</th>
+                <th class="p-3">Entrega (Fecha / Quién)</th>
                 <th class="p-3 text-right">Costo PMP</th>
                 <th class="p-3 text-right">Total Imputado</th>
                 <th class="p-3 text-center">Estado</th>
@@ -415,13 +443,17 @@
                   📍 {{ c.codigo_ubicacion || 'Pañol' }}
                 </td>
                 <td class="p-3 text-center text-white font-bold">
-                  {{ formatCantidad(c.cantidad, c.unidad_medida) }}
+                  {{ formatCantidad(c.cantidad_entregada ?? c.cantidad, c.unidad_medida) }}
+                </td>
+                <td class="p-3 font-sans text-[11px]">
+                  <div class="text-slate-200 font-semibold">{{ c.usuario_entrega_nombre || 'Bodega' }}</div>
+                  <div class="text-slate-400 font-mono text-[10px]">{{ formatDateShort(c.fecha_entrega || c.fecha_creacion) }}</div>
                 </td>
                 <td class="p-3 text-right text-slate-300">
                   {{ formatCurrency(c.costo_unitario) }}
                 </td>
                 <td class="p-3 text-right text-emerald-400 font-bold">
-                  {{ formatCurrency(c.costo_total || (Number(c.cantidad) * Number(c.costo_unitario))) }}
+                  {{ formatCurrency(c.costo_total || (Number(c.cantidad_entregada ?? c.cantidad) * Number(c.costo_unitario))) }}
                 </td>
                 <td class="p-3 text-center">
                   <span
@@ -509,22 +541,25 @@
           </div>
 
           <!-- Resultados del buscador de productos -->
-          <div v-if="productosFiltrados.length > 0 && !productoSeleccionado" class="max-h-44 overflow-y-auto bg-slate-950 border border-slate-800 rounded-xl divide-y divide-slate-800/60">
+          <div v-if="productosFiltrados.length > 0 && !productoSeleccionado" class="max-h-48 overflow-y-auto bg-slate-950 border border-slate-800 rounded-xl divide-y divide-slate-800/60">
             <div
-              v-for="p in productosFiltrados.slice(0, 10)"
+              v-for="p in productosFiltrados.slice(0, 20)"
               :key="p.id"
               @click="seleccionarProductoDespacho(p)"
               class="p-2.5 hover:bg-slate-800/60 cursor-pointer flex items-center justify-between text-xs"
             >
-              <div>
-                <span class="font-mono font-bold text-amber-400 mr-2">{{ p.sku }}</span>
-                <span class="text-white">{{ p.nombre }}</span>
+              <div class="min-w-0 pr-2">
+                <span class="font-mono font-bold text-amber-400 mr-2">{{ p.sku || 'S/SKU' }}</span>
+                <span class="text-white font-medium">{{ p.nombre }}</span>
               </div>
-              <div class="text-right font-mono">
+              <div class="text-right font-mono shrink-0">
                 <span class="text-emerald-400 font-bold mr-2">{{ formatCantidad(p.stock_fisico, p.uom) }}</span>
                 <span class="text-slate-400 text-[11px]">PMP: {{ formatCurrency(p.pmp) }}</span>
               </div>
             </div>
+          </div>
+          <div v-else-if="searchProdDespacho.trim() && productosFiltrados.length === 0 && !productoSeleccionado" class="p-3 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-400">
+            No se encontraron repuestos que coincidan con "{{ searchProdDespacho }}".
           </div>
         </div>
 
@@ -570,7 +605,7 @@
             >
               <option value="" disabled>Seleccione casillero con stock...</option>
               <option v-for="ub in ubicacionesProducto" :key="ub.id_ubicacion" :value="ub.id_ubicacion">
-                📍 {{ ub.codigo_ubicacion }} · Disponible: {{ formatCantidad(ub.cantidad_fisica, productoSeleccionado.uom) }}
+                📍 {{ ub.codigo_ubicacion }} · [{{ productoSeleccionado.sku || 'S/SKU' }}] {{ productoSeleccionado.nombre }} · Disponible: {{ formatCantidad(ub.cantidad_fisica, productoSeleccionado.uom) }}
               </option>
             </select>
           </div>
@@ -682,7 +717,7 @@
               class="w-full bg-slate-950 border border-slate-800 rounded-xl p-3 text-xs text-white focus:outline-none focus:border-purple-500 font-mono"
             >
               <option value="" disabled>Seleccione casillero de reingreso...</option>
-              <option v-for="ub in todasUbicaciones" :key="ub.id_ubicacion" :value="ub.id_ubicacion">
+              <option v-for="ub in todasUbicaciones" :key="ub.id_ubicacion || ub.id" :value="ub.id_ubicacion || ub.id">
                 📍 {{ ub.codigo }} · {{ ub.nombre_bodega || 'Bodega Central' }} ({{ ub.tipo_ubicacion || 'RACK' }})
               </option>
             </select>
@@ -762,8 +797,10 @@
           <div class="text-[10px] text-slate-400 font-bold uppercase font-mono">Repuesto Solicitado por Taller</div>
           <div class="text-xs font-bold text-white">{{ modalDespachoLineaTarget?.descripcion_material }}</div>
           <div v-if="modalDespachoLineaTarget?.sku" class="text-[11px] text-amber-400 font-mono">{{ modalDespachoLineaTarget.sku }}</div>
-          <div class="text-[11px] text-slate-400 mt-1">
-            Cantidad Requerida: <strong class="text-white font-mono">{{ modalDespachoLineaTarget?.cantidad_solicitada || modalDespachoLineaTarget?.cantidad }} {{ modalDespachoLineaTarget?.unidad_medida }}</strong>
+          <div class="text-[11px] text-slate-400 mt-1 flex flex-wrap gap-3">
+            <span>Solicitado: <strong class="text-white font-mono">{{ modalDespachoLineaTarget?.cantidad_solicitada || modalDespachoLineaTarget?.cantidad }} {{ modalDespachoLineaTarget?.unidad_medida }}</strong></span>
+            <span>Entregado previo: <strong class="text-emerald-400 font-mono">{{ modalDespachoLineaTarget?.cantidad_entregada || 0 }}</strong></span>
+            <span>Saldo pendiente: <strong class="text-amber-400 font-mono">{{ Math.max(0, Number(modalDespachoLineaTarget?.cantidad_solicitada || modalDespachoLineaTarget?.cantidad || 0) - Number(modalDespachoLineaTarget?.cantidad_entregada || 0)) }}</strong></span>
           </div>
         </div>
 
@@ -779,7 +816,7 @@
             class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-xs text-white focus:outline-none focus:border-amber-500 font-mono"
           >
             <option v-for="u in ubicacionesLinea" :key="u.id_ubicacion" :value="u.id_ubicacion">
-              {{ u.codigo_ubicacion }} — Saldo disponible: {{ u.cantidad_fisica }} UN
+              {{ u.codigo_ubicacion }} — [{{ modalDespachoLineaTarget?.sku || 'S/SKU' }}] {{ modalDespachoLineaTarget?.descripcion_material || '' }} — Saldo disponible: {{ u.cantidad_fisica }} {{ modalDespachoLineaTarget?.unidad_medida || 'UN' }}
             </option>
           </select>
         </div>
@@ -790,10 +827,15 @@
           <input
             v-model.number="despachoLineaForm.cantidad_despachar"
             type="number"
-            min="0.1"
-            step="1"
+            min="0.01"
+            step="any"
+            :max="maxStockLineaSeleccionada"
             class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-xs text-white font-mono focus:outline-none focus:border-amber-500"
           />
+          <label class="flex items-center gap-2 text-[11px] text-slate-300 mt-1 cursor-pointer">
+            <input type="checkbox" v-model="despachoLineaForm.cerrar_saldo_pendiente" class="rounded border-slate-700" />
+            <span>Dar por cerrada la solicitud con esta entrega (aunque sea parcial)</span>
+          </label>
         </div>
 
         <!-- Botones de Acción -->
@@ -982,12 +1024,15 @@ const totalSobrantesDevueltos = computed(() => {
 })
 
 const productosFiltrados = computed(() => {
-  if (!searchProdDespacho.value.trim()) return []
-  const q = searchProdDespacho.value.toLowerCase()
+  const q = searchProdDespacho.value.trim().toLowerCase()
+  if (!q) {
+    return catalogoProductos.value.filter(p => Number(p.stock_fisico || 0) > 0)
+  }
   return catalogoProductos.value.filter(p =>
     (p.sku && p.sku.toLowerCase().includes(q)) ||
     (p.nombre && p.nombre.toLowerCase().includes(q)) ||
-    (p.codigo_legado && p.codigo_legado.toLowerCase().includes(q))
+    (p.codigo_legado && p.codigo_legado.toLowerCase().includes(q)) ||
+    (p.codigo_fabricante && p.codigo_fabricante.toLowerCase().includes(q))
   )
 })
 
@@ -1032,13 +1077,19 @@ const filteredConsumosWms = computed(() => {
   return list
 })
 
+const maxStockLineaSeleccionada = computed(() => {
+  const u = ubicacionesLinea.value.find(x => Number(x.id_ubicacion) === Number(despachoLineaForm.value.id_ubicacion))
+  return u ? Number(u.cantidad_fisica || 0) : 999999
+})
+
 const formularioDevolucionValido = computed(() => {
+  const maxDev = Number(modalDevolucionTarget.value?.cantidad_entregada ?? modalDevolucionTarget.value?.cantidad ?? 0)
   return (
     devolucionForm.value.id_ot_repuesto &&
     devolucionForm.value.id_ubicacion_destino &&
     devolucionForm.value.cantidad_devolver > 0 &&
     modalDevolucionTarget.value &&
-    devolucionForm.value.cantidad_devolver <= Number(modalDevolucionTarget.value.cantidad)
+    devolucionForm.value.cantidad_devolver <= maxDev
   )
 })
 
@@ -1055,7 +1106,9 @@ const cargarDatos = async () => {
     ])
 
     const otsData = resOts.data?.data || resOts.data || []
-    otsActivas.value = otsData.filter(o => ['ABIERTA', 'EN_PROCESO', 'PENDIENTE_REPUESTOS'].includes(o.estado) || !o.estado)
+    otsActivas.value = otsData
+      .filter(o => !['CERRADA', 'ANULADA'].includes(String(o.estado || '').toUpperCase()))
+      .sort((a, b) => Number(b.solicitudes_repuestos_pendientes || 0) - Number(a.solicitudes_repuestos_pendientes || 0))
 
     catalogoProductos.value = resProds.data?.data || resProds.data || []
     consumosWms.value = resConsumos.data?.data || resConsumos.data || []
@@ -1122,17 +1175,20 @@ const seleccionarProductoDespacho = async (prod) => {
   despachoForm.value.id_producto = prod.id
   despachoForm.value.cantidad = 1
 
-  // Buscar ubicaciones con stock para este producto
+  // Buscar ubicaciones con stock para este producto (WP-01: filtrado estricto por id_producto)
   try {
     const { data } = await apiAxios.get('/inventario/existencias', {
-      params: { id_producto: prod.id }
+      params: { id_producto: prod.id, estado_stock: 'LIBRE', solo_con_stock: true }
     })
     const existencias = data?.data || data || []
-    ubicacionesProducto.value = existencias.map(e => ({
-      id_ubicacion: e.id_ubicacion || e.id,
-      codigo_ubicacion: e.codigo_ubicacion || e.ubicacion_codigo || 'Pañol',
-      cantidad_fisica: Number(e.cantidad_fisica || e.stock_fisico || 0)
-    })).filter(u => u.cantidad_fisica > 0)
+    ubicacionesProducto.value = existencias
+      .filter(e => Number(e.id_producto) === Number(prod.id) && (e.estado_stock || 'LIBRE') === 'LIBRE')
+      .map(e => ({
+        id_ubicacion: Number(e.id_ubicacion),
+        codigo_ubicacion: e.codigo_ubicacion || e.ubicacion_codigo || 'Pañol',
+        cantidad_fisica: Number(e.cantidad_fisica || 0)
+      }))
+      .filter(u => u.id_ubicacion > 0 && u.cantidad_fisica > 0)
 
     if (ubicacionesProducto.value.length > 0) {
       despachoForm.value.id_ubicacion = ubicacionesProducto.value[0].id_ubicacion
@@ -1186,8 +1242,8 @@ const abrirModalDevolucion = (repuesto, ot) => {
     patente: ot.patente
   }
   devolucionForm.value.id_ot_repuesto = repuesto.id_ot_repuesto
-  devolucionForm.value.cantidad_devolver = Number(repuesto.cantidad) || 1
-  devolucionForm.value.id_ubicacion_destino = repuesto.id_ubicacion || (todasUbicaciones.value[0]?.id_ubicacion || '')
+  devolucionForm.value.cantidad_devolver = Number(repuesto.cantidad_entregada ?? repuesto.cantidad) || 1
+  devolucionForm.value.id_ubicacion_destino = repuesto.id_ubicacion || (todasUbicaciones.value[0]?.id_ubicacion || todasUbicaciones.value[0]?.id || '')
   showDevolucionModal.value = true
 }
 
@@ -1218,24 +1274,40 @@ const ejecutarDevolucion = async () => {
   }
 }
 
+const formatDateShort = (val) => {
+  if (!val) return '—'
+  const d = new Date(val)
+  if (isNaN(d.getTime())) return String(val)
+  return d.toLocaleString('es-CL', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+}
+
 const abrirModalDespachoLinea = async (rep) => {
   modalDespachoLineaTarget.value = rep
+  const sol = Number(rep.cantidad_solicitada || rep.cantidad || 1)
+  const ent = Number(rep.cantidad_entregada || 0)
+  const saldo = Math.max(0, sol - ent)
   despachoLineaForm.value.id_ot_repuesto = rep.id_ot_repuesto
-  despachoLineaForm.value.cantidad_despachar = Number(rep.cantidad_solicitada || rep.cantidad || 1)
+  despachoLineaForm.value.cantidad_despachar = esUnidadDiscreta(rep.unidad_medida)
+    ? Math.max(1, Math.round(saldo || 1))
+    : Math.max(0.01, Number((saldo || 0.1).toFixed(2)))
   despachoLineaForm.value.id_ubicacion = ''
+  despachoLineaForm.value.cerrar_saldo_pendiente = false
   ubicacionesLinea.value = []
   showDespachoLineaModal.value = true
 
   try {
     const { data } = await apiAxios.get('/inventario/existencias', {
-      params: { id_producto: rep.id_producto }
+      params: { id_producto: rep.id_producto, estado_stock: 'LIBRE', solo_con_stock: true }
     })
     const existencias = data?.data || data || []
-    ubicacionesLinea.value = existencias.map(e => ({
-      id_ubicacion: e.id_ubicacion || e.id,
-      codigo_ubicacion: e.codigo_ubicacion || e.ubicacion_codigo || 'Pañol Central',
-      cantidad_fisica: Number(e.cantidad_fisica || e.stock_fisico || 0)
-    })).filter(u => u.cantidad_fisica > 0)
+    ubicacionesLinea.value = existencias
+      .filter(e => Number(e.id_producto) === Number(rep.id_producto) && (e.estado_stock || 'LIBRE') === 'LIBRE')
+      .map(e => ({
+        id_ubicacion: Number(e.id_ubicacion),
+        codigo_ubicacion: e.codigo_ubicacion || e.ubicacion_codigo || 'Pañol Central',
+        cantidad_fisica: Number(e.cantidad_fisica || 0)
+      }))
+      .filter(u => u.id_ubicacion > 0 && u.cantidad_fisica > 0)
 
     if (ubicacionesLinea.value.length > 0) {
       despachoLineaForm.value.id_ubicacion = ubicacionesLinea.value[0].id_ubicacion
@@ -1252,7 +1324,8 @@ const ejecutarDespachoLinea = async () => {
     await apiAxios.post('/inventario/despacho-linea-ot', {
       id_ot_repuesto: despachoLineaForm.value.id_ot_repuesto,
       id_ubicacion: despachoLineaForm.value.id_ubicacion,
-      cantidad_despachar: despachoLineaForm.value.cantidad_despachar
+      cantidad_despachar: despachoLineaForm.value.cantidad_despachar,
+      cerrar_saldo_pendiente: Boolean(despachoLineaForm.value.cerrar_saldo_pendiente)
     })
     mostrarToast('Repuesto despachado exitosamente e imputado a la OT.')
     showDespachoLineaModal.value = false

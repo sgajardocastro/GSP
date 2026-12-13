@@ -1,10 +1,53 @@
 const mantenimientoModel = require('../models/mantenimientoModel');
 const notificacionService = require('../services/notificacionService');
+const { verificarUsuarioJwtRequest } = require('../middleware/authMiddleware');
+const pool = require('../config/postgresPool');
+
+const ROLES_AUTORIZADOS_CERTIFICADO = new Set([
+  'GSP_TALLER_PROG',
+  'GSP_TALLER_APROB',
+  'ADMIN',
+  'SUPER_ADMIN',
+  'SUPERADMIN',
+  'ADMINISTRADOR',
+  'GSP_ADMIN',
+  'GERENCIA',
+  'OPERACIONES_ADMIN'
+]);
+
+function buildJwtErrorResponse(req, defaultMsg) {
+  const code = (req && req._jwtAuthError) ? req._jwtAuthError : 'TOKEN_INVALIDO';
+  let error = defaultMsg;
+  if (code === 'TOKEN_EXPIRADO') {
+    error = 'Su sesión ha expirado (vigencia 24h). Cierre sesión e inicie nuevamente para emitir constancias.';
+  } else if (code === 'TOKEN_NO_DESCIFRABLE' || code === 'TOKEN_FIRMA_INVALIDA') {
+    error = 'Su token de sesión pertenece a otro ambiente o es inválido. Cierre sesión e inicie nuevamente en este ambiente.';
+  } else if (code === 'USUARIO_INACTIVO') {
+    error = 'Su cuenta de usuario figura inactiva en el sistema. Contacte al Administrador.';
+  } else if (code === 'USUARIO_NO_EXISTE') {
+    error = 'El usuario de la sesión no existe en la base de datos de este ambiente. Cierre sesión e inicie nuevamente.';
+  }
+  return { success: false, code, error };
+}
+
+function contieneBase64Prohibido(obj) {
+  if (!obj) return false;
+  if (typeof obj === 'string') {
+    return /data:(image|application\/pdf)\/[a-zA-Z0-9.+-]+;base64,/i.test(obj);
+  }
+  if (Array.isArray(obj)) {
+    return obj.some(item => contieneBase64Prohibido(item));
+  }
+  if (typeof obj === 'object') {
+    return Object.values(obj).some(val => contieneBase64Prohibido(val));
+  }
+  return false;
+}
 
 class MantenimientoController {
   // Helper para resolver id_empresa
   _getEmpresaId(req) {
-    return req.user?.id_empresa || parseInt(req.query.id_empresa || req.body?.id_empresa || 9, 10);
+    return (req.user && req.user.id_empresa) || parseInt(req.query.id_empresa || (req.body && req.body.id_empresa) || 9, 10);
   }
 
   // =========================================================================
@@ -152,13 +195,14 @@ class MantenimientoController {
   async actualizarMedidoresInicio(req, res) {
     try {
       const { id } = req.params;
-      const data = req.body;
+      const data = req.body || {};
       const empresaId = this._getEmpresaId(req);
-      const resultado = await mantenimientoModel.actualizarMedidoresInicio(id, data, empresaId);
+      const user = req.user || { id_user: 1 };
+      const resultado = await mantenimientoModel.actualizarMedidoresInicio(id, data, empresaId, user);
       return res.status(200).json({ success: true, message: 'Medidores de entrada actualizados', data: resultado });
     } catch (err) {
       console.error('Error en MantenimientoController.actualizarMedidoresInicio:', err);
-      return res.status(422).json({ success: false, error: err.message });
+      return res.status(err.statusCode || 422).json({ success: false, code: err.code || null, error: err.message });
     }
   }
 
@@ -783,6 +827,186 @@ class MantenimientoController {
     } catch (err) {
       console.error('Error en MantenimientoController.getTecnicos:', err);
       return res.status(500).json({ success: false, error: err.message });
+    }
+  }
+
+  // =========================================================================
+  // 14. MEJORAS TALLER: EDICIÓN ÍTEMS, REASIGNACIÓN, MEDIDORES & CERTIFICADOS
+  // =========================================================================
+
+  async actualizarObservacionesOt(req, res) {
+    try {
+      const data = await mantenimientoModel.actualizarObservacionesOt(req.params.id, (req.body && req.body.observaciones) || '');
+      return res.status(200).json({ success: true, data });
+    } catch (err) {
+      return res.status(err.statusCode || 500).json({ success: false, error: err.message });
+    }
+  }
+
+  async reasignarMecanicoOt(req, res) {
+    try {
+      const user = req.user || { id_user: 1 };
+      const data = await mantenimientoModel.reasignarMecanicoOt(req.params.id, req.body || {}, user);
+      return res.status(200).json({ success: true, data, message: 'Mecánico reasignado con registro en bitácora.' });
+    } catch (err) {
+      return res.status(err.statusCode || 500).json({ success: false, error: err.message });
+    }
+  }
+
+  async editarActividad(req, res) {
+    try {
+      const data = await mantenimientoModel.editarActividad(req.params.idActividad, req.body || {});
+      return res.status(200).json({ success: true, data });
+    } catch (err) {
+      return res.status(err.statusCode || 500).json({ success: false, error: err.message });
+    }
+  }
+
+  async editarMaterial(req, res) {
+    try {
+      const user = req.user || { id_user: 1 };
+      const data = await mantenimientoModel.editarMaterial(req.params.idRepuesto, req.body || {}, user);
+      return res.status(200).json({ success: true, data });
+    } catch (err) {
+      return res.status(err.statusCode || 500).json({ success: false, error: err.message });
+    }
+  }
+
+  async editarHh(req, res) {
+    try {
+      const data = await mantenimientoModel.editarHh(req.params.idHh, req.body || {});
+      return res.status(200).json({ success: true, data });
+    } catch (err) {
+      return res.status(err.statusCode || 500).json({ success: false, error: err.message });
+    }
+  }
+
+  async editarServicioExt(req, res) {
+    try {
+      const data = await mantenimientoModel.editarServicioExt(req.params.idServicioExt, req.body || {});
+      return res.status(200).json({ success: true, data });
+    } catch (err) {
+      return res.status(err.statusCode || 500).json({ success: false, error: err.message });
+    }
+  }
+
+  async actualizarMedidoresEquipoManual(req, res) {
+    try {
+      const user = req.user || { id_user: 1 };
+      const data = await mantenimientoModel.actualizarMedidoresEquipoManual(req.params.id, req.body || {}, user);
+      return res.status(200).json({ success: true, data, message: 'Medidores del equipo actualizados y propagados en BD.' });
+    } catch (err) {
+      return res.status(err.statusCode || 500).json({ success: false, code: err.code || null, error: err.message });
+    }
+  }
+
+  async getHistorialMedidoresEquipo(req, res) {
+    try {
+      const data = await mantenimientoModel.getHistorialMedidoresEquipo(req.params.id);
+      return res.status(200).json({ success: true, count: data.length, data });
+    } catch (err) {
+      return res.status(500).json({ success: false, error: err.message });
+    }
+  }
+
+  async getPreviewCertificadoOperabilidad(req, res) {
+    try {
+      const empresaId = this._getEmpresaId(req);
+      const data = await mantenimientoModel.getPreviewCertificadoOperabilidad(req.params.id, empresaId);
+      if (!data) return res.status(404).json({ success: false, error: 'Equipo no encontrado.' });
+      return res.status(200).json({ success: true, data });
+    } catch (err) {
+      return res.status(500).json({ success: false, error: err.message });
+    }
+  }
+
+  async getCertificadosOperabilidad(req, res) {
+    try {
+      const data = await mantenimientoModel.getCertificadosOperabilidad(req.params.id);
+      return res.status(200).json({ success: true, count: data.length, data });
+    } catch (err) {
+      return res.status(500).json({ success: false, error: err.message });
+    }
+  }
+
+  async emitirCertificadoOperabilidad(req, res) {
+    try {
+      if (contieneBase64Prohibido(req.body)) {
+        return res.status(422).json({
+          success: false,
+          code: 'BASE64_PROHIBIDO_LG_STORAGE',
+          error: 'Prohibido enviar archivos o firmas en Base64. Utilice LG-Storage (/v1/storage/upload).'
+        });
+      }
+      const userJwt = await verificarUsuarioJwtRequest(req, pool);
+      if (!userJwt) {
+        return res.status(401).json(buildJwtErrorResponse(req, 'Token JWT válido requerido para emitir constancias.'));
+      }
+      const roles = userJwt.rolesNames || userJwt.roles_names || userJwt.roles || [];
+      if (!roles.some(r => ROLES_AUTORIZADOS_CERTIFICADO.has(String(r).toUpperCase()))) {
+        return res.status(403).json({
+          success: false,
+          code: 'ROL_NO_AUTORIZADO',
+          error: 'Solo Jefe de Taller o Supervisor pueden emitir constancias oficiales.'
+        });
+      }
+      const userCtx = { ...userJwt, id_empresa: this._getEmpresaId(req) };
+      const data = await mantenimientoModel.emitirCertificadoOperabilidad(req.params.id, req.body || {}, userCtx);
+      return res.status(201).json({ success: true, data, message: `Constancia ${data.folio_certificado} emitida.` });
+    } catch (err) {
+      return res.status(err.statusCode || 500).json({ success: false, error: err.message });
+    }
+  }
+
+  async actualizarConfigFirmanteCertificado(req, res) {
+    try {
+      if (contieneBase64Prohibido(req.body)) {
+        return res.status(422).json({
+          success: false,
+          code: 'BASE64_PROHIBIDO_LG_STORAGE',
+          error: 'Prohibido enviar firmas en Base64. Suba la imagen vía /v1/storage/upload.'
+        });
+      }
+      const userJwt = await verificarUsuarioJwtRequest(req, pool);
+      if (!userJwt) {
+        return res.status(401).json(buildJwtErrorResponse(req, 'Token JWT válido requerido.'));
+      }
+      const roles = userJwt.rolesNames || userJwt.roles_names || userJwt.roles || [];
+      if (!roles.some(r => ROLES_AUTORIZADOS_CERTIFICADO.has(String(r).toUpperCase()))) {
+        return res.status(403).json({
+          success: false,
+          code: 'ROL_NO_AUTORIZADO',
+          error: 'Solo Jefe de Taller o Supervisor pueden modificar la configuración del firmante.'
+        });
+      }
+      const empresaId = this._getEmpresaId(req);
+      const data = await mantenimientoModel.actualizarConfigFirmanteCertificado(empresaId, req.body || {}, userJwt);
+      return res.status(200).json({ success: true, data, message: 'Configuración de firmante actualizada.' });
+    } catch (err) {
+      return res.status(err.statusCode || 500).json({ success: false, error: err.message });
+    }
+  }
+
+  async getPdfCertificadoOperabilidad(req, res) {
+    try {
+      const pdfInfo = await mantenimientoModel.obtenerOCrearPdfCertificado(req.params.idCert, req.user || {});
+      if (!pdfInfo) return res.status(404).json({ success: false, error: 'Constancia no encontrada.' });
+      res.setHeader('Content-Type', 'application/pdf');
+      res.setHeader('Content-Disposition', `inline; filename="${pdfInfo.nameOrig}"`);
+      return res.sendFile(pdfInfo.filepath);
+    } catch (err) {
+      return res.status(500).json({ success: false, error: err.message });
+    }
+  }
+
+  async getHtmlPrintCertificadoOperabilidad(req, res) {
+    try {
+      const html = await mantenimientoModel.getHtmlPrintCertificadoOperabilidad(req.params.idCert);
+      if (!html) return res.status(404).send('<h3>Certificado no encontrado</h3>');
+      res.setHeader('Content-Type', 'text/html; charset=utf-8');
+      return res.status(200).send(html);
+    } catch (err) {
+      return res.status(500).send(`<pre>${err.message}</pre>`);
     }
   }
 }

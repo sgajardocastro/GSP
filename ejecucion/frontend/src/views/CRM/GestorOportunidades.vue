@@ -1528,7 +1528,7 @@
                           <span class="text-[10px] font-mono text-slate-400 font-normal bg-white/5 px-2 py-0.5 rounded border border-white/10">({{ operacionesAssignment.equipos_extra?.length || 0 }} {{ (operacionesAssignment.equipos_extra?.length || 0) === 1 ? 'vehículo' : 'vehículos' }})</span>
                         </span>
                         <button @click="agregarEquipoTraslado" type="button" class="text-[10px] bg-white/5 hover:bg-white/10 text-slate-300 border border-white/10 px-2.5 py-1 rounded font-semibold transition-colors cursor-pointer flex items-center gap-1">
-                          + Equipo Traslado
+                          + Agregar Camión / Tramo
                         </button>
                       </div>
                     </td>
@@ -1537,7 +1537,7 @@
                   <!-- FILAS TRASLADOS -->
                   <tr v-if="!operacionesAssignment.equipos_extra || operacionesAssignment.equipos_extra.length === 0" class="font-sans border-b border-white/5">
                     <td colspan="5" class="py-2.5 pr-3 pl-8 text-xs text-slate-500 italic">
-                      Sin vehículos de traslado asignados. Haz clic en "+ Equipo Traslado" para incorporar camas bajas, ramplas o escoltas.
+                      Sin vehículos de traslado asignados. Haz clic en "+ Agregar Camión / Tramo" para incorporar camas bajas, ramplas o escoltas.
                     </td>
                   </tr>
                   <tr v-for="(eqEx, idx) in operacionesAssignment.equipos_extra" :key="'eqex-'+(eqEx._uid||('ex-'+idx))" class="hover:bg-white/[0.02] transition-colors font-mono border-b border-white/5">
@@ -1569,13 +1569,34 @@
                               </select>
                             </div>
                           </template>
-                          <div class="mt-1.5 flex items-center gap-1.5">
+                          <div class="mt-1.5 flex items-center gap-1.5 flex-wrap">
                             <span class="text-[9px] font-bold uppercase text-slate-400 flex-shrink-0">Tramo:</span>
-                            <select v-model="eqEx.modalidad_traslado" @change="marcarDirtyAsignacion" class="w-full bg-[#0a0f1e] border border-blue-500/30 rounded px-1.5 py-0.5 text-[10px] font-bold outline-none" :class="eqEx.modalidad_traslado === 'SOLO_IDA' ? 'text-amber-300 border-amber-500/40' : 'text-blue-300'">
+                            <select v-model="eqEx.modalidad_traslado" @change="marcarDirtyAsignacion" class="flex-1 min-w-[140px] bg-[#0a0f1e] border border-blue-500/30 rounded px-1.5 py-0.5 text-[10px] font-bold outline-none" :class="eqEx.modalidad_traslado === 'SOLO_IDA' ? 'text-amber-300 border-amber-500/40' : (eqEx.modalidad_traslado === 'SOLO_RETORNO' ? 'text-cyan-300 border-cyan-500/40' : 'text-blue-300')">
                               <option value="IDA_VUELTA" class="bg-[#0a0f1e] text-white">🔄 Ida y Vuelta Completa</option>
                               <option value="SOLO_IDA" class="bg-[#0a0f1e] text-amber-300">➡️ Solo Ida — Entrega en Obra (Retiro Pendiente)</option>
                               <option value="SOLO_RETORNO" class="bg-[#0a0f1e] text-cyan-300">⬅️ Solo Retorno — Retiro desde Obra</option>
                             </select>
+                            <div class="flex items-center gap-1 bg-[#0a0f1e] border border-white/15 rounded px-1.5 py-0.5 flex-shrink-0" title="Horas Traslado planificadas (ingresadas por Operaciones)">
+                              <span class="text-[9px] font-bold uppercase text-slate-400">Horas Traslado:</span>
+                              <input
+                                type="number"
+                                min="0"
+                                max="24"
+                                step="0.5"
+                                placeholder="Hrs (Ej: 4.5)"
+                                :value="eqEx.horas_plan ?? ''"
+                                @input="onHorasTrasladoInput(eqEx, $event)"
+                                class="w-20 bg-transparent text-white text-[10px] font-mono font-bold outline-none placeholder:text-slate-600"
+                              />
+                            </div>
+                            <button
+                              type="button"
+                              @click="agregarTramoRetorno(idx)"
+                              class="px-1.5 py-0.5 rounded bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/30 text-[10px] font-bold cursor-pointer flex-shrink-0 transition-colors"
+                              title="Separar tramo de retorno en una fila independiente"
+                            >
+                              + Tramo Retorno
+                            </button>
                           </div>
                         </div>
                       </div>
@@ -1634,8 +1655,8 @@
                       </div>
                     </td>
                     <td class="py-2 px-2 text-center">
-                      <button v-if="!eqEx.is_linea_base" @click="eliminarEquipoTraslado(idx)" type="button" class="text-slate-500 hover:text-red-400 p-1 cursor-pointer" title="Eliminar vehículo de traslado">
-                        <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"></path></svg>
+                      <button v-if="!eqEx.is_linea_base" @click="eliminarEquipoTraslado(idx)" type="button" class="text-slate-400 hover:text-red-400 px-1.5 py-0.5 rounded hover:bg-red-500/10 text-xs font-bold cursor-pointer transition-colors" title="Eliminar tramo adicional">
+                        ✕
                       </button>
                     </td>
                   </tr>
@@ -9433,6 +9454,99 @@ const isRequerimientoAprobado = computed(() => {
 const isDirtyAsignacion = ref(false)
 const marcarDirtyAsignacion = () => { isDirtyAsignacion.value = true }
 
+const buildEquiposAuxiliaresPayload = (list = []) => {
+  return (Array.isArray(list) ? list : []).map((eq, idx) => {
+    const item = (typeof eq === 'object' && eq !== null) ? eq : { id_equipo: eq }
+    const rawHrs = item.horas_plan
+    const horasPlan = (rawHrs !== '' && rawHrs !== null && rawHrs !== undefined && !Number.isNaN(Number(rawHrs)))
+      ? Number(rawHrs)
+      : null
+    const desc = item.descripcion || item.rol_equipo || item.subcategoria || item.tipo || `Vehículo Traslado #${idx + 1}`
+    return {
+      id_rel_equipo: item.id_rel_equipo ? Number(item.id_rel_equipo) : null,
+      id_equipo: item.id_equipo ? Number(item.id_equipo) : null,
+      chofer_id: item.chofer_id ? Number(item.chofer_id) : null,
+      rol_equipo: item.descripcion || item.rol_equipo || item.subcategoria || item.tipo || 'Vehículo Traslado',
+      descripcion: desc,
+      fecha_plan_ini: item.fecha_plan_ini || null,
+      fecha_plan_fin: item.fecha_plan_fin || item.fecha_plan_ini || null,
+      horas_plan: horasPlan,
+      modalidad_traslado: item.modalidad_traslado || 'IDA_VUELTA',
+      tipo: item.tipo || 'TRASLADOS',
+      subcategoria: item.subcategoria || null,
+      uid_linea_comercial: item.uid_linea_comercial || item._uid || null,
+      unidad: item.unidad || null,
+      cantidad: item.cantidad ?? 1,
+      valorUnitario: item.valorUnitario ?? item.valor_unitario ?? null,
+      is_linea_base: Boolean(item.is_linea_base)
+    }
+  })
+}
+
+const hydrateEquiposExtraFromApi = (auxList = []) => {
+  return (Array.isArray(auxList) ? auxList : []).map((aux, idx) => ({
+    _uid: aux.uid_linea_comercial || (aux.id_rel_equipo ? `rel-aux-${aux.id_rel_equipo}` : `ex-${Date.now()}-${idx}`),
+    id_rel_equipo: aux.id_rel_equipo ? Number(aux.id_rel_equipo) : null,
+    id_equipo: aux.id_equipo || '',
+    chofer_id: aux.chofer_id || '',
+    descripcion: aux.descripcion || aux.rol_equipo || '',
+    fecha_plan_ini: aux.fecha_plan_ini ? String(aux.fecha_plan_ini).slice(0, 10) : '',
+    fecha_plan_fin: aux.fecha_plan_fin ? String(aux.fecha_plan_fin).slice(0, 10) : '',
+    horas_plan: (aux.horas_plan !== null && aux.horas_plan !== undefined && aux.horas_plan !== '') ? Number(aux.horas_plan) : null,
+    modalidad_traslado: aux.modalidad_traslado || 'IDA_VUELTA',
+    tipo: aux.tipo || 'TRASLADOS',
+    subcategoria: aux.subcategoria || '',
+    uid_linea_comercial: aux.uid_linea_comercial || null,
+    unidad: aux.unidad || null,
+    cantidad: aux.cantidad ?? 1,
+    valorUnitario: aux.valorUnitario ?? aux.valor_unitario ?? null,
+    is_linea_base: Boolean(aux.is_linea_base),
+    tiene_viaje_ejecutado: Boolean(aux.tiene_viaje_ejecutado)
+  }))
+}
+
+const onHorasTrasladoInput = (eqEx, event) => {
+  const raw = event?.target?.value
+  if (raw === '' || raw === null || raw === undefined) {
+    eqEx.horas_plan = null
+  } else {
+    const num = Number(raw)
+    eqEx.horas_plan = Number.isNaN(num) ? null : num
+  }
+  marcarDirtyAsignacion()
+}
+
+const agregarTramoRetorno = (idx) => {
+  const currentExtras = Array.isArray(operacionesAssignment.value?.equipos_extra)
+    ? [...operacionesAssignment.value.equipos_extra]
+    : []
+  const eqEx = currentExtras[idx]
+  if (!eqEx) return
+  if (!eqEx.modalidad_traslado || eqEx.modalidad_traslado === 'IDA_VUELTA') {
+    eqEx.modalidad_traslado = 'SOLO_IDA'
+  }
+  const nuevoRetorno = {
+    _uid: `ex-ret-${Date.now()}-${Math.floor(Math.random() * 100000)}`,
+    id_rel_equipo: null,
+    id_equipo: '',
+    chofer_id: '',
+    descripcion: eqEx.descripcion || 'TRASLADO RETORNO',
+    tipo: eqEx.tipo || 'TRASLADOS',
+    subcategoria: eqEx.subcategoria || '',
+    modalidad_traslado: 'SOLO_RETORNO',
+    fecha_plan_ini: eqEx.fecha_plan_fin || '',
+    fecha_plan_fin: eqEx.fecha_plan_fin || '',
+    horas_plan: null,
+    unidad: eqEx.unidad || null,
+    cantidad: 1,
+    valorUnitario: eqEx.valorUnitario ?? null,
+    is_linea_base: false
+  }
+  currentExtras.splice(idx + 1, 0, nuevoRetorno)
+  operacionesAssignment.value.equipos_extra = currentExtras
+  marcarDirtyAsignacion()
+}
+
 const guardarCambiosAsignacion = async () => {
   try {
     const token = localStorage.getItem('token') || ''
@@ -9492,13 +9606,7 @@ const guardarCambiosAsignacion = async () => {
           fecha_plan_fin: l.fecha_plan_fin,
           descripcion: l.descripcion || l.subcategoria || l.tipo || 'Grúa Principal'
         })),
-        equipos_auxiliares: (operacionesAssignment.value.equipos_extra || []).map((ex, idx) => ({
-          id_equipo: typeof ex === 'object' ? ex.id_equipo : ex,
-          chofer_id: typeof ex === 'object' ? ex.chofer_id : null,
-          fecha_plan_ini: ex.fecha_plan_ini,
-          fecha_plan_fin: ex.fecha_plan_fin,
-          descripcion: ex.descripcion || ex.subcategoria || ex.tipo || `Vehículo Traslado #${idx + 1}`
-        })),
+        equipos_auxiliares: buildEquiposAuxiliaresPayload(operacionesAssignment.value.equipos_extra),
         especialistas: (especialistasTerreno.value || []).map(esp => ({
           id_user: esp.id_user,
           cargo: esp.cargo,
@@ -9512,9 +9620,15 @@ const guardarCambiosAsignacion = async () => {
         confirmar_ot: false
       }
       if (payloadOperativa.equipos_principales.length > 0 || payloadOperativa.equipos_auxiliares.length > 0) {
-        await apiAxios.put(`/proyectos/${projectId}/asignaciones/operativa`, payloadOperativa, {
+        const resOp = await apiAxios.put(`/proyectos/${projectId}/asignaciones/operativa`, payloadOperativa, {
           headers: { Authorization: `Bearer ${token}` }
-        }).catch(err => console.warn('Advertencia en sincronización operativa atómica:', err))
+        }).catch(err => {
+          console.warn('Advertencia en sincronización operativa atómica:', err)
+          return null
+        })
+        if (Array.isArray(resOp?.data?.data?.equipos_auxiliares)) {
+          operacionesAssignment.value.equipos_extra = hydrateEquiposExtraFromApi(resOp.data.data.equipos_auxiliares)
+        }
       }
     } catch (relErr) {
       console.warn('Advertencia en sincronización operativa relacional:', relErr)
@@ -11526,15 +11640,28 @@ const sincronizarTrasladosComerciales = () => {
 
   const trasladosComerciales = allLines.filter(l => requiereVehiculoEnSeccion2(l))
 
-  const currentExtras = Array.isArray(operacionesAssignment.value?.equipos_extra) 
-    ? [...operacionesAssignment.value.equipos_extra] 
+  const currentExtras = Array.isArray(operacionesAssignment.value?.equipos_extra)
+    ? [...operacionesAssignment.value.equipos_extra]
     : []
 
   const defaultIni = operacionesAssignment.value?.fecha_salida_plan || opportunity.value?.fecha_tentativa || ''
   const defaultFin = operacionesAssignment.value?.fecha_fin_plan || opportunity.value?.fecha_tentativa || ''
 
-  // Depurar de equipos_extra líneas base que no requieran vehículo en Sección 2 o que ya estén en Sección 1
+  const esFilaInmutable = (ex) => Boolean(
+    ex && typeof ex === 'object' && (
+      ex.id_rel_equipo ||
+      ex.id_equipo ||
+      ex.chofer_id ||
+      (ex.horas_plan !== null && ex.horas_plan !== undefined && ex.horas_plan !== '') ||
+      ex.modalidad_traslado === 'SOLO_RETORNO'
+    )
+  )
+
+  const tieneRelacionalesHidratadas = currentExtras.some(e => e && typeof e === 'object' && (e.id_rel_equipo || e.id_equipo || e.chofer_id))
+
+  // Depurar de equipos_extra SOLO filas mutables que no requieran vehículo en Sección 2 o que ya estén en Sección 1
   const extrasDepurados = currentExtras.filter(ex => {
+    if (esFilaInmutable(ex)) return true
     const subcatEx = (ex.subcategoria || '').toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim()
     if (subcatEx.includes('GRUA') || subcatEx.includes('PLUMA') || subcatEx.includes('LTM')) return false
     const idEqEx = String(ex.id_equipo || '')
@@ -11547,40 +11674,53 @@ const sincronizarTrasladosComerciales = () => {
     })
   })
 
-  // Sincronizar traslados auxiliares válidos hacia Sección 2
+  // Sincronizar traslados auxiliares válidos hacia Sección 2 conservando intactas filas relacionales/editadas
   trasladosComerciales.forEach((tc, idx) => {
     const subcat = tc.subcategoria || 'CAMA BAJA'
     const desc = tc.descripcion || tc.subcategoria || `Servicio de Traslado #${idx + 1}`
-    
+
     // Verificar si ya existe en equipos_extra
-    const match = extrasDepurados.find(ex => 
-      (tc._uid && ex._uid === tc._uid) || 
+    const match = extrasDepurados.find(ex =>
+      (tc._uid && (ex._uid === tc._uid || ex.uid_linea_comercial === tc._uid)) ||
       (tc.id_item && ex.id_item === tc.id_item) ||
-      (ex.is_linea_base && (ex.descripcion === desc || ex.subcategoria === subcat))
+      ((ex.is_linea_base || esFilaInmutable(ex)) && (ex.descripcion === desc || (subcat && ex.subcategoria === subcat)))
     )
 
     if (!match) {
-      extrasDepurados.unshift({
-        _uid: tc._uid || `ex-base-${Date.now()}-${idx}`,
-        id_item: tc.id_item || null,
-        tipo: tc.tipo || 'TRASLADOS',
-        subcategoria: subcat,
-        descripcion: desc,
-        cantidad: tc.cantidad || 1,
-        unidad: tc.unidad || 'Viaje',
-        id_equipo: tc.equipo_asignado_id || '',
-        chofer_id: tc.operador_asignado_id || '',
-        is_linea_base: true,
-        fecha_plan_ini: defaultIni,
-        fecha_plan_fin: defaultFin
-      })
+      const cubiertosSinUid = tieneRelacionalesHidratadas && extrasDepurados.filter(e => esFilaInmutable(e) && !e.uid_linea_comercial).length >= trasladosComerciales.length
+      if (!cubiertosSinUid) {
+        extrasDepurados.unshift({
+          _uid: tc._uid || `ex-base-${Date.now()}-${idx}`,
+          uid_linea_comercial: tc._uid || null,
+          id_rel_equipo: null,
+          id_item: tc.id_item || null,
+          tipo: tc.tipo || 'TRASLADOS',
+          subcategoria: subcat,
+          descripcion: desc,
+          cantidad: tc.cantidad || 1,
+          unidad: tc.unidad || 'Viaje',
+          valorUnitario: tc.valorUnitario ?? tc.valor_unitario ?? null,
+          id_equipo: tc.equipo_asignado_id || '',
+          chofer_id: tc.operador_asignado_id || '',
+          modalidad_traslado: 'IDA_VUELTA',
+          horas_plan: null,
+          is_linea_base: true,
+          fecha_plan_ini: defaultIni,
+          fecha_plan_fin: defaultFin
+        })
+      }
+    } else if (esFilaInmutable(match)) {
+      if (!match.uid_linea_comercial && tc._uid) match.uid_linea_comercial = tc._uid
     } else {
       match.is_linea_base = true
+      if (!match.uid_linea_comercial && tc._uid) match.uid_linea_comercial = tc._uid
       if (!match.tipo) match.tipo = tc.tipo || 'TRASLADOS'
       if (!match.subcategoria) match.subcategoria = subcat
       if (!match.descripcion) match.descripcion = desc
       if (!match.cantidad) match.cantidad = tc.cantidad || 1
       match.unidad = tc.unidad || match.unidad || 'Viaje'
+      if (match.valorUnitario === undefined || match.valorUnitario === null) match.valorUnitario = tc.valorUnitario ?? tc.valor_unitario ?? null
+      if (!match.modalidad_traslado) match.modalidad_traslado = 'IDA_VUELTA'
       if (tc.equipo_asignado_id && !match.id_equipo) match.id_equipo = tc.equipo_asignado_id
       if (tc.operador_asignado_id && !match.chofer_id) match.chofer_id = tc.operador_asignado_id
     }
@@ -11590,23 +11730,30 @@ const sincronizarTrasladosComerciales = () => {
 }
 
 const agregarEquipoTraslado = () => {
-  const currentExtras = Array.isArray(operacionesAssignment.value?.equipos_extra) 
-    ? [...operacionesAssignment.value.equipos_extra] 
+  const currentExtras = Array.isArray(operacionesAssignment.value?.equipos_extra)
+    ? [...operacionesAssignment.value.equipos_extra]
     : [];
   const defaultIni = operacionesAssignment.value?.fecha_salida_plan || '';
   const defaultFin = operacionesAssignment.value?.fecha_fin_plan || '';
-  
+
   currentExtras.push({
     _uid: `ex-${Date.now()}-${Math.floor(Math.random() * 100000)}`,
+    id_rel_equipo: null,
     tipo: 'TRASLADOS',
     subcategoria: '',
+    descripcion: '',
     id_equipo: '',
     chofer_id: '',
+    modalidad_traslado: 'IDA_VUELTA',
+    horas_plan: null,
+    unidad: null,
+    cantidad: 1,
+    valorUnitario: null,
     is_linea_base: false,
     fecha_plan_ini: defaultIni,
     fecha_plan_fin: defaultFin
   });
-  
+
   operacionesAssignment.value.equipos_extra = currentExtras;
   marcarDirtyAsignacion();
 };
@@ -12940,8 +13087,8 @@ const propagarFechasPlanificadas = () => {
   if (operacionesAssignment.value?.equipos_extra && Array.isArray(operacionesAssignment.value.equipos_extra)) {
     operacionesAssignment.value.equipos_extra.forEach(eqEx => {
       if (typeof eqEx === 'object' && eqEx !== null) {
-        if (ini) eqEx.fecha_plan_ini = ini
-        if (fin) eqEx.fecha_plan_fin = fin
+        if (ini && !eqEx.fecha_plan_ini) eqEx.fecha_plan_ini = ini
+        if (fin && !eqEx.fecha_plan_fin) eqEx.fecha_plan_fin = fin
       }
     })
   }
@@ -12961,7 +13108,7 @@ watch(() => operacionesAssignment.value?.fecha_salida_plan, (newVal) => {
     }
     if (operacionesAssignment.value?.equipos_extra && Array.isArray(operacionesAssignment.value.equipos_extra)) {
       operacionesAssignment.value.equipos_extra.forEach(eqEx => {
-        if (typeof eqEx === 'object' && eqEx !== null) {
+        if (typeof eqEx === 'object' && eqEx !== null && !eqEx.fecha_plan_ini) {
           eqEx.fecha_plan_ini = newVal
         }
       })
@@ -12980,7 +13127,7 @@ watch(() => operacionesAssignment.value?.fecha_fin_plan, (newVal) => {
     }
     if (operacionesAssignment.value?.equipos_extra && Array.isArray(operacionesAssignment.value.equipos_extra)) {
       operacionesAssignment.value.equipos_extra.forEach(eqEx => {
-        if (typeof eqEx === 'object' && eqEx !== null) {
+        if (typeof eqEx === 'object' && eqEx !== null && !eqEx.fecha_plan_fin) {
           eqEx.fecha_plan_fin = newVal
         }
       })
@@ -15295,13 +15442,8 @@ const cargarDatosCotizacion = async () => {
 
             // B. Equipos Auxiliares de Traslado
             if (Array.isArray(resumen.equipos_auxiliares) && resumen.equipos_auxiliares.length > 0) {
-              operacionesAssignment.value.equipos_extra = resumen.equipos_auxiliares.map(ea => ({
-                id_equipo: ea.id_equipo,
-                chofer_id: ea.chofer_id || null,
-                descripcion: ea.rol_equipo || ea.modelo || 'Vehículo Traslado',
-                fecha_plan_ini: ea.fecha_plan_ini,
-                fecha_plan_fin: ea.fecha_plan_fin
-              }))
+              operacionesAssignment.value.equipos_extra = hydrateEquiposExtraFromApi(resumen.equipos_auxiliares)
+              sincronizarTrasladosComerciales()
             }
 
             // C. Especialistas de Terreno
@@ -17762,13 +17904,7 @@ const confirmarAsignacionOT = async () => {
         fecha_plan_fin: l.fecha_plan_fin,
         descripcion: l.descripcion || l.subcategoria || l.tipo || 'Grúa Principal'
       })),
-      equipos_auxiliares: (operacionesAssignment.value.equipos_extra || []).map((ex, idx) => ({
-        id_equipo: typeof ex === 'object' ? ex.id_equipo : ex,
-        chofer_id: typeof ex === 'object' ? ex.chofer_id : null,
-        fecha_plan_ini: ex.fecha_plan_ini,
-        fecha_plan_fin: ex.fecha_plan_fin,
-        descripcion: ex.descripcion || ex.subcategoria || ex.tipo || `Vehículo Traslado #${idx + 1}`
-      })),
+      equipos_auxiliares: buildEquiposAuxiliaresPayload(operacionesAssignment.value.equipos_extra),
       especialistas: (especialistasTerreno.value || []).map(esp => ({
         id_user: esp.id_user,
         cargo: esp.cargo,
@@ -17783,9 +17919,12 @@ const confirmarAsignacionOT = async () => {
     }
 
     // Guardado Atómico Transaccional en Base de Datos Relacional
-    await apiAxios.put(`/proyectos/${projectId}/asignaciones/operativa`, payloadOperativa, {
+    const resOp = await apiAxios.put(`/proyectos/${projectId}/asignaciones/operativa`, payloadOperativa, {
       headers: { Authorization: `Bearer ${token}` }
     })
+    if (Array.isArray(resOp?.data?.data?.equipos_auxiliares)) {
+      operacionesAssignment.value.equipos_extra = hydrateEquiposExtraFromApi(resOp.data.data.equipos_auxiliares)
+    }
 
     // Actualización de estado local UI
     asignacionConfirmada.value = true
@@ -18703,13 +18842,7 @@ const generarPDFOT = async () => {
         fecha_plan_fin: l.fecha_plan_fin,
         descripcion: l.descripcion || l.subcategoria || l.tipo || 'Grúa Principal'
       })),
-      equipos_auxiliares: (operacionesAssignment.value.equipos_extra || []).map((ex, idx) => ({
-        id_equipo: typeof ex === 'object' ? ex.id_equipo : ex,
-        chofer_id: typeof ex === 'object' ? ex.chofer_id : null,
-        fecha_plan_ini: ex.fecha_plan_ini,
-        fecha_plan_fin: ex.fecha_plan_fin,
-        descripcion: ex.descripcion || ex.subcategoria || ex.tipo || `Vehículo Traslado #${idx + 1}`
-      })),
+      equipos_auxiliares: buildEquiposAuxiliaresPayload(operacionesAssignment.value.equipos_extra),
       especialistas: (especialistasTerreno.value || []).map(esp => ({
         id_user: esp.id_user,
         cargo: esp.cargo,
@@ -18723,9 +18856,15 @@ const generarPDFOT = async () => {
       confirmar_ot: false
     }
     if (payloadOperativa.equipos_principales.length > 0 || payloadOperativa.equipos_auxiliares.length > 0) {
-      await apiAxios.put(`/proyectos/${projectId}/asignaciones/operativa`, payloadOperativa, {
+      const resOp = await apiAxios.put(`/proyectos/${projectId}/asignaciones/operativa`, payloadOperativa, {
         headers: { Authorization: `Bearer ${token}` }
-      }).catch(err => console.warn('Advertencia en sincronización operativa antes de generar OT:', err))
+      }).catch(err => {
+        console.warn('Advertencia en sincronización operativa antes de generar OT:', err)
+        return null
+      })
+      if (Array.isArray(resOp?.data?.data?.equipos_auxiliares)) {
+        operacionesAssignment.value.equipos_extra = hydrateEquiposExtraFromApi(resOp.data.data.equipos_auxiliares)
+      }
     }
 
     const { data } = await apiAxios.post(`/proyectos/${projectId}/generar-ot`, {}, {

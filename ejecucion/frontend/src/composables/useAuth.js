@@ -1,6 +1,7 @@
 import { ref, onMounted } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import axios from 'axios'
+import { saveAuthSession } from '../utils/authSession'
 
 const resolverGoogleClientId = () => {
   if (typeof window !== 'undefined' && window.location) {
@@ -106,8 +107,7 @@ export function useAuth() {
   }
 
   const handleLoginSuccess = (data) => {
-    localStorage.setItem('token', data.token)
-    localStorage.setItem('user', JSON.stringify(data.user))
+    saveAuthSession(data.token, data.user)
     window.dispatchEvent(new Event('auth-change'))
     
     const isEnrolPending = data.user?.flag_proc_enrol === true || data.user?.flag_proc_enrol === 't' || data.user?.flag_proc_enrol === 1

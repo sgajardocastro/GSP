@@ -31,11 +31,79 @@ class InventarioModel {
     return rows;
   }
 
-  async getUbicaciones(idBodega = 1) {
+  async _upsertProveedorTx(client, empresaId = 9, data = {}) {
+    const razonSocial = String(data.razon_social || data.razon_social_proveedor || data.proveedor_o_origen || '').trim();
+    if (!razonSocial || ['PROVEEDOR GENERAL', 'INGRESO DIRECTO MAESTRO'].includes(razonSocial.toUpperCase())) {
+      return null;
+    }
+    const rutRawInput = String(data.rut_proveedor || '').trim();
+    const esPlaceholder = ['76.000.000-0', '760000000', '76.540.320-1', '765403201'].includes(rutRawInput);
+    const rutLimpio = esPlaceholder ? '' : rutRawInput.replace(/[^0-9kK]/g, '').toUpperCase();
+
+    let rutGuardar = 'SIN-RUT';
+    let rutNorm = '';
+    if (rutLimpio.length >= 7) {
+      rutGuardar = rutRawInput;
+      rutNorm = rutLimpio.slice(0, 20);
+    } else {
+      const slugNombre = razonSocial.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
+      if (slugNombre.length < 3) return null;
+      rutNorm = `SR_${slugNombre}`.slice(0, 20);
+    }
+
+    const { rows } = await client.query(`
+      INSERT INTO tcmp_proveedor (
+        id_empresa, rut_proveedor, rut_normalizado, razon_social,
+        giro, contacto_nombre, email, email_facturacion, telefono,
+        direccion, comuna, ciudad,
+        condicion_pago_default, ultima_compra_at
+      ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, NOW())
+      ON CONFLICT (rut_normalizado) DO UPDATE SET
+        rut_proveedor = CASE WHEN EXCLUDED.rut_proveedor <> 'SIN-RUT' THEN EXCLUDED.rut_proveedor ELSE tcmp_proveedor.rut_proveedor END,
+        razon_social = EXCLUDED.razon_social,
+        giro = COALESCE(NULLIF(EXCLUDED.giro, ''), tcmp_proveedor.giro),
+        contacto_nombre = COALESCE(NULLIF(EXCLUDED.contacto_nombre, ''), tcmp_proveedor.contacto_nombre),
+        email = COALESCE(NULLIF(EXCLUDED.email, ''), tcmp_proveedor.email),
+        email_facturacion = COALESCE(NULLIF(EXCLUDED.email_facturacion, ''), EXCLUDED.email, tcmp_proveedor.email_facturacion),
+        telefono = COALESCE(NULLIF(EXCLUDED.telefono, ''), tcmp_proveedor.telefono),
+        direccion = COALESCE(NULLIF(EXCLUDED.direccion, ''), tcmp_proveedor.direccion),
+        comuna = COALESCE(NULLIF(EXCLUDED.comuna, ''), tcmp_proveedor.comuna),
+        ciudad = COALESCE(NULLIF(EXCLUDED.ciudad, ''), tcmp_proveedor.ciudad),
+        ultima_compra_at = NOW(),
+        updated_at = NOW()
+      RETURNING id_proveedor;
+    `, [
+      Number(empresaId || 9),
+      rutGuardar,
+      rutNorm,
+      razonSocial,
+      data.giro || data.giro_proveedor || null,
+      data.contacto_nombre || data.contacto_proveedor || null,
+      data.email || data.email_proveedor || null,
+      data.email_facturacion || data.email_facturacion_proveedor || data.email || data.email_proveedor || null,
+      data.telefono || data.telefono_proveedor || null,
+      data.direccion || data.direccion_proveedor || null,
+      data.comuna || data.comuna_proveedor || null,
+      data.ciudad || data.ciudad_proveedor || null,
+      data.condicion_pago_default || data.condicion_pago || 'Crédito 30 días'
+    ]);
+    return rows[0]?.id_proveedor || null;
+  }
+
+  async getUbicaciones(idBodega = null, empresaId = 9) {
+    const params = [];
+    let whereSql = 'b.id_empresa = $1';
+    params.push(empresaId);
+    if (idBodega) {
+      params.push(idBodega);
+      whereSql += ` AND u.id_bodega = $${params.length}`;
+    }
     const query = `
       SELECT 
         u.id_ubicacion AS id,
+        u.id_ubicacion,
         u.id_bodega,
+        b.nombre AS nombre_bodega,
         u.codigo,
         u.estanteria,
         u.nivel,
@@ -46,12 +114,13 @@ class InventarioModel {
         COUNT(s.id_stock)::int AS items_almacenados,
         COALESCE(SUM(s.cantidad_fisica), 0)::numeric AS total_unidades_fisicas
       FROM tinv_ubicacion u
+      JOIN tinv_bodega b ON b.id_bodega = u.id_bodega
       LEFT JOIN tinv_stock s ON u.id_ubicacion = s.id_ubicacion
-      WHERE u.id_bodega = $1
-      GROUP BY u.id_ubicacion
-      ORDER BY u.estanteria ASC NULLS LAST, u.nivel ASC NULLS LAST, u.posicion ASC NULLS LAST, u.codigo ASC;
+      WHERE ${whereSql}
+      GROUP BY u.id_ubicacion, b.nombre
+      ORDER BY u.id_bodega ASC, u.estanteria ASC NULLS LAST, u.nivel ASC NULLS LAST, u.posicion ASC NULLS LAST, u.codigo ASC;
     `;
-    const { rows } = await this.pool.query(query, [idBodega]);
+    const { rows } = await this.pool.query(query, params);
     return rows;
   }
 
@@ -64,18 +133,21 @@ class InventarioModel {
     let params = [empresaId];
     let paramIdx = 2;
 
-    if (filtros.search) {
-      whereClauses.push(`(
-        p.nombre ILIKE $${paramIdx} OR 
-        p.sku ILIKE $${paramIdx} OR 
-        p.codigo_legado ILIKE $${paramIdx} OR
-        EXISTS (
-          SELECT 1 FROM tinv_producto_referencia pr 
-          WHERE pr.id_producto = p.id_producto AND pr.codigo_referencia ILIKE $${paramIdx}
-        )
-      )`);
-      params.push(`%${filtros.search}%`);
-      paramIdx++;
+    if (filtros.search && String(filtros.search).trim()) {
+      const tokens = String(filtros.search).trim().split(/\s+/).filter(Boolean);
+      for (const tk of tokens) {
+        whereClauses.push(`(
+          p.nombre ILIKE $${paramIdx} OR 
+          p.sku ILIKE $${paramIdx} OR 
+          COALESCE(p.codigo_legado, '') ILIKE $${paramIdx} OR
+          EXISTS (
+            SELECT 1 FROM tinv_producto_referencia pr 
+            WHERE pr.id_producto = p.id_producto AND pr.codigo_referencia ILIKE $${paramIdx}
+          )
+        )`);
+        params.push(`%${tk}%`);
+        paramIdx++;
+      }
     }
 
     if (filtros.familia) {
@@ -94,6 +166,8 @@ class InventarioModel {
       whereClauses.push(`p.estado = $${paramIdx}`);
       params.push(filtros.estado);
       paramIdx++;
+    } else {
+      whereClauses.push(`COALESCE(p.estado, 'ACTIVO') = 'ACTIVO'`);
     }
 
     const query = `
@@ -127,7 +201,7 @@ class InventarioModel {
       LEFT JOIN tinv_stock s ON p.id_producto = s.id_producto AND s.estado_stock = 'LIBRE'
       WHERE ${whereClauses.join(' AND ')}
       GROUP BY p.id_producto
-      ORDER BY p.id_producto ASC;
+      ORDER BY (COALESCE(SUM(s.cantidad_fisica), 0) - COALESCE(SUM(s.cantidad_reservada), 0)) DESC, p.id_producto ASC;
     `;
     const { rows } = await this.pool.query(query, params);
     return rows;
@@ -208,7 +282,7 @@ class InventarioModel {
     return producto;
   }
 
-  async createProducto(empresaId = 9, data = {}) {
+  async createProducto(empresaId = 9, data = {}, userId = 1) {
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
@@ -291,6 +365,77 @@ class InventarioModel {
         }
       }
 
+      // 4. Memorizar proveedor si fue informado (incluso si stock_inicial = 0) y registrar recepción si stock_inicial > 0
+      const proveedorNombreRaw = (data.proveedor_o_origen || '').trim();
+      const idProveedorMemorizado = proveedorNombreRaw
+        ? await this._upsertProveedorTx(client, empresaId, { ...data, razon_social: proveedorNombreRaw })
+        : null;
+
+      const stockInicial = Number(data.stock_inicial || 0);
+      if (stockInicial > 0) {
+        const idUbicacion = Number(data.id_ubicacion) || 1;
+        const costoCompra = Number(data.costo_unitario_compra || data.costo_pmp_vigente || 0);
+        const proveedorNombre = proveedorNombreRaw || 'Ingreso Directo Maestro';
+        const rutProv = data.rut_proveedor ? String(data.rut_proveedor).trim() : null;
+        const numFactura = data.numero_factura ? String(data.numero_factura).trim() : null;
+        const fechaDoc = data.fecha_documento || null;
+        const idProveedor = idProveedorMemorizado;
+
+        const { rows: seqRes } = await client.query(`SELECT nextval('seq_tinv_recepcion_folio') AS next_val;`);
+        const folio = `REC-2610-${String(seqRes[0].next_val).padStart(4, '0')}`;
+
+        const { rows: recRows } = await client.query(`
+          INSERT INTO tinv_recepcion (
+            id_empresa, numero_folio, tipo_ingreso, proveedor_o_origen,
+            documento_referencia, estado, id_usuario_recepcion,
+            id_proveedor, rut_proveedor, numero_factura, fecha_documento, observaciones
+          ) VALUES ($1, $2, $3, $4, $5, 'CONFIRMADA', $6, $7, $8, $9, COALESCE($10::date, CURRENT_DATE), $11)
+          RETURNING id_recepcion;
+        `, [
+          empresaId, folio, data.tipo_ingreso || 'COMPRA', proveedorNombre,
+          numFactura || data.documento_referencia || folio, userId,
+          idProveedor, rutProv, numFactura, fechaDoc,
+          data.observaciones_ingreso || 'Ingreso inicial desde Maestro de Existencias'
+        ]);
+        const idRecepcion = recRows[0].id_recepcion;
+
+        await client.query(`
+          INSERT INTO tinv_recepcion_linea (
+            id_recepcion, id_producto, cantidad_recibida, unidad_presentacion,
+            factor_conversion, costo_unitario_moneda, id_ubicacion_destino
+          ) VALUES ($1, $2, $3, $4, 1, $5, $6);
+        `, [idRecepcion, nuevoProducto.id_producto, stockInicial, data.unidad_medida_base || 'UN', costoCompra, idUbicacion]);
+
+        await client.query(`
+          INSERT INTO tinv_stock (id_empresa, id_producto, id_ubicacion, estado_stock, cantidad_fisica, cantidad_reservada)
+          VALUES ($1, $2, $3, 'LIBRE', $4, 0)
+          ON CONFLICT (id_empresa, id_producto, id_ubicacion, COALESCE(id_lote, 0), COALESCE(id_serie, 0), estado_stock)
+          DO UPDATE SET cantidad_fisica = tinv_stock.cantidad_fisica + EXCLUDED.cantidad_fisica, updated_at = NOW();
+        `, [empresaId, nuevoProducto.id_producto, idUbicacion, stockInicial]);
+
+        await client.query(`
+          INSERT INTO tinv_movimiento (
+            id_empresa, tipo_movimiento, documento_tipo, documento_folio,
+            id_producto, id_ubicacion, cantidad, costo_unitario_pmp,
+            stock_anterior, stock_posterior, id_usuario, observaciones,
+            id_recepcion, id_proveedor, rut_proveedor, proveedor_nombre,
+            numero_factura, costo_unitario_compra
+          ) VALUES (
+            $1, 'RECEPCION_COMPRA', 'REC', $2,
+            $3, $4, $5, $6,
+            0, $5, $7, $8,
+            $9, $10, $11, $12,
+            $13, $14
+          );
+        `, [
+          empresaId, numFactura ? `FACT-${numFactura}` : folio,
+          nuevoProducto.id_producto, idUbicacion, stockInicial, costoCompra,
+          userId, data.observaciones_ingreso || `Alta Maestro con proveedor: ${proveedorNombre}`,
+          idRecepcion, idProveedor, rutProv, proveedorNombre,
+          numFactura, costoCompra
+        ]);
+      }
+
       await client.query('COMMIT');
       return nuevoProducto;
     } catch (err) {
@@ -318,8 +463,18 @@ class InventarioModel {
 
     if (filtros.id_bodega) {
       whereClauses.push(`u.id_bodega = $${paramIdx}`);
-      params.push(filtros.id_bodega);
+      params.push(Number(filtros.id_bodega));
       paramIdx++;
+    }
+
+    if (filtros.id_producto) {
+      whereClauses.push(`s.id_producto = $${paramIdx}`);
+      params.push(Number(filtros.id_producto));
+      paramIdx++;
+    }
+
+    if (filtros.solo_con_stock === 'true' || filtros.solo_con_stock === true) {
+      whereClauses.push(`s.cantidad_fisica > 0`);
     }
 
     const query = `
@@ -406,26 +561,46 @@ class InventarioModel {
       const { rows: seqRes } = await client.query(`SELECT nextval('seq_tinv_recepcion_folio') AS next_val;`);
       const folio = `REC-2610-${String(seqRes[0].next_val).padStart(4, '0')}`;
 
+      const proveedorNombre = (data.proveedor_o_origen || 'Proveedor General').trim();
+      const rutProveedor = data.rut_proveedor ? String(data.rut_proveedor).trim() : null;
+      const numFactura = data.numero_factura ? String(data.numero_factura).trim() : null;
+      const numGuia = data.numero_guia ? String(data.numero_guia).trim() : null;
+      const fechaDocumento = data.fecha_documento || null;
+
+      let idProveedor = data.id_proveedor ? Number(data.id_proveedor) : null;
+      if (!idProveedor && proveedorNombre && proveedorNombre !== 'Proveedor General') {
+        idProveedor = await this._upsertProveedorTx(client, empresaId, { ...data, razon_social: proveedorNombre });
+      }
+
       const queryRec = `
         INSERT INTO tinv_recepcion (
           id_empresa, numero_folio, tipo_ingreso, proveedor_o_origen,
-          documento_referencia, estado, id_usuario_recepcion
-        ) VALUES ($1, $2, $3, $4, $5, 'CONFIRMADA', $6)
+          documento_referencia, estado, id_usuario_recepcion,
+          id_oc, id_proveedor, rut_proveedor, numero_factura, numero_guia, fecha_documento, observaciones
+        ) VALUES ($1, $2, $3, $4, $5, 'CONFIRMADA', $6, $7, $8, $9, $10, $11, COALESCE($12::date, CURRENT_DATE), $13)
         RETURNING *;
       `;
       const { rows: recRows } = await client.query(queryRec, [
         empresaId,
         folio,
         data.tipo_ingreso || 'COMPRA',
-        data.proveedor_o_origen || 'Proveedor General',
-        data.documento_referencia || 'Guía / OC',
-        userId
+        proveedorNombre,
+        data.documento_referencia || (numFactura ? `FACT-${numFactura}` : 'Guía / OC'),
+        userId,
+        data.id_oc ? Number(data.id_oc) : null,
+        idProveedor,
+        rutProveedor,
+        numFactura,
+        numGuia,
+        fechaDocumento,
+        data.observaciones || null
       ]);
       const recepcion = recRows[0];
 
       // Procesar líneas
       if (Array.isArray(data.lineas)) {
         for (const lin of data.lineas) {
+          const idUbicDestino = Number(lin.id_ubicacion_destino || lin.id_ubicacion) || 1;
           const cantidadRecibida = Number(lin.cantidad_recibida) || 1;
           const factorConv = Number(lin.factor_conversion) || 1.0;
           const cantidadBase = cantidadRecibida * factorConv;
@@ -441,7 +616,7 @@ class InventarioModel {
           `, [
             recepcion.id_recepcion, lin.id_producto, cantidadRecibida,
             lin.unidad_presentacion || 'UN', factorConv, costoMoneda,
-            lin.id_ubicacion_destino || 1, lin.lote_texto || null, lin.serie_texto || null
+            idUbicDestino, lin.lote_texto || null, lin.serie_texto || null
           ]);
 
           // 2. Obtener saldo actual del producto para recálculo PMP
@@ -471,7 +646,7 @@ class InventarioModel {
           const { rows: stRows } = await client.query(`
             SELECT id_stock, cantidad_fisica FROM tinv_stock
             WHERE id_empresa = $1 AND id_producto = $2 AND id_ubicacion = $3 AND estado_stock = 'LIBRE';
-          `, [empresaId, lin.id_producto, lin.id_ubicacion_destino]);
+          `, [empresaId, lin.id_producto, idUbicDestino]);
 
           let stockAnt = 0;
           let stockPost = cantidadBase;
@@ -488,24 +663,44 @@ class InventarioModel {
             await client.query(`
               INSERT INTO tinv_stock (id_empresa, id_producto, id_ubicacion, estado_stock, cantidad_fisica, cantidad_reservada)
               VALUES ($1, $2, $3, 'LIBRE', $4, 0);
-            `, [empresaId, lin.id_producto, lin.id_ubicacion_destino, cantidadBase]);
+            `, [empresaId, lin.id_producto, idUbicDestino, cantidadBase]);
           }
 
           // 4. Asiento en Kardex Inmutable (tinv_movimiento)
+          const docFolioMov = numFactura ? `FACT-${numFactura}` : (data.documento_referencia || folio);
           await client.query(`
             INSERT INTO tinv_movimiento (
               id_empresa, tipo_movimiento, documento_tipo, documento_folio,
               id_producto, id_ubicacion, cantidad, costo_unitario_pmp,
-              stock_anterior, stock_posterior, id_usuario, observaciones
+              stock_anterior, stock_posterior, id_usuario, observaciones,
+              id_recepcion, id_proveedor, rut_proveedor, proveedor_nombre,
+              numero_factura, numero_guia, costo_unitario_compra
             ) VALUES (
-              $1, 'RECEPCION_COMPRA', 'REC', $2,
-              $3, $4, $5, $6,
-              $7, $8, $9, $10
+              $1, 'RECEPCION_COMPRA', $2, $3,
+              $4, $5, $6, $7,
+              $8, $9, $10, $11,
+              $12, $13, $14, $15,
+              $16, $17, $18
             );
           `, [
-            empresaId, folio, lin.id_producto, lin.id_ubicacion_destino,
-            cantidadBase, nuevoPmp, stockAnt, stockPost, userId,
-            `Recepción ${data.tipo_ingreso}: ${data.documento_referencia || ''}`
+            empresaId,
+            numFactura ? 'FACTURA' : 'REC',
+            docFolioMov,
+            lin.id_producto,
+            idUbicDestino,
+            cantidadBase,
+            nuevoPmp,
+            stockAnt,
+            stockPost,
+            userId,
+            data.observaciones || `Recepción ${data.tipo_ingreso || 'COMPRA'} (${proveedorNombre}): ${data.documento_referencia || folio}`,
+            recepcion.id_recepcion,
+            idProveedor,
+            rutProveedor,
+            proveedorNombre,
+            numFactura,
+            numGuia,
+            costoBase
           ]);
         }
       }
@@ -589,14 +784,22 @@ class InventarioModel {
       // 5. Imputar repuesto a la OT de mantenimiento
       await client.query(`
         INSERT INTO tmnt_ot_repuesto (
-          id_ot, id_producto, id_movimiento_salida, descripcion_material,
-          cantidad, unidad_medida, costo_unitario, es_despacho_wms, estado_despacho
+          id_empresa, id_ot, id_producto, id_ubicacion, id_movimiento_kardex,
+          origen_insumo, estado, descripcion_material,
+          cantidad, cantidad_solicitada, cantidad_entregada,
+          unidad_medida, costo_unitario, costo_total,
+          fecha_solicitud, fecha_primera_entrega, fecha_entrega, id_user_entrega
         ) VALUES (
-          $1, $2, $3, $4, $5, $6, $7, true, 'ENTREGADO'
+          $1, $2, $3, $4, $5,
+          'BODEGA_WMS', 'ENTREGADO', $6,
+          $7, $7, $7,
+          $8, $9, $10,
+          NOW(), NOW(), NOW(), $11
         );
       `, [
-        id_ot, id_producto, idMov, prodInfo.nombre,
-        cantSalida, prodInfo.unidad_medida_base, pmpCosto
+        empresaId, id_ot, id_producto, id_ubicacion, idMov,
+        prodInfo.nombre, cantSalida, prodInfo.unidad_medida_base || 'UN',
+        pmpCosto, cantSalida * pmpCosto, userId
       ]);
 
       await client.query('COMMIT');
@@ -609,34 +812,46 @@ class InventarioModel {
     }
   }
 
-  // 5.1 Despacho de Línea Solicitada por Taller (SPEC-095: Eduardo Aguirre despacha picking físico a la OT)
+  // 5.1 Despacho de Línea Solicitada por Taller (SPEC-095 v1.2: Soporte parcial e hitos horarios)
   async despacharLineaOt(empresaId = 9, userId = 1, data = {}) {
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
-      const { id_ot_repuesto, id_ubicacion, cantidad_despachar } = data;
+      const { id_ot_repuesto, id_ubicacion, cantidad_despachar, cerrar_saldo_pendiente = false } = data;
       if (!id_ot_repuesto) throw new Error('ID_OT_REPUESTO_REQUERIDO');
       if (!id_ubicacion) throw new Error('ID_UBICACION_REQUERIDO');
 
-      // 1. Obtener la fila de repuesto solicitada con lock
+      // 1. Obtener la fila de repuesto solicitada con lock exclusivo en tmnt_ot_repuesto
       const { rows: repRows } = await client.query(`
         SELECT r.*, ot.numero_ot, ot.id_ot
         FROM tmnt_ot_repuesto r
         JOIN tmnt_ot ot ON r.id_ot = ot.id_ot
-        WHERE r.id_ot_repuesto = $1 FOR UPDATE;
+        WHERE r.id_ot_repuesto = $1
+        FOR UPDATE OF r;
       `, [id_ot_repuesto]);
 
       if (!repRows.length) throw new Error('REPUESTO_NO_ENCONTRADO');
       const rep = repRows[0];
 
-      if (rep.estado === 'ENTREGADO') {
-        throw new Error('LINEA_YA_DESPACHADA');
+      if (rep.origen_insumo !== 'BODEGA_WMS' || !rep.id_producto) {
+        throw new Error('ORIGEN_NO_DESPACHABLE: Solo se pueden despachar desde pañol repuestos con origen BODEGA_WMS y producto catalogado.');
       }
 
-      const cantADespachar = parseFloat(cantidad_despachar || rep.cantidad_solicitada || rep.cantidad || 1);
+      const estadoActual = String(rep.estado || 'SOLICITADO').toUpperCase();
+      if (estadoActual === 'ENTREGADO') {
+        throw new Error('LINEA_YA_DESPACHADA: Este requerimiento de taller ya fue despachado en su totalidad.');
+      }
+      if (['DEVUELTO', 'CANCELADO'].includes(estadoActual)) {
+        throw new Error(`LINEA_NO_DESPACHABLE: No se puede despachar una línea en estado ${estadoActual}.`);
+      }
+
+      const cantSolicitada = parseFloat(rep.cantidad_solicitada || rep.cantidad || 1);
+      const entregadoPrevio = parseFloat(rep.cantidad_entregada || 0);
+      const saldoPendiente = Math.max(0, cantSolicitada - entregadoPrevio);
+      const cantADespachar = parseFloat(cantidad_despachar || saldoPendiente || 1);
       if (cantADespachar <= 0) throw new Error('CANTIDAD_INVALIDA');
 
-      // 2. Obtener datos del producto
+      // 2. Obtener datos del producto y usuario
       const { rows: prodRows } = await client.query(`
         SELECT id_producto, sku, nombre, costo_pmp_vigente, unidad_medida_base
         FROM tinv_producto
@@ -646,6 +861,12 @@ class InventarioModel {
       if (!prodRows.length) throw new Error('PRODUCTO_NO_ENCONTRADO');
       const prod = prodRows[0];
       const pmpCosto = parseFloat(prod.costo_pmp_vigente) || 0;
+
+      const { rows: usrRows } = await client.query(`
+        SELECT TRIM(CONCAT(name_frst, ' ', COALESCE(apellido_pat, ''))) AS nombre_completo, email
+        FROM tsec_users WHERE id_user = $1 LIMIT 1;
+      `, [userId]);
+      const nombreBodeguero = (usrRows[0]?.nombre_completo || usrRows[0]?.email || 'Bodega Central').trim();
 
       // 3. Validar stock en la ubicación de pañol
       const { rows: stRows } = await client.query(`
@@ -672,11 +893,12 @@ class InventarioModel {
         WHERE id_stock = $2;
       `, [stockPost, st.id_stock]);
 
-      // 5. Asiento inmutable en Kardex
+      // 5. Asiento inmutable en Kardex (cantidad negativa para salida)
+      const folioOtReal = rep.numero_ot || `OT-${rep.id_ot}`;
       const { rows: movRows } = await client.query(`
         INSERT INTO tinv_movimiento (
           id_empresa, id_bodega, id_producto, tipo_movimiento,
-          cantidad, referencia, observacion, stock_anterior, stock_nuevo,
+          cantidad, referencia, observaciones, stock_anterior, stock_nuevo,
           documento_tipo, documento_folio, id_ubicacion,
           costo_unitario_pmp, stock_posterior, id_usuario, usuario_registro
         ) VALUES (
@@ -687,30 +909,53 @@ class InventarioModel {
         ) RETURNING id_movimiento;
       `, [
         empresaId, st.id_bodega, rep.id_producto,
-        cantADespachar, `OT-${rep.id_ot}`, `Despacho de picking pañol a OT #${rep.id_ot} (${rep.numero_ot})`,
-        stockAnt, stockPost, `OT-${rep.id_ot}`, id_ubicacion,
-        pmpCosto, stockPost, userId, 'Eduardo Aguirre / Bodega Central'
+        -cantADespachar, folioOtReal, `Despacho de picking pañol a ${folioOtReal}`,
+        stockAnt, stockPost, folioOtReal, id_ubicacion,
+        pmpCosto, stockPost, userId, nombreBodeguero
       ]);
 
       const idMov = movRows[0].id_movimiento;
-      const costoTotalDevengado = cantADespachar * pmpCosto;
+      const nuevoEntregado = entregadoPrevio + cantADespachar;
+      const nuevoEstado = (nuevoEntregado >= cantSolicitada || Boolean(cerrar_saldo_pendiente)) ? 'ENTREGADO' : 'PARCIAL';
+      const costoTotalDevengado = nuevoEntregado * pmpCosto;
 
-      // 6. Actualizar tmnt_ot_repuesto a ENTREGADO
+      const hitoEntrega = [{
+        fecha: new Date().toISOString(),
+        cantidad: cantADespachar,
+        id_ubicacion: Number(id_ubicacion),
+        codigo_ubicacion: st.codigo_ubicacion,
+        id_usuario: userId,
+        nombre_usuario: nombreBodeguero,
+        id_movimiento_kardex: idMov
+      }];
+
+      // 6. Actualizar tmnt_ot_repuesto preservando cantidad_solicitada intacta
       const { rows: updatedRep } = await client.query(`
         UPDATE tmnt_ot_repuesto
-        SET estado = 'ENTREGADO',
-            cantidad = $1,
-            cantidad_entregada = $1,
-            costo_unitario = $2,
-            costo_total = $3,
-            id_ubicacion = $4,
-            id_movimiento_kardex = $5,
-            proveedor_o_documento = 'Bodega Central WMS'
-        WHERE id_ot_repuesto = $6
+        SET estado = $1,
+            cantidad = $2,
+            cantidad_entregada = $2,
+            costo_unitario = $3,
+            costo_total = $4,
+            id_ubicacion = $5,
+            id_movimiento_kardex = $6,
+            proveedor_o_documento = 'Bodega Central WMS',
+            fecha_primera_entrega = COALESCE(fecha_primera_entrega, NOW()),
+            fecha_entrega = NOW(),
+            id_user_entrega = $7,
+            historial_entregas = COALESCE(historial_entregas, '[]'::jsonb) || $8::jsonb
+        WHERE id_ot_repuesto = $9
         RETURNING *;
       `, [
-        cantADespachar, pmpCosto, costoTotalDevengado,
-        id_ubicacion, idMov, id_ot_repuesto
+        nuevoEstado,
+        nuevoEntregado,
+        pmpCosto,
+        costoTotalDevengado,
+        id_ubicacion,
+        idMov,
+        userId,
+        JSON.stringify(hitoEntrega),
+        id_ot_repuesto
       ]);
 
       await client.query('COMMIT');
@@ -746,6 +991,14 @@ class InventarioModel {
 
       if (!repRows.length) throw new Error('REPUESTO_NO_ENCONTRADO');
       const rep = repRows[0];
+
+      const cantEntregadaActual = Number(rep.cantidad_entregada ?? rep.cantidad ?? 0);
+      if (rep.origen_insumo !== 'BODEGA_WMS' || rep.estado === 'SOLICITADO' || cantEntregadaActual <= 0) {
+        throw new Error('DEVOLUCION_INVALIDA: Solo se pueden devolver a bodega repuestos WMS efectivamente entregados.');
+      }
+      if (cantDev > cantEntregadaActual) {
+        throw new Error(`CANTIDAD_EXCEDE_ENTREGADO: No puede devolver ${cantDev}; entregado vigente: ${cantEntregadaActual}.`);
+      }
 
       // 2. Incrementar stock en ubicación destino
       const { rows: stRows } = await client.query(`
@@ -787,11 +1040,20 @@ class InventarioModel {
         `Devolución de material sobrante desde ${rep.numero_ot}`
       ]);
 
-      // 4. Rebajar cantidad en tmnt_ot_repuesto
-      if (Number(rep.cantidad) <= cantDev) {
-        await client.query(`UPDATE tmnt_ot_repuesto SET estado = 'DEVUELTO', costo_total = 0 WHERE id_ot_repuesto = $1;`, [id_ot_repuesto]);
+      // 4. Rebajar cantidad y cantidad_entregada en tmnt_ot_repuesto
+      if (cantEntregadaActual <= cantDev) {
+        await client.query(`
+          UPDATE tmnt_ot_repuesto
+          SET estado = 'DEVUELTO', cantidad = 0, cantidad_entregada = 0, costo_total = 0
+          WHERE id_ot_repuesto = $1;
+        `, [id_ot_repuesto]);
       } else {
-        await client.query(`UPDATE tmnt_ot_repuesto SET cantidad = cantidad - $1, costo_total = (cantidad - $1) * costo_unitario WHERE id_ot_repuesto = $2;`, [cantDev, id_ot_repuesto]);
+        const restante = cantEntregadaActual - cantDev;
+        await client.query(`
+          UPDATE tmnt_ot_repuesto
+          SET cantidad = $1, cantidad_entregada = $1, costo_total = $1 * COALESCE(costo_unitario, 0)
+          WHERE id_ot_repuesto = $2;
+        `, [restante, id_ot_repuesto]);
       }
 
       await client.query('COMMIT');
@@ -819,20 +1081,30 @@ class InventarioModel {
         COALESCE(r.descripcion_material, p.nombre) AS descripcion_material,
         COALESCE(r.unidad_medida, p.unidad_medida_base, 'UN') AS unidad_medida,
         r.cantidad,
+        r.cantidad_solicitada,
+        COALESCE(r.cantidad_entregada, r.cantidad) AS cantidad_entregada,
         r.costo_unitario,
         r.costo_total,
         r.origen_insumo,
         r.id_ubicacion,
         u.codigo AS codigo_ubicacion,
         r.estado,
+        r.fecha_solicitud,
+        r.fecha_primera_entrega,
+        r.fecha_entrega,
+        TRIM(CONCAT(ue.name_frst, ' ', COALESCE(ue.apellido_pat, ''))) AS usuario_entrega_nombre,
         ot.fecha_creacion
       FROM tmnt_ot_repuesto r
       JOIN tmnt_ot ot ON ot.id_ot = r.id_ot
       LEFT JOIN tequ_equipo eq ON eq.id_equipo = ot.id_equipo
       LEFT JOIN tinv_producto p ON p.id_producto = r.id_producto
       LEFT JOIN tinv_ubicacion u ON u.id_ubicacion = r.id_ubicacion
+      LEFT JOIN tsec_users ue ON ue.id_user = r.id_user_entrega
       WHERE r.id_empresa = $1
-      ORDER BY r.id_ot_repuesto DESC;
+        AND r.origen_insumo = 'BODEGA_WMS'
+        AND COALESCE(r.estado, 'ENTREGADO') IN ('ENTREGADO', 'PARCIAL', 'DEVUELTO')
+        AND (COALESCE(r.cantidad_entregada, r.cantidad, 0) > 0 OR r.estado = 'DEVUELTO')
+      ORDER BY COALESCE(r.fecha_entrega, ot.fecha_creacion) DESC, r.id_ot_repuesto DESC;
     `;
     const { rows } = await this.pool.query(query, [empresaId]);
     return rows;
@@ -849,7 +1121,7 @@ class InventarioModel {
 
     if (filtros.id_producto) {
       whereClauses.push(`m.id_producto = $${paramIdx}`);
-      params.push(filtros.id_producto);
+      params.push(Number(filtros.id_producto));
       paramIdx++;
     }
 
@@ -859,11 +1131,49 @@ class InventarioModel {
       paramIdx++;
     }
 
+    if (filtros.flujo === 'INGRESOS') {
+      whereClauses.push(`m.cantidad > 0`);
+    } else if (filtros.flujo === 'SALIDAS') {
+      whereClauses.push(`m.cantidad < 0`);
+    }
+
+    if (filtros.fecha_desde) {
+      whereClauses.push(`m.fecha_movimiento >= $${paramIdx}::date`);
+      params.push(filtros.fecha_desde);
+      paramIdx++;
+    }
+
+    if (filtros.fecha_hasta) {
+      whereClauses.push(`m.fecha_movimiento < ($${paramIdx}::date + INTERVAL '1 day')`);
+      params.push(filtros.fecha_hasta);
+      paramIdx++;
+    }
+
+    if (filtros.q && String(filtros.q).trim()) {
+      whereClauses.push(`(
+        COALESCE(m.documento_folio, '') ILIKE $${paramIdx}
+        OR COALESCE(m.proveedor_nombre, '') ILIKE $${paramIdx}
+        OR COALESCE(r.proveedor_o_origen, '') ILIKE $${paramIdx}
+        OR COALESCE(m.numero_factura, '') ILIKE $${paramIdx}
+        OR COALESCE(r.numero_factura, '') ILIKE $${paramIdx}
+        OR COALESCE(m.observaciones, '') ILIKE $${paramIdx}
+        OR p.sku ILIKE $${paramIdx}
+        OR p.nombre ILIKE $${paramIdx}
+      )`);
+      params.push(`%${String(filtros.q).trim()}%`);
+      paramIdx++;
+    }
+
+    const limitVal = filtros.limit
+      ? Math.min(5000, Math.max(1, Number(filtros.limit)))
+      : (filtros.id_producto ? 2000 : 300);
+
     const query = `
       SELECT 
         m.id_movimiento AS id,
         m.fecha_movimiento,
         m.tipo_movimiento,
+        CASE WHEN m.cantidad >= 0 THEN 'INGRESO' ELSE 'SALIDA' END AS flujo,
         m.documento_tipo,
         m.documento_folio,
         m.documento_folio AS documento_referencia,
@@ -876,23 +1186,178 @@ class InventarioModel {
         m.cantidad,
         m.costo_unitario_pmp,
         m.costo_unitario_pmp AS costo_unitario,
-        (m.cantidad * m.costo_unitario_pmp) AS costo_total,
+        COALESCE(m.costo_unitario_compra, rl.costo_unitario_base, rl.costo_unitario_moneda) AS costo_unitario_compra,
+        (ABS(m.cantidad) * COALESCE(m.costo_unitario_compra, m.costo_unitario_pmp)) AS costo_total,
         m.stock_anterior,
         m.stock_posterior,
         m.id_usuario,
-        COALESCE(NULLIF(m.usuario_registro, ''), TRIM(CONCAT(u_reg.name_frst, ' ', COALESCE(u_reg.apellido_pat, ''))), u_reg.email, 'Eduardo Bodega') AS usuario_registro,
+        COALESCE(NULLIF(m.usuario_registro, ''), TRIM(CONCAT(u_reg.name_frst, ' ', COALESCE(u_reg.apellido_pat, ''))), u_reg.email, 'Sistema WMS') AS usuario_registro,
+        COALESCE(NULLIF(m.proveedor_nombre, ''), NULLIF(r.proveedor_o_origen, '')) AS proveedor_nombre,
+        COALESCE(NULLIF(m.rut_proveedor, ''), NULLIF(r.rut_proveedor, '')) AS rut_proveedor,
+        COALESCE(NULLIF(m.numero_factura, ''), NULLIF(r.numero_factura, ''), CASE WHEN r.documento_referencia ILIKE 'FACT%' THEN r.documento_referencia ELSE NULL END) AS numero_factura,
+        COALESCE(NULLIF(m.numero_guia, ''), NULLIF(r.numero_guia, '')) AS numero_guia,
+        COALESCE(r.fecha_documento, m.fecha_movimiento::date) AS fecha_documento,
+        m.motivo_baja,
         m.id_movimiento_reversado,
         m.observaciones
       FROM tinv_movimiento m
       JOIN tinv_producto p ON m.id_producto = p.id_producto
       JOIN tinv_ubicacion u ON m.id_ubicacion = u.id_ubicacion
       LEFT JOIN tsec_users u_reg ON u_reg.id_user = m.id_usuario
+      LEFT JOIN tinv_recepcion r ON (
+        m.id_recepcion = r.id_recepcion
+        OR (m.documento_tipo = 'REC' AND m.documento_folio = r.numero_folio AND m.id_empresa = r.id_empresa)
+      )
+      LEFT JOIN LATERAL (
+        SELECT rl2.costo_unitario_base, rl2.costo_unitario_moneda
+        FROM tinv_recepcion_linea rl2
+        WHERE rl2.id_recepcion = r.id_recepcion AND rl2.id_producto = m.id_producto
+        LIMIT 1
+      ) rl ON true
       WHERE ${whereClauses.join(' AND ')}
       ORDER BY m.id_movimiento DESC
-      LIMIT 150;
+      LIMIT ${limitVal};
     `;
     const { rows } = await this.pool.query(query, params);
     return rows;
+  }
+
+  async getBajas(empresaId = 9, filtros = {}) {
+    let whereClauses = [
+      'm.id_empresa = $1',
+      `m.tipo_movimiento IN ('BAJA_INVENTARIO', 'BAJA_OBSOLESCENCIA')`
+    ];
+    const params = [empresaId];
+    let paramIdx = 2;
+
+    if (filtros.q && String(filtros.q).trim()) {
+      whereClauses.push(`(
+        p.sku ILIKE $${paramIdx}
+        OR p.nombre ILIKE $${paramIdx}
+        OR COALESCE(m.motivo_baja, '') ILIKE $${paramIdx}
+        OR COALESCE(m.observaciones, '') ILIKE $${paramIdx}
+        OR COALESCE(m.documento_folio, '') ILIKE $${paramIdx}
+      )`);
+      params.push(`%${String(filtros.q).trim()}%`);
+      paramIdx++;
+    }
+
+    const query = `
+      SELECT
+        m.id_movimiento AS id,
+        m.documento_folio,
+        m.fecha_movimiento,
+        p.id_producto,
+        p.sku,
+        p.nombre AS producto_nombre,
+        p.unidad_medida_base AS uom,
+        u.id_ubicacion,
+        u.codigo AS ubicacion_codigo,
+        ABS(m.cantidad) AS cantidad_rebajada,
+        COALESCE(NULLIF(m.motivo_baja, ''), 'BAJA_FISICA') AS motivo_baja,
+        m.observaciones,
+        m.id_usuario,
+        COALESCE(NULLIF(m.usuario_registro, ''), TRIM(CONCAT(usr.name_frst, ' ', COALESCE(usr.apellido_pat, ''))), usr.email, 'Usuario Bodega') AS usuario_nombre,
+        m.costo_unitario_pmp,
+        ROUND(ABS(m.cantidad) * COALESCE(m.costo_unitario_pmp, 0), 0) AS valor_total
+      FROM tinv_movimiento m
+      JOIN tinv_producto p ON m.id_producto = p.id_producto
+      JOIN tinv_ubicacion u ON m.id_ubicacion = u.id_ubicacion
+      LEFT JOIN tsec_users usr ON usr.id_user = m.id_usuario
+      WHERE ${whereClauses.join(' AND ')}
+      ORDER BY m.id_movimiento DESC
+      LIMIT 300;
+    `;
+    const { rows } = await this.pool.query(query, params);
+    return rows;
+  }
+
+  async crearBaja(empresaId = 9, userId = 1, data = {}) {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+
+      const idProducto = Number(data.id_producto);
+      const idUbicacion = Number(data.id_ubicacion);
+      const cantidad = Number(data.cantidad);
+      const motivoBaja = String(data.motivo_baja || '').trim().toUpperCase();
+      const observaciones = String(data.observaciones || '').trim();
+
+      if (!idProducto) throw new Error('ID_PRODUCTO_OBLIGATORIO');
+      if (!idUbicacion) throw new Error('ID_UBICACION_OBLIGATORIO');
+      if (!cantidad || cantidad <= 0) throw new Error('CANTIDAD_INVALIDA');
+      if (!motivoBaja) throw new Error('MOTIVO_BAJA_OBLIGATORIO');
+      if (observaciones.length < 3) throw new Error('OBSERVACIONES_OBLIGATORIO');
+
+      const { rows: stRows } = await client.query(`
+        SELECT s.id_stock, s.cantidad_fisica, u.id_bodega, u.codigo AS ubicacion_codigo
+        FROM tinv_stock s
+        JOIN tinv_ubicacion u ON u.id_ubicacion = s.id_ubicacion
+        WHERE s.id_empresa = $1 AND s.id_producto = $2 AND s.id_ubicacion = $3 AND s.estado_stock = 'LIBRE'
+        FOR UPDATE OF s;
+      `, [empresaId, idProducto, idUbicacion]);
+
+      if (!stRows.length || Number(stRows[0].cantidad_fisica) < cantidad) {
+        const disponible = stRows.length ? Number(stRows[0].cantidad_fisica) : 0;
+        throw new Error(`STOCK_INSUFICIENTE: Disponible en casillero: ${disponible}, solicitado rebajar: ${cantidad}.`);
+      }
+
+      const st = stRows[0];
+      const stockAnt = Number(st.cantidad_fisica);
+      const stockPost = stockAnt - cantidad;
+
+      await client.query(`
+        UPDATE tinv_stock
+        SET cantidad_fisica = $1, updated_at = NOW()
+        WHERE id_stock = $2;
+      `, [stockPost, st.id_stock]);
+
+      const { rows: prodRows } = await client.query(`
+        SELECT sku, nombre, costo_pmp_vigente FROM tinv_producto WHERE id_producto = $1;
+      `, [idProducto]);
+      const pmp = Number(prodRows[0]?.costo_pmp_vigente || 0);
+
+      const { rows: usrRows } = await client.query(`
+        SELECT TRIM(CONCAT(name_frst, ' ', COALESCE(apellido_pat, ''))) AS nombre_completo, email
+        FROM tsec_users WHERE id_user = $1 LIMIT 1;
+      `, [userId]);
+      const nombreUsuario = (usrRows[0]?.nombre_completo || usrRows[0]?.email || 'Usuario Bodega').trim();
+
+      const folioBaja = `BAJA-${new Date().toISOString().slice(2, 7).replace('-', '')}-${String(Math.floor(Date.now() % 10000)).padStart(4, '0')}`;
+
+      const { rows: movRows } = await client.query(`
+        INSERT INTO tinv_movimiento (
+          id_empresa, id_bodega, id_producto, tipo_movimiento,
+          documento_tipo, documento_folio, id_ubicacion,
+          cantidad, costo_unitario_pmp, stock_anterior, stock_posterior,
+          id_usuario, usuario_registro, motivo_baja, observaciones
+        ) VALUES (
+          $1, $2, $3, 'BAJA_INVENTARIO',
+          'ACTA_BAJA', $4, $5,
+          $6, $7, $8, $9,
+          $10, $11, $12, $13
+        ) RETURNING *;
+      `, [
+        empresaId, st.id_bodega, idProducto,
+        folioBaja, idUbicacion,
+        -cantidad, pmp, stockAnt, stockPost,
+        userId, nombreUsuario, motivoBaja, observaciones
+      ]);
+
+      await client.query('COMMIT');
+      return {
+        ...movRows[0],
+        sku: prodRows[0]?.sku,
+        producto_nombre: prodRows[0]?.nombre,
+        ubicacion_codigo: st.ubicacion_codigo,
+        usuario_nombre: nombreUsuario
+      };
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
   }
 
   async reversarMovimiento(idMovimiento, empresaId = 9, supervisorId = 1, motivo = '') {

@@ -105,9 +105,9 @@
     </div>
 
     <!-- =================================================================== -->
-    <!-- CAPA 1: PULSO GLOBAL EN 3 SEGUNDOS (5 KPIs ACCIONABLES)             -->
+    <!-- CAPA 1: PULSO GLOBAL EN 3 SEGUNDOS (6 KPIs ACCIONABLES)             -->
     <!-- =================================================================== -->
-    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3">
       <!-- KPI 1: Venta Cerrada vs Cotizado -->
       <div class="bg-[#0f1629] border border-blue-500/25 rounded-2xl p-4 flex flex-col justify-between">
         <div class="flex items-center justify-between">
@@ -170,10 +170,49 @@
         </div>
       </div>
 
-      <!-- KPI 4: Facturado Neto -->
+      <!-- KPI 4: PENDIENTE POR FACTURAR (Listo Facturar vs Espera OC) -->
+      <div
+        class="bg-[#0f1629] border border-orange-500/30 rounded-2xl p-4 flex flex-col justify-between cursor-pointer transition-all hover:brightness-110"
+        @click="vistaActiva = 'comercial'"
+        title="Clic para inspeccionar apertura de Pendiente por Facturar (Listo para Facturar vs A la Espera de OC)"
+      >
+        <div class="flex items-center justify-between">
+          <span class="text-[10px] font-black uppercase tracking-wider text-orange-300">4. Pendiente Facturar</span>
+          <span class="px-2 py-0.5 rounded-full text-[10px] font-mono font-black bg-orange-500/15 text-orange-300 border border-orange-500/30">
+            {{ totCom.pendiente_facturar_total_count || 0 }} OTs
+          </span>
+        </div>
+        <div class="text-xl md:text-2xl font-black font-mono text-white mt-1.5" :title="fmtExacto(totCom.pendiente_facturar_total_neto)">
+          {{ fmt(totCom.pendiente_facturar_total_neto) }}
+        </div>
+        <div class="mt-2 space-y-1">
+          <div class="w-full h-1.5 bg-slate-800 rounded-full overflow-hidden flex">
+            <div
+              class="h-full bg-emerald-500 transition-all"
+              :style="{ width: `${totCom.pendiente_listo_facturar_pct || 0}%` }"
+              :title="`Listo para Facturar: ${fmtExacto(totCom.pendiente_listo_facturar_neto)} (${totCom.pendiente_listo_facturar_count || 0} OTs)`"
+            ></div>
+            <div
+              class="h-full bg-amber-500 transition-all"
+              :style="{ width: `${totCom.pendiente_espera_oc_pct || 0}%` }"
+              :title="`Espera de OC: ${fmtExacto(totCom.pendiente_espera_oc_neto)} (${totCom.pendiente_espera_oc_count || 0} OTs)`"
+            ></div>
+          </div>
+          <div class="flex justify-between text-[10px] font-mono pt-0.5">
+            <span class="text-emerald-300" :title="fmtExacto(totCom.pendiente_listo_facturar_neto)">
+              Listo: {{ fmt(totCom.pendiente_listo_facturar_neto) }}
+            </span>
+            <span class="text-amber-300" :title="fmtExacto(totCom.pendiente_espera_oc_neto)">
+              Esp. OC: {{ fmt(totCom.pendiente_espera_oc_neto) }}
+            </span>
+          </div>
+        </div>
+      </div>
+
+      <!-- KPI 5: Facturado Neto -->
       <div class="bg-[#0f1629] border border-emerald-500/25 rounded-2xl p-4 flex flex-col justify-between">
         <div class="flex items-center justify-between">
-          <span class="text-[10px] font-black uppercase tracking-wider text-emerald-400">4. Facturado Neto</span>
+          <span class="text-[10px] font-black uppercase tracking-wider text-emerald-400">5. Facturado Neto</span>
           <span class="text-[10px] font-mono text-emerald-300 font-bold">{{ totCom.facturas_count }} DTE</span>
         </div>
         <div class="text-xl md:text-2xl font-black font-mono text-emerald-400 mt-1.5" :title="fmtExacto(totCom.monto_facturado_neto)">
@@ -190,7 +229,7 @@
         </div>
       </div>
 
-      <!-- KPI 5: Rentabilidad y Productividad Flota -->
+      <!-- KPI 6: Rentabilidad y Productividad Flota -->
       <div
         class="bg-[#0f1629] border rounded-2xl p-4 flex flex-col justify-between cursor-pointer transition-all hover:brightness-110"
         :class="totFlota.margen_neto >= 0 ? 'border-emerald-500/25' : 'border-red-500/40'"
@@ -198,7 +237,7 @@
         title="Clic para ver detalle de Rentabilidad y Productividad de Flota"
       >
         <div class="flex items-center justify-between">
-          <span class="text-[10px] font-black uppercase tracking-wider text-slate-300">5. Margen & Prod. Flota</span>
+          <span class="text-[10px] font-black uppercase tracking-wider text-slate-300">6. Margen & Prod. Flota</span>
           <span
             class="px-2 py-0.5 rounded-full text-[10px] font-mono font-black"
             :class="totFlota.margen_neto >= 0 ? 'bg-emerald-500/15 text-emerald-300' : 'bg-red-500/20 text-red-300'"
@@ -350,6 +389,91 @@
         </div>
       </div>
 
+      <!-- CAPA 2B (COMERCIAL / CONTABILIDAD): APERTURA DE PENDIENTE POR FACTURAR EN MAGNITUDES (BARRAS) -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        <!-- GRÁFICO 1C-A: MAGNITUD POR CATEGORÍA (LISTO PARA FACTURAR VS ESPERA DE OC) -->
+        <div class="lg:col-span-5 bg-[#0f1629] border border-white/10 rounded-2xl p-4 shadow-xl flex flex-col justify-between">
+          <div>
+            <div class="flex items-start justify-between gap-2 mb-2">
+              <div>
+                <h2 class="text-xs font-black uppercase tracking-wider text-white">
+                  Apertura de Pendiente por Facturar (Magnitudes)
+                </h2>
+                <p class="text-[11px] text-slate-400">
+                  <template v-if="ejecutivoObjSeleccionado">
+                    Cartera pendiente de <strong class="text-amber-300">{{ ejecutivoObjSeleccionado.ejecutivo_nombre }}</strong> en el período
+                  </template>
+                  <template v-else>
+                    Comparación en $ Neto y cantidad de OTs según disponibilidad de OC Mandante
+                  </template>
+                </p>
+              </div>
+              <div class="px-2.5 py-1 rounded-xl bg-[#070b14] border border-white/10 text-right shrink-0">
+                <div class="text-[9px] uppercase tracking-wider text-slate-400 font-bold">Total Pendiente</div>
+                <div class="text-xs font-black font-mono text-white" :title="fmtExacto(fuenteEmbudo.pendiente_facturar_total_neto)">
+                  {{ fmt(fuenteEmbudo.pendiente_facturar_total_neto) }}
+                  <span class="text-[10px] text-orange-300">({{ fuenteEmbudo.pendiente_facturar_total_count || 0 }})</span>
+                </div>
+              </div>
+            </div>
+
+            <div ref="refChartPendienteCat" class="w-full h-[230px]"></div>
+          </div>
+
+          <div class="grid grid-cols-2 gap-2.5 mt-2 pt-2 border-t border-white/10 font-mono">
+            <div class="rounded-xl bg-emerald-950/25 border border-emerald-500/30 px-3 py-2">
+              <div class="flex items-center justify-between text-[10px]">
+                <span class="font-sans font-bold uppercase text-emerald-400">Listo para Facturar</span>
+                <span class="text-emerald-300 font-bold">{{ fuenteEmbudo.pendiente_listo_facturar_count || 0 }} OTs</span>
+              </div>
+              <div class="text-sm md:text-base font-black text-emerald-300 mt-0.5" :title="fmtExacto(fuenteEmbudo.pendiente_listo_facturar_neto)">
+                {{ fmt(fuenteEmbudo.pendiente_listo_facturar_neto) }}
+              </div>
+              <div class="text-[10px] text-slate-400">
+                {{ fuenteEmbudo.pendiente_listo_facturar_pct || 0 }}% del saldo · Con OC o Exento
+              </div>
+            </div>
+
+            <div class="rounded-xl bg-amber-950/25 border border-amber-500/30 px-3 py-2">
+              <div class="flex items-center justify-between text-[10px]">
+                <span class="font-sans font-bold uppercase text-amber-400">Espera de OC</span>
+                <span class="text-amber-300 font-bold">{{ fuenteEmbudo.pendiente_espera_oc_count || 0 }} OTs</span>
+              </div>
+              <div class="text-sm md:text-base font-black text-amber-300 mt-0.5" :title="fmtExacto(fuenteEmbudo.pendiente_espera_oc_neto)">
+                {{ fmt(fuenteEmbudo.pendiente_espera_oc_neto) }}
+              </div>
+              <div class="text-[10px] text-slate-400">
+                {{ fuenteEmbudo.pendiente_espera_oc_pct || 0 }}% del saldo · Falta OC Cliente
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- GRÁFICO 1C-B: MAGNITUD PENDIENTE POR FACTURAR POR EJECUTIVO COMERCIAL -->
+        <div class="lg:col-span-7 bg-[#0f1629] border border-white/10 rounded-2xl p-4 shadow-xl flex flex-col">
+          <div class="flex items-start justify-between gap-2 mb-2">
+            <div>
+              <h2 class="text-xs font-black uppercase tracking-wider text-white">
+                Pendiente por Facturar por Ejecutivo Comercial
+              </h2>
+              <p class="text-[11px] text-slate-400">
+                Barra verde = Listo para Facturar (Contabilidad) · Barra ámbar = A la Espera de Orden de Compra (Gestión Comercial)
+              </p>
+            </div>
+            <button
+              v-if="ejecutivoSeleccionado"
+              @click="ejecutivoSeleccionado = null"
+              class="px-2.5 py-1 rounded-lg bg-amber-500/20 text-amber-300 hover:bg-amber-500/30 text-[10px] font-bold flex items-center gap-1 shrink-0"
+            >
+              <span>Ver Global</span>
+              <X class="w-3 h-3" />
+            </button>
+          </div>
+
+          <div ref="refChartPendienteEjec" class="w-full h-[305px]"></div>
+        </div>
+      </div>
+
       <!-- CAPA 3 (COMERCIAL): TABLA DRILL-DOWN CON MICRO-BARRAS Y SUPRESIÓN DE CEROS -->
       <div class="bg-[#0f1629] border border-white/10 rounded-2xl overflow-hidden shadow-xl">
         <div class="px-4 py-3 border-b border-white/10 flex flex-wrap items-center justify-between gap-2">
@@ -381,6 +505,8 @@
                 <th class="py-2.5 px-3 text-right">Devengado</th>
                 <th class="py-2.5 px-3 text-right">Sin ITS (Retenido)</th>
                 <th class="py-2.5 px-3 text-right">ITS / EDP</th>
+                <th class="py-2.5 px-3 text-right text-amber-300">Espera OC</th>
+                <th class="py-2.5 px-3 text-right text-emerald-300">Listo Facturar</th>
                 <th class="py-2.5 px-4 text-right">Facturado</th>
               </tr>
             </thead>
@@ -449,6 +575,22 @@
                   <template v-if="ej.its_count > 0 || ej.edp_count > 0">
                     <div class="text-indigo-300 font-semibold">{{ ej.its_count }} ITS · {{ ej.edp_count }} EDP</div>
                     <div class="text-[10px] text-slate-400" :title="fmtExacto(ej.monto_edp_neto)">{{ fmt(ej.monto_edp_neto, true) }}</div>
+                  </template>
+                  <span v-else class="text-slate-600">—</span>
+                </td>
+
+                <td class="py-2.5 px-3 text-right font-mono" :title="fmtExacto(ej.pendiente_espera_oc_neto)">
+                  <template v-if="ej.pendiente_espera_oc_neto > 0">
+                    <div class="text-amber-300 font-bold">{{ fmt(ej.pendiente_espera_oc_neto) }}</div>
+                    <div class="text-[10px] text-slate-400">{{ ej.pendiente_espera_oc_count }} OTs</div>
+                  </template>
+                  <span v-else class="text-slate-600">—</span>
+                </td>
+
+                <td class="py-2.5 px-3 text-right font-mono" :title="fmtExacto(ej.pendiente_listo_facturar_neto)">
+                  <template v-if="ej.pendiente_listo_facturar_neto > 0">
+                    <div class="text-emerald-300 font-bold">{{ fmt(ej.pendiente_listo_facturar_neto) }}</div>
+                    <div class="text-[10px] text-slate-400">{{ ej.pendiente_listo_facturar_count }} OTs</div>
                   </template>
                   <span v-else class="text-slate-600">—</span>
                 </td>
@@ -914,7 +1056,7 @@
 <script setup>
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import Highcharts from 'highcharts'
-import { BarChart3, RefreshCw, AlertTriangle, Target, Wrench, Layers, Filter, X, Pencil, Check } from 'lucide-vue-next'
+import { BarChart3, RefreshCw, AlertTriangle, Target, Wrench, Layers, Filter, X, Pencil, Check, Download } from 'lucide-vue-next'
 import apiAxios from '../services/api'
 import { navStore } from '../stores/navStore'
 
@@ -973,7 +1115,11 @@ const totCom = ref({
   cotizaciones_count: 0, monto_cotizado_neto: 0, ventas_count: 0, monto_vendido_neto: 0,
   ratio_cierre_pct: 0, ratio_monto_pct: 0, reports_count: 0, horas_reportadas: 0,
   monto_devengado_neto: 0, its_count: 0, monto_its_neto: 0, edp_count: 0, monto_edp_neto: 0,
-  facturas_count: 0, monto_facturado_neto: 0, ratio_facturado_pct: 0
+  facturas_count: 0, monto_facturado_neto: 0, ratio_facturado_pct: 0,
+  pendiente_facturar_total_neto: 0, pendiente_facturar_total_count: 0,
+  pendiente_listo_facturar_neto: 0, pendiente_listo_facturar_count: 0,
+  pendiente_espera_oc_neto: 0, pendiente_espera_oc_count: 0,
+  pendiente_listo_facturar_pct: 0, pendiente_espera_oc_pct: 0
 })
 const ejecutivos = ref([])
 const totFlota = ref({
@@ -990,9 +1136,18 @@ const equiposFlota = ref([])
 // Referencias DOM Highcharts (instancias fuera de Vue reactivity para máximo rendimiento)
 const refChartEmbudo = ref(null)
 const refChartEjecutivos = ref(null)
+const refChartPendienteCat = ref(null)
+const refChartPendienteEjec = ref(null)
 const refChartHistograma = ref(null)
 const refChartRentabilidad = ref(null)
-const chartInstances = { embudo: null, ejecutivos: null, histograma: null, rentabilidad: null }
+const chartInstances = {
+  embudo: null,
+  ejecutivos: null,
+  pendienteCat: null,
+  pendienteEjec: null,
+  histograma: null,
+  rentabilidad: null
+}
 let resizeObs = null
 
 // ─── FORMATEADORES EJECUTIVOS ───
@@ -1390,6 +1545,162 @@ const renderComercialCharts = () => {
       ]
     })
   }
+
+  // 1C-A. Apertura de Pendiente por Facturar (Barras Verticales de Magnitud en $ Neto y OTs)
+  const srcPend = fuenteEmbudo.value
+  const catsPend = [
+    {
+      nombre: 'Listo para Facturar',
+      subtitulo: 'Con OC cargada o Exento de OC',
+      monto: Number(srcPend.pendiente_listo_facturar_neto || 0),
+      count: Number(srcPend.pendiente_listo_facturar_count || 0),
+      pct: Number(srcPend.pendiente_listo_facturar_pct || 0),
+      color: '#10b981'
+    },
+    {
+      nombre: 'A la Espera de OC',
+      subtitulo: 'Retenido esperando Orden de Compra cliente',
+      monto: Number(srcPend.pendiente_espera_oc_neto || 0),
+      count: Number(srcPend.pendiente_espera_oc_count || 0),
+      pct: Number(srcPend.pendiente_espera_oc_pct || 0),
+      color: '#f59e0b'
+    }
+  ]
+
+  mountOrUpdate('pendienteCat', refChartPendienteCat, {
+    ...baseTheme,
+    chart: { ...baseTheme.chart, type: 'column', marginTop: 28, marginBottom: 38 },
+    xAxis: {
+      categories: catsPend.map((c) => c.nombre),
+      lineColor: 'rgba(255,255,255,0.08)',
+      labels: { style: { color: '#e2e8f0', fontSize: '11px', fontWeight: '700' } }
+    },
+    yAxis: {
+      min: 0,
+      gridLineColor: 'rgba(255,255,255,0.05)',
+      title: { text: null },
+      labels: {
+        style: { color: '#64748b', fontSize: '10px' },
+        formatter() { return fmtCompacto(this.value) }
+      }
+    },
+    legend: { enabled: false },
+    plotOptions: {
+      column: {
+        borderWidth: 0,
+        borderRadius: 6,
+        maxPointWidth: 78,
+        dataLabels: {
+          enabled: true,
+          inside: false,
+          style: { color: '#f8fafc', fontSize: '11px', fontWeight: '800', textOutline: 'none' },
+          formatter() {
+            return `${fmt(this.y)} · ${this.point.customCount} OTs`
+          }
+        }
+      }
+    },
+    tooltip: {
+      ...baseTheme.tooltip,
+      formatter() {
+        const item = catsPend[this.point.index]
+        if (!item) return ''
+        return `<b>${item.nombre}</b><br/>` +
+               `<span style="color:#94a3b8">${item.subtitulo}</span><br/>` +
+               `Magnitud Neta: <b>${fmtExacto(item.monto)}</b><br/>` +
+               `Servicios / OTs: <b>${item.count} OTs</b> (${item.pct}% del pendiente)`
+      }
+    },
+    series: [
+      {
+        name: 'Pendiente por Facturar',
+        data: catsPend.map((c) => ({
+          y: c.monto,
+          color: c.color,
+          customCount: c.count,
+          customPct: c.pct
+        }))
+      }
+    ]
+  })
+
+  // 1C-B. Pendiente por Facturar desglosado por Ejecutivo Comercial (Barras Horizontales Agrupadas)
+  const ejsConPend = ejs.filter((e) => Number(e.pendiente_facturar_total_neto || 0) > 0)
+  const ejsRenderPend = ejsConPend.length > 0 ? ejsConPend : ejs
+  mountOrUpdate('pendienteEjec', refChartPendienteEjec, {
+    ...baseTheme,
+    chart: { ...baseTheme.chart, type: 'bar', marginLeft: 135, marginRight: 55 },
+    xAxis: {
+      categories: ejsRenderPend.map((e) => e.ejecutivo_nombre),
+      lineColor: 'rgba(255,255,255,0.08)',
+      labels: { style: { color: '#e2e8f0', fontSize: '11px', fontWeight: '700' } }
+    },
+    yAxis: {
+      min: 0,
+      gridLineColor: 'rgba(255,255,255,0.05)',
+      title: { text: null },
+      labels: {
+        style: { color: '#64748b', fontSize: '10px' },
+        formatter() { return fmtCompacto(this.value) }
+      }
+    },
+    legend: { itemStyle: { color: '#94a3b8', fontSize: '10px', fontWeight: '600' } },
+    plotOptions: {
+      bar: {
+        borderWidth: 0,
+        borderRadius: 3,
+        cursor: 'pointer',
+        dataLabels: {
+          enabled: true,
+          style: { color: '#e2e8f0', fontSize: '10px', fontWeight: '700', textOutline: 'none' },
+          formatter() {
+            if (!this.y || this.y <= 0) return ''
+            return `${fmtCompacto(this.y)} (${this.point.customCount})`
+          }
+        }
+      },
+      series: {
+        point: {
+          events: {
+            click() {
+              const ej = ejsRenderPend[this.index]
+              if (ej) toggleEjecutivo(ej.ejecutivo_key)
+            }
+          }
+        }
+      }
+    },
+    tooltip: {
+      ...baseTheme.tooltip,
+      shared: true,
+      formatter() {
+        const ej = ejsRenderPend[this.points?.[0]?.point?.index ?? 0]
+        if (!ej) return ''
+        return `<b>${ej.ejecutivo_nombre}</b><br/>` +
+               `Total Pendiente: <b>${fmtExacto(ej.pendiente_facturar_total_neto)}</b> (${ej.pendiente_facturar_total_count || 0} OTs)<br/>` +
+               `<span style="color:#34d399">Listo para Facturar: <b>${fmtExacto(ej.pendiente_listo_facturar_neto)}</b> (${ej.pendiente_listo_facturar_count || 0} OTs)</span><br/>` +
+               `<span style="color:#fbbf24">A la Espera de OC: <b>${fmtExacto(ej.pendiente_espera_oc_neto)}</b> (${ej.pendiente_espera_oc_count || 0} OTs)</span>`
+      }
+    },
+    series: [
+      {
+        name: 'Listo para Facturar',
+        color: '#10b981',
+        data: ejsRenderPend.map((e) => ({
+          y: Number(e.pendiente_listo_facturar_neto || 0),
+          customCount: Number(e.pendiente_listo_facturar_count || 0)
+        }))
+      },
+      {
+        name: 'A la Espera de OC',
+        color: '#f59e0b',
+        data: ejsRenderPend.map((e) => ({
+          y: Number(e.pendiente_espera_oc_neto || 0),
+          customCount: Number(e.pendiente_espera_oc_count || 0)
+        }))
+      }
+    ]
+  })
 }
 
 const renderFlotaCharts = () => {
@@ -1759,6 +2070,44 @@ const cambiarEmpresa = (id) => {
   cargarDashboard()
 }
 
+const exportandoBI = ref(false)
+
+const exportarExcelBI = async () => {
+  if (exportandoBI.value) return
+  exportandoBI.value = true
+  errorMsg.value = ''
+  try {
+    const params = {
+      alcance: 'historico',
+      incluir_internos: incluirInternos.value ? 'true' : 'false'
+    }
+    if (filtroEmpresa.value) params.id_empresa = filtroEmpresa.value
+    const response = await apiAxios.get('/operaciones/dashboard/exportar-bi-excel', {
+      params,
+      responseType: 'blob'
+    })
+    const disp = String(response.headers?.['content-disposition'] || '')
+    const matchName = disp.match(/filename="?([^";]+)"?/i)
+    const fileName = matchName?.[1] || `GSP_DataWarehouse_BI_v1.0_${iso(new Date())}.xlsx`
+    const blob = new Blob([response.data], {
+      type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    })
+    const url = window.URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.setAttribute('download', fileName)
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    window.URL.revokeObjectURL(url)
+  } catch (err) {
+    errorMsg.value = 'No se pudo generar la planilla Data Warehouse BI (.xlsx). Verifique su sesión e intente nuevamente.'
+    console.error('[EXPORTAR-BI-EXCEL]', err)
+  } finally {
+    exportandoBI.value = false
+  }
+}
+
 const cargarDashboard = async () => {
   cargando.value = true
   errorMsg.value = ''
@@ -1774,6 +2123,9 @@ const cargarDashboard = async () => {
       periodoInfo.value = data.periodo || periodoInfo.value
       totCom.value = data.comercial?.totales || totCom.value
       ejecutivos.value = data.comercial?.ejecutivos || []
+      if (ejecutivoSeleccionado.value && !ejecutivos.value.some((e) => e.ejecutivo_key === ejecutivoSeleccionado.value)) {
+        ejecutivoSeleccionado.value = null
+      }
       totFlota.value = data.flota?.totales || totFlota.value
       equiposFlota.value = data.flota?.equipos || []
       renderAllVisibleCharts()
@@ -1846,8 +2198,8 @@ const guardarCostoFijoOptimista = async (eq, rawValue) => {
   }
 }
 
-// Re-render reactivo de gráficos al cambiar controles visuales o selección
-watch([vistaActiva, lenteEjecutivos, ejecutivoSeleccionado], () => {
+// Re-render reactivo de gráficos al cambiar controles visuales, moneda o selección
+watch([vistaActiva, lenteEjecutivos, ejecutivoSeleccionado, modoMoneda], () => {
   nextTick(() => {
     renderComercialCharts()
     if (vistaActiva.value === 'flota' || vistaActiva.value === 'ambas') renderFlotaCharts()
@@ -1857,6 +2209,14 @@ watch([vistaActiva, lenteEjecutivos, ejecutivoSeleccionado], () => {
 
 watch([modoGraficoFlota, modoPareto, tramoFlotaActivo], () => {
   nextTick(() => renderFlotaCharts())
+})
+
+watch(() => navStore.activeEmpresa, (nuevaEmp) => {
+  const norm = nuevaEmp && Number(nuevaEmp) > 0 ? Number(nuevaEmp) : null
+  if (filtroEmpresa.value !== norm) {
+    filtroEmpresa.value = norm
+    cargarDashboard()
+  }
 })
 
 onMounted(() => {

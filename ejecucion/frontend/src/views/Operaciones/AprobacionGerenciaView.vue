@@ -168,6 +168,12 @@
               <span class="text-[10px] text-slate-400 uppercase block">Proveedor</span>
               <span class="font-black text-white text-sm block mt-0.5">{{ ocDetalle.razon_social_proveedor || variables.razon_social_proveedor || 'Proveedor' }}</span>
               <span class="text-[11px] font-mono text-slate-400">RUT: {{ ocDetalle.rut_proveedor || variables.rut_proveedor || '—' }}</span>
+              <span v-if="ocDetalle.giro_proveedor || variables.giro_proveedor" class="text-[11px] text-slate-300 block mt-0.5">
+                Giro: {{ ocDetalle.giro_proveedor || variables.giro_proveedor }}
+              </span>
+              <span v-if="ocDetalle.direccion_proveedor || variables.direccion_proveedor" class="text-[10px] text-slate-400 block">
+                Dir: {{ [ocDetalle.direccion_proveedor || variables.direccion_proveedor, ocDetalle.comuna_proveedor || variables.comuna_proveedor, ocDetalle.ciudad_proveedor || variables.ciudad_proveedor].filter(Boolean).join(', ') }}
+              </span>
             </div>
             <div class="bg-black/30 p-3 rounded-xl border border-white/5">
               <span class="text-[10px] text-slate-400 uppercase block">Condición de Pago & Rubro</span>
