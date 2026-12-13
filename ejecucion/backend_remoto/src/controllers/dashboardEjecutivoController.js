@@ -1,5 +1,6 @@
 const pool = require('../config/postgresPool');
 const { calcularSubtotalLinea } = require('../utils/lineaCobroUnico');
+const { generarWorkbookDataWarehouseBI } = require('../services/biDataWarehouseService');
 
 const normPat = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 const normNombre = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/\s+/g, ' ').trim();
@@ -701,8 +702,31 @@ exports.actualizarCostoFijoEquipo = async (req, res) => {
 };
 
 exports.exportarDataWarehouseBIExcel = async (req, res) => {
-  return res.status(501).json({
-    success: false,
-    message: 'Exportación Excel Data Warehouse BI (DEV-21) aún no habilitada en Producción.'
-  });
+  try {
+    const idEmpresaParam = req.query.id_empresa && req.query.id_empresa !== 'TODAS' ? Number(req.query.id_empresa) : null;
+    const incluirInternos = String(req.query.incluir_internos || 'false') === 'true';
+    const alcance = String(req.query.alcance || 'historico').toLowerCase() === 'periodo' ? 'periodo' : 'historico';
+    const desde = req.query.desde ? String(req.query.desde) : null;
+    const hasta = req.query.hasta ? String(req.query.hasta) : null;
+
+    const { buffer, filename } = await generarWorkbookDataWarehouseBI({
+      id_empresa: idEmpresaParam,
+      incluir_internos: incluirInternos,
+      alcance,
+      desde,
+      hasta
+    });
+
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.setHeader('Access-Control-Expose-Headers', 'Content-Disposition');
+    return res.status(200).send(buffer);
+  } catch (error) {
+    console.error('[DASHBOARD-EXPORTAR-BI-EXCEL] Error:', error);
+    return res.status(500).json({
+      success: false,
+      message: 'Error generando exportación Excel Data Warehouse BI',
+      error: error.message
+    });
+  }
 };

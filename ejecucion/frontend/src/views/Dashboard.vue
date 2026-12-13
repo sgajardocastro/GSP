@@ -88,6 +88,16 @@
         </div>
 
         <button
+          @click="exportarExcelBI"
+          :disabled="exportandoBI"
+          title="Descargar Data Warehouse BI completo (4 hojas esquema v1.0 inmutable para Power BI)"
+          class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-bold transition-all shadow-sm"
+        >
+          <Download class="w-3.5 h-3.5" :class="exportandoBI ? 'animate-bounce' : ''" />
+          <span>{{ exportandoBI ? 'Generando BI...' : 'Exportar BI (.xlsx)' }}</span>
+        </button>
+
+        <button
           @click="cargarDashboard"
           :disabled="cargando"
           class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-500 disabled:opacity-50 text-white text-xs font-bold transition-all"
