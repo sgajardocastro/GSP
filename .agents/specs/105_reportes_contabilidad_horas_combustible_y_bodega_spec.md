@@ -332,24 +332,45 @@ Al solicitar la eliminación de un anexo de contrato:
 
 ---
 
-## 10. Filtro Temporal Global `Desde - Hasta` y Corte Determinista de KPIs y Submenús 1..5 en Perspectiva Contabilidad (`REQ-1235`)
+## 10. Filtro Temporal Global `Desde - Hasta` (`DEV-10`), Corte Determinista y Visibilidad de Ejecutivo Comercial en Perspectiva Contabilidad (`REQ-1235` / `REQ-1241`)
 
-1. **Los 5 Eslabones E2E del Filtrado Temporal en `PerspectivaContabilidad.vue`:**
-   - **Eslabón 1 — Captura en UI (`PerspectivaContabilidad.vue`):**
-     - La cabecera superior incorpora un control de rango de fechas **`fecha_desde` – `fecha_hasta`** junto con botones rápidos (`Mes Actual`, `Mes Anterior`, `Últimos 6 Meses / Todo`), manteniendo además la sincronización con el selector `mesFiltroActivo` cuando aplica.
-     - Por defecto se inicializa en el mes calendario en curso (`01` del mes a hoy), permitiendo acotar inmediatamente consultas como "desde el 1 de diciembre en adelante".
-     - Cualquier cambio en `fechaDesdeGlobal`, `fechaHastaGlobal`, preset o `navStore.activeEmpresa` dispara la recarga contra el backend.
-   - **Eslabón 2 — Contrato API (`GET /api/operaciones/edp/perspectiva-contabilidad`):**
-     - El frontend envía explícitamente `fecha_desde`, `fecha_hasta` (si están definidos) e `id_empresa` (cuando `navStore.activeEmpresa > 0`).
-     - El backend retorna `data.kpis`, `data.procesos`, `data.cotizaciones`, `data.horas_personal`, `data.ventas_equipos`, `data.combustible_flota` y `data.salidas_bodega` estrictamente acotados a `[fecha_desde, fecha_hasta]`.
-   - **Eslabón 3 — Persistencia y Consultas PostgreSQL (`estadoPagoController.js`):**
-     - Todas las consultas SQL operan sin prefijo de esquema (resuelto por `search_path`).
-     - `repsRes`, `edpsBdRes`, `dtesBdRes`, `salidasKardexRes` (`m.fecha_movimiento`) y `salidasOtRepRes` (`ot.fecha_creacion`) acotan sus fechas al rango `[fecha_desde, fecha_hasta]` cuando se informa, utilizando `AT TIME ZONE 'America/Santiago'` en columnas timestamp.
-     - En el motor por proyecto (`for (const p of proyRes.rows)`), solo ingresan proyectos que pertenezcan comercialmente al rango (`fecha_ref` en rango) **o** que tengan actividad real dentro del rango (`reports`, `ITS`, `EDP` o `DTE` del período, o traslados/logística del período). Cada KPI y cada submenú (`procesos`, `horas_personal`, `ventas_equipos`, `combustible_flota`, `salidas_bodega`) consume exclusivamente los eventos del período.
-   - **Eslabón 4 — Visualización Interna en Consola Web:**
-     - Las **5 Tarjetas KPI** (`Comprometido`, `Devengado`, `Cerrado en ITS`, `Emitido en EDP`, `Facturado DTE`), el gráfico comparativo superior y los Submenús `1. Procesos`, `2. Horas Operadores`, `3. Ventas por Grúa`, `4. Combustible` y `5. Salidas de Bodega` muestran cifras consistentes entre sí para el rango seleccionado (cero arrastre de acumulados históricos).
-   - **Eslabón 5 — Salidas Excel (`.xlsx`):**
-     - Todas las exportaciones (`GSP_Contabilidad_Procesos_*.xlsx`, `Horas_Operadores_Revision_Omar_*.xlsx`, `Planilla SERVICIOS`, `Ventas_Equipos_*.xlsx`, `Combustible_*.xlsx`, `Salidas_Bodega_*.xlsx`) reflejan exactamente el rango `[fecha_desde, fecha_hasta]` consultado.
+### 10.1. Filtro Temporal Abierto, Autoinversión y Sincronización Bidireccional (`DEV-10`)
 
-    - **Blindaje Anti-Arrastre de `tits_jornada_detalle` (`REQ-1241` / `H-03`):**
-      - Cuando `tieneFiltroFecha` está activo en `getPerspectivaContabilidad`, `jornadasPorItsMap` filtra `j.fecha::date` en `[fecha_desde, fecha_hasta]`, e impide que proyectos que solo facturan/emiten EDP en el período reciban `itsRow` o `itsJornadas` de meses previos (`totalReports === 0 && !itsEnPeriodo` => `itsRow: null, itsJornadas: []`).
+1. **Eslabón 1 — Captura en UI (`PerspectivaContabilidad.vue`):**
+   - La cabecera superior incorpora el control de rango de fechas **`fechaDesdeGlobal` (`fecha_desde`) – `fechaHastaGlobal` (`fecha_hasta`)**, botones rápidos (`Mes Actual`, `Mes Anterior`, `Todo (6M)`) y **botón `X` de limpieza** para vaciar ambos extremos (`fechaDesdeGlobal = ''`, `fechaHastaGlobal = ''`) y consultar el historial completo.
+   - **Soporte de Rango Abierto y Autoinversión Determinista:** El usuario puede ingresar solo `fecha_desde` (desde esa fecha en adelante), solo `fecha_hasta` (hasta esa fecha inclusive), ambos extremos, o ninguno. Si `fecha_desde > fecha_hasta`, la UI autoinvierte ambos extremos de forma determinista antes de invocar la API.
+   - **Sincronización Bidireccional con `2. Horas Operadores` (`fechaDesdePersonal` / `fechaHastaPersonal`):** Los filtros de fecha dentro de `2. Horas Operadores` se sincronizan bidireccionalmente con el rango global (`fechaDesdeGlobal` / `fechaHastaGlobal`) y disparan recarga real contra el backend al modificarse o limpiarse, evitando recortes locales desalineados respecto a los KPIs y exportaciones.
+   - **Recarga Real desde Gráfico Mensual (`onClickGrupoGrafico`):** Al hacer clic sobre una barra mensual en el gráfico comparativo superior, `onClickGrupoGrafico(grupo)` actualiza el rango `[fechaDesdeGlobal, fechaHastaGlobal]` al mes seleccionado y ejecuta una recarga real contra el backend (en lugar de filtrar solo en memoria un rango previo distinto).
+   - **Normalización Horaria `'America/Santiago'` en Frontend:** Todas las fechas de `procesos` y `cotizaciones` formateadas/evaluadas en JS en `PerspectivaContabilidad.vue` se normalizan explícitamente a la zona horaria `'America/Santiago'` (ej. `Intl.DateTimeFormat('en-CA', { timeZone: 'America/Santiago' })`), prohibiendo conversiones UTC directas (`toISOString().slice(0, 10)`) que desplazan fechas nocturnas al día siguiente.
+
+2. **Eslabón 2 — Contrato API (`GET /api/operaciones/edp/perspectiva-contabilidad`):**
+   - El frontend envía `fecha_desde` (solo si tiene valor), `fecha_hasta` (solo si tiene valor) e `id_empresa` (cuando `navStore.activeEmpresa > 0`).
+   - El backend valida estrictamente ambos parámetros contra `YYYY-MM-DD`, soporta rango abierto (solo `fechaDesde`, solo `fechaHasta`, ambos o ninguno), aplica autoinversión determinista en servidor si `fechaDesde > fechaHasta`, y retorna `data.kpis`, `data.procesos`, `data.cotizaciones`, `data.horas_personal`, `data.ventas_equipos`, `data.combustible_flota` y `data.salidas_bodega` acotados de manera simétrica.
+
+3. **Eslabón 3 — Persistencia y Consultas PostgreSQL (`estadoPagoController.js`, sin esquema hardcodeado):**
+   - Todas las consultas SQL operan sin prefijo de esquema (resuelto por `search_path`).
+   - **Uso Consistente de `fechaDesde` / `fechaHasta` Validados:** Todo el controlador `getPerspectivaContabilidad` (incluyendo `repsRes`, `edpsBdRes`, `dtesBdRes`, `salidasKardexRes`, `salidasOtRepRes`, filtrado en memoria de `reports`, desplazamientos `tequ_log_desplazamiento`, tramos de choferes, `cotizaciones` y `jornadasPorItsMap`) utiliza exclusivamente las variables validadas y eventualmente autoinvertidas `fechaDesde` / `fechaHasta` (nunca `req.query.fecha_desde` / `fecha_hasta` sin normalizar).
+   - Las comparaciones sobre columnas timestamp aplican `AT TIME ZONE 'America/Santiago'` y aceptan límites abiertos (`(fechaDesde ? f >= fechaDesde : true) && (fechaHasta ? f <= fechaHasta : true)`).
+   - En el motor por proyecto (`for (const p of proyRes.rows)`), solo ingresan proyectos cuyo hito comercial (`fecha_ref`) esté en rango **o** que presenten actividad operativa/financiera real dentro del rango (`reports`, `ITS`, `EDP`, `DTE` o traslados/logística del período).
+   - **Blindaje Anti-Arrastre de `tits_jornada_detalle` (`REQ-1241` / `H-03`):** Cuando existe al menos un límite temporal activo (`fechaDesde || fechaHasta`), `jornadasPorItsMap` filtra `j.fecha::date` contra los límites activos (`fechaDesde` / `fechaHasta`) e impide que proyectos que solo facturan/emiten EDP en el período reciban `itsRow` o `itsJornadas` de meses previos (`totalReports === 0 && !itsEnPeriodo` => `itsRow: null, itsJornadas: []`).
+
+4. **Eslabón 4 — Visualización Interna en Consola Web (`PerspectivaContabilidad.vue`):**
+   - Las **5 Tarjetas KPI** (`Comprometido`, `Devengado`, `Cerrado en ITS`, `Emitido en EDP`, `Facturado DTE`), el gráfico comparativo y los Submenús `1. Procesos`, `2. Horas Operadores`, `3. Ventas por Grúa`, `4. Combustible` y `5. Salidas de Bodega` muestran cifras 100% coherentes para cualquier rango abierto, cerrado o histórico completo.
+
+5. **Eslabón 5 — Salidas Excel (`.xlsx`):**
+   - Todas las exportaciones (`GSP_Contabilidad_Procesos_*.xlsx`, `Horas_Operadores_Revision_Omar_*.xlsx`, `Planilla SERVICIOS`, `Ventas_Equipos_*.xlsx`, `Combustible_*.xlsx`, `Salidas_Bodega_*.xlsx`) reflejan exactamente el rango efectivo validado (`fechaDesde` / `fechaHasta`, incluyendo rangos abiertos `desde_*`, `hasta_*` o `historico`) sin desfases de zona horaria.
+
+---
+
+### 10.2. Visibilidad, Búsqueda y Filtro por Ejecutivo Comercial (`p.vendedor_nombre`)
+
+1. **Eslabón 1 — Captura y Filtros en UI (`PerspectivaContabilidad.vue`):**
+   - **Buscador Omnibox:** Incluye `p.vendedor_nombre` dentro de los campos evaluados en la búsqueda de texto libre.
+   - **Filtro Selector por Ejecutivo Comercial:** Selector desplegable opcional en la barra de filtros con valor por defecto **`TODOS`** y opciones derivadas dinámicamente de los ejecutivos presentes en `procesos` / `horas_personal` / `cotizaciones`.
+2. **Eslabón 2 & 3 — Contrato API y Resolución SQL (`estadoPagoController.js`):**
+   - `getPerspectivaContabilidad` resuelve y expone `vendedor_nombre` por proyecto (`crm_v1.vendedor_nombre || jf.vendedor_nombre || creador_nombre`) en `data.procesos`, `data.cotizaciones` y en cada registro de detalle de `data.horas_personal` (sin prefijos de esquema SQL).
+3. **Eslabón 4 — Visualización Interna en Consola Web (`PerspectivaContabilidad.vue`):**
+   - **Tabla `1. Procesos` (Columna 1):** Despliega visiblemente el nombre del **Ejecutivo Comercial** (`p.vendedor_nombre`) junto a la identificación del proceso/cliente.
+   - **Tabla `2. Horas Operadores`:** Muestra el **Ejecutivo Comercial** (`d.vendedor_nombre`) en el detalle de cada jornada/tramo para trazabilidad rápida entre operación y gestión comercial (ej. seguimiento de OC pendiente).
+4. **Eslabón 5 — Salida Excel (`.xlsx`):**
+   - `GSP_Contabilidad_Procesos_*.xlsx` incluye la columna **`Ejecutivo Comercial`** (`p.vendedor_nombre || 'Sin Asignar'`) respetando el filtro de ejecutivo y rango temporal activo.

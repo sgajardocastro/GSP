@@ -173,3 +173,22 @@ Para evitar la contaminación de KPIs con acumulados históricos al consultar ra
      - **`01_Negocios_O2C`** (68 columnas fijas en 5 bloques: Identificación/Dimensiones, Estado/Éxito/OC, Hitos Cronológicos BPM, KPIs de Ciclo en Días `2.50`, Volumetría/Montos CLP).
      - **`02_EDP_Facturacion`** (34 columnas fijas por Estado de Pago y su ciclo de OC, respuesta Contabilidad y DTE).
      - **`03_Reports_SLA`** (24 columnas fijas por Report Diario con demora de validación PMO y evaluación de SLA 13:00 hrs).
+
+---
+
+## 4. Alineación `DEV-10`: Rango Temporal Abierto, Autoinversión y Botón Limpiar `X` (`Dashboard.vue` + `dashboardEjecutivoController.js`)
+
+1. **Eslabón 1 — Captura en UI (`Dashboard.vue`):**
+   - El selector temporal superior (`fechaDesde`, `fechaHasta`) soporta **rango abierto**: solo `desde`, solo `hasta`, ambos extremos, o ambos vacíos (`todo = 'true'`).
+   - Incorpora un **botón limpiar `X`** junto a las fechas cuando alguno de los dos extremos tiene valor, permitiendo vaciar ambos inputs y consultar todo el histórico (`todo=true`).
+   - Si el usuario ingresa `fechaDesde > fechaHasta`, el cliente aplica **autoinversión determinista** (`[fechaDesde, fechaHasta] = [fechaHasta, fechaDesde]`) antes de consultar al backend.
+2. **Eslabón 2 — Contrato API (`GET /api/operaciones/dashboard/ejecutivo`):**
+   - Query params: `desde` (`YYYY-MM-DD`, opcional), `hasta` (`YYYY-MM-DD`, opcional), `todo` (`'true' | 'false'`, enviado como `'true'` cuando ambos extremos están vacíos), `id_empresa`, `incluir_internos`.
+   - **Prohibición de Fallback Silencioso sobre Extremos Parciales:** Cuando el cliente envía al menos un extremo (`desde` o `hasta`) o `todo='true'`, `dashboardEjecutivoController.js` **no** debe sobreescribir el límite omitido con `inicioMesStr` ni `hoyStr`. Solo usa el mes en curso por defecto cuando no viene `desde`, no viene `hasta` y `todo !== 'true'`.
+   - Si llegan ambos extremos con `desde > hasta`, el servidor aplica **autoinversión determinista** antes de ejecutar las consultas SQL y calcular `diasHabilesPeriodo` / `diasCalendarioPeriodo`.
+3. **Eslabón 3 — Persistencia y Consultas PostgreSQL (`dashboardEjecutivoController.js`, sin esquema hardcodeado):**
+   - Todas las consultas (`tpry_proyecto`, `tedp_reporte_avance`, `tits_informe_termino`, `tedp_estado_pago`, `tedp_factura_dte`, `tits_costo_operacional`, `tmnt_ot*`) construyen predicados dinámicos según los extremos presentes (`>= $desde` y/o `<= $hasta`, o sin acotamiento cuando `todo === 'true'`), usando `AT TIME ZONE 'America/Santiago'` en columnas timestamp y sin prefijos de esquema.
+4. **Eslabón 4 — Visualización Interna en Consola Web (`Dashboard.vue`):**
+   - `periodoInfo` refleja con exactitud el rango abierto, cerrado o `Histórico Completo` devuelto por el backend, manteniendo consistentes los 5 KPIs, gráficos Highcharts 12 y tablas drill-down.
+5. **Eslabón 5 — Salida Excel BI (`GET /api/operaciones/dashboard/exportar-bi-excel`):**
+   - Cuando `alcance = 'periodo'`, respeta los mismos parámetros de rango abierto/autoinvertido (`desde`, `hasta`, `todo`), manteniendo coherencia matemática entre lo visualizado en pantalla y el libro `.xlsx` exportado.

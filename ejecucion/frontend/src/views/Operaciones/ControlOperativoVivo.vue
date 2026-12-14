@@ -1,7 +1,7 @@
 <template>
   <div class="space-y-1.5 text-left animate-fadeIn">
-    <!-- BARRA SUPERIOR INTEGRADA EN UNA SOLA FILA COMPACTA: TÍTULO + CHIPS DE ESTADO + FECHA + CAMPANA -->
-    <div class="bg-[#0a0f1e] px-2.5 py-1 rounded-xl border border-white/10 flex flex-wrap xl:flex-nowrap items-center justify-between gap-1.5 shadow-lg">
+    <!-- BARRA SUPERIOR INTEGRADA EN UNA SOLA FILA COMPACTA: TÍTULO + CHIPS DE ESTADO + FECHA + CAMPANA + BUSCADOR -->
+    <div class="bg-[#0a0f1e] px-2.5 py-1 rounded-xl border border-white/10 flex flex-wrap 2xl:flex-nowrap items-center justify-between gap-1.5 shadow-lg">
       <!-- Título -->
       <div class="flex items-center gap-1.5 shrink-0 whitespace-nowrap">
         <span class="text-[11px] font-black text-white uppercase tracking-wider font-mono">📡 Control Operativo en Vivo</span>
@@ -205,27 +205,31 @@
           </div>
         </div>
       </div>
-    </div>
 
-    <!-- BUSCADOR RÁPIDO & FILTROS DE EXCEPCIÓN (COMPACTO) -->
-    <div class="bg-[#0b1120] border border-white/10 rounded-xl px-3 py-1.5 flex flex-wrap items-center justify-between gap-2 shadow-sm">
-      <div class="flex items-center gap-2 flex-1 max-w-md">
-        <span class="text-slate-400 text-xs">🔍</span>
-        <input 
-          v-model="busquedaTexto" 
-          type="text" 
-          placeholder="Filtrar por OT, Cliente, Grúa, Operador u Obra..." 
-          class="w-full bg-[#070b14] border border-white/10 rounded-lg px-2.5 py-1 text-xs text-white placeholder-slate-500 outline-none focus:border-blue-500 font-sans"
+      <!-- Buscador estándar PMO -->
+      <div class="relative w-full sm:w-72 ml-auto shrink-0">
+        <span class="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none text-xs">🔍</span>
+        <input
+          v-model="busquedaTexto"
+          type="text"
+          placeholder="Filtrar por OT, Cliente, Grúa, Operador u Obra..."
+          @keydown.esc="busquedaTexto = ''"
+          class="w-full bg-[#070b14] border border-white/10 rounded-lg pl-8 pr-7 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-blue-500"
         />
-        <button 
-          v-if="busquedaTexto" 
-          @click="busquedaTexto = ''" 
-          class="text-slate-400 hover:text-white text-xs px-1 cursor-pointer"
+        <button
+          v-if="busquedaTexto"
+          type="button"
+          @click="busquedaTexto = ''"
+          class="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white text-xs cursor-pointer"
+          title="Limpiar búsqueda"
         >
           ✕
         </button>
       </div>
+    </div>
 
+    <!-- RESUMEN DE FILTRADO (COMPACTO) -->
+    <div class="bg-[#0b1120] border border-white/10 rounded-xl px-3 py-1 flex flex-wrap items-center justify-end gap-2 shadow-sm">
       <div class="flex items-center gap-3 text-xs">
         <span class="text-slate-400 font-mono text-[11px]">
           Mostrando: <strong class="text-white">{{ serviciosFiltrados.length }}</strong> de {{ servicios.length }} servicios

@@ -1019,7 +1019,7 @@
             </button>
           </div>
           
-          <div class="flex flex-wrap items-center gap-2 w-full md:w-auto">
+          <div class="flex flex-wrap items-center gap-2 w-full md:w-auto ml-auto">
             <!-- Filtro de estado rápido -->
             <div class="flex items-center bg-[#070b14] p-0.5 rounded-lg border border-white/10 text-[11px]">
               <button 
@@ -1059,12 +1059,25 @@
             </div>
 
             <!-- Buscador omnibox -->
-            <input 
-              v-model="filtroReportsPMO" 
-              type="text" 
-              placeholder="Buscar por OT, cliente, grúa, operador..." 
-              class="bg-[#070b14] border border-white/10 rounded-lg px-3 py-1.5 text-xs text-white placeholder-slate-500 w-full md:w-64 focus:outline-none focus:border-blue-500 transition-colors"
-            />
+            <div class="relative w-full sm:w-72 ml-auto">
+              <span class="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none text-xs">🔍</span>
+              <input
+                v-model="filtroReportsPMO"
+                type="text"
+                placeholder="Buscar por OT, cliente, grúa, operador..."
+                @keydown.esc="filtroReportsPMO = ''"
+                class="w-full bg-[#070b14] border border-white/10 rounded-lg pl-8 pr-7 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-blue-500"
+              />
+              <button
+                v-if="filtroReportsPMO"
+                type="button"
+                @click="filtroReportsPMO = ''"
+                class="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white text-xs cursor-pointer"
+                title="Limpiar búsqueda"
+              >
+                ✕
+              </button>
+            </div>
           </div>
         </div>
 
@@ -1259,7 +1272,7 @@
 
       <!-- Sub-vista 2: Informes de Término (ITS) -->
       <div v-else-if="pmoVistaSecundaria === 'pendientes_its'" class="bg-[#0f1629] border border-white/5 rounded-xl overflow-hidden shadow-xl">
-        <div class="p-3 border-b border-white/5 flex flex-col md:flex-row items-center justify-between gap-3 bg-[#0a0f1e]/60">
+        <div class="p-3 border-b border-white/5 flex flex-wrap items-center justify-between gap-3 bg-[#0a0f1e]/60">
           <div class="flex items-center gap-2">
             <span class="text-xs font-black uppercase text-white tracking-wider">Informes de Término de Servicio (ITS) & Circuito de Aprobación</span>
             <span class="text-[10px] text-slate-400 bg-white/5 px-2 py-0.5 rounded border border-white/5 font-mono">
@@ -1267,12 +1280,25 @@
             </span>
           </div>
           
-          <input 
-            v-model="filtroItsPMO" 
-            type="text" 
-            placeholder="Buscar por OT, cliente, faena, folio ITS..." 
-            class="bg-[#070b14] border border-white/10 rounded-lg px-3 py-1.5 text-xs text-white placeholder-slate-500 w-full md:w-80 focus:outline-none focus:border-blue-500 transition-colors"
-          />
+          <div class="relative w-full sm:w-72 ml-auto">
+            <span class="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none text-xs">🔍</span>
+            <input
+              v-model="filtroItsPMO"
+              type="text"
+              placeholder="Buscar por OT, cliente, faena, folio ITS..."
+              @keydown.esc="filtroItsPMO = ''"
+              class="w-full bg-[#070b14] border border-white/10 rounded-lg pl-8 pr-7 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-blue-500"
+            />
+            <button
+              v-if="filtroItsPMO"
+              type="button"
+              @click="filtroItsPMO = ''"
+              class="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white text-xs cursor-pointer"
+              title="Limpiar búsqueda"
+            >
+              ✕
+            </button>
+          </div>
         </div>
 
         <div class="overflow-x-auto max-h-[calc(100vh-320px)]">
@@ -1397,48 +1423,47 @@
 
       <!-- Sub-vista 3: Pipeline EDP & Facturación -->
       <div v-else-if="pmoVistaSecundaria === 'pendientes_edp'" class="bg-[#0f1629] border border-white/5 rounded-xl overflow-hidden shadow-xl">
-        <div class="px-3 py-2 border-b border-white/5 bg-[#0a0f1e]/60 space-y-1.5">
+        <div class="px-3 py-2 border-b border-white/5 bg-[#0a0f1e]/60 space-y-2">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div class="flex items-center gap-2">
               <span class="text-xs font-black uppercase text-white tracking-wider">Pipeline de Estados de Pago (EDP) & Emisión DTE</span>
               <span class="text-[10px] text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20 font-mono">
                 Mostrando {{ pipelineEdpFiltradas.length }} de {{ (datosAnalistaPMO.ots_liquidacion || []).length }} servicios
               </span>
+              <button
+                v-if="busquedaEdpPMO || filtroClienteEdpPMO || filtroEstadoEdpPMO !== 'TODOS'"
+                type="button"
+                @click="limpiarFiltrosEdpPMO"
+                class="px-2 py-0.5 rounded bg-red-500/20 hover:bg-red-500 text-red-300 hover:text-white font-bold text-[10px] uppercase tracking-wider transition-colors cursor-pointer"
+              >
+                ✕ Limpiar filtros
+              </button>
             </div>
 
-            <button
-              v-if="busquedaEdpPMO || filtroClienteEdpPMO || filtroEstadoEdpPMO !== 'TODOS'"
-              type="button"
-              @click="limpiarFiltrosEdpPMO"
-              class="px-2 py-0.5 rounded bg-red-500/20 hover:bg-red-500 text-red-300 hover:text-white font-bold text-[10px] uppercase tracking-wider transition-colors cursor-pointer"
-            >
-              ✕ Limpiar filtros
-            </button>
-          </div>
-
-          <!-- Filtros estándar Kanban para Pipeline EDP -->
-          <div class="grid grid-cols-1 md:grid-cols-12 gap-2">
-            <div class="md:col-span-6 relative flex items-center">
-              <span class="absolute left-2.5 text-slate-400 pointer-events-none text-xs">🔍</span>
+            <div class="relative w-full sm:w-72 ml-auto">
+              <span class="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none text-xs">🔍</span>
               <input
                 v-model="busquedaEdpPMO"
                 type="text"
                 placeholder="Buscar por OT, Cliente, Obra, Folio ITS, OC o Factura..."
                 @keydown.esc="busquedaEdpPMO = ''"
-                class="w-full bg-[#060a12] border border-white/10 rounded-lg pl-8 pr-8 py-1 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500 transition-colors"
+                class="w-full bg-[#070b14] border border-white/10 rounded-lg pl-8 pr-7 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-blue-500"
               />
               <button
                 v-if="busquedaEdpPMO"
                 type="button"
                 @click="busquedaEdpPMO = ''"
-                class="absolute right-2 text-slate-400 hover:text-white text-xs cursor-pointer"
+                class="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white text-xs cursor-pointer"
                 title="Limpiar búsqueda"
               >
                 ✕
               </button>
             </div>
+          </div>
 
-            <div class="md:col-span-3 flex items-center gap-1.5 bg-[#060a12] px-2.5 py-1 rounded-lg border border-white/10">
+          <!-- Filtros estándar Kanban para Pipeline EDP -->
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-2">
+            <div class="flex items-center gap-1.5 bg-[#060a12] px-2.5 py-1 rounded-lg border border-white/10">
               <span class="text-xs">🏢</span>
               <select v-model="filtroClienteEdpPMO" class="w-full bg-[#060a12] text-xs text-white focus:outline-none cursor-pointer">
                 <option value="">Cliente: Todos</option>
@@ -1446,7 +1471,7 @@
               </select>
             </div>
 
-            <div class="md:col-span-3 flex items-center gap-1.5 bg-[#060a12] px-2.5 py-1 rounded-lg border border-white/10">
+            <div class="flex items-center gap-1.5 bg-[#060a12] px-2.5 py-1 rounded-lg border border-white/10">
               <span class="text-xs">🚦</span>
               <select v-model="filtroEstadoEdpPMO" class="w-full bg-[#060a12] text-xs text-white focus:outline-none cursor-pointer">
                 <option value="TODOS">Estado Semáforo: Todos</option>
@@ -5091,8 +5116,12 @@ const coincideFiltrosKanbanPro = (p) => {
 
   // 2. Filtro por Fecha (Ejecución o Venta)
   if (fechaDesdeKanbanPro.value || fechaHastaKanbanPro.value) {
-    const desde = fechaDesdeKanbanPro.value || '0000-01-01'
-    const hasta = fechaHastaKanbanPro.value || '9999-12-31'
+    const rawDesde = fechaDesdeKanbanPro.value || '0000-01-01'
+    const rawHasta = fechaHastaKanbanPro.value || '9999-12-31'
+    const [desde, hasta] =
+      fechaDesdeKanbanPro.value && fechaHastaKanbanPro.value && rawDesde > rawHasta
+        ? [rawHasta, rawDesde]
+        : [rawDesde, rawHasta]
     if (tipoFechaKanbanPro.value === 'VENTA') {
       if (!ficha.fechaVentaIso) return false
       if (ficha.fechaVentaIso < desde || ficha.fechaVentaIso > hasta) return false

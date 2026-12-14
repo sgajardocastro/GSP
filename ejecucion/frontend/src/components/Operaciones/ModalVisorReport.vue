@@ -3435,7 +3435,10 @@ const onPinPaste = (event) => {
 }
 
 const ejecutarValidacionConPin = async () => {
-  if (!reportLocal.value?.id_reporte_avance) return
+  if (!reportLocal.value?.id_reporte_avance) {
+    errorPin.value = 'Este día aún es un borrador sin registro físico en base de datos. Debe regularizarlo o crear la jornada antes de validar con PIN FES.'
+    return
+  }
   if (pinCompleto.value.length !== 4) {
     errorPin.value = 'El PIN debe contener exactamente 4 dígitos numéricos.'
     return

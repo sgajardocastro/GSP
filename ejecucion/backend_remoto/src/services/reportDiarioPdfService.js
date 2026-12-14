@@ -832,22 +832,7 @@ function buildReportDiarioHtml(data) {
       </tbody>
     </table>
 
-    <!-- 4.B CONTROL METROLÓGICO DE FLOTA (CHASIS VS. SUPERESTRUCTURA) -->
-    <div class="section-header">3.B. Control Metrológico de Flota (Chasis vs. Superestructura)</div>
-    <table class="grid-table">
-      <tr>
-        <td class="lbl">Horómetro de Chasis:</td>
-        <td class="val font-mono">${horoIni} &rarr; ${horoFin} <span style="color:#475569;">(${deltaHoro !== '---' ? `&Delta; ${deltaHoro} hrs` : 'Sin &Delta;'})</span></td>
-        <td class="lbl">Odómetro de Chasis:</td>
-        <td class="val font-mono">${odoIni} &rarr; ${odoFin} km <span style="color:#475569;">(${deltaOdo !== '---' ? `&Delta; ${deltaOdo} km` : 'Sin &Delta;'})</span></td>
-      </tr>
-      <tr>
-        <td class="lbl">Horómetro de Superestructura:</td>
-        <td class="val font-mono" colspan="3">${horoSuperIni} &rarr; ${horoSuperFin} <span style="color:#475569;">(${deltaHoroSuper !== '---' ? `&Delta; ${deltaHoroSuper} hrs` : 'Sin &Delta;'})</span></td>
-      </tr>
-    </table>
-
-    <!-- 5. MANIOBRA Y OBSERVACIONES -->
+    <!-- 5. MANIOBRA Y OBSERVACIONES (DEV-08: Se omite sección metrológica de horómetros/odómetros en PDF cliente) -->
     <div class="section-header">4. Detalle de Maniobras de Izaje & Observaciones</div>
     <div class="obs-box">
       <strong>Maniobras Realizadas en Faena:</strong><br>

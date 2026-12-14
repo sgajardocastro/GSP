@@ -246,9 +246,19 @@ module.exports = {
 
       let codi_proyecto = req.body.codi_proyecto || existing.codi_proyecto;
       const isFormalCode = codi_proyecto && /^(GSP|BMQ|LDS|RYL|PRY|INT)-\d{4}(?:-\d+)?-\d{3,5}$/.test(codi_proyecto);
-      if (!isFormalCode) {
+      const id_cliente = req.body.id_empresa_cliente || existing.id_empresa_cliente || null;
+      const cambioEmpresaEmisora =
+        req.body.id_empresa !== undefined &&
+        req.body.id_empresa !== null &&
+        req.body.id_empresa !== '' &&
+        Number(req.body.id_empresa) !== Number(existing.id_empresa) &&
+        Number(existing.id_proyecto_estado || 1) <= 2 &&
+        !String(existing.codi_proyecto || '').startsWith('INT-');
+
+      if (cambioEmpresaEmisora) {
+        codi_proyecto = await proyecto.generarCodigoTransaccional(Number(req.body.id_empresa), id_cliente);
+      } else if (!isFormalCode) {
         const id_empresa = req.body.id_empresa || existing.id_empresa || req.user?.id_empresa;
-        const id_cliente = req.body.id_empresa_cliente || existing.id_empresa_cliente || null;
         if (id_empresa) {
           codi_proyecto = await proyecto.generarCodigoTransaccional(id_empresa, id_cliente);
         }
@@ -262,6 +272,31 @@ module.exports = {
         id_user_creacion: req.body.id_usuario_creacion ?? req.body.id_user_creacion ?? null,
         id_user_modificacion: req.body.id_user_modificacion ?? req.user?.id_user ?? null,
       };
+      if (cambioEmpresaEmisora && payload.json_field) {
+        const jfObj = typeof payload.json_field === 'string'
+          ? (() => { try { return JSON.parse(payload.json_field); } catch (_) { return null; } })()
+          : payload.json_field;
+        if (jfObj && jfObj.crm_v1 && typeof jfObj.crm_v1 === 'object') {
+          const histPrev = Array.isArray(jfObj.crm_v1.historial_codigos_empresa)
+            ? jfObj.crm_v1.historial_codigos_empresa
+            : (Array.isArray(existing.json_field?.crm_v1?.historial_codigos_empresa) ? existing.json_field.crm_v1.historial_codigos_empresa : []);
+          payload.json_field = {
+            ...jfObj,
+            crm_v1: {
+              ...jfObj.crm_v1,
+              historial_codigos_empresa: [
+                ...histPrev,
+                {
+                  codigo_anterior: existing.codi_proyecto,
+                  id_empresa_anterior: existing.id_empresa,
+                  id_empresa_nueva: Number(req.body.id_empresa),
+                  fecha: new Date().toISOString()
+                }
+              ]
+            }
+          };
+        }
+      }
       if (!puedeVerComentarioInterno) {
         delete payload.comentario_interno_comercial;
       }
@@ -534,6 +569,7 @@ module.exports = {
           ejecucion_v1: {
             ...(existingJson.ejecucion_v1 || {}),
             ...(payload?.json_field?.ejecucion_v1 || {}),
+            subtab_activa: 'validacion',
             regimen_operacional: '',
             regimen_operacional_confirmado: false
           }

@@ -4150,8 +4150,16 @@ const reportDiarioController = {
             );
             if (relCheck.rows.length === 0) {
               await db.query(
-                `INSERT INTO tpry_rel_equipo (id_proyecto, id_equipo, activo, estado_real, fecha_registro)
-                 VALUES ($1, $2, true, 'CONFIRMADO', CURRENT_TIMESTAMP)`,
+                `INSERT INTO tpry_rel_equipo (id_proyecto, id_equipo, fecha_plan_ini, fecha_plan_fin, estado_real, activo)
+                 SELECT
+                   p.id_proyecto,
+                   $2,
+                   COALESCE(p.fecha_plan_ini, CURRENT_TIMESTAMP),
+                   COALESCE(p.fecha_plan_fin, CURRENT_TIMESTAMP + INTERVAL '10 hours'),
+                   'CONFIRMADO',
+                   true
+                 FROM tpry_proyecto p
+                 WHERE p.id_proyecto = $1`,
                 [rep.id_proyecto, nuevoIdEquipo]
               );
             }
@@ -6111,10 +6119,19 @@ const reportDiarioController = {
           [id_proyecto, finalEqId]
         );
         if (linkCheck.rows.length === 0) {
+          const fechaPlanRef = `${fecha_reporte || new Date().toISOString().slice(0, 10)} 08:00:00`;
           await db.query(
-            `INSERT INTO tpry_rel_equipo (id_proyecto, id_equipo, activo, estado_real, fecha_registro)
-             VALUES ($1, $2, true, 'CONFIRMADO', CURRENT_TIMESTAMP)`,
-            [id_proyecto, finalEqId]
+            `INSERT INTO tpry_rel_equipo (id_proyecto, id_equipo, fecha_plan_ini, fecha_plan_fin, estado_real, activo)
+             SELECT
+               p.id_proyecto,
+               $2,
+               COALESCE(p.fecha_plan_ini, $3::timestamp),
+               COALESCE(p.fecha_plan_fin, $3::timestamp + INTERVAL '10 hours'),
+               'CONFIRMADO',
+               true
+             FROM tpry_proyecto p
+             WHERE p.id_proyecto = $1`,
+            [id_proyecto, finalEqId, fechaPlanRef]
           );
         }
       }
@@ -6123,23 +6140,62 @@ const reportDiarioController = {
         SELECT u.id_user FROM tpry_rel_persona rp
         JOIN tsec_users u ON rp.id_user = u.id_user
         WHERE rp.id_proyecto = $1 AND UPPER(rp.rol_asignado) LIKE '%RIGGER%'
+          AND COALESCE(rp.activo, true) = true
           AND COALESCE(rp.estado_real, 'PROGRAMADO') NOT IN ('CANCELADO', 'REEMPLAZADO')
         ORDER BY rp.id_rel_persona DESC
         LIMIT 1
       `, [id_proyecto]);
       const finalRiggerId = rigRes.rows[0]?.id_user || null;
 
-      let finalOpId = parseInt(id_user_operador, 10) || null;
-      if (!finalOpId) {
+      // DEV-04: Resolución robusta de id_user_operador (acepta 'SIN_OPERADOR', Especialista Terreno, Chofer o NULL legítimo en Valor Fijo)
+      const opRaw = id_user_operador !== undefined && id_user_operador !== null ? String(id_user_operador).trim() : '';
+      const esSinOperadorExplicito = opRaw.toUpperCase() === 'SIN_OPERADOR';
+      let finalOpId = (!esSinOperadorExplicito && opRaw !== '') ? (parseInt(opRaw, 10) || null) : null;
+      if (!finalOpId && !esSinOperadorExplicito) {
         const uRes = await db.query(`
-          SELECT u.id_user FROM tpry_rel_persona rp 
-          JOIN tsec_users u ON rp.id_user = u.id_user 
-          WHERE rp.id_proyecto = $1 AND (UPPER(rp.rol_asignado) LIKE '%OPERADOR%' OR UPPER(rp.rol_asignado) LIKE '%CHOFER%')
+          SELECT u.id_user
+          FROM tpry_rel_persona rp
+          JOIN tsec_users u ON rp.id_user = u.id_user
+          WHERE rp.id_proyecto = $1
+            AND COALESCE(rp.activo, true) = true
             AND COALESCE(rp.estado_real, 'PROGRAMADO') NOT IN ('CANCELADO', 'REEMPLAZADO')
-          ORDER BY rp.id_rel_persona DESC
+            AND UPPER(COALESCE(rp.rol_asignado, '')) NOT LIKE '%RIGGER%'
+          ORDER BY
+            CASE
+              WHEN UPPER(COALESCE(rp.rol_asignado, '')) LIKE '%OPERADOR%' THEN 0
+              WHEN UPPER(COALESCE(rp.rol_asignado, '')) LIKE '%CHOFER%'
+                OR UPPER(COALESCE(rp.rol_asignado, '')) LIKE '%CONDUCTOR%' THEN 1
+              WHEN UPPER(COALESCE(rp.rol_asignado, '')) LIKE '%ESPECIALISTA%' THEN 2
+              ELSE 3
+            END ASC,
+            rp.id_rel_persona DESC
           LIMIT 1
         `, [id_proyecto]);
-        finalOpId = uRes.rows[0]?.id_user || finalRiggerId || null;
+        finalOpId = uRes.rows[0]?.id_user || null;
+
+        if (!finalOpId) {
+          const despOpRes = await db.query(`
+            SELECT id_user_chofer
+            FROM tequ_log_desplazamiento
+            WHERE id_proyecto = $1 AND id_user_chofer IS NOT NULL
+            ORDER BY id_desplazamiento DESC
+            LIMIT 1
+          `, [id_proyecto]);
+          finalOpId = despOpRes.rows[0]?.id_user_chofer || null;
+        }
+
+        if (!finalOpId) {
+          const prevOpRes = await db.query(`
+            SELECT id_user_operador
+            FROM tedp_reporte_avance
+            WHERE id_proyecto = $1
+              AND id_user_operador IS NOT NULL
+              AND COALESCE(anulado, false) = false
+            ORDER BY id_reporte_avance DESC
+            LIMIT 1
+          `, [id_proyecto]);
+          finalOpId = prevOpRes.rows[0]?.id_user_operador || finalRiggerId || null;
+        }
       }
 
       // Determinar correlativo
@@ -6311,12 +6367,12 @@ const reportDiarioController = {
             horometro_termino = COALESCE($9, horometro_termino),
             odometro_inicio = COALESCE($10, odometro_inicio),
             odometro_termino = COALESCE($11, odometro_termino),
-            horometro_superestructura_ini = COALESCE($23, horometro_superestructura_ini),
-            horometro_superestructura_fin = COALESCE($24, horometro_superestructura_fin),
-            folio_fisico = CASE WHEN $25::boolean THEN $26 ELSE folio_fisico END,
-            fecha_reporte = COALESCE($27::date, fecha_reporte),
-            fecha_inicio_servicio = COALESCE($28::timestamptz, fecha_inicio_servicio),
-            fecha_termino_servicio = COALESCE($29::timestamptz, fecha_termino_servicio),
+            horometro_superestructura_ini = COALESCE($22, horometro_superestructura_ini),
+            horometro_superestructura_fin = COALESCE($23, horometro_superestructura_fin),
+            folio_fisico = CASE WHEN $24::boolean THEN $25 ELSE folio_fisico END,
+            fecha_reporte = COALESCE($26::date, fecha_reporte),
+            fecha_inicio_servicio = COALESCE($27::timestamptz, fecha_inicio_servicio),
+            fecha_termino_servicio = COALESCE($28::timestamptz, fecha_termino_servicio),
             cliente_nombre = COALESCE($12, cliente_nombre),
             cliente_cargo = COALESCE($13, cliente_cargo),
             observacion_trabajo = COALESCE($14, observacion_trabajo),
@@ -6352,7 +6408,6 @@ const reportDiarioController = {
           minimas,
           unidadRegularizacion,
           repExistente.id_reporte_avance,
-          Boolean(idDocFinal),
           horoSuperIniReg,
           tieneTerminoReal ? horoSuperFinReg : null,
           folioNormReg.provided,

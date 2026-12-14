@@ -156,6 +156,14 @@
               @change="onChangeFechaGlobal"
               class="bg-slate-900 border border-white/10 rounded px-1.5 py-0.5 text-white font-mono text-[11px] focus:border-amber-400 outline-none"
             />
+            <button
+              v-if="fechaDesdeGlobal || fechaHastaGlobal"
+              @click="aplicarPresetGlobal('TODO_6M')"
+              class="ml-1 px-1.5 py-0.5 rounded bg-rose-500/20 hover:bg-rose-500 text-rose-300 hover:text-white font-mono text-[10px] font-bold cursor-pointer transition-colors"
+              title="Limpiar rango de fechas"
+            >
+              ✕
+            </button>
           </div>
 
           <div class="flex items-center gap-1.5 bg-[#070b14] px-2.5 py-1 rounded-lg border border-white/10 text-xs">
@@ -414,6 +422,17 @@
           />
         </div>
 
+        <select
+          v-model="filtroVendedorContabilidad"
+          class="bg-[#070b14] border border-white/10 rounded-lg px-2.5 py-1.5 text-xs text-indigo-300 font-semibold focus:outline-none focus:border-indigo-500 cursor-pointer"
+          title="Filtrar por Ejecutivo Comercial"
+        >
+          <option value="TODOS">👤 Todos los Ejecutivos</option>
+          <option v-for="v in listaVendedoresContabilidad" :key="v" :value="v">
+            {{ v }}
+          </option>
+        </select>
+
         <button
           v-if="submenuActivo === 'operadores'"
           @click="exportarExcelFormatoOmarRRHH"
@@ -498,6 +517,7 @@
                     </div>
                     <div class="font-bold text-white mt-0.5 truncate max-w-xs">{{ p.cliente_nombre }}</div>
                     <div class="text-[11px] text-slate-400 truncate max-w-xs">{{ p.obra_nombre }}</div>
+                    <div class="text-[10px] text-indigo-300 font-mono mt-0.5 truncate max-w-xs">👤 {{ p.vendedor_nombre || 'Sin Ejecutivo' }}</div>
                   </div>
 
                   <!-- MINI-GRÁFICO DE LAS 5 BARRAS VERTICALES DEL PROCESO -->
@@ -1090,17 +1110,19 @@
             <input
               v-model="fechaDesdePersonal"
               type="date"
+              @change="onChangeFechaPersonal"
               class="bg-slate-900 border border-white/10 rounded px-1.5 py-0.5 text-white font-mono text-[11px] focus:border-cyan-400 outline-none"
             />
             <span class="text-[10px] font-mono text-cyan-300 uppercase font-bold ml-1">Hasta:</span>
             <input
               v-model="fechaHastaPersonal"
               type="date"
+              @change="onChangeFechaPersonal"
               class="bg-slate-900 border border-white/10 rounded px-1.5 py-0.5 text-white font-mono text-[11px] focus:border-cyan-400 outline-none"
             />
             <button
               v-if="fechaDesdePersonal || fechaHastaPersonal"
-              @click="fechaDesdePersonal = ''; fechaHastaPersonal = ''"
+              @click="limpiarFechasPersonal()"
               class="ml-1 px-1.5 py-0.5 rounded bg-rose-500/20 hover:bg-rose-500 text-rose-300 hover:text-white font-mono text-[10px] font-bold cursor-pointer transition-colors"
               title="Limpiar rango de fechas"
             >
@@ -1228,7 +1250,10 @@
               <td class="py-2.5 px-2.5 font-mono text-[11px] text-slate-300">{{ d.vehiculo }}</td>
               <td class="py-2.5 px-2.5 font-mono font-bold text-cyan-300">{{ d.patente || d.equipo_patente }}</td>
               <td class="py-2.5 px-2.5 text-right font-mono text-slate-200">{{ fmtCLP(d.valor_hora_operador) }}</td>
-              <td class="py-2.5 px-3 text-slate-200 truncate max-w-[180px]" :title="d.cliente_nombre">{{ d.cliente_nombre }}</td>
+              <td class="py-2.5 px-3 max-w-[180px]">
+                <div class="text-slate-200 truncate" :title="d.cliente_nombre">{{ d.cliente_nombre }}</div>
+                <div v-if="d.vendedor_nombre" class="text-[10px] text-indigo-300/80 font-mono truncate">👤 {{ d.vendedor_nombre }}</div>
+              </td>
               <td class="py-2.5 px-2.5 text-center font-mono">
                 <button
                   @click="abrirPdfReportIndividual(d.id_reporte)"
@@ -2654,6 +2679,7 @@ const submenuActivo = ref('procesos'); // 'procesos' | 'operadores' | 'equipos' 
 const filtroEstadoDoc = ref('TODOS');
 const filtroBandejaContable = ref('SOLO_TRABAJO'); // 'SOLO_TRABAJO' (por defecto) | 'TODAS'
 const busquedaTexto = ref('');
+const filtroVendedorContabilidad = ref('TODOS');
 const vistaPersonal = ref('detalle');
 const trabajadorFiltro = ref('TODOS');
 const fechaDesdePersonal = ref('');
@@ -2920,13 +2946,22 @@ const labelMesActivo = computed(() => {
   return found ? found.label : mesFiltroActivo.value;
 });
 
-// Procesos filtrados por periodo (mes) y buscador
+const listaVendedoresContabilidad = computed(() => {
+  const set = new Set();
+  for (const p of procesosRaw.value) {
+    const nom = (p.vendedor_nombre || '').trim();
+    if (nom) set.add(nom);
+  }
+  return Array.from(set).sort((a, b) => a.localeCompare(b, 'es'));
+});
+
+// Procesos filtrados por vendedor y buscador (el rango/periodo ya viene filtrado desde BD)
 const procesosFiltradosPeriodo = computed(() => {
   const q = busquedaTexto.value.trim().toLowerCase();
   return procesosRaw.value.filter(p => {
-    if (mesFiltroActivo.value !== 'ALL_6M') {
-      const mKey = extraerMesKey(p.fecha_inicio || p.fecha_creacion);
-      if (mKey !== mesFiltroActivo.value) return false;
+    if (filtroVendedorContabilidad.value !== 'TODOS') {
+      const vend = (p.vendedor_nombre || '').trim();
+      if (vend !== filtroVendedorContabilidad.value) return false;
     }
     if (q) {
       const match =
@@ -2935,7 +2970,8 @@ const procesosFiltradosPeriodo = computed(() => {
         (p.obra_nombre || '').toLowerCase().includes(q) ||
         (p.numero_oc || '').toLowerCase().includes(q) ||
         (p.factura_numero || '').toLowerCase().includes(q) ||
-        (p.folio_its || '').toLowerCase().includes(q);
+        (p.folio_its || '').toLowerCase().includes(q) ||
+        (p.vendedor_nombre || '').toLowerCase().includes(q);
       if (!match) return false;
     }
     return true;
@@ -3025,8 +3061,10 @@ const kpisCalculados = computed(() => {
     const montoCompP = p.monto_comprometido_periodo !== undefined
       ? Number(p.monto_comprometido_periodo || 0)
       : Number(p.monto_comprometido || 0);
-    comp += montoCompP;
-    if (p.es_del_periodo_comercial !== false) compOts += 1;
+    if (p.es_del_periodo_comercial !== false) {
+      comp += montoCompP;
+      compOts += 1;
+    }
     dev += Number(p.monto_devengado_reports || 0);
     reps += Number(p.total_reports || 0);
     hrs += Number(p.horas_facturables || 0);
@@ -3156,6 +3194,7 @@ function onClickGrupoGrafico(grupo) {
   if (dimensionGrafico.value === '6meses' && grupo.key) {
     mesFiltroActivo.value = grupo.key;
     dimensionGrafico.value = 'semanal';
+    onSelectMesFiltro();
   }
 }
 
@@ -4807,12 +4846,21 @@ function aplicarPresetGlobal(id) {
     fechaDesdeGlobal.value = '';
     fechaHastaGlobal.value = '';
   }
+  fechaDesdePersonal.value = fechaDesdeGlobal.value;
+  fechaHastaPersonal.value = fechaHastaGlobal.value;
   cargarDatos();
 }
 
 function onChangeFechaGlobal() {
-  presetFechaGlobal.value = 'CUSTOM';
+  if (fechaDesdeGlobal.value && fechaHastaGlobal.value && fechaDesdeGlobal.value > fechaHastaGlobal.value) {
+    const tmp = fechaDesdeGlobal.value;
+    fechaDesdeGlobal.value = fechaHastaGlobal.value;
+    fechaHastaGlobal.value = tmp;
+  }
+  presetFechaGlobal.value = (!fechaDesdeGlobal.value && !fechaHastaGlobal.value) ? 'TODO_6M' : 'CUSTOM';
   mesFiltroActivo.value = 'ALL_6M';
+  fechaDesdePersonal.value = fechaDesdeGlobal.value;
+  fechaHastaPersonal.value = fechaHastaGlobal.value;
   cargarDatos();
 }
 
@@ -4831,7 +4879,28 @@ function onSelectMesFiltro() {
       presetFechaGlobal.value = 'CUSTOM';
     }
   }
+  fechaDesdePersonal.value = fechaDesdeGlobal.value;
+  fechaHastaPersonal.value = fechaHastaGlobal.value;
   cargarDatos();
+}
+
+function onChangeFechaPersonal() {
+  if (fechaDesdePersonal.value && fechaHastaPersonal.value && fechaDesdePersonal.value > fechaHastaPersonal.value) {
+    const tmp = fechaDesdePersonal.value;
+    fechaDesdePersonal.value = fechaHastaPersonal.value;
+    fechaHastaPersonal.value = tmp;
+  }
+  fechaDesdeGlobal.value = fechaDesdePersonal.value;
+  fechaHastaGlobal.value = fechaHastaPersonal.value;
+  presetFechaGlobal.value = (!fechaDesdePersonal.value && !fechaHastaPersonal.value) ? 'TODO_6M' : 'CUSTOM';
+  mesFiltroActivo.value = 'ALL_6M';
+  cargarDatos();
+}
+
+function limpiarFechasPersonal() {
+  fechaDesdePersonal.value = '';
+  fechaHastaPersonal.value = '';
+  aplicarPresetGlobal('TODO_6M');
 }
 
 async function cargarDatos() {

@@ -36,6 +36,37 @@ function esUsuarioSoloAdmin(authUser) {
   return false;
 }
 
+const bcrypt = require('bcryptjs');
+
+async function verificarPinFesContraHash(pinOrHashInput, storedHash) {
+  const input = String(pinOrHashInput || '').trim();
+  const stored = String(storedHash || '').trim();
+  if (!input || !stored) return false;
+
+  const esPinCrudo4 = /^\d{4}$/.test(input);
+  const inputSha256 = esPinCrudo4
+    ? crypto.createHash('sha256').update(input).digest('hex')
+    : input.toLowerCase();
+
+  if (/^[0-9a-f]{64}$/i.test(stored)) {
+    if (!/^[0-9a-f]{64}$/i.test(inputSha256)) return false;
+    const a = Buffer.from(inputSha256.toLowerCase(), 'utf8');
+    const b = Buffer.from(stored.toLowerCase(), 'utf8');
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+  }
+
+  if (/^\$2[aby]\$/i.test(stored)) {
+    return esPinCrudo4 ? bcrypt.compare(input, stored) : false;
+  }
+
+  if (/^\d{4}$/.test(stored)) {
+    const storedSha = crypto.createHash('sha256').update(stored).digest('hex');
+    return input === stored || inputSha256 === storedSha;
+  }
+
+  return input.toLowerCase() === stored.toLowerCase();
+}
+
 /**
  * Detecta si una línea comercial corresponde a un Rigger/Personal fantasma con tarifa <= 0
  */
@@ -5485,22 +5516,25 @@ const itsController = {
         return res.status(401).json({ success: false, code: 'NO_AUTENTICADO', message: 'Usuario ejecutor no encontrado.' });
       }
       const adminRow = userRes.rows[0];
+      const nombreAdminFes = `${adminRow.name_frst || ''} ${adminRow.apellido_pat || ''}`.trim() || adminRow.email || `ID #${authUser.id_user}`;
+      const emailAdminFes = adminRow.email || authUser.email || 'sin correo';
       if (!adminRow.pass_hash_fes) {
         await client.query('ROLLBACK');
         txStarted = false;
         return res.status(400).json({
           success: false,
-          code: 'PIN_NO_ENROLADO',
-          message: 'El Administrador no tiene un PIN FES enrolado en el sistema.'
+          code: 'SIN_PIN_FES',
+          message: `La cuenta activa ${nombreAdminFes} (${emailAdminFes}) no tiene un PIN FES enrolado. Enrole su PIN de 4 dígitos en Mi Perfil / Enrolamiento FES.`
         });
       }
-      if (passFes.toLowerCase() !== String(adminRow.pass_hash_fes).trim().toLowerCase()) {
+      const pinValidoFes = await verificarPinFesContraHash(passFes, adminRow.pass_hash_fes);
+      if (!pinValidoFes) {
         await client.query('ROLLBACK');
         txStarted = false;
         return res.status(401).json({
           success: false,
-          code: 'PIN_FES_INCORRECTO',
-          message: 'PIN de firma FES incorrecto.'
+          code: 'PIN_INVALIDO',
+          message: `PIN de firma FES incorrecto para la sesión activa de ${nombreAdminFes} (${emailAdminFes}). Verifique el PIN enrolado en esta cuenta.`
         });
       }
 

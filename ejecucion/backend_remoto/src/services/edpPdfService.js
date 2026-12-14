@@ -245,10 +245,6 @@ function buildEdpHtml(data) {
         <td class="text-center font-mono">${horaIni} - ${horaFin}</td>
         <td class="text-center font-mono font-bold">${facturables.toFixed(1)} hrs</td>
         <td class="text-center font-mono font-bold text-amber">${st > 0 ? `+${st.toFixed(1)} hrs` : '-'}</td>
-        <td class="font-mono">
-          <div>Chasis: ${rep.horometro_inicio || '0'} &rarr; ${rep.horometro_termino || '0'}</div>
-          ${(rep.horometro_superestructura_ini !== null && rep.horometro_superestructura_ini !== undefined) || (rep.horometro_superestructura_fin !== null && rep.horometro_superestructura_fin !== undefined) ? `<div style="font-size:8px;color:#475569;">Superest.: ${rep.horometro_superestructura_ini ?? '---'} &rarr; ${rep.horometro_superestructura_fin ?? '---'}</div>` : ''}
-        </td>
         <td>${receptor}</td>
       </tr>
     `;

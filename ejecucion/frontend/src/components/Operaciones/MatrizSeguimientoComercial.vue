@@ -34,24 +34,6 @@
           </button>
         </div>
 
-        <!-- Buscador Omnibox -->
-        <div class="relative w-full sm:w-64">
-          <span class="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-500 text-xs">🔍</span>
-          <input
-            v-model="busqueda"
-            type="text"
-            placeholder="Buscar OT, cliente, faena, EDP, DTE..."
-            class="w-full bg-[#070b14] border border-white/10 rounded-lg pl-8 pr-7 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-blue-500"
-          />
-          <button
-            v-if="busqueda"
-            @click="busqueda = ''"
-            class="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white text-xs"
-          >
-            ✕
-          </button>
-        </div>
-
         <!-- Selector Ejecutivo (Solo perfiles globales) -->
         <select
           v-if="puedeVerTodosEjecutivos"
@@ -63,8 +45,8 @@
         </select>
       </div>
 
-      <!-- Rango de Fechas + Toggle Archivados Biblioteca -->
-      <div class="flex flex-wrap items-center gap-2">
+      <!-- Rango de Fechas + Toggle Archivados Biblioteca + Buscador Omnibox -->
+      <div class="flex flex-wrap items-center gap-2 ml-auto">
         <div class="flex items-center bg-[#070b14] p-0.5 rounded-lg border border-white/10 text-[11px]">
           <button
             v-for="p in [
@@ -82,9 +64,18 @@
         </div>
 
         <div class="flex items-center gap-1.5 bg-[#070b14] px-2 py-1 rounded-lg border border-white/10 text-[11px]">
-          <input v-model="fechaDesde" @change="presetFecha = 'CUSTOM'; cargarDatos()" type="date" class="bg-transparent text-white font-mono focus:outline-none" />
+          <input v-model="fechaDesde" @change="onChangeRangoFecha" type="date" class="bg-transparent text-white font-mono focus:outline-none" />
           <span class="text-slate-600">➔</span>
-          <input v-model="fechaHasta" @change="presetFecha = 'CUSTOM'; cargarDatos()" type="date" class="bg-transparent text-white font-mono focus:outline-none" />
+          <input v-model="fechaHasta" @change="onChangeRangoFecha" type="date" class="bg-transparent text-white font-mono focus:outline-none" />
+          <button
+            v-if="fechaDesde || fechaHasta"
+            type="button"
+            @click="aplicarPresetFecha('TODAS')"
+            class="text-slate-400 hover:text-white text-xs px-1 cursor-pointer"
+            title="Limpiar rango de fechas"
+          >
+            ✕
+          </button>
         </div>
 
         <button
@@ -113,6 +104,27 @@
         >
           {{ cargando ? '⏳' : '🔄' }}
         </button>
+
+        <!-- Buscador Omnibox -->
+        <div class="relative w-full sm:w-72 ml-auto">
+          <span class="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none text-xs">🔍</span>
+          <input
+            v-model="busqueda"
+            type="text"
+            placeholder="Buscar OT, cliente, faena, EDP, DTE..."
+            @keydown.esc="busqueda = ''"
+            class="w-full bg-[#070b14] border border-white/10 rounded-lg pl-8 pr-7 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-blue-500"
+          />
+          <button
+            v-if="busqueda"
+            type="button"
+            @click="busqueda = ''"
+            class="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white text-xs cursor-pointer"
+            title="Limpiar búsqueda"
+          >
+            ✕
+          </button>
+        </div>
       </div>
     </div>
 
@@ -941,6 +953,16 @@ const aplicarPresetFecha = (id) => {
   cargarDatos()
 }
 
+const onChangeRangoFecha = () => {
+  presetFecha.value = 'CUSTOM'
+  if (fechaDesde.value && fechaHasta.value && fechaDesde.value > fechaHasta.value) {
+    const tmp = fechaDesde.value
+    fechaDesde.value = fechaHasta.value
+    fechaHasta.value = tmp
+  }
+  cargarDatos()
+}
+
 const listaEjecutivos = computed(() => {
   const set = new Set()
   for (const p of procesosRaw.value) {
@@ -990,7 +1012,7 @@ const cotizacionesBase = computed(() => {
     const st = Number(c.id_proyecto_estado || 0)
     if (![1, 2].includes(st)) return false
     if (puedeVerTodosEjecutivos.value && filtroEjecutivo.value !== 'TODOS' && c.vendedor_nombre !== filtroEjecutivo.value) return false
-    const fRef = c.fecha_inicio || c.fecha_creacion
+    const fRef = String(c.fecha_inicio || c.fecha_creacion || '').slice(0, 10)
     if (fechaDesde.value && fRef && fRef < fechaDesde.value) return false
     if (fechaHasta.value && fRef && fRef > fechaHasta.value) return false
     if (busqueda.value.trim()) {
@@ -1057,7 +1079,7 @@ const kpisO2c = computed(() => {
 
   return {
     enEjecucionCount: enEj.length,
-    enEjecucionNeto: enEj.reduce((a, p) => a + Number(p.monto_comprometido_periodo !== undefined ? p.monto_comprometido_periodo : (p.monto_comprometido || 0)), 0),
+    enEjecucionNeto: enEj.reduce((a, p) => a + Number(p.monto_comprometido || p.monto_comprometido_periodo || 0), 0),
     enEjecucionDevengado: enEj.reduce((a, p) => a + Number(p.monto_devengado_reports || 0), 0),
     sinEdpCount: sinEdp.length,
     sinEdpNeto: sinEdp.reduce((a, p) => a + getMontoReal(p), 0),

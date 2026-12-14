@@ -2086,10 +2086,11 @@
     </Teleport>
 
     <!-- SUBMODAL DEV-17: REVERSIÓN CONTROLADA DE EDP (FES ADMIN) -->
-    <div
-      v-if="modalReversaEdpAbierto"
-      class="fixed inset-0 z-[10060] flex items-center justify-center bg-black/85 backdrop-blur-sm p-4"
-    >
+    <Teleport to="body">
+      <div
+        v-if="modalReversaEdpAbierto"
+        class="fixed inset-0 z-[10060] flex items-center justify-center bg-black/85 backdrop-blur-sm p-4"
+      >
       <div class="bg-[#0b1021] border border-amber-500/50 rounded-2xl w-full max-w-lg overflow-hidden shadow-2xl p-6 space-y-4 text-slate-200 font-mono">
         <div class="flex justify-between items-start border-b border-white/10 pb-3">
           <div class="flex items-center gap-2.5">
@@ -2188,6 +2189,10 @@
           </div>
 
           <div class="space-y-1.5">
+            <div class="text-center text-[11px] text-cyan-300 bg-cyan-950/30 border border-cyan-500/30 rounded-lg px-3 py-1.5 font-sans">
+              Firmando como Administrador: <strong>{{ nombreFirmanteReversaEdp }}</strong>
+              <span v-if="emailFirmanteReversaEdp" class="text-cyan-200/80"> ({{ emailFirmanteReversaEdp }})</span>
+            </div>
             <label class="block text-amber-300 font-bold uppercase tracking-wider text-[10px] text-center">
               PIN FES Administrador (4 dígitos) *
             </label>
@@ -2199,8 +2204,11 @@
                 v-model="pinDigitsReversaEdp[i - 1]"
                 type="password"
                 inputmode="numeric"
+                autocomplete="one-time-code"
                 maxlength="1"
+                @focus="$event.target.select()"
                 @input="onPinReversaEdpInput(i - 1, $event)"
+                @paste.prevent="onPinReversaEdpPaste($event)"
                 @keydown.backspace="onPinReversaEdpBackspace(i - 1, $event)"
                 @keyup.enter="confirmarReversaEdp"
                 class="w-11 h-12 bg-slate-950 border border-amber-500/40 focus:border-amber-400 rounded-lg text-center text-xl font-black text-white outline-none"
@@ -2233,13 +2241,15 @@
           </div>
         </template>
       </div>
-    </div>
+      </div>
+    </Teleport>
 
     <!-- SUBMODAL DEV-17: DESVINCULAR FACTURA DTE EN EDP CERRADO (FES ADMIN) -->
-    <div
-      v-if="modalDesvinculoDteAbierto"
-      class="fixed inset-0 z-[10070] flex items-center justify-center bg-black/85 backdrop-blur-sm p-4"
-    >
+    <Teleport to="body">
+      <div
+        v-if="modalDesvinculoDteAbierto"
+        class="fixed inset-0 z-[10070] flex items-center justify-center bg-black/85 backdrop-blur-sm p-4"
+      >
       <div class="bg-[#0b1021] border border-amber-500/50 rounded-2xl w-full max-w-lg overflow-hidden shadow-2xl p-6 space-y-4 text-slate-200 font-mono">
         <div class="flex justify-between items-start border-b border-white/10 pb-3">
           <div class="flex items-center gap-2.5">
@@ -2272,6 +2282,10 @@
         </div>
 
         <div class="space-y-1.5">
+          <div class="text-center text-[11px] text-cyan-300 bg-cyan-950/30 border border-cyan-500/30 rounded-lg px-3 py-1.5 font-sans">
+            Firmando como Administrador: <strong>{{ nombreFirmanteReversaEdp }}</strong>
+            <span v-if="emailFirmanteReversaEdp" class="text-cyan-200/80"> ({{ emailFirmanteReversaEdp }})</span>
+          </div>
           <label class="block text-amber-300 font-bold uppercase tracking-wider text-[10px] text-center">
             PIN FES Administrador (4 dígitos) *
           </label>
@@ -2283,8 +2297,11 @@
               v-model="pinDigitsDesvinculoDte[i - 1]"
               type="password"
               inputmode="numeric"
+              autocomplete="one-time-code"
               maxlength="1"
+              @focus="$event.target.select()"
               @input="onPinDesvinculoDteInput(i - 1, $event)"
+              @paste.prevent="onPinDesvinculoDtePaste($event)"
               @keydown.backspace="onPinDesvinculoDteBackspace(i - 1, $event)"
               @keyup.enter="confirmarDesvinculoDteFes"
               class="w-11 h-12 bg-slate-950 border border-amber-500/40 focus:border-amber-400 rounded-lg text-center text-xl font-black text-white outline-none"
@@ -2316,7 +2333,8 @@
           </button>
         </div>
       </div>
-    </div>
+      </div>
+    </Teleport>
 
   </div>
 </template>
@@ -2324,6 +2342,7 @@
 <script setup>
 import { computed, ref, watch, onMounted, nextTick } from 'vue'
 import apiAxios from '../../services/api'
+import { syncActiveEnvSession } from '../../utils/authSession'
 
 const props = defineProps({
   visible: {
@@ -2535,11 +2554,21 @@ const procesandoDevolucionConta = ref(false)
 
 const currentUser = computed(() => {
   try {
+    const synced = syncActiveEnvSession()
+    if (synced?.user) return synced.user
     return JSON.parse(localStorage.getItem('user') || '{}')
   } catch {
     return {}
   }
 })
+
+const nombreFirmanteReversaEdp = computed(() => {
+  const u = currentUser.value || {}
+  const n = `${u.name_frst || u.nombre || ''} ${u.apellido_pat || u.apellido || ''}`.trim()
+  return n || u.email || 'Administrador'
+})
+
+const emailFirmanteReversaEdp = computed(() => String(currentUser.value?.email || '').trim())
 
 // DEV-17 / SPEC-038 §16: RBAC estricto SOLO ADMIN para Reversión Controlada de EDP y Desvínculo DTE cerrado
 const ADMIN_ROLES_STRICT_EDP = new Set(['ADMIN', 'SUPER_ADMIN', 'ADMINISTRADOR', 'GSP_ADMIN'])
@@ -4169,10 +4198,66 @@ const onPinBackspace = (index, event) => {
   }
 }
 
+function sha256PureJsFallback(ascii) {
+  const rightRotate = (value, amount) => (value >>> amount) | (value << (32 - amount))
+  const mathPow = Math.pow
+  const maxWord = mathPow(2, 32)
+  let result = ''
+  const words = []
+  const asciiBitLength = ascii.length * 8
+  let hash = []
+  const k = []
+  let primeCounter = 0
+  const isComposite = {}
+  for (let candidate = 2; primeCounter < 64; candidate++) {
+    if (!isComposite[candidate]) {
+      for (let i = 0; i < 313; i += candidate) isComposite[i] = candidate
+      hash[primeCounter] = (mathPow(candidate, 0.5) * maxWord) | 0
+      k[primeCounter++] = (mathPow(candidate, 1 / 3) * maxWord) | 0
+    }
+  }
+  ascii += '\x80'
+  while (ascii.length % 64 - 56) ascii += '\x00'
+  for (let i = 0; i < ascii.length; i++) {
+    const j = ascii.charCodeAt(i)
+    words[i >> 2] |= j << ((3 - i) % 4) * 8
+  }
+  words[words.length] = (asciiBitLength / maxWord) | 0
+  words[words.length] = asciiBitLength
+  for (let j = 0; j < words.length;) {
+    const w = words.slice(j, j += 16)
+    const oldHash = hash.slice(0)
+    hash = hash.slice(0, 8)
+    for (let i = 0; i < 64; i++) {
+      const w15 = w[i - 15], w2 = w[i - 2]
+      const a = hash[0], e = hash[4]
+      const temp1 = hash[7] + (rightRotate(e, 6) ^ rightRotate(e, 11) ^ rightRotate(e, 25)) + ((e & hash[5]) ^ ((~e) & hash[6])) + k[i] +
+        (w[i] = (i < 16) ? w[i] : (w[i - 16] + (rightRotate(w15, 7) ^ rightRotate(w15, 18) ^ (w15 >>> 3)) + w[i - 7] + (rightRotate(w2, 17) ^ rightRotate(w2, 19) ^ (w2 >>> 10))) | 0)
+      const temp2 = (rightRotate(a, 2) ^ rightRotate(a, 13) ^ rightRotate(a, 22)) + ((a & hash[1]) ^ (a & hash[2]) ^ (hash[1] & hash[2]))
+      hash = [(temp1 + temp2) | 0].concat(hash)
+      hash[4] = (hash[4] + temp1) | 0
+    }
+    for (let i = 0; i < 8; i++) hash[i] = (hash[i] + oldHash[i]) | 0
+  }
+  for (let i = 0; i < 8; i++) {
+    for (let j = 3; j + 1; j--) {
+      const b = (hash[i] >> (j * 8)) & 255
+      result += ((b < 16) ? 0 : '') + b.toString(16)
+    }
+  }
+  return result
+}
+
 async function sha256Hex(plainText) {
-  const enc = new TextEncoder().encode(plainText)
-  const hashBuf = await crypto.subtle.digest('SHA-256', enc)
-  return Array.from(new Uint8Array(hashBuf)).map(b => b.toString(16).padStart(2, '0')).join('')
+  const raw = String(plainText || '')
+  if (typeof globalThis !== 'undefined' && globalThis.crypto?.subtle) {
+    try {
+      const enc = new TextEncoder().encode(raw)
+      const hashBuf = await globalThis.crypto.subtle.digest('SHA-256', enc)
+      return Array.from(new Uint8Array(hashBuf)).map(b => b.toString(16).padStart(2, '0')).join('')
+    } catch (_) {}
+  }
+  return sha256PureJsFallback(unescape(encodeURIComponent(raw)))
 }
 
 const procesarFirmaComercial = async () => {
@@ -4283,14 +4368,19 @@ const formReversaEdp = ref({
 const pinDigitsReversaEdp = ref(['', '', '', ''])
 const pinInputsReversaEdp = ref([])
 
-const abrirModalReversaEdp = () => {
-  errorReversaEdp.value = ''
+const abrirModalReversaEdp = async () => {
+  const synced = syncActiveEnvSession()
+  errorReversaEdp.value = !synced?.token
+    ? 'Sesión expirada o no sincronizada en DEV. Recargue e inicie sesión nuevamente.'
+    : ''
   formReversaEdp.value = {
     modo_reversa: edpPoseeFirma2.value ? 'QUITAR_APROBACION_CONTA' : 'A_BORRADOR',
     motivo: ''
   }
   pinDigitsReversaEdp.value = ['', '', '', '']
   modalReversaEdpAbierto.value = true
+  await nextTick()
+  pinInputsReversaEdp.value[0]?.focus()
 }
 
 const irATablaFacturasParaDesvincular = () => {
@@ -4300,10 +4390,25 @@ const irATablaFacturasParaDesvincular = () => {
 }
 
 const onPinReversaEdpInput = (index, event) => {
-  const val = String(event?.target?.value || '').replace(/\D/g, '')
-  pinDigitsReversaEdp.value[index] = val ? val[val.length - 1] : ''
+  const val = String(event?.target?.value || '').replace(/\D/g, '').slice(-1)
+  pinDigitsReversaEdp.value[index] = val
+  if (event?.target) event.target.value = val
+  errorReversaEdp.value = ''
   if (val && index < 3) {
     pinInputsReversaEdp.value[index + 1]?.focus()
+  }
+}
+
+const onPinReversaEdpPaste = (event) => {
+  const text = String(event?.clipboardData?.getData('text') || '').replace(/\D/g, '').slice(0, 4)
+  if (!text) return
+  for (let i = 0; i < 4; i++) {
+    pinDigitsReversaEdp.value[i] = text[i] || ''
+  }
+  errorReversaEdp.value = ''
+  const focusIdx = Math.min(text.length, 4) - 1
+  if (focusIdx >= 0) {
+    nextTick(() => pinInputsReversaEdp.value[focusIdx]?.focus())
   }
 }
 
@@ -4362,19 +4467,39 @@ const pinInputsDesvinculoDte = ref([])
 const ejecutandoDesvinculoDte = ref(false)
 const errorDesvinculoDte = ref('')
 
-const abrirModalDesvincularDteFes = (dte) => {
+const abrirModalDesvincularDteFes = async (dte) => {
+  const synced = syncActiveEnvSession()
   dteObjetivoDesvinculo.value = dte
   motivoDesvinculoDte.value = ''
   pinDigitsDesvinculoDte.value = ['', '', '', '']
-  errorDesvinculoDte.value = ''
+  errorDesvinculoDte.value = !synced?.token
+    ? 'Sesión expirada o no sincronizada en DEV. Recargue e inicie sesión nuevamente.'
+    : ''
   modalDesvinculoDteAbierto.value = true
+  await nextTick()
+  pinInputsDesvinculoDte.value[0]?.focus()
 }
 
 const onPinDesvinculoDteInput = (index, event) => {
-  const val = String(event?.target?.value || '').replace(/\D/g, '')
-  pinDigitsDesvinculoDte.value[index] = val ? val[val.length - 1] : ''
+  const val = String(event?.target?.value || '').replace(/\D/g, '').slice(-1)
+  pinDigitsDesvinculoDte.value[index] = val
+  if (event?.target) event.target.value = val
+  errorDesvinculoDte.value = ''
   if (val && index < 3) {
     pinInputsDesvinculoDte.value[index + 1]?.focus()
+  }
+}
+
+const onPinDesvinculoDtePaste = (event) => {
+  const text = String(event?.clipboardData?.getData('text') || '').replace(/\D/g, '').slice(0, 4)
+  if (!text) return
+  for (let i = 0; i < 4; i++) {
+    pinDigitsDesvinculoDte.value[i] = text[i] || ''
+  }
+  errorDesvinculoDte.value = ''
+  const focusIdx = Math.min(text.length, 4) - 1
+  if (focusIdx >= 0) {
+    nextTick(() => pinInputsDesvinculoDte.value[focusIdx]?.focus())
   }
 }
 

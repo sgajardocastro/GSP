@@ -588,6 +588,7 @@ class ProyectoModel {
       nombre_proyecto = null,
       codi_proyecto = null,
       centro_costo = null,
+      id_empresa = null,
       id_empresa_cliente = null,
       id_usuario_jefe_proyecto = null,
       id_proyecto_estado = null,
@@ -613,6 +614,10 @@ class ProyectoModel {
     let final_id_proyecto_estado = estadoEntrante;
     if (!allowRegression && estadoDB > 1 && estadoDB < 90 && estadoEntrante !== null && estadoEntrante !== 99 && estadoEntrante < estadoDB) {
       console.warn(`[updateProyecto] Bloqueando regresión de estado (${estadoDB} -> ${estadoEntrante}) en proyecto #${id_proyecto} (pestaña obsoleta). Se preserva estado ${estadoDB}.`);
+      final_id_proyecto_estado = estadoDB;
+    }
+    if (!allowRegression && estadoDB <= 2 && estadoEntrante !== null && estadoEntrante >= 4 && estadoEntrante < 90) {
+      console.warn(`[updateProyecto] Bloqueando salto directo de Preventa (${estadoDB} -> ${estadoEntrante}) en proyecto #${id_proyecto} (pestaña obsoleta). Debe pasar por Validación (3).`);
       final_id_proyecto_estado = estadoDB;
     }
 
@@ -683,6 +688,12 @@ class ProyectoModel {
             if (!parsed.crm_v1.regimen_operacional && prevCrm.regimen_operacional) {
               parsed.crm_v1.regimen_operacional = prevCrm.regimen_operacional;
             }
+          }
+          if (!parsed.crm_v1.version_cotizacion_vigente_operaciones && prevCrm.version_cotizacion_vigente_operaciones) {
+            parsed.crm_v1.version_cotizacion_vigente_operaciones = prevCrm.version_cotizacion_vigente_operaciones;
+          }
+          if (!Array.isArray(parsed.crm_v1.historial_reversos_verificacion) && Array.isArray(prevCrm.historial_reversos_verificacion)) {
+            parsed.crm_v1.historial_reversos_verificacion = prevCrm.historial_reversos_verificacion;
           }
           const prevLineasOp = (Array.isArray(prevCrm.lineas_operativas_vigentes) && prevCrm.lineas_operativas_vigentes.length > 0)
             ? prevCrm.lineas_operativas_vigentes
@@ -790,10 +801,23 @@ class ProyectoModel {
             parsed.crm_v1.lineas_operativas_vigentes = JSON.parse(JSON.stringify(lineasPromovidas));
             parsed.crm_v1.lineas_servicio = JSON.parse(JSON.stringify(lineasPromovidas));
             parsed.crm_v1.version_cotizacion_vigente_operaciones = Number(ultimaEnviada.version);
+            if (!parsed.crm_v1.snapshot_comercial || typeof parsed.crm_v1.snapshot_comercial !== 'object') {
+              parsed.crm_v1.snapshot_comercial = {};
+            }
+            parsed.crm_v1.snapshot_comercial.lines = JSON.parse(JSON.stringify(lineasPromovidas));
+            if (lineasPromovidas[0]) {
+              parsed.crm_v1.snapshot_comercial.equipo_descripcion = lineasPromovidas[0].descripcion || '';
+              parsed.crm_v1.snapshot_comercial.equipo_cantidad = Number(lineasPromovidas[0].cantidad || 1);
+              parsed.crm_v1.snapshot_comercial.equipo_valor = Number(
+                lineasPromovidas[0].valorUnitario !== undefined
+                  ? lineasPromovidas[0].valorUnitario
+                  : (lineasPromovidas[0].valor_unitario || 0)
+              );
+            }
             delete parsed.crm_v1.lineas_borrador_comercial;
             delete parsed.crm_v1._modo_borrador_comercial_operaciones;
 
-            if (estadoActual >= 3) {
+            {
               const modoCls = getModoClasificador();
               const ssotRes = resolverPrincipalYModalidadOT({ crm_v1: { ...parsed.crm_v1, lineas_operativas_vigentes: lineasPromovidas } });
               let legacyPiso = null;
@@ -830,6 +854,8 @@ class ProyectoModel {
                   parsed.crm_v1.pisoMinimo = 0;
                   parsed.crm_v1.es_valor_fijo = true;
                 } else if (legacyPiso) {
+                  parsed.crm_v1.es_valor_fijo = false;
+                  parsed.crm_v1.pisoMinimo = legacyPiso;
                   nuevoPisoMinimoParaReports = legacyPiso;
                 }
               }
@@ -851,7 +877,22 @@ class ProyectoModel {
             }
             delete parsed.crm_v1._modo_borrador_comercial_operaciones;
           } else if (estadoActual >= 3) {
-            if (Array.isArray(parsed.crm_v1.lineas_servicio) && parsed.crm_v1.lineas_servicio.length > 0) {
+            // Proteger ENVIADA_VIGENTE en estado >= 4 contra guardados desde pestañas obsoletas
+            if (estadoActual >= 4 && ultimaEnviada && Array.isArray(ultimaEnviada.lineas_snapshot) && ultimaEnviada.lineas_snapshot.length > 0) {
+              let baseVig = JSON.parse(JSON.stringify(ultimaEnviada.lineas_snapshot));
+              if (requiereRiggerActivo) baseVig = baseVig.filter(l => !esLineaRiggerFantasma(l));
+              const fuenteOp = (Array.isArray(parsed.crm_v1.lineas_servicio) && parsed.crm_v1.lineas_servicio.length > 0)
+                ? parsed.crm_v1.lineas_servicio
+                : prevLineasOp;
+              let opVig = this._mergeAsignacionesOperativas(baseVig, fuenteOp);
+              if (requiereRiggerActivo) opVig = opVig.filter(l => !esLineaRiggerFantasma(l));
+              parsed.crm_v1.lineas_operativas_vigentes = JSON.parse(JSON.stringify(opVig));
+              parsed.crm_v1.lineas_servicio = JSON.parse(JSON.stringify(opVig));
+              parsed.crm_v1.version_cotizacion_vigente_operaciones = Number(ultimaEnviada.version);
+              if (parsed.crm_v1.snapshot_comercial && typeof parsed.crm_v1.snapshot_comercial === 'object') {
+                parsed.crm_v1.snapshot_comercial.lines = JSON.parse(JSON.stringify(opVig));
+              }
+            } else if (Array.isArray(parsed.crm_v1.lineas_servicio) && parsed.crm_v1.lineas_servicio.length > 0) {
               let opVig = JSON.parse(JSON.stringify(parsed.crm_v1.lineas_servicio));
               if (requiereRiggerActivo) opVig = opVig.filter(l => !esLineaRiggerFantasma(l));
               parsed.crm_v1.lineas_operativas_vigentes = opVig;
@@ -1038,6 +1079,7 @@ class ProyectoModel {
         observacion_proyecto     = COALESCE($11, observacion_proyecto),
         observaciones_cotizacion = COALESCE($16, observaciones_cotizacion),
         comentario_interno_comercial = COALESCE($17, comentario_interno_comercial),
+        id_empresa               = COALESCE($18, id_empresa),
         json_field               = COALESCE($12, json_field),
         id_usuario_modificacion  = COALESCE($13, id_usuario_modificacion),
         id_usuario_creacion      = COALESCE($15, id_usuario_creacion),
@@ -1063,7 +1105,8 @@ class ProyectoModel {
       id_proyecto,
       final_user_creacion,
       observaciones_cotizacion !== undefined ? observaciones_cotizacion : null,
-      comentario_interno_comercial !== undefined ? comentario_interno_comercial : null
+      comentario_interno_comercial !== undefined ? comentario_interno_comercial : null,
+      id_empresa !== null && id_empresa !== undefined && id_empresa !== '' ? Number(id_empresa) : null
     ];
 
     try {
@@ -1912,9 +1955,10 @@ class ProyectoModel {
       }
 
       // 1b. Obtener detalles de la empresa emisora desde DB
+      const idEmisora = Number(p.id_empresa || p.id_empresa_emisora || 9);
       let emisorObjDB = null;
-      if (p.id_empresa_emisora) {
-        const { rows: emisorRows } = await client.query('SELECT * FROM tpar_empresas WHERE id_empresa = $1', [p.id_empresa_emisora]);
+      if (idEmisora) {
+        const { rows: emisorRows } = await client.query('SELECT * FROM tpar_empresas WHERE id_empresa = $1', [idEmisora]);
         if (emisorRows.length > 0) emisorObjDB = emisorRows[0];
       }
 
@@ -1961,7 +2005,7 @@ class ProyectoModel {
         }
       };
 
-      let emisorBase = EMISORES[p.id_empresa_emisora] || EMISORES[9];
+      let emisorBase = EMISORES[idEmisora] || EMISORES[9];
       const emisor = {
         nombre: (emisorObjDB && emisorObjDB.razon_social) || (emisorObjDB && emisorObjDB.name_empresa) || emisorBase.nombre,
         rut: (emisorObjDB && emisorObjDB.rut_empresa) || emisorBase.rut,
@@ -2500,15 +2544,38 @@ class ProyectoModel {
       }
       const mVis = visitaManiobra?.matriz || null;
 
-      // Matriz de Aparejos (Prioriza asignación OT; hereda SSOT desde Visita Técnica si está vacía)
-      const aparejosRawCand = ejec.aparejos_asignados_json || ejec.implementos_survey || ejec.aparejos_solicitados_json || crm.aparejos || [];
-      const aparejosCandParsed = typeof aparejosRawCand === 'string' ? JSON.parse(aparejosRawCand) : aparejosRawCand;
-      const tieneAparejosActivosCand = Array.isArray(aparejosCandParsed)
-        ? aparejosCandParsed.some(item => item && (item.requerido || (item.detalle && String(item.detalle).trim() !== '' && String(item.detalle).trim() !== '0')))
-        : (typeof aparejosCandParsed === 'object' && aparejosCandParsed !== null && Object.values(aparejosCandParsed).some(v => v && v !== '0' && v !== false));
-      const aparejosJson = tieneAparejosActivosCand
-        ? aparejosCandParsed
-        : ((mVis && Array.isArray(mVis.aparejos) && mVis.aparejos.some(a => a.requerido || a.detalle)) ? mVis.aparejos : aparejosCandParsed);
+      // Matriz de Aparejos (Jerarquía estricta: 1) Operaciones activo, 2) Visita Técnica activa, 3) Comercial activo)
+      const parseAparejosCand = (cand) => {
+        if (!cand) return null;
+        if (typeof cand === 'string') {
+          try { return JSON.parse(cand); } catch (_) { return null; }
+        }
+        return cand;
+      };
+      const tieneAparejosActivos = (cand) => {
+        const parsed = parseAparejosCand(cand);
+        if (!parsed) return false;
+        if (Array.isArray(parsed)) {
+          return parsed.some(item => item && (
+            Boolean(item.requerido) ||
+            (item.detalle !== undefined && item.detalle !== null && String(item.detalle).trim() !== '' && String(item.detalle).trim() !== '0')
+          ));
+        }
+        if (typeof parsed === 'object') {
+          return Object.values(parsed).some(v => {
+            if (!v || v === '0' || v === false) return false;
+            if (typeof v === 'object') {
+              return Boolean(v.requerido) || (v.detalle !== undefined && v.detalle !== null && String(v.detalle).trim() !== '' && String(v.detalle).trim() !== '0');
+            }
+            return String(v).trim() !== '' && String(v).trim() !== '0';
+          });
+        }
+        return false;
+      };
+      const apOperaciones = [ejec.aparejos_asignados_json, ejec.implementos_survey, ejec.aparejos].find(tieneAparejosActivos);
+      const apVisita = tieneAparejosActivos(mVis?.aparejos) ? mVis.aparejos : null;
+      const apComercial = [crm.aparejos_comercial, crm.aparejos_solicitados_json, crm.aparejos].find(tieneAparejosActivos);
+      const aparejosJson = parseAparejosCand(apOperaciones || apVisita || apComercial) || [];
       let aparejosHtml = '';
       
       if (Array.isArray(aparejosJson) && aparejosJson.length > 0) {
@@ -2549,7 +2616,8 @@ class ProyectoModel {
       const combMandante = crm.cliente_pone_combustible === true;
       const descripcionServicioOT = crm.descripcion || crm.detalle_servicio || p.objetivo_proyecto || 'Sin descripción técnica registrada.';
       const obsVisitaStr = [mVis?.observaciones_aparejos, mVis?.recomendaciones_pactos].filter(Boolean).join(' | ');
-      const observaciones = ejec.observaciones || (obsVisitaStr ? `${obsVisitaStr}` : 'Servicio sujeto a protocolo de seguridad y análisis seguro de trabajo (AST) en faena.');
+      const obsComercialStr = String(crm.observaciones_aparejos_comercial || '').trim();
+      const observaciones = String(ejec.observaciones || '').trim() || obsVisitaStr || obsComercialStr || 'Servicio sujeto a protocolo de seguridad y análisis seguro de trabajo (AST) en faena.';
 
       // Bloque HTML de Matriz Técnica de Maniobra & Condiciones de Terreno (Visita Técnica + Respaldo CRM)
       const iz = mVis?.izaje_y_carga || {};
@@ -2566,12 +2634,18 @@ class ProyectoModel {
       const pesoCargaOT = iz.peso_carga ? `${iz.peso_carga}` : (crm.peso_carga || 'Por definir');
       const radiosOT = (iz.radio_min || iz.radio_max) ? `Mín ${iz.radio_min || '-'} m / Máx ${iz.radio_max || '-'} m` : (crm.radios_trabajo || 'Por definir');
       const alturaOT = iz.altura_trabajo ? `${iz.altura_trabajo} m` : (crm.alturas_trabajo || 'Por definir');
+      const espCom = crm.especificacion_maniobra || {};
+      const tipoManiobraOT = iz.tipo_maniobra || espCom.tipo_maniobra || '';
+      const esTandemOT = iz.es_tandem || espCom.es_tandem || '';
+      const tomasIzajeOT = iz.tomas_izaje || espCom.tomas_izaje || '';
+      const formaTomarCargaOT = iz.forma_tomar_carga || espCom.forma_tomar_carga || '';
+      const puntosAmarreOT = iz.puntos_amarre || espCom.puntos_amarre || '';
       const maniobraParts = [];
-      if (iz.tipo_maniobra) maniobraParts.push(iz.tipo_maniobra);
-      if (iz.es_tandem) maniobraParts.push(`Tándem: ${iz.es_tandem}`);
-      if (iz.tomas_izaje) maniobraParts.push(`Tomas de Izaje: ${iz.tomas_izaje}${iz.estado_tomas ? ` (${iz.estado_tomas})` : ''}`);
-      if (iz.forma_tomar_carga) maniobraParts.push(`Toma: ${iz.forma_tomar_carga}`);
-      if (iz.puntos_amarre) maniobraParts.push(`Amarre: ${iz.puntos_amarre}`);
+      if (tipoManiobraOT) maniobraParts.push(tipoManiobraOT);
+      if (esTandemOT) maniobraParts.push(`Tándem: ${esTandemOT}`);
+      if (tomasIzajeOT) maniobraParts.push(`Tomas de Izaje: ${tomasIzajeOT}${iz.estado_tomas ? ` (${iz.estado_tomas})` : ''}`);
+      if (formaTomarCargaOT) maniobraParts.push(`Toma: ${formaTomarCargaOT}`);
+      if (puntosAmarreOT) maniobraParts.push(`Amarre: ${puntosAmarreOT}`);
       const alertasTerreno = [];
       if (ter.tipo_suelo) alertasTerreno.push(`Suelo: <strong>${ter.tipo_suelo}${ter.otro_tipo_suelo ? ' (' + ter.otro_tipo_suelo + ')' : ''}</strong>`);
       if (ter.espacio_suficiente) alertasTerreno.push(`Espacio suficiente: <strong>${ter.espacio_suficiente}</strong>`);

@@ -320,6 +320,28 @@ Gate: **100% PASA** en DEV antes de desplegar a PROD. Además: build de la PWA c
      - Columnas `horometro_superestructura_ini NUMERIC(10,2) NULL` y `horometro_superestructura_fin NUMERIC(10,2) NULL`.
    - **Eslabón 4 — Visualización Interna Consola Web (`GestorOportunidades.vue`, `Torre.vue`):**
      - `GestorOportunidades.vue` Sub-tab 6: tarjeta KPI rotulada `Horómetro de Chasis` y tabla con lectura clara diferenciada `Chasis` / `Superest.` / `Odom. Chasis`. `Torre.vue` rotula explícitamente `Chasis` / `Superest.` cuando exista valor.
-   - **Eslabón 5 — Salida Documental PDF Oficial (`reportDiarioPdfService.js`, `edpPdfService.js`):**
-     - `reportDiarioPdfService.js` renderiza en `buildReportDiarioHtml` una sección dedicada de **Control Metrológico de Flota** con: `Horómetro de Chasis (Ini / Fin / Δ)`, `Odómetro de Chasis (Ini / Fin / Δ)` y `Horómetro de Superestructura (Ini / Fin / Δ)`.
-     - `edpPdfService.js` muestra el detalle `Chasis` (y `Superest.` si existe) en la tabla de respaldo de jornadas.
+   - **Eslabón 5 — Salida Documental PDF Oficial (`reportDiarioPdfService.js`, `edpPdfService.js`) — *Actualizado por `DEV-08` (14-Dic-2026)*:**
+     - Por requerimiento comercial de privacidad frente a mandante (`DEV-08`), **queda prohibido imprimir lecturas de horómetros y odómetros** (ni `3.B. Control Metrológico de Flota (Chasis vs. Superestructura)` en `reportDiarioPdfService.js`, ni celdas `Chasis:` / `Superest.:` en `edpPdfService.js`) en los PDFs orientados al cliente de Report Diario y EDP.
+     - Se conservan intactas las columnas relacionales en `tedp_reporte_avance` (`horometro_inicio/termino`, `odometro_inicio/termino`, `horometro_superestructura_ini/fin`) y su captura/visualización interna en `ModalVisorReport.vue`, `GestorOportunidades.vue` y `Torre.vue`.
+     - Las fotografías de inicio/término mantienen el opt-in manual (`privacidad.incluir_foto_inicio = false`, `incluir_foto_termino = false` por defecto).
+     - **Vigencia Prospectiva (Opción B):** La supresión metrológica aplica a todo PDF generado, revalidado o regenerado desde la entrada en vigencia de este cambio hacia adelante, sin purga retroactiva de `id_doc_pdf` históricos ya almacenados.
+
+---
+
+### 6.13. `DEV-04` (14-Dic-2026): Regularización Manual en OTs Valor Fijo, Roles Operativos Amplios y Nulabilidad de Operador
+1. **Problema Raíz Resuelto:**
+   - En OTs `Valor Fijo` o con personal asignado bajo roles distintos de `'OPERADOR'`/`'CHOFER'` (ej. `id_proyecto = 278` / `GSP-2612-00172` con `rol_asignado = 'Especialista Terreno'`, u OTs activas sin filas en `tpry_rel_persona`), `regularizarReporteManual` resolvía `id_user_operador = null` contra una columna `NOT NULL`, fallaba el parámetro huérfano `$22` en la rama `UPDATE` sobre días existentes, y el auto-vínculo en `tpry_rel_equipo` referenciaba la columna inexistente `fecha_registro` omitiendo `fecha_plan_ini`/`fecha_plan_fin` (`NOT NULL`).
+2. **Los 5 Eslabones E2E Obligatorios (`DEV-04`):**
+   - **Eslabón 1 — Captura en UI (`GestorOportunidades.vue` Sub-tab 6 & `ModalVisorReport.vue`):**
+     - El modal `Regularizar Reporte Diario Físico` fusiona `equiposAsignados` (`tpry_rel_equipo`) con `reportsProyecto` para poblar el selector de equipo (preseleccionando equipo único cuando exista) e incorpora selector opcional **Operador / Especialista Responsable** desde `personalAsignado` (`tpry_rel_persona`), más la opción explícita `"Sin operador asignado (Valor Fijo / Arriendo)"`.
+     - `ModalVisorReport.vue` evita abortos silenciosos cuando se abre sobre un borrador sintético sin `id_reporte_avance`, mostrando mensaje explícito para materializar primero el reporte.
+   - **Eslabón 2 — Contrato API (`reportDiarioController.js`):**
+     - `POST /api/operaciones/report/regularizar-manual` acepta `id_user_operador: number | null`. Si no viene explícito, resuelve en cascada: (a) `tpry_rel_persona` activa priorizando `OPERADOR`, `CHOFER`/`CONDUCTOR`, `ESPECIALISTA TERRENO` u otro rol operativo distinto de Rigger puro; (b) `tequ_log_desplazamiento.id_user_chofer`; (c) último `tedp_reporte_avance.id_user_operador` activo de la OT; (d) `NULL` legítimo.
+     - La rama `UPDATE` de `regularizarReporteManual` mantiene alineación exacta de placeholders `$1..$N` (eliminando el parámetro huérfano `$22`).
+     - El auto-vínculo en `tpry_rel_equipo` (`validarReportDiario` y `regularizarReporteManual`) inserta usando columnas reales (`id_proyecto`, `id_equipo`, `fecha_plan_ini`, `fecha_plan_fin`, `estado_real`, `activo`).
+   - **Eslabón 3 — Persistencia Relacional PostgreSQL (`tedp_reporte_avance`):**
+     - `tedp_reporte_avance.id_user_operador` es `INTEGER NULL` (manteniendo FK a `tsec_users`).
+   - **Eslabón 4 — Visualización Interna Consola Web:**
+     - `GestorOportunidades.vue`, `ControlOperativoVivo.vue` y `ModalVisorReport.vue` muestran `"Sin operador / Valor Fijo"` cuando `id_user_operador IS NULL` sin errores de renderizado.
+   - **Eslabón 5 — Salida Documental PDF Oficial (`reportDiarioPdfService.js`):**
+     - Cuando `id_user_operador IS NULL`, el PDF imprime `"N/A (Servicio Valor Fijo / Sin Operador)"` o el nombre del especialista asignado cuando exista.

@@ -2,6 +2,27 @@
 
 Este archivo contiene el historial detallado de versiones y mejoras liberadas en los ambientes del Ecosistema GSP (Web, PWA y Backend).
 
+## [Portal Web GSP y Backend API] - Versión 2.0.46 (Frontend) / `2.0.48` (Backend) (DEV) - Remediación de Observaciones QA en DEV (`DEV-04`, `DEV-08`, `DEV-10`, `DEV-12`, `DEV-17`, Contabilidad, Comercial y PMO)
+- **Ambiente:** `dev` (SOLO DEV — rama `dev`)
+- **Fecha:** 2026-12-14
+- **Ruta de Despliegue:** `/var/www/html/lg-gsp-dev`, `/home/nodeadmin/proyectos/lean-services-gsp` (PM2 ID 10) y esquema PostgreSQL `sch_leangsp`
+- **Requerimiento Backlog:** `REQ-1253` — Corrección integral de hallazgos reportados en pruebas de usuario en DEV sobre Reports Valor Fijo, PDFs de cliente, Reversa FES, Filtros de Fecha, Maniobras Comercial, Contabilidad y Matriz PMO.
+- **Especificación Técnica:**
+  - **[Specs Maestras (`.agents/specs/16`, `38`, `46`, `88`, `105`, `138`)]**: Actualización contractual de reglas de report manual sin operador, exclusión de medidores internos en PDFs de cliente, firma FES en reversa, filtros de fecha independientes, maniobras comerciales, vendedor en contabilidad, cambio de empresa en cotización y buscadores PMO.
+  - **[BD DEV (`ejecucion/bd/20261214_bloque_a_dev04_report_manual_operador_nullable_dev.sql`)]**: `ALTER TABLE tedp_reporte_avance ALTER COLUMN id_user_operador DROP NOT NULL` en `sch_leangsp`.
+  - **[Backend (`reportDiarioController.js`, `reportDiarioPdfService.js`, `edpPdfService.js`, `itsController.js`, `estadoPagoController.js`, `dashboardEjecutivoController.js`, `proyectosController.js`, `proyectoModel.js`)]**: Soporte `SIN_OPERADOR` / operador opcional en reports manuales y Valor Fijo, supresión de horómetros/odómetros en PDFs de cliente (Report y EDP), normalización/validación PIN FES en reversa ITS/EDP, filtros de fecha autónomos, exposición de Vendedor en Contabilidad, persistencia de maniobras comerciales y cambio de empresa en cotización.
+  - **[Frontend (`ModalVisorReport.vue`, `ModalITS.vue`, `ModalCaratulaEDP.vue`, `PerspectivaContabilidad.vue`, `MatrizSeguimientoComercial.vue`, `GestorOportunidades.vue`, `Dashboard.vue`, `ControlOperativoVivo.vue`, `Torre.vue`)]**: Integración visual y funcional de todas las correcciones anteriores en consola web DEV.
+
+## [Portal Web GSP y Backend API] - Versión 2.0.45 (Frontend) / `2.0.47` (Backend) (DEV) - `[COM-01]` Persistencia y Blindaje Anti-Reversión al Re-cotizar (`V1 -> V2`) (`SPEC-016 §19.3`)
+- **Ambiente:** `dev` (SOLO DEV — rama `dev`)
+- **Fecha:** 2026-12-14
+- **Ruta de Despliegue:** `/var/www/html/lg-gsp-dev`, `/home/nodeadmin/proyectos/lean-services-gsp` (PM2 ID 10) y esquema PostgreSQL `sch_leangsp`
+- **Requerimiento Backlog:** `REQ-1252` (`[COM-01]`) — Corrección estructural de persistencia al generar y enviar nuevas versiones de cotización (`V2` en PDF pero `V1` en Estructurador/BD) y protección contra sobreescritura cruzada.
+- **Especificación Técnica:**
+  - **[Spec Maestra (`.agents/specs/16_crm_gestor_oportunidades_spec.md` §19.3.4)]**: Contrato E2E de 5 eslabones del invariante anti-reversión al re-cotizar.
+  - **[Backend (`proyectoModel.js`, `proyectosController.js`)]**: Sincronización completa de `lineas_operativas_vigentes`, `lineas_servicio`, `snapshot_comercial.lines`, `es_valor_fijo` (simétrico `true/false`), `pisoMinimo` y `version_cotizacion_vigente_operaciones` al promover `ENVIADA_VIGENTE` en cualquier estado (`1..8`); bloqueo de salto directo `estadoDB <= 2 -> estado >= 4`; protección de `ENVIADA_VIGENTE.lineas_snapshot` ante guardados en `estadoActual >= 4` sin nuevo envío; y reinicio de `ejecucion_v1.subtab_activa = 'validacion'` en `reversarACotizacion`.
+  - **[Frontend (`GestorOportunidades.vue`)]**: Corrección de desempaquetado `res.data?.proyecto || res.data` en `onEmailSent` con rehidratación inmediata de `lines.value` y `snapshotComercial.value`; reconciliación en `cargarDatosCotizacion` contra `ENVIADA_VIGENTE.lineas_snapshot`; y preservación de `version_cotizacion_vigente_operaciones` e `historial_reversos_verificacion` en `buildPayload`.
+
 ## [Portal Web GSP y Backend API] - Versión `2.0.44` (Frontend) / `2.0.46` (Backend) (DEV) - Fix Mantenimiento 2: Certificados de Operatividad y Mantenimiento (`TAL-03` / `DEV-20`) (`SPEC-67 §19`)
 - **Ambiente:** `dev` (SOLO DEV — rama `dev`)
 - **Fecha:** 2026-12-12

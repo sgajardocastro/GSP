@@ -795,15 +795,17 @@ Verificar que ningún registro con pensiones a cargo del mandante tenga inflado 
 1. **Eslabón 1 — Captura en UI (`ModalITS.vue` & `GestorOportunidades.vue`):**
    - En `ModalITS.vue`, definir `esSoloAdminReversa` evaluando estrictamente membresía en `['ADMIN', 'SUPER_ADMIN', 'ADMINISTRADOR', 'GSP_ADMIN']` sobre `usuarioActual.roles` / `name_rol` / `id_rol === 1`.
    - Cuando `esSoloAdminReversa && ['CONCLUIDO', 'APROBADO', 'RECIBIDO_CONTABILIDAD'].includes(String(its.estado_its || '').toUpperCase())` (**independiente** de `props.readonly`, dado que `GestorOportunidades.vue:3949` pasa `:readonly="itsEstadoActual === 'CONCLUIDO'"`), renderizar el botón **`[ ⏪ Reversar ITS a Corrección ]`** tanto en la barra superior (`<header>`) como en el panel lateral `<aside>` de revisión ejecutiva.
-   - Al pulsarlo, abre submodal **`Reversión Controlada de ITS (FES Admin)`** con:
+   - Al pulsarlo, abre submodal **`Reversión Controlada de ITS (FES Admin)`** (`<Teleport to="body">`) con:
+     - Indicador visible de identidad autenticada (`Firmando como Administrador: Nombre (email)`) resuelta mediante `syncActiveEnvSession()` para evitar colisiones entre cuentas/ambientes.
      - Selector de alcance (por defecto `afectar_edp = false`: *"Solo Costos Internos — Mantiene intacto el EDP"*; opción secundaria `afectar_edp = true`: *"Afecta cobro al cliente — Reabrir también EDP a Borrador"*, deshabilitada visualmente con alerta roja si `resumen_edp_reversa.bloqueado_por_dte === true`).
      - Textarea obligatorio **`Motivo de la Reversión`** (mínimo 10 caracteres).
-     - Input de **PIN FES de 4 dígitos** (`/^\d{4}$/`, hasheado en cliente con `hashPinSha256`).
+     - Input de **PIN FES de 4 dígitos** (`/^\d{4}$/`, con `autocomplete="one-time-code"`, soporte `@paste` de 4 dígitos, normalización estricta de DOM, autofoco `nextTick` y fallback SHA-256 puro en JS cuando `crypto.subtle` no esté disponible).
 2. **Eslabón 2 — Contrato API (`itsRoutes.js` & `itsController.js`):**
    - **`POST /api/operaciones/its/:id_proyecto/reversar`** (y alias `POST /api/operaciones/its/reversar` antes de `/:id_proyecto`):
      - Request: `{ id_its?, motivo, pass_fes, afectar_edp?: boolean, id_edp?: number }`.
+     - Validación FES resiliente (`verificarPinFesContraHash`): acepta SHA-256 hex (64 chars), PIN crudo de 4 dígitos (hasheado en servidor) y bcrypt (`$2a$/$2b$/$2y$`).
      - Response `200 OK`: `{ success: true, message, data: { id_its, folio_its, version, estado_anterior, estado_nuevo: 'EN_CORRECCION', codigo_fes_reversa, edps_reversados: [] } }`.
-     - Errores deterministas: `400` (`MOTIVO_OBLIGATORIO` / `PIN_NO_ENROLADO`), `401` (`NO_AUTENTICADO` / `PIN_FES_INCORRECTO`), `403` (`SOLO_ADMIN_AUTORIZADO`), `404` (`ITS_NO_ENCONTRADO`), `409` (`ITS_NO_CONCLUIDO` / `EDP_CON_FACTURA_DTE`).
+     - Errores deterministas: `400` (`MOTIVO_OBLIGATORIO` / `SIN_PIN_FES`), `401` (`NO_AUTENTICADO` / `PIN_INVALIDO` indicando el `email` de la sesión JWT activa para evitar confusión entre cuentas), `403` (`SOLO_ADMIN_AUTORIZADO`), `404` (`ITS_NO_ENCONTRADO`), `409` (`ITS_NO_CONCLUIDO` / `EDP_CON_FACTURA_DTE`).
    - **`GET /api/operaciones/its/flujo/:id_proyecto`**: enriquece `data` con `historial_reversas` (filas de `tcfg_reversa_documento_log` para ese `id_its`) y `resumen_edp_reversa` (`{ tiene_edp_activo, edps_activos, bloqueado_por_dte }`).
 3. **Eslabón 3 — Persistencia Relacional PostgreSQL (`tcfg_reversa_documento_log`, `tits_informe_termino`, `tflw_flows`, `tflw_flow_steps`, `tfes_signatures`, `tpry_proyecto`):**
    - Tabla compartida de auditoría `tcfg_reversa_documento_log` (definida en migración `ejecucion/bd/20261211_dev17_reversa_controlada_its_edp_dev.sql` y `SPEC-038 §16.2`). Cero esquemas hardcodeados en consultas SQL dentro de controladores Node.js.

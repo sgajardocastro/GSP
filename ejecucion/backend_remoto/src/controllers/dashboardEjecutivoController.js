@@ -90,8 +90,30 @@ exports.getDashboardEjecutivo = async (req, res) => {
     const hoyStr = `${yyyy}-${mm}-${dd}`;
     const inicioMesStr = `${yyyy}-${mm}-01`;
 
-    const desde = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.desde || '')) ? String(req.query.desde) : inicioMesStr;
-    const hasta = /^\d{4}-\d{2}-\d{2}$/.test(String(req.query.hasta || '')) ? String(req.query.hasta) : hoyStr;
+    const desdeRaw = String(req.query.desde || '').trim();
+    const hastaRaw = String(req.query.hasta || '').trim();
+    const todo = String(req.query.todo || '') === 'true';
+    const desdeValido = /^\d{4}-\d{2}-\d{2}$/.test(desdeRaw) ? desdeRaw : null;
+    const hastaValido = /^\d{4}-\d{2}-\d{2}$/.test(hastaRaw) ? hastaRaw : null;
+
+    let desde;
+    let hasta;
+    if (!desdeValido && !hastaValido) {
+      desde = todo ? '2020-01-01' : inicioMesStr;
+      hasta = hoyStr;
+    } else if (desdeValido && !hastaValido) {
+      desde = desdeValido;
+      hasta = desdeValido > hoyStr ? desdeValido : hoyStr;
+    } else if (!desdeValido && hastaValido) {
+      desde = '2020-01-01';
+      hasta = hastaValido;
+    } else {
+      desde = desdeValido;
+      hasta = hastaValido;
+    }
+    if (desde > hasta) {
+      [desde, hasta] = [hasta, desde];
+    }
     const incluirInternos = String(req.query.incluir_internos || 'false') === 'true';
     const idEmpresaParam = req.query.id_empresa && req.query.id_empresa !== 'TODAS' ? Number(req.query.id_empresa) : null;
 

@@ -1128,6 +1128,62 @@
             :mostrar-boton-sincronizar="false"
           />
 
+          <!-- Antecedentes de Maniobra & Aparejos informados por Comercial (sin Visita Técnica) -->
+          <div
+            v-else-if="tieneManiobraComercialActiva"
+            class="bg-[#080d1a] border border-amber-500/30 rounded-xl p-3.5 space-y-2.5 shadow-lg"
+          >
+            <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
+              <span class="text-xs font-black text-amber-400 uppercase tracking-wider">
+                Especificación de Maniobra & Aparejos Solicitados (Comercial)
+              </span>
+              <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                Sin Visita Técnica — Solo Lectura
+              </span>
+            </div>
+            <div
+              v-if="siteVisit.especificacion_maniobra?.tipo_maniobra || siteVisit.especificacion_maniobra?.es_tandem || siteVisit.especificacion_maniobra?.tomas_izaje || siteVisit.especificacion_maniobra?.forma_tomar_carga || siteVisit.especificacion_maniobra?.puntos_amarre"
+              class="grid grid-cols-2 md:grid-cols-5 gap-2 text-xs"
+            >
+              <div v-if="siteVisit.especificacion_maniobra?.tipo_maniobra" class="bg-[#0a0f1e] border border-white/5 rounded px-2.5 py-1.5">
+                <div class="text-[10px] text-slate-400">Tipo Maniobra</div>
+                <div class="font-bold text-white">{{ siteVisit.especificacion_maniobra.tipo_maniobra }}</div>
+              </div>
+              <div v-if="siteVisit.especificacion_maniobra?.es_tandem" class="bg-[#0a0f1e] border border-white/5 rounded px-2.5 py-1.5">
+                <div class="text-[10px] text-slate-400">Maniobra Tándem</div>
+                <div class="font-bold text-white">{{ siteVisit.especificacion_maniobra.es_tandem }}</div>
+              </div>
+              <div v-if="siteVisit.especificacion_maniobra?.tomas_izaje" class="bg-[#0a0f1e] border border-white/5 rounded px-2.5 py-1.5">
+                <div class="text-[10px] text-slate-400">Tomas de Izaje</div>
+                <div class="font-bold text-white">{{ siteVisit.especificacion_maniobra.tomas_izaje }}</div>
+              </div>
+              <div v-if="siteVisit.especificacion_maniobra?.forma_tomar_carga" class="bg-[#0a0f1e] border border-white/5 rounded px-2.5 py-1.5">
+                <div class="text-[10px] text-slate-400">Forma de Tomar Carga</div>
+                <div class="font-bold text-white">{{ siteVisit.especificacion_maniobra.forma_tomar_carga }}</div>
+              </div>
+              <div v-if="siteVisit.especificacion_maniobra?.puntos_amarre" class="bg-[#0a0f1e] border border-white/5 rounded px-2.5 py-1.5">
+                <div class="text-[10px] text-slate-400">Puntos de Amarre</div>
+                <div class="font-bold text-white">{{ siteVisit.especificacion_maniobra.puntos_amarre }}</div>
+              </div>
+            </div>
+            <div v-if="tieneAparejosActivosLista(siteVisit.aparejos_comercial)" class="space-y-1">
+              <div class="text-[10px] text-slate-400 font-semibold uppercase tracking-wider">Aparejos Solicitados por Comercial:</div>
+              <div class="flex flex-wrap gap-1.5">
+                <span
+                  v-for="ap in siteVisit.aparejos_comercial.filter(a => a.requerido || (a.detalle && String(a.detalle).trim() !== '' && String(a.detalle).trim() !== '0'))"
+                  :key="ap.id"
+                  class="text-[11px] bg-blue-500/15 border border-blue-500/30 text-blue-200 px-2 py-0.5 rounded font-mono"
+                >
+                  <strong>{{ ap.label }}</strong><span v-if="ap.detalle"> — {{ ap.detalle }}</span>
+                </span>
+              </div>
+            </div>
+            <div v-if="siteVisit.observaciones_aparejos_comercial" class="bg-[#0a0f1e] border border-white/5 rounded px-2.5 py-1.5 text-xs text-slate-200">
+              <span class="text-[10px] text-slate-400 font-semibold block">Observaciones Aparejos / Maniobra (Comercial):</span>
+              <span class="whitespace-pre-wrap">{{ siteVisit.observaciones_aparejos_comercial }}</span>
+            </div>
+          </div>
+
           <!-- Visitas Técnicas Manuales (Papel -> Carga Digital LG-Storage REQ-1240) -->
           <PanelVisitaManual
             :id-proyecto="props.proyectoId || currentProyectoId || opportunity.id_proyecto"
@@ -4630,15 +4686,24 @@
               <input 
                 type="text" 
                 v-model="searchQuery" 
-                @focus="showDropdown = true" 
+                @focus="showDropdown = true; if (clientes.length === 0) fetchClientes(searchQuery)" 
                 @input="onSearchInput"
                 @blur="onBlur"
                 placeholder="Buscar por Nombre, Razón Social o RUT..." 
                 autocomplete="new-password"
                 data-lpignore="true"
                 name="crm_q_search_mandante"
-                class="w-full bg-[#0a0f1e] border border-white/10 rounded-lg px-3 py-2 text-xs focus:border-amber-500 outline-none text-white transition-colors"
+                class="w-full bg-[#0a0f1e] border border-white/10 rounded-lg pl-3 pr-8 py-2 text-xs focus:border-amber-500 outline-none text-white transition-colors"
               />
+              <button
+                v-if="!isBloqueadoComercial && (searchQuery || selectedClient)"
+                type="button"
+                @mousedown.prevent="limpiarClienteMandante"
+                title="Limpiar y cambiar Cliente Mandante"
+                class="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white text-xs font-bold px-1 rounded transition-colors cursor-pointer"
+              >
+                ✕
+              </button>
               <div v-if="showDropdown && filteredClientes.length > 0" class="absolute z-10 w-full bg-[#0a0f1e] border border-white/10 rounded-lg mt-1 max-h-60 overflow-y-auto shadow-2xl scrollbar-hide">
                 <div 
                   v-for="c in filteredClientes" 
@@ -5891,6 +5956,122 @@
                     <p class="mt-1 text-[10px] text-amber-400/95 bg-amber-500/10 border border-amber-500/30 rounded px-2 py-1 leading-snug">
                       ⚠️ <strong>Campo obligatorio:</strong> Alcance técnico formal sincronizado con Preventa (Cotización y OT). Para notas privadas use Comentario Interno o Bitácora General.
                     </p>
+                  </div>
+                </div>
+
+                <!-- DEV-12: ESPECIFICACIÓN DE MANIOBRA & MATRIZ DE APAREJOS SOLICITADOS (COMERCIAL) -->
+                <div class="bg-[#080d1a] border border-white/10 rounded-xl p-3.5 space-y-3 mt-4">
+                  <div class="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2">
+                    <span class="text-xs font-bold text-blue-400 uppercase tracking-wider">
+                      Especificación de Maniobra & Aparejos Solicitados
+                    </span>
+                    <button
+                      v-if="matrizManiobraActiva?.tiene_datos_maniobra"
+                      type="button"
+                      @click="importarManiobraYAparejosDesdeVisitaComercial"
+                      class="text-[10px] bg-indigo-600/80 hover:bg-indigo-500 text-white px-2.5 py-1 rounded font-bold cursor-pointer transition-colors"
+                      title="Importar especificación de maniobra y aparejos desde la Visita Técnica"
+                    >
+                      🔄 Importar desde Visita
+                    </button>
+                  </div>
+
+                  <div class="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                    <div>
+                      <label class="block text-[10px] text-slate-400 font-semibold mb-1">Tipo de Maniobra:</label>
+                      <input
+                        type="text"
+                        list="crm-tipos-maniobra-list"
+                        v-model="siteVisit.especificacion_maniobra.tipo_maniobra"
+                        placeholder="Izaje Simple, Montaje en Altura..."
+                        class="w-full bg-[#0a0f1e] border border-white/10 focus:border-amber-500 rounded px-2.5 py-1.5 text-xs text-white outline-none transition-colors"
+                      />
+                      <datalist id="crm-tipos-maniobra-list">
+                        <option value="Izaje Simple" />
+                        <option value="Montaje en Altura" />
+                        <option value="Tiro / Arrastre" />
+                        <option value="Tándem" />
+                        <option value="Otro" />
+                      </datalist>
+                    </div>
+                    <div>
+                      <label class="block text-[10px] text-slate-400 font-semibold mb-1">Maniobra Tándem:</label>
+                      <select
+                        v-model="siteVisit.especificacion_maniobra.es_tandem"
+                        class="w-full bg-[#0a0f1e] border border-white/10 focus:border-amber-500 rounded px-2.5 py-1.5 text-xs text-white outline-none transition-colors"
+                      >
+                        <option value="">-- Seleccionar --</option>
+                        <option value="NO">NO</option>
+                        <option value="SI">SI</option>
+                      </select>
+                    </div>
+                    <div>
+                      <label class="block text-[10px] text-slate-400 font-semibold mb-1">Tomas de Izaje:</label>
+                      <select
+                        v-model="siteVisit.especificacion_maniobra.tomas_izaje"
+                        class="w-full bg-[#0a0f1e] border border-white/10 focus:border-amber-500 rounded px-2.5 py-1.5 text-xs text-white outline-none transition-colors"
+                      >
+                        <option value="">-- Seleccionar --</option>
+                        <option value="SI">SI</option>
+                        <option value="NO">NO</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                    <div>
+                      <label class="block text-[10px] text-slate-400 font-semibold mb-1">Forma de Tomar Carga:</label>
+                      <input
+                        type="text"
+                        v-model="siteVisit.especificacion_maniobra.forma_tomar_carga"
+                        placeholder="Ej: Desde orejas superiores con grilletes..."
+                        class="w-full bg-[#0a0f1e] border border-white/10 focus:border-amber-500 rounded px-2.5 py-1.5 text-xs text-white outline-none transition-colors"
+                      />
+                    </div>
+                    <div>
+                      <label class="block text-[10px] text-slate-400 font-semibold mb-1">Puntos de Amarre:</label>
+                      <input
+                        type="text"
+                        v-model="siteVisit.especificacion_maniobra.puntos_amarre"
+                        placeholder="Ej: 4 cáncamos certificados..."
+                        class="w-full bg-[#0a0f1e] border border-white/10 focus:border-amber-500 rounded px-2.5 py-1.5 text-xs text-white outline-none transition-colors"
+                      />
+                    </div>
+                  </div>
+
+                  <div class="space-y-2 pt-1">
+                    <div class="flex items-center justify-between">
+                      <span class="text-[10px] text-slate-400 font-semibold uppercase tracking-wider">Matriz de Aparejos Solicitados:</span>
+                    </div>
+                    <div class="grid grid-cols-2 lg:grid-cols-4 gap-2">
+                      <div
+                        v-for="item in siteVisit.aparejos_comercial"
+                        :key="item.id"
+                        class="p-2 bg-[#0a0f1e] rounded-lg border transition-all flex flex-col justify-between"
+                        :class="item.requerido ? 'border-blue-500/50 bg-blue-500/[0.05]' : 'border-white/5 opacity-80 hover:opacity-100'"
+                      >
+                        <label class="flex items-center gap-1.5 text-[11px] font-bold cursor-pointer select-none mb-1" :class="item.requerido ? 'text-blue-300' : 'text-slate-300'">
+                          <input type="checkbox" v-model="item.requerido" class="accent-blue-500 w-3.5 h-3.5 rounded cursor-pointer" />
+                          <span class="truncate" :title="item.label">{{ item.label }}</span>
+                        </label>
+                        <input
+                          type="text"
+                          v-model="item.detalle"
+                          placeholder="Cap / Cant / Largo..."
+                          class="w-full bg-black/50 border border-white/10 rounded px-2 py-1 text-[11px] text-white outline-none focus:border-blue-500/60 font-mono transition-colors"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div>
+                    <label class="block text-[10px] text-slate-400 font-semibold mb-1">Observaciones de Aparejos / Maniobra (Comercial):</label>
+                    <textarea
+                      v-model="siteVisit.observaciones_aparejos_comercial"
+                      rows="2"
+                      placeholder="Indicaciones adicionales sobre eslingas, grilletes, balancines o condiciones de izaje..."
+                      class="w-full bg-[#0a0f1e] border border-white/10 focus:border-amber-500 rounded-lg p-2 text-xs text-white outline-none resize-none transition-colors"
+                    ></textarea>
                   </div>
                 </div>
 
@@ -7682,6 +7863,16 @@
               </option>
             </select>
           </div>
+        </div>
+
+        <div>
+          <label class="block text-xs font-mono font-bold text-slate-300 uppercase mb-1">Operador / Especialista Responsable</label>
+          <select v-model="formRegularizar.id_user_operador" class="w-full bg-[#050810] border border-white/20 rounded-lg px-3 py-2 text-xs text-white font-mono focus:border-amber-400 outline-none">
+            <option value="SIN_OPERADOR">Sin operador asignado (Valor Fijo / Arriendo)</option>
+            <option v-for="op in listaOperadoresParaRegularizar" :key="op.id_user" :value="op.id_user">
+              {{ op.nombre }} ({{ op.cargo }})
+            </option>
+          </select>
         </div>
 
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -13224,9 +13415,10 @@ const onEmailSent = async (eventoData) => {
     // una pestaña obsoleta sobrescriba el estado operacional (id_proyecto_estado >= 3), ejecucion_v1
     // o versiones posteriores de cotizaciones_historicas al solo reenviar una cotización por correo.
     try {
-      const { data: freshPry } = await apiAxios.get(`/proyectos/${projectId}`, {
+      const { data: freshRes } = await apiAxios.get(`/proyectos/${projectId}`, {
         headers: { Authorization: `Bearer ${token}` }
       })
+      const freshPry = freshRes?.proyecto || freshRes
       if (freshPry) {
         const estadoFresh = parseInt(freshPry.id_proyecto_estado) || 1
         if (estadoFresh > (parseInt(payload.id_proyecto_estado) || 1)) {
@@ -13269,16 +13461,24 @@ const onEmailSent = async (eventoData) => {
     payload.json_field.crm_v1.cotizacion_recien_enviada_version = selectedVersionForEmail.value?.version || null
     payload.id_user_modificacion = currentUser.id_user || null
 
-    const { data: pryUpdated } = await apiAxios.put(`/proyectos/${projectId}`, payload, {
+    const { data: putRes } = await apiAxios.put(`/proyectos/${projectId}`, payload, {
       headers: { Authorization: `Bearer ${token}` }
     })
+    const pryUpdated = putRes?.proyecto || putRes
     if (pryUpdated?.json_field?.crm_v1?.lineas_servicio) {
       isHydrating.value = true
-      lines.value = JSON.parse(JSON.stringify(pryUpdated.json_field.crm_v1.lineas_servicio))
-      if (Array.isArray(pryUpdated.json_field.crm_v1.servicios)) {
-        serviciosArbol.value = JSON.parse(JSON.stringify(pryUpdated.json_field.crm_v1.servicios))
+      const crmUpd = pryUpdated.json_field.crm_v1
+      lines.value = JSON.parse(JSON.stringify(crmUpd.lineas_servicio))
+      if (Array.isArray(crmUpd.servicios)) {
+        serviciosArbol.value = JSON.parse(JSON.stringify(crmUpd.servicios))
       }
-      cotizaciones_historicas.value = [...(pryUpdated.json_field.crm_v1.cotizaciones_historicas || cotizaciones_historicas.value)].sort((a, b) => b.version - a.version)
+      if (crmUpd.snapshot_comercial && Object.keys(crmUpd.snapshot_comercial).length > 0) {
+        snapshotComercial.value = JSON.parse(JSON.stringify(crmUpd.snapshot_comercial))
+      }
+      if (opportunity.value.json_field) {
+        opportunity.value.json_field.crm_v1 = JSON.parse(JSON.stringify(crmUpd))
+      }
+      cotizaciones_historicas.value = [...(crmUpd.cotizaciones_historicas || cotizaciones_historicas.value)].sort((a, b) => b.version - a.version)
       setTimeout(() => { isHydrating.value = false }, 50)
     }
     if (isModoOperaciones.value) {
@@ -13469,7 +13669,16 @@ const siteVisit = ref({
   telefono_contacto_visita: '',
   correo_contacto_visita: '',
   fecha_visita_plan: '',
-  hora_visita_plan: ''
+  hora_visita_plan: '',
+  especificacion_maniobra: {
+    tipo_maniobra: '',
+    es_tandem: '',
+    tomas_izaje: '',
+    forma_tomar_carga: '',
+    puntos_amarre: ''
+  },
+  aparejos_comercial: getInitialImplementos(),
+  observaciones_aparejos_comercial: ''
 })
 
 const volumenCalculado = computed(() => {
@@ -13590,6 +13799,15 @@ const selectCliente = (c) => {
   searchQuery.value = c.razon_social || c.name_empresa
   selectedClient.value = c
   showDropdown.value = false
+}
+
+const limpiarClienteMandante = () => {
+  searchQuery.value = ''
+  selectedClient.value = null
+  opportunity.value.rut_cliente = ''
+  opportunity.value.contacto_obj = null
+  showDropdown.value = true
+  fetchClientes('')
 }
 
 const onBlur = () => {
@@ -13871,25 +14089,103 @@ const sincronizarDesdeVisitaCanon = (soloAparejos = false) => {
   alert(soloAparejos ? '✅ Aparejos y observaciones sincronizados desde la Visita Técnica.' : '✅ Datos técnicos de maniobra y aparejos sincronizados desde la Visita Técnica.')
 }
 
+const mergeAparejosConCatalogo = (raw) => {
+  const base = getInitialImplementos()
+  let arr = raw
+  if (typeof arr === 'string') {
+    try { arr = JSON.parse(arr) } catch (_) { arr = [] }
+  }
+  if (!Array.isArray(arr)) {
+    if (arr && typeof arr === 'object') {
+      return base.map(b => {
+        const val = arr[b.id]
+        if (val && typeof val === 'object') {
+          return {
+            ...b,
+            requerido: Boolean(val.requerido || (val.detalle && String(val.detalle).trim() !== '' && String(val.detalle).trim() !== '0')),
+            detalle: String(val.detalle || '')
+          }
+        }
+        return (val && val !== '0') ? { ...b, requerido: true, detalle: typeof val === 'string' ? val : '' } : b
+      })
+    }
+    return base
+  }
+  return base.map(b => {
+    const found = arr.find(x => x && (x.id === b.id || String(x.label || '').toLowerCase() === b.label.toLowerCase()))
+    if (!found) return b
+    return {
+      ...b,
+      requerido: Boolean(found.requerido || (found.detalle && String(found.detalle).trim() !== '' && String(found.detalle).trim() !== '0')),
+      detalle: String(found.detalle || '')
+    }
+  })
+}
+
+const tieneAparejosActivosLista = (lista) => {
+  return Array.isArray(lista) && lista.some(p => p && (p.requerido || (p.detalle !== undefined && p.detalle !== null && String(p.detalle).trim() !== '' && String(p.detalle).trim() !== '0')))
+}
+
+const tieneManiobraComercialActiva = computed(() => {
+  const em = siteVisit.value?.especificacion_maniobra || {}
+  const hayEsp = Boolean(em.tipo_maniobra || em.es_tandem || em.tomas_izaje || em.forma_tomar_carga || em.puntos_amarre)
+  const hayAp = tieneAparejosActivosLista(siteVisit.value?.aparejos_comercial)
+  const hayObs = Boolean(String(siteVisit.value?.observaciones_aparejos_comercial || '').trim())
+  return hayEsp || hayAp || hayObs
+})
+
+const importarManiobraYAparejosDesdeVisitaComercial = () => {
+  const m = matrizManiobraActiva.value
+  if (!m) return
+  const iz = m.izaje_y_carga || {}
+  siteVisit.value.especificacion_maniobra = {
+    tipo_maniobra: iz.tipo_maniobra || siteVisit.value.especificacion_maniobra?.tipo_maniobra || '',
+    es_tandem: iz.es_tandem || siteVisit.value.especificacion_maniobra?.es_tandem || '',
+    tomas_izaje: iz.tomas_izaje || siteVisit.value.especificacion_maniobra?.tomas_izaje || '',
+    forma_tomar_carga: iz.forma_tomar_carga || siteVisit.value.especificacion_maniobra?.forma_tomar_carga || '',
+    puntos_amarre: iz.puntos_amarre || siteVisit.value.especificacion_maniobra?.puntos_amarre || ''
+  }
+  if (Array.isArray(m.aparejos) && tieneAparejosActivosLista(m.aparejos)) {
+    siteVisit.value.aparejos_comercial = mergeAparejosConCatalogo(m.aparejos)
+  }
+  if (m.observaciones_aparejos && !siteVisit.value.observaciones_aparejos_comercial) {
+    siteVisit.value.observaciones_aparejos_comercial = m.observaciones_aparejos
+  }
+  isDirty.value = true
+}
+
 const sincronizarAparejosSiAplica = () => {
   const canon = seleccionarVisitaCanonFrontend(visitasDelProyecto.value) || visitasDelProyecto.value[0]
+  const tieneManuales = tieneAparejosActivosLista(operacionesAssignment.value.implementos_survey)
+  let sincronizoVisita = false
   if (canon) {
-    const tieneManuales = operacionesAssignment.value.implementos_survey?.some(p => p.requerido || (p.detalle && p.detalle.trim() !== ''))
     if (!tieneManuales || !operacionesAssignment.value.aparejos_bloqueados_survey) {
       const parsed = parseAparejosDesdeSurvey(canon)
-      if (parsed.some(p => p.requerido || (p.detalle && p.detalle.trim() !== ''))) {
+      if (tieneAparejosActivosLista(parsed)) {
         operacionesAssignment.value.implementos_survey = parsed
         operacionesAssignment.value.aparejos = parsed
+        sincronizoVisita = true
       }
     }
   } else if (visitaManiobraSsot.value?.matriz?.aparejos) {
-    const tieneManuales = operacionesAssignment.value.implementos_survey?.some(p => p.requerido || (p.detalle && p.detalle.trim() !== ''))
     if (!tieneManuales || !operacionesAssignment.value.aparejos_bloqueados_survey) {
       const parsed = visitaManiobraSsot.value.matriz.aparejos
-      if (parsed.some(p => p.requerido || (p.detalle && p.detalle.trim() !== ''))) {
+      if (tieneAparejosActivosLista(parsed)) {
         operacionesAssignment.value.implementos_survey = JSON.parse(JSON.stringify(parsed))
         operacionesAssignment.value.aparejos = JSON.parse(JSON.stringify(parsed))
+        sincronizoVisita = true
       }
+    }
+  }
+  const hayVisitaActiva = Boolean(canon || visitaManiobraSsot.value?.matriz?.tiene_datos_maniobra || matrizManiobraActiva.value)
+  if (!sincronizoVisita && !hayVisitaActiva && !tieneManuales) {
+    if (tieneAparejosActivosLista(siteVisit.value.aparejos_comercial)) {
+      const clonedCom = JSON.parse(JSON.stringify(siteVisit.value.aparejos_comercial))
+      operacionesAssignment.value.implementos_survey = clonedCom
+      operacionesAssignment.value.aparejos = JSON.parse(JSON.stringify(clonedCom))
+    }
+    if (siteVisit.value.observaciones_aparejos_comercial && !String(operacionesAssignment.value.observaciones_operaciones || '').trim()) {
+      operacionesAssignment.value.observaciones_operaciones = siteVisit.value.observaciones_aparejos_comercial
     }
   }
 }
@@ -15297,9 +15593,26 @@ const cargarDatosCotizacion = async () => {
           }
           antecedentes.value.tipo_proceso         = crm.tipo_proceso || 'Licitación Privada'
           antecedentes.value.archivos             = crm.archivos_licitacion || []
-          if (crm.lineas_servicio?.length) {
+          const cotsLoad = Array.isArray(crm.cotizaciones_historicas) ? crm.cotizaciones_historicas : []
+          const enviadasLoad = cotsLoad
+            .filter(c => (Array.isArray(c?.eventos_envio) && c.eventos_envio.length > 0) || Boolean(c?.evento_envio) || c?.estado_vigencia === 'ENVIADA_VIGENTE')
+            .sort((a, b) => Number(b.version || 0) - Number(a.version || 0))
+          const vigenteLoad = enviadasLoad[0] || null
+          const sinBorradorPendiente = !Array.isArray(crm.lineas_borrador_comercial) || crm.lineas_borrador_comercial.length === 0
+          const fuenteLineasCrm = (
+            Number(p.id_proyecto_estado) >= 3 &&
+            sinBorradorPendiente &&
+            vigenteLoad &&
+            Array.isArray(vigenteLoad.lineas_snapshot) &&
+            vigenteLoad.lineas_snapshot.length > 0 &&
+            Number(crm.version_cotizacion_vigente_operaciones || 0) < Number(vigenteLoad.version || 0)
+          )
+            ? vigenteLoad.lineas_snapshot
+            : (crm.lineas_operativas_vigentes?.length ? crm.lineas_operativas_vigentes : crm.lineas_servicio)
+
+          if (fuenteLineasCrm?.length) {
             // REQ-1104: Filtrar cualquier línea fantasma heredada de PERSONAL CERTIFICADO / RIGGER con valor <= 0
-            const lineasLimpias = crm.lineas_servicio.filter(l => {
+            const lineasLimpias = fuenteLineasCrm.filter(l => {
               const tipoStr = String(l.tipo || l.categoria || '').toUpperCase()
               const subStr = String(l.subcategoria || '').toUpperCase()
               const descStr = String(l.descripcion || '').toUpperCase()
@@ -15484,6 +15797,18 @@ const cargarDatosCotizacion = async () => {
           }
           siteVisit.value.radios_trabajo = crm.radios_trabajo || ''
           siteVisit.value.alturas_trabajo = crm.alturas_trabajo || ''
+          const espCrm = crm.especificacion_maniobra || {}
+          siteVisit.value.especificacion_maniobra = {
+            tipo_maniobra: espCrm.tipo_maniobra || '',
+            es_tandem: espCrm.es_tandem || '',
+            tomas_izaje: espCrm.tomas_izaje || '',
+            forma_tomar_carga: espCrm.forma_tomar_carga || '',
+            puntos_amarre: espCrm.puntos_amarre || ''
+          }
+          siteVisit.value.aparejos_comercial = mergeAparejosConCatalogo(
+            crm.aparejos_comercial || crm.aparejos_solicitados_json || crm.aparejos
+          )
+          siteVisit.value.observaciones_aparejos_comercial = crm.observaciones_aparejos_comercial || ''
           siteVisit.value.visita_terreno = crm.visita_terreno || false
           const toDatetimeLocal = (val, defaultTime = '08:00') => {
             if (!val) return ''
@@ -15621,7 +15946,10 @@ const cargarDatosCotizacion = async () => {
               equipo_cantidad: lines.value[0]?.cantidad || 1,
               equipo_valor: lines.value[0]?.valorUnitario || 0,
               condicion_servicio: comercial.value.condicion_servicio || '',
-              pensiones: { ...comercial.value.pensiones }
+              pensiones: { ...comercial.value.pensiones },
+              especificacion_maniobra: JSON.parse(JSON.stringify(siteVisit.value.especificacion_maniobra || {})),
+              aparejos_comercial: JSON.parse(JSON.stringify(siteVisit.value.aparejos_comercial || getInitialImplementos())),
+              observaciones_aparejos_comercial: siteVisit.value.observaciones_aparejos_comercial || ''
             }))
           }
         }
@@ -16328,6 +16656,8 @@ const buildPayload = () => {
         motivo_reverso_verificacion: opportunity.value.motivo_reverso_verificacion || opportunity.value.json_field?.crm_v1?.motivo_reverso_verificacion || '',
         fecha_reverso_verificacion: opportunity.value.fecha_reverso_verificacion || opportunity.value.json_field?.crm_v1?.fecha_reverso_verificacion || '',
         usuario_reverso_verificacion: opportunity.value.usuario_reverso_verificacion || opportunity.value.json_field?.crm_v1?.usuario_reverso_verificacion || null,
+        historial_reversos_verificacion: opportunity.value.json_field?.crm_v1?.historial_reversos_verificacion || [],
+        version_cotizacion_vigente_operaciones: opportunity.value.json_field?.crm_v1?.version_cotizacion_vigente_operaciones ?? null,
         tipo_caso:             5,
         tipo_caso_glosa:       'ESPECIAL_MIXTO_LIBRE',
         requiere_rigger:       opportunity.value.requiere_rigger,
@@ -16378,6 +16708,15 @@ const buildPayload = () => {
         volumen_carga: siteVisit.value.volumen_carga,
         radios_trabajo: siteVisit.value.radios_trabajo,
         alturas_trabajo: siteVisit.value.alturas_trabajo,
+        especificacion_maniobra: {
+          tipo_maniobra: siteVisit.value.especificacion_maniobra?.tipo_maniobra || '',
+          es_tandem: siteVisit.value.especificacion_maniobra?.es_tandem || '',
+          tomas_izaje: siteVisit.value.especificacion_maniobra?.tomas_izaje || '',
+          forma_tomar_carga: siteVisit.value.especificacion_maniobra?.forma_tomar_carga || '',
+          puntos_amarre: siteVisit.value.especificacion_maniobra?.puntos_amarre || ''
+        },
+        aparejos_comercial: JSON.parse(JSON.stringify(siteVisit.value.aparejos_comercial || getInitialImplementos())),
+        observaciones_aparejos_comercial: siteVisit.value.observaciones_aparejos_comercial || '',
         visita_terreno: siteVisit.value.visita_terreno,
         fecha_visita_plan: siteVisit.value.fecha_visita_plan || '',
         hora_visita_plan: siteVisit.value.hora_visita_plan || '',
@@ -16405,7 +16744,10 @@ const buildPayload = () => {
               equipo_cantidad: lines.value[0]?.cantidad || 1,
               equipo_valor: lines.value[0]?.valorUnitario || 0,
               condicion_servicio: comercial.value.condicion_servicio || '',
-              pensiones: { ...comercial.value.pensiones }
+              pensiones: { ...comercial.value.pensiones },
+              especificacion_maniobra: JSON.parse(JSON.stringify(siteVisit.value.especificacion_maniobra || {})),
+              aparejos_comercial: JSON.parse(JSON.stringify(siteVisit.value.aparejos_comercial || getInitialImplementos())),
+              observaciones_aparejos_comercial: siteVisit.value.observaciones_aparejos_comercial || ''
             }
       },
       ejecucion_v1: (() => {
@@ -16505,9 +16847,12 @@ const guardarEnPreventa = async () => {
       if (responseData.proyecto?.id_proyecto) {
         currentProyectoId.value = responseData.proyecto.id_proyecto
       }
-      if (responseData.proyecto?.codi_proyecto) {
-        antecedentes.value.identificador_formal = responseData.proyecto.codi_proyecto
-      }
+    }
+    if (responseData?.proyecto?.codi_proyecto) {
+      antecedentes.value.identificador_formal = responseData.proyecto.codi_proyecto
+    }
+    if (responseData?.proyecto?.id_empresa) {
+      opportunity.value.id_empresa_emisora = String(responseData.proyecto.id_empresa)
     }
     
     isDirty.value = false // Reseteamos el flag de cambios sin guardar
@@ -17426,12 +17771,49 @@ const confirmarAnulacionReportKanban = async () => {
 
 const listaEquiposUnicosReports = computed(() => {
   const map = new Map()
+  ;(equiposAsignadosLista.value || []).forEach(eqId => {
+    const eqObj = typeof getEquipoObj === 'function' ? getEquipoObj(eqId) : null
+    const idKey = Number(eqObj?.id_equipo || eqId)
+    if (idKey && !map.has(idKey)) {
+      map.set(idKey, {
+        id_equipo: idKey,
+        patente: eqObj?.patente || 'S/P',
+        modelo: eqObj?.modelo || eqObj?.marca || 'Grúa'
+      })
+    }
+  })
   ;(reportsProyecto.value || []).forEach(r => {
-    if (r.id_equipo && !map.has(r.id_equipo)) {
-      map.set(r.id_equipo, {
-        id_equipo: r.id_equipo,
+    const idKey = Number(r.id_equipo)
+    if (idKey && !map.has(idKey)) {
+      map.set(idKey, {
+        id_equipo: idKey,
         patente: r.equipo_patente || 'S/P',
         modelo: r.equipo_modelo || 'Grúa'
+      })
+    }
+  })
+  return Array.from(map.values())
+})
+
+const listaOperadoresParaRegularizar = computed(() => {
+  const map = new Map()
+  ;(tripulacionAsignada.value || []).forEach(t => {
+    const uid = Number(t.id_user)
+    if (uid && !map.has(uid)) {
+      map.set(uid, {
+        id_user: uid,
+        nombre: t.nombre || t.name_frst || `Usuario #${uid}`,
+        cargo: t.cargo || t.rol_asignado || 'Especialista Terreno'
+      })
+    }
+  })
+  ;(reportsProyecto.value || []).forEach(r => {
+    const uid = Number(r.id_user_operador)
+    if (uid && !map.has(uid)) {
+      map.set(uid, {
+        id_user: uid,
+        nombre: r.operador_nombre || `Operador #${uid}`,
+        cargo: 'Operador'
       })
     }
   })
@@ -17791,6 +18173,7 @@ const formRegularizar = ref({
   dia_correlativo: 1,
   folio_fisico: '',
   id_equipo: null,
+  id_user_operador: 'SIN_OPERADOR',
   hora_inicio: '08:00',
   hora_termino: '18:00',
   horas_colacion: 1.0,
@@ -17812,11 +18195,13 @@ const abrirModalRegularizarManual = () => {
   }
   const nextDia = (reportsProyecto.value?.length || 0) + 1
   const firstEq = listaEquiposUnicosReports.value?.[0]?.id_equipo || null
+  const firstOp = listaOperadoresParaRegularizar.value?.[0]?.id_user || 'SIN_OPERADOR'
   formRegularizar.value = {
     fecha_reporte: new Date().toISOString().split('T')[0],
     dia_correlativo: nextDia,
     folio_fisico: '',
     id_equipo: firstEq,
+    id_user_operador: firstOp,
     hora_inicio: '08:00',
     hora_termino: '18:00',
     horas_colacion: 1.0,
@@ -19396,11 +19781,23 @@ const generarPDF = async () => {
       })
       projectId = data.proyecto.id_proyecto
       currentProyectoId.value = projectId
+      if (data.proyecto?.codi_proyecto) {
+        antecedentes.value.identificador_formal = data.proyecto.codi_proyecto
+      }
+      if (data.proyecto?.id_empresa) {
+        opportunity.value.id_empresa_emisora = String(data.proyecto.id_empresa)
+      }
       console.log('Proyecto auto-guardado para cotización. ID:', projectId)
     } else {
-      await apiAxios.put(`/proyectos/${projectId}`, payload, {
+      const { data: putData } = await apiAxios.put(`/proyectos/${projectId}`, payload, {
         headers: { Authorization: `Bearer ${token}` }
       })
+      if (putData?.proyecto?.codi_proyecto) {
+        antecedentes.value.identificador_formal = putData.proyecto.codi_proyecto
+      }
+      if (putData?.proyecto?.id_empresa) {
+        opportunity.value.id_empresa_emisora = String(putData.proyecto.id_empresa)
+      }
       console.log('Proyecto actualizado previo a cotización. ID:', projectId)
     }
     
@@ -19416,8 +19813,11 @@ const generarPDF = async () => {
     cotizaciones_historicas.value = [...(data.proyecto.json_field?.crm_v1?.cotizaciones_historicas || [])].sort((a, b) => b.version - a.version)
     
     // Si el backend generó el código por primera vez, actualizarlo en la UI
-    if (data.proyecto.codi_proyecto) {
+    if (data.proyecto?.codi_proyecto) {
       antecedentes.value.identificador_formal = data.proyecto.codi_proyecto
+    }
+    if (data.proyecto?.id_empresa) {
+      opportunity.value.id_empresa_emisora = String(data.proyecto.id_empresa)
     }
     
     if (isModoOperaciones.value) {

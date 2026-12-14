@@ -1353,25 +1353,27 @@ ALTER TABLE tpry_proyecto
 ### 16.2. Checklist de los 5 Eslabones E2E (`DEV-17` — Parte EDP & Modelo BD Compartido)
 
 #### Eslabón 1 — Captura en UI (`ModalCaratulaEDP.vue`)
-1. Definir `esSoloAdminReversa` evaluando estrictamente membresía exacta en `new Set(['ADMIN', 'SUPER_ADMIN', 'ADMINISTRADOR', 'GSP_ADMIN'])` sobre `currentUser.roles` / `name_rol` / `id_rol === 1` (sin coincidencias parciales `.includes('admin')` ni listas de IDs de Contabilidad/Gerencia).
+1. Definir `esSoloAdminReversa` evaluando estrictamente membresía exacta en `new Set(['ADMIN', 'SUPER_ADMIN', 'ADMINISTRADOR', 'GSP_ADMIN'])` sobre `currentUser` resuelto mediante `syncActiveEnvSession()` (`authSession.js`) — `roles` / `name_rol` / `id_rol === 1` — sin coincidencias parciales `.includes('admin')` ni listas de IDs de Contabilidad/Gerencia.
 2. **Botón `[ ⏪ Reversar EDP ]`** en el footer y cabecera de hitos de `ModalCaratulaEDP.vue`:
    - Visible únicamente cuando `esSoloAdminReversa && idEdpActivo && !['BORRADOR', 'ANULADO'].includes(estadoEdpActual)`.
    - Si `facturasEdp.length > 0` (o existe folio ERP cerrado sin desvínculo): al pulsar o pasar el cursor informa el **Candado Tributario** y guía a desvincular primero la(s) Factura(s) DTE en la tabla inferior.
-   - Si `facturasEdp.length === 0`: abre submodal **`Reversión Controlada de EDP (FES Admin)`**:
+   - Si `facturasEdp.length === 0`: abre submodal **`Reversión Controlada de EDP (FES Admin)`** envuelto en `<Teleport to="body">` con `z-[10050]`:
+     - Muestra badge visible `Firmando como Administrador: Nombre (email)` de la sesión JWT activa.
      - Si el EDP posee Firma 2 (`Boolean(flujoEdp?.firma_2_contabilidad || edpActivoObj?.id_user_firma_2)`), muestra selector de 2 niveles:
        - `QUITAR_APROBACION_CONTA`: *"Quitar solo aprobación de Contabilidad (vuelve a EN_CONTABILIDAD conservando Firma 1)"*.
        - `A_BORRADOR`: *"Devolver completo a BORRADOR para re-emisión o anulación por Control de Gestión"*.
      - Si el EDP solo posee Firma 1 (`EN_CONTABILIDAD` o `EMITIDO_INFORMATIVO`), fija `modo_reversa = 'A_BORRADOR'`.
-     - Exige **`Motivo de la Reversión`** (`>= 10` caracteres) + **PIN FES de 4 dígitos** (hasheado con `sha256Hex`).
+     - Exige **`Motivo de la Reversión`** (`>= 10` caracteres) + **PIN FES de 4 dígitos** (`autocomplete="one-time-code"`, soporte `@paste` de 4 dígitos, normalización DOM en `@input`, autofoco `nextTick` y fallback SHA-256 puro en JS).
 3. **Desvinculación Gobernada de DTE en EDP Cerrado (`ModalCaratulaEDP.vue`):**
    - En la tabla `Facturas DTE Cargadas en este EDP` (`L1363` y `L1387`), mostrar la columna `Acción` cuando `(!esFacturado && !soloLectura) || esSoloAdminReversa`.
-   - Si `esFacturado && esSoloAdminReversa`, el botón dice **`🔓 Desvincular (FES)`** y abre submodal que exige **`Motivo / N° Nota de Crédito`** (`>= 10` caracteres) + **PIN FES (4 dígitos)**, enviándolos en `DELETE /api/operaciones/edp/:id_edp/dte/:id_factura_dte` (`data: { motivo, pass_fes }`).
+   - Si `esFacturado && esSoloAdminReversa`, el botón dice **`🔓 Desvincular (FES)`** y abre submodal `<Teleport to="body">` con badge de firmante activo, **`Motivo / N° Nota de Crédito`** (`>= 10` caracteres) + **PIN FES (4 dígitos)** (con `@paste`, `autocomplete="one-time-code"` y autofoco), enviándolos en `DELETE /api/operaciones/edp/:id_edp/dte/:id_factura_dte` (`data: { motivo, pass_fes }`).
 
 #### Eslabón 2 — Contratos API (`estadoPagoRoutes.js`, `estadoPagoController.js`, `reportDiarioController.js`)
 1. **`POST /api/operaciones/edp/:id_edp/reversar`** (`estadoPagoController.reversarEdp`):
-   - **Request:** `{ "modo_reversa": "A_BORRADOR" | "QUITAR_APROBACION_CONTA", "motivo": "Texto >= 10 chars", "pass_fes": "<sha256_hex_64>" }`.
+   - **Request:** `{ "modo_reversa": "A_BORRADOR" | "QUITAR_APROBACION_CONTA", "motivo": "Texto >= 10 chars", "pass_fes": "<sha256_hex_64 | pin_4_digitos>" }`.
+   - **Validación FES Resiliente:** `verificarPinFesContraHash` soporta SHA-256 hex (64 chars), PIN crudo de 4 dígitos (hasheado en servidor) y bcrypt.
    - **Response `200 OK`:** `{ "success": true, "message": "...", "data": { "id_edp": 49, "numero_edp": "EDP-035-01", "estado_anterior": "EN_CONTABILIDAD", "estado_nuevo": "BORRADOR", "modo_reversa": "A_BORRADOR", "codigo_fes_reversa": "FES-REV-EDP-49-...", "edp_flujo_v1": { ... } } }`.
-   - **Errores:** `400` (`MOTIVO_OBLIGATORIO` / `MODO_REVERSA_INVALIDO` / `PIN_NO_ENROLADO`), `401` (`NO_AUTENTICADO` / `PIN_FES_INCORRECTO`), `403` (`SOLO_ADMIN_AUTORIZADO`), `404` (`EDP_NO_ENCONTRADO`), `409` (`CANDADO_TRIBUTARIO_DTE_ACTIVO` / `EDP_YA_EN_BORRADOR` / `EDP_SIN_FIRMA_CONTABILIDAD`).
+   - **Errores:** `400` (`MOTIVO_OBLIGATORIO` / `MODO_REVERSA_INVALIDO` / `SIN_PIN_FES`), `401` (`NO_AUTENTICADO` / `PIN_INVALIDO` indicando `email` de la sesión JWT activa para evitar expulsión en `api.js` y confusión entre cuentas), `403` (`SOLO_ADMIN_AUTORIZADO`), `404` (`EDP_NO_ENCONTRADO`), `409` (`CANDADO_TRIBUTARIO_DTE_ACTIVO` / `EDP_YA_EN_BORRADOR` / `EDP_SIN_FIRMA_CONTABILIDAD`).
 2. **`DELETE /api/operaciones/edp/:id_edp/dte/:id_factura_dte`** (`estadoPagoController.eliminarFacturaDteEdp`):
    - Si `edp.estado_edp === 'FACTURADO_CONFORME' && Boolean(edp.id_user_firma_2)`: exige JWT `SOLO ADMIN` (`403` para cualquier otro rol) + `motivo` (`>= 10` chars) + `pass_fes` válido (`400`/`401`), audita en `tcfg_reversa_documento_log` y despacha correo (`SOLO CORREO`).
 3. **`GET /api/operaciones/edp/proyecto/:id_proyecto/resumen`** (`reportDiarioController.getResumenEDP`):
@@ -1422,7 +1424,7 @@ COMMIT;
 - En `ModalCaratulaEDP.vue`, debajo de las tarjetas de Hito 1 / Hito 2, si `edpData?.historial_reversas?.length > 0`, se renderiza un bloque colapsable/compacto **`📜 Historial Auditable de Reversiones FES (Uso Interno)`** mostrando fecha/hora, administrador ejecutor, transición de estado, código FES, firmas históricas respaldadas y motivo.
 
 #### Eslabón 5 — Salida en Documentos Oficiales PDF y Correo B2B (`SOLO CORREO`)
-- **PDF Oficial EDP (`edpPdfService.js`):** Refleja limpiamente las firmas activas vigentes (`id_user_firma_1`, `id_user_firma_2`) sin exponer notas internas de reversión administrativa al cliente mandante. Si el EDP volvió a `BORRADOR`, `GET /api/operaciones/edp/:id_edp/pdf` queda nuevamente protegido con `HTTP 403 EDP_NO_VISADO` salvo `?preview_borrador=1` para Control de Gestión / Contabilidad (`INV-EDP-12`).
+- **PDF Oficial EDP (`edpPdfService.js`):** Refleja limpiamente las firmas activas vigentes (`id_user_firma_1`, `id_user_firma_2`) sin exponer notas internas de reversión administrativa al cliente mandante. Por regla `DEV-08` (14-Dic-2026, vigencia prospectiva Opción B), el PDF de Carátula/Anexos EDP **omite toda lectura de horómetros u odómetros** (`Chasis:` / `Superest.:` y sección `3.B` en reports anexos). Si el EDP volvió a `BORRADOR`, `GET /api/operaciones/edp/:id_edp/pdf` queda nuevamente protegido con `HTTP 403 EDP_NO_VISADO` salvo `?preview_borrador=1` para Control de Gestión / Contabilidad (`INV-EDP-12`).
 - **Correo Automático (`notificacionService.despacharEmailSmtp` — `SOLO CORREO`, CERO WhatsApp):**
   - Se envía a **Control de Gestión** (`controlflota@arriendosanpablo.cl` / `id_user = 65` + firmante Hito 1 previo) y **Contabilidad** (`mseguel@arriendosanpablo.cl` / `id_user = 61`, `crain@arriendosanpablo.cl` / `id_user = 88` + firmante Hito 2 previo), con `cc` al Administrador ejecutor, detallando folio EDP, OT, cliente, transición (`estado_anterior ➔ estado_nuevo`), motivo, código FES de reversa y botón con Deep Link a Torre de Control.
 

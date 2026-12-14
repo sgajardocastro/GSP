@@ -61,6 +61,14 @@
             @change="presetActivo = 'custom'; cargarDashboard()"
             class="bg-transparent text-[11px] font-mono text-white focus:outline-none"
           />
+          <button
+            v-if="fechaDesde || fechaHasta"
+            @click="limpiarFechas()"
+            class="ml-0.5 px-1.5 py-0.5 rounded bg-rose-500/20 hover:bg-rose-500 text-rose-300 hover:text-white font-mono text-[10px] font-bold cursor-pointer transition-colors"
+            title="Limpiar rango de fechas"
+          >
+            ✕
+          </button>
         </div>
 
         <!-- Toggle Internos -->
@@ -2118,15 +2126,28 @@ const exportarExcelBI = async () => {
   }
 }
 
+const limpiarFechas = () => {
+  fechaDesde.value = ''
+  fechaHasta.value = ''
+  presetActivo.value = 'todo'
+  cargarDashboard()
+}
+
 const cargarDashboard = async () => {
   cargando.value = true
   errorMsg.value = ''
   try {
+    if (fechaDesde.value && fechaHasta.value && fechaDesde.value > fechaHasta.value) {
+      const tmp = fechaDesde.value
+      fechaDesde.value = fechaHasta.value
+      fechaHasta.value = tmp
+    }
     const params = {
-      desde: fechaDesde.value,
-      hasta: fechaHasta.value,
       incluir_internos: incluirInternos.value ? 'true' : 'false'
     }
+    if (fechaDesde.value) params.desde = fechaDesde.value
+    if (fechaHasta.value) params.hasta = fechaHasta.value
+    if (!fechaDesde.value && !fechaHasta.value) params.todo = 'true'
     if (filtroEmpresa.value) params.id_empresa = filtroEmpresa.value
     const { data } = await apiAxios.get('/operaciones/dashboard/ejecutivo', { params })
     if (data?.success) {

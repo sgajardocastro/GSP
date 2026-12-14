@@ -1017,6 +1017,17 @@ Con el propósito de resolver la búsqueda y contención visual cuando una sucur
      - El backend (`proyectoModel.updateProyecto`) actualiza `crm_v1.lineas_operativas_vigentes` con el `lineas_snapshot` de la versión recién enviada y sincroniza en caliente (`hot-sync`) los atributos comerciales (`descripcion`, `unidad`, `cantidad`, `cantidad_dias`, `cantidad_horas`, `pisoMinimo`, `valorUnitario`) en `crm_v1.lineas_servicio`, **preservando intactos** `equipo_asignado_id`, `operador_asignado_id`, `rigger_asignado_id`, `fecha_plan_ini` y `fecha_plan_fin`.
      - Asimismo, actualiza automáticamente `horas_minimas` y recalcula `horas_facturables = GREATEST(COALESCE(horas_operadas, 0), nuevo_piso_minimo)` en los registros abiertos/no validados de `tedp_reporte_avance` pertenecientes al proyecto.
 
+4. **Contrato E2E de 5 Eslabones — Invariante Anti-Reversión al Re-cotizar (`[COM-01]` / `REQ-1252`):**
+   - **Eslabón 1 (Captura UI — `GestorOportunidades.vue`):**
+     - `onEmailSent` desempaqueta `res.data?.proyecto || res.data` tanto en `GET /proyectos/:id` como en `PUT /proyectos/:id` y rehidrata inmediatamente `lines.value`, `snapshotComercial.value`, `cotizaciones_historicas.value` y `opportunity.value.json_field.crm_v1`.
+     - `cargarDatosCotizacion` reconcilia `lines.value` y `snapshotComercial.value.lines` contra `ENVIADA_VIGENTE.lineas_snapshot` cuando `estadoDb >= 3` sin borrador pendiente y `version_cotizacion_vigente_operaciones` sea inferior o ausente.
+     - `buildPayload` preserva `version_cotizacion_vigente_operaciones` e `historial_reversos_verificacion`.
+   - **Eslabón 2 (Contrato API — `proyectosController.js`, `proyectoModel.js`):**
+     - `PUT /api/proyectos/:id` promueve `ENVIADA_VIGENTE` en cualquier estado (`1..8`), sincroniza `snapshot_comercial.lines`, `lineas_operativas_vigentes`, `lineas_servicio`, `es_valor_fijo` (simétrico `true/false`) y `pisoMinimo`; bloquea saltos directos de `estadoDB <= 2` hacia `estadoEntrante >= 4` (exigiendo paso por `3` Validación); impide que guardados en `estadoActual >= 4` sin nuevo envío pisen los atributos comerciales de `ENVIADA_VIGENTE.lineas_snapshot`; y `reversarACotizacion` reinicia `ejecucion_v1.subtab_activa = 'validacion'`.
+   - **Eslabón 3 (Persistencia BD — `tpry_proyecto.json_field.crm_v1`, `tedp_reporte_avance`):** Garantía atómica de consistencia entre `cotizaciones_historicas[ENVIADA_VIGENTE].lineas_snapshot`, `lineas_servicio`, `lineas_operativas_vigentes`, `snapshot_comercial.lines`, `es_valor_fijo`, `pisoMinimo` y `tedp_reporte_avance.horas_minimas`.
+   - **Eslabón 4 (Consola Web):** Estructurador de Servicios, Verificación Diff, Control en Vivo, ITS y Carátula EDP muestran la versión vigente sin regresión visual a `V1`.
+   - **Eslabón 5 (Salida Documentos PDF / Correo):** PDF de Cotización, PDF Report Diario, PDF ITS y PDF EDP reflejan la misma modalidad y tarifas de la versión vigente.
+
 ### 19.4. Resolución Unificada de Horas Mínimas Contractuales (`pisoMinimo`) en Todas las Vías de Creación de Report Diario
 1. Tanto `controlVivoController.overrideHitoActividad` (al crear o actualizar un reporte desde la Matriz PMO / Control en Vivo) como `reportDiarioController.regularizarReporteManual` y `reportDiarioController.getReportContexto` deben resolver `horas_minimas` dinámicamente desde la línea comercial vigente del equipo (priorizando `crm_v1.lineas_operativas_vigentes` o el `lineas_snapshot` de la última versión en `cotizaciones_historicas` con `eventos_envio` / `evento_envio`, y en su defecto `crm_v1.lineas_servicio`), extrayendo `Number(linea.pisoMinimo || linea.cantidad_horas)` y utilizando `8.0` únicamente como fallback de último recurso cuando no exista piso mínimo definido (`> 0 && <= 24`).
 
@@ -1448,16 +1459,16 @@ Para permitir la validación operativa en el ambiente de desarrollo (`DEV`) junt
      - Segmentos capturados: `Datos Específicos` (`EQUIPO A DEFINIR`, `EL SERVICIO REQUIERE DE UN RIGGER`), `Datos Técnicos de la Ruta`, `Datos Técnicos del Espacio de Trabajo` (suelo, tuberías, tendido eléctrico, bases estabilizadoras, iluminación, visibilidad, clima), `Datos Técnicos de Izaje` (tipo/peso/volumen de carga, radios min/max, altura, tomas de izaje, puntos de amarre, tipo de maniobra, tándem), `Croquis Adicional` (alto/ancho/largo), `Datos de Implementos para el Servicio` (8 familias maestras de aparejos + observaciones) y `Recomendación y Pactos`.
    - **Eslabón 2 — Contrato API (`proyectoModel.js`, `visitaManiobraService.js`):**
      - `GET /api/proyectos/:id` (`proyectoModel.getProyectoById`) adjunta el objeto estructurado `visita_maniobra_ssot` (`{ total_visitas, visita_canonica, matriz }`) extraído directamente desde `tsrv_survey` (`id_template = 80`).
-     - `POST /api/proyectos/:id/generar-ot` (`proyectoModel.generarOTVersion`) consume `obtenerMatrizManiobraProyecto` como respaldo SSOT automático cuando `ejecucion_v1.implementos_survey` aún no registra ítems activos, y compila la sección completa de Matriz Técnica de Maniobra en el PDF oficial de la OT.
+     - `POST /api/proyectos/:id/generar-ot` (`proyectoModel.generarOTVersion`) resuelve la fuente de maniobra y aparejos bajo jerarquía estricta de 3 niveles (`Operaciones activo [ejecucion_v1] -> Visita Técnica activa [tsrv_survey Template 80 / visita_maniobra_ssot] -> Comercial activo [crm_v1 / snapshot_comercial]`, detallada en `§35`), y compila la sección completa de Matriz Técnica de Maniobra en el PDF oficial de la OT.
    - **Eslabón 3 — Persistencia Relacional PostgreSQL (sin prefijos de esquema):**
      - Lectura desde `tsrv_survey` (`id_template = 80`), `tsec_users`, `vw_flow_last_doc` y `tfmg_file`; persistencia de ajustes operativos manuales de aparejos en `tpry_proyecto.json_field.ejecucion_v1` (`implementos_survey`, `aparejos_asignados_json`, `aparejos`, `observaciones`) tanto en `Guardar Cambios`, `Confirmar Asignación OT` (`confirmarAsignacionOT`), como previo a `generarPDFOT`.
      - Invariante de no-bloqueo prematuro: `aparejos_bloqueados_survey` solo se marca `true` cuando `implementos_survey` contiene al menos un ítem requerido o con detalle real.
    - **Eslabón 4 — Visualización en Consola Web (`VisitaManiobraResumen.vue`, `GestorOportunidades.vue`):**
      - **Comercial (`activeTab === 'terreno'`):** Despliega `<VisitaManiobraResumen>` inmediatamente bajo las tarjetas de visita con el resumen completo de equipo sugerido, rigger, parámetros de carga/izaje, condiciones de entorno/ruta, matriz de aparejos y recomendaciones, más botón opcional de importación 1-clic hacia la ficha comercial.
      - **Operaciones — Validación & Diff (`operacionesSubTab === 'validacion'`):** Despliega `<VisitaManiobraResumen>` en modo auditoría para contrastar la cotización frente al levantamiento técnico real de terreno.
-     - **Operaciones — Asignación Recursos OT (`operacionesSubTab === 'asignacion'`):** Muestra el resumen técnico de maniobra en el bloque izquierdo (`Referencia: Levantamiento Visita a Terreno`) y habilita en el bloque derecho (`Matriz de Aparejos & Implementos de Izaje`) la acción `🔄 Sincronizar desde Visita`.
+     - **Operaciones — Asignación Recursos OT (`operacionesSubTab === 'asignacion'`):** Muestra el resumen técnico de maniobra en el bloque izquierdo (`Referencia: Levantamiento Visita a Terreno` o respaldo comercial según `§35`) y habilita en el bloque derecho (`Matriz de Aparejos & Implementos de Izaje`) la acción `Sincronizar desde Visita` (heredando automáticamente desde Comercial si Operaciones no tiene ítems activos ni existe visita técnica).
    - **Eslabón 5 — Salida en Documento Oficial PDF OT (`proyectoModel.js` -> `generarOTVersion`):**
-     - El PDF oficial de la Orden de Trabajo incluye la sección **Matriz Técnica de Maniobra, Carga & Condiciones de Terreno** (Carga, Peso, Dimensiones, Radios, Altura, Tipo de Maniobra/Tándem, Tomas/Puntos de Amarre, Equipo y Rigger Sugerido en Visita, Condiciones de Suelo/Entorno/Tendido Eléctrico/Ruta y Recomendaciones) junto con la sección de **Elementos de Izaje, Aparejos & Suministros** alimentada desde `ejecucion_v1` o heredada automáticamente desde `visita_maniobra_ssot`.
+     - El PDF oficial de la Orden de Trabajo incluye la sección **Matriz Técnica de Maniobra, Carga & Condiciones de Terreno** (Carga, Peso, Dimensiones, Radios, Altura, Tipo de Maniobra/Tándem, Tomas/Puntos de Amarre, Equipo y Rigger Sugerido en Visita, Condiciones de Suelo/Entorno/Tendido Eléctrico/Ruta y Recomendaciones) junto con la sección de **Elementos de Izaje, Aparejos & Suministros** resuelta bajo jerarquía estricta **Operaciones activo ➔ Visita Técnica activa ➔ Comercial activo** (`§35`).
 
 ---
 
@@ -1782,3 +1793,64 @@ El agente ejecutor tiene autorización estricta únicamente sobre los siguientes
 2. **Blindaje Criptográfico RBAC/JWT en Proyectos y Visitas Manuales (`H-02`):**
    - `authMiddleware.verificarUsuarioJwtRequest` centraliza la validación estricta mediante `decryptToken` + `jwt.verify` contra `tsec_users` y `tsec_user_roles` (prohibido `jwt.decode` sin firma, `x-user-id` o `req.body.id_user` para decisiones RBAC).
    - `proyectosController.js` (`archivarProyectoBiblioteca`, `cerrarOperacionProyecto`, `reabrirOperacionProyecto`, `esPerfilComercialAutorizado`) y `visitaTerrenoController.js` (`POST /api/visitas/manual/:id_proyecto` y `DELETE /api/visitas/manual/:id_visita_manual`) exigen JWT verificado (`HTTP 401` si falta o es inválido en endpoints de mutación/cierre), y `PanelVisitaManual.vue` adjunta explícitamente `Authorization: Bearer ...` en `POST` y `DELETE`.
+
+---
+
+## 35. Captura Comercial de Maniobra & Aparejos (`DEV-12`) y Cambio de Empresa Emisora / Cliente Mandante en Cotizaciones Existentes
+
+### 35.1. Captura Directa en Comercial de Especificación de Maniobra y Matriz de Aparejos (`DEV-12`)
+
+Cuando una oportunidad avanza sin Visita Técnica previa (o requiere pre-definir criterios de izaje desde Preventa), Comercial puede capturar directamente la especificación técnica de maniobra y los aparejos requeridos, manteniendo trazabilidad íntegra hasta la Orden de Trabajo.
+
+1. **Eslabón 1 — Captura en UI (`GestorOportunidades.vue`, pestaña `Datos Servicio & Visita` / `activeTab === 'terreno'`):**
+   - **Especificación de Maniobra (Comercial):** Controles directos para capturar:
+     - `tipo_maniobra` *(ej. Izaje Simple, Crítico, Montaje, Descarga)*
+     - `es_tandem` *(Sí / No / Por definir)*
+     - `tomas_izaje` *(descripción/cantidad de puntos de toma)*
+     - `forma_tomar_carga` *(eslingado directo, balancín/viga separadora, grilletes, etc.)*
+     - `puntos_amarre` *(detalle de puntos de sujeción de la carga)*
+   - **Matriz de Aparejos Requeridos (Comercial):** Tabla estructurada sobre las **8 familias canónicas de `CATALOGO_MAESTRO_APAREJOS`**, permitiendo marcar estado requerido y detalle técnico por familia, junto al campo `observaciones_aparejos_comercial`.
+   - **Acción `Importar desde Visita`:** Botón dedicado que copia hacia los campos comerciales la especificación de maniobra, matriz de aparejos y observaciones levantadas en `visita_maniobra_ssot` (`tsrv_survey` Template 80) para su revisión o ajuste comercial.
+
+2. **Eslabón 2 — Contrato API (`POST /api/proyectos`, `PUT /api/proyectos/:id`, `GET /api/proyectos/:id`, `POST /api/proyectos/:id/generar-ot`):**
+   - `GestorOportunidades.vue` (`buildPayload`) serializa la especificación de maniobra, la matriz de aparejos de las 8 familias y `observaciones_aparejos_comercial` dentro de `json_field.crm_v1` y los congela en `json_field.snapshot_comercial` al emitir/aprobar cotización o realizar handoff a Operaciones.
+   - `proyectoModel.generarOTVersion(id_proyecto)` evalúa la fuente efectiva de maniobra y aparejos siguiendo una **jerarquía determinista estricta de 3 niveles**:
+     1. **Operaciones activo (`ejecucion_v1`):** Ítems activos y parámetros confirmados en Asignación OT.
+     2. **Visita Técnica activa (`visita_maniobra_ssot` / `tsrv_survey` Template 80):** Levantamiento técnico de terreno cuando Operaciones no registra ítems activos.
+     3. **Comercial activo (`crm_v1` / `snapshot_comercial`):** Especificación de maniobra y matriz de aparejos capturadas en Comercial cuando no existe levantamiento operativo ni visita técnica activa.
+
+3. **Eslabón 3 — Persistencia Relacional PostgreSQL (`tpry_proyecto`, sin prefijos de esquema):**
+   - Persistido dentro de `tpry_proyecto.json_field.crm_v1` y respaldado en `tpry_proyecto.json_field.snapshot_comercial` sin prefijo de esquema en consultas SQL (resuelto por `search_path`).
+   - **Regla de Herencia hacia Sub-tab 3 (`Asignación OT`):** Si Operaciones no tiene ítems activos en `ejecucion_v1.implementos_survey` ni existe visita técnica activa con matriz de maniobra, `GestorOportunidades.vue` hereda automáticamente los valores de maniobra y aparejos desde `crm_v1` / `snapshot_comercial` como propuesta editable en `ejecucion_v1`.
+
+4. **Eslabón 4 — Visualización Interna en Consola Web (`GestorOportunidades.vue`):**
+   - **Comercial (`activeTab === 'terreno'`):** Captura, edición y reimportación desde visita en vivo.
+   - **Operaciones — Sub-tab `2. Validación & Diff` (`operacionesSubTab === 'validacion'`):** Contrasta explícitamente lo declarado por Comercial (`crm_v1` / `snapshot_comercial`) frente a la Visita Técnica (`visita_maniobra_ssot`) para visibilizar diferencias antes de confirmar paso a Asignación.
+   - **Operaciones — Sub-tab `3. Asignación Recursos OT` (`operacionesSubTab === 'asignacion'`):** Muestra y precarga automáticamente los aparejos/maniobra heredados de Comercial cuando no existe visita técnica ni asignación previa en `ejecucion_v1`.
+
+5. **Eslabón 5 — Salida en Documento Oficial PDF OT (`proyectoModel.generarOTVersion`):**
+   - El PDF oficial de la Orden de Trabajo renderiza los bloques de **Especificación Técnica de Maniobra** (`tipo_maniobra`, `es_tandem`, `tomas_izaje`, `forma_tomar_carga`, `puntos_amarre`) y **Elementos de Izaje, Aparejos & Suministros** (`8 familias` + observaciones) obedeciendo la jerarquía estricta **Operaciones activo ➔ Visita Técnica activa ➔ Comercial activo**.
+
+---
+
+### 35.2. Cambio de Empresa Emisora (`id_empresa`) y Cliente Mandante (`id_empresa_cliente`) en Cotizaciones Existentes
+
+Permite corregir o reasignar la empresa emisora del grupo (GSP, BMQ, LDS, RYL) y/o el cliente mandante sobre cotizaciones ya guardadas en Preventa, regenerando correlativo y asegurando consistencia documental hasta el PDF de OT.
+
+1. **Eslabón 1 — Captura en UI (`GestorOportunidades.vue`):**
+   - **Selector de Empresa Emisora (`id_empresa`):** Habilitado en oportunidades existentes mientras estén en etapa de Preventa/Cotización (`id_proyecto_estado <= 2`) y no correspondan a proyectos internos (`!codi_proyecto.startsWith('INT-')`).
+   - **Buscador de Cliente Mandante (`id_empresa_cliente`):** Incorpora un botón limpiar **`X`** visible cuando existe un cliente seleccionado y el campo **no** está bloqueado (`!isClientLocked`), permitiendo limpiar la selección y buscar un nuevo cliente mandante.
+
+2. **Eslabón 2 — Contrato API (`PUT /api/proyectos/:id` -> `proyectoModel.updateProyecto`):**
+   - `updateProyecto(id_proyecto, data)` extrae y persiste explícitamente `id_empresa` e `id_empresa_cliente` recibidos en `data`.
+   - **Regla de Regeneración Transaccional de `codi_proyecto`:** Cuando `id_empresa` cambia respecto a `currentPry.id_empresa` en un negocio que cumple `estadoDB <= 2` y `!String(currentPry.codi_proyecto || '').startsWith('INT-')`, `updateProyecto` invoca `generarCodigoTransaccional(nuevoIdEmpresa, ...)` para asignar el nuevo folio con el prefijo correspondiente (`9 -> GSP`, `7 -> BMQ`, `8 -> LDS`, `11 -> RYL`).
+
+3. **Eslabón 3 — Persistencia Relacional PostgreSQL (`tpry_proyecto`, `tpar_empresas`, sin prefijos de esquema):**
+   - `UPDATE tpry_proyecto` actualiza `id_empresa = COALESCE($n, id_empresa)`, `id_empresa_cliente` y el `codi_proyecto` regenerado dentro de la transacción de `updateProyecto`.
+   - **Auditoría en `crm_v1.historial_codigos_empresa`:** Cada cambio de empresa emisora y regeneración de código agrega un registro inmutable en `tpry_proyecto.json_field.crm_v1.historial_codigos_empresa` con `{ fecha, id_empresa_anterior, id_empresa_nueva, codi_anterior, codi_nuevo, id_user }`.
+
+4. **Eslabón 4 — Visualización Interna en Consola Web (`GestorOportunidades.vue`, `Torre.vue`, `Documentos.vue`):**
+   - La ficha CRM, las tarjetas del tablero Kanban (`Torre.vue`) y la indexación del Gestor Documental (`Documentos.vue`) reflejan inmediatamente el nuevo `codi_proyecto`, el filtro por `navStore.activeEmpresa` y el nuevo Cliente Mandante (`tpar_empresas`).
+
+5. **Eslabón 5 — Salida en Documentos Oficiales PDF (`proyectoModel.generarOTVersion` y Cotización PDF):**
+   - `proyectoModel.generarOTVersion(id_proyecto)` consulta exclusivamente **`p.id_empresa`** (prohibido leer el campo inexistente `p.id_empresa_emisora`) contra `tpar_empresas` y el mapa de emisores (`EMISORES`) para imprimir razón social, RUT, dirección comercial, logo corporativo y cuentas bancarias exactas de la empresa emisora vigente.

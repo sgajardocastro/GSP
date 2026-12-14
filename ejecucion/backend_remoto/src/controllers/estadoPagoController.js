@@ -1,5 +1,7 @@
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
+const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const estadoPagoModel = require('../models/estadoPagoModel');
 const edpPdfService = require('../services/edpPdfService');
@@ -39,6 +41,35 @@ function esUsuarioSoloAdminReversa(authUser) {
     return authUser.rolesNames.some((rn) => ADMIN_ROLE_NAMES_EDP_STRICT.has(String(rn || '').trim().toUpperCase()));
   }
   return false;
+}
+
+async function verificarPinFesContraHash(pinOrHashInput, storedHash) {
+  const input = String(pinOrHashInput || '').trim();
+  const stored = String(storedHash || '').trim();
+  if (!input || !stored) return false;
+
+  const esPinCrudo4 = /^\d{4}$/.test(input);
+  const inputSha256 = esPinCrudo4
+    ? crypto.createHash('sha256').update(input).digest('hex')
+    : input.toLowerCase();
+
+  if (/^[0-9a-f]{64}$/i.test(stored)) {
+    if (!/^[0-9a-f]{64}$/i.test(inputSha256)) return false;
+    const a = Buffer.from(inputSha256.toLowerCase(), 'utf8');
+    const b = Buffer.from(stored.toLowerCase(), 'utf8');
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+  }
+
+  if (/^\$2[aby]\$/i.test(stored)) {
+    return esPinCrudo4 ? bcrypt.compare(input, stored) : false;
+  }
+
+  if (/^\d{4}$/.test(stored)) {
+    const storedSha = crypto.createHash('sha256').update(stored).digest('hex');
+    return input === stored || inputSha256 === storedSha;
+  }
+
+  return input.toLowerCase() === stored.toLowerCase();
 }
 
 exports.registrarPingDesplazamiento = async (req, res) => {
@@ -4777,22 +4808,26 @@ exports.eliminarFacturaDteEdp = async (req, res) => {
       }
 
       const adminPinRes = await db.query(
-        'SELECT id_user, pass_hash_fes FROM tsec_users WHERE id_user = $1',
+        'SELECT id_user, name_frst, apellido_pat, email, pass_hash_fes FROM tsec_users WHERE id_user = $1',
         [authUser.id_user]
       );
-      const hashEnrolado = adminPinRes.rows[0]?.pass_hash_fes;
+      const adminPinRow = adminPinRes.rows[0] || {};
+      const hashEnrolado = adminPinRow.pass_hash_fes;
+      const nombreAdminDesv = `${adminPinRow.name_frst || ''} ${adminPinRow.apellido_pat || ''}`.trim() || adminPinRow.email || authUser.nombre_usuario || `ID #${authUser.id_user}`;
+      const emailAdminDesv = adminPinRow.email || authUser.email || 'sin correo';
       if (!hashEnrolado) {
         return res.status(400).json({
           success: false,
-          code: 'PIN_NO_ENROLADO',
-          message: 'El Administrador no tiene un PIN FES enrolado.'
+          code: 'SIN_PIN_FES',
+          message: `La cuenta activa ${nombreAdminDesv} (${emailAdminDesv}) no tiene un PIN FES enrolado.`
         });
       }
-      if (passFesDesv.toLowerCase() !== String(hashEnrolado).trim().toLowerCase()) {
+      const pinValidoDesv = await verificarPinFesContraHash(passFesDesv, hashEnrolado);
+      if (!pinValidoDesv) {
         return res.status(401).json({
           success: false,
-          code: 'PIN_FES_INCORRECTO',
-          message: 'PIN de firma FES incorrecto.'
+          code: 'PIN_INVALIDO',
+          message: `PIN de firma FES incorrecto para la sesión activa de ${nombreAdminDesv} (${emailAdminDesv}). Verifique el PIN enrolado en esta cuenta.`
         });
       }
 
@@ -5038,9 +5073,22 @@ exports.getPerspectivaContabilidad = async (req, res) => {
     const rawEmp = id_empresa !== undefined && id_empresa !== '' ? id_empresa : _id_empresa;
     const empFilter = (rawEmp && rawEmp !== 'TODAS' && Number(rawEmp) > 0) ? Number(rawEmp) : null;
     const excluirArchivados = String(incluir_archivados || '').trim().toLowerCase() === 'false';
-    const fechaDesde = /^\d{4}-\d{2}-\d{2}$/.test(String(fecha_desde || '')) ? String(fecha_desde) : null;
-    const fechaHasta = /^\d{4}-\d{2}-\d{2}$/.test(String(fecha_hasta || '')) ? String(fecha_hasta) : null;
+    let fechaDesde = /^\d{4}-\d{2}-\d{2}$/.test(String(fecha_desde || '')) ? String(fecha_desde) : null;
+    let fechaHasta = /^\d{4}-\d{2}-\d{2}$/.test(String(fecha_hasta || '')) ? String(fecha_hasta) : null;
+    if (fechaDesde && fechaHasta && fechaDesde > fechaHasta) {
+      [fechaDesde, fechaHasta] = [fechaHasta, fechaDesde];
+    }
     const tieneFiltroFecha = Boolean(fechaDesde || fechaHasta);
+    const toIsoChile = (val) => {
+      if (!val) return null;
+      if (typeof val === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(val.trim())) {
+        return val.trim();
+      }
+      const d = val instanceof Date ? val : new Date(val);
+      if (isNaN(d.getTime())) return null;
+      const iso = d.toLocaleDateString('en-CA', { timeZone: 'America/Santiago' });
+      return /^\d{4}-\d{2}-\d{2}$/.test(iso) ? iso : null;
+    };
 
     // Resolver perfil RBAC del solicitante (REQ-1216)
     const solicitanteRbac = await resolverUsuarioSolicitantePdf(req, db);
@@ -5659,7 +5707,7 @@ exports.getPerspectivaContabilidad = async (req, res) => {
         }
         return true;
       });
-      const fechaRefIso = p.fecha_ref_iso || (p.fecha_plan_ini ? String(p.fecha_plan_ini).slice(0, 10) : (p.fecha_creacion ? new Date(p.fecha_creacion).toISOString().slice(0, 10) : null));
+      const fechaRefIso = p.fecha_ref_iso || toIsoChile(p.fecha_plan_ini) || toIsoChile(p.fecha_creacion);
       const esDelPeriodoComercial = !tieneFiltroFecha || Boolean(
         fechaRefIso &&
         (!fechaDesde || fechaRefIso >= fechaDesde) &&
@@ -5781,8 +5829,8 @@ exports.getPerspectivaContabilidad = async (req, res) => {
       if (totalReports > 0 || jornadasItsPry.length > 0) {
         montoDevengadoReports = concPry.subtotal_base > 0
           ? concPry.subtotal_base
-          : ((!tieneFiltroFecha || (itsEnPeriodo && esDelPeriodoComercial)) && itsIngresosNeto > 0 ? Math.round(itsIngresosNeto) : (totalReports > 0 ? montoComprometido : 0));
-      } else if ((!tieneFiltroFecha || (itsEnPeriodo && esDelPeriodoComercial)) && p.id_proyecto_estado >= 6 && itsIngresosNeto > 0) {
+          : ((!tieneFiltroFecha || itsEnPeriodo) && itsIngresosNeto > 0 ? Math.round(itsIngresosNeto) : (totalReports > 0 ? montoComprometido : 0));
+      } else if ((!tieneFiltroFecha || itsEnPeriodo) && p.id_proyecto_estado >= 6 && itsIngresosNeto > 0) {
         montoDevengadoReports = Math.round(itsIngresosNeto);
       }
 
@@ -6196,9 +6244,9 @@ exports.getPerspectivaContabilidad = async (req, res) => {
         })),
         fase_operativa: faseOperativa,
         distancia_km: distanciaKm,
-        fecha_inicio: p.fecha_plan_ini ? new Date(p.fecha_plan_ini).toISOString().split('T')[0] : (primerReportFecha || (p.fecha_creacion ? new Date(p.fecha_creacion).toISOString().split('T')[0] : null)),
-        fecha_creacion: p.fecha_creacion ? new Date(p.fecha_creacion).toISOString().split('T')[0] : null,
-        fecha_termino: p.fecha_plan_fin ? new Date(p.fecha_plan_fin).toISOString().split('T')[0] : (ultimoReportFecha || null),
+        fecha_inicio: toIsoChile(p.fecha_plan_ini) || primerReportFecha || toIsoChile(p.fecha_creacion),
+        fecha_creacion: toIsoChile(p.fecha_creacion),
+        fecha_termino: toIsoChile(p.fecha_plan_fin) || ultimoReportFecha || null,
         // 1. Comprometido
         es_del_periodo_comercial: esDelPeriodoComercial,
         its_en_periodo: tieneIts,
@@ -6383,8 +6431,8 @@ exports.getPerspectivaContabilidad = async (req, res) => {
       };
 
       const repsFiltradosPry = repsProyecto.filter(rep => {
-        if (fecha_desde && rep.fecha_reporte_fmt && rep.fecha_reporte_fmt < fecha_desde) return false;
-        if (fecha_hasta && rep.fecha_reporte_fmt && rep.fecha_reporte_fmt > fecha_hasta) return false;
+        if (fechaDesde && rep.fecha_reporte_fmt && rep.fecha_reporte_fmt < fechaDesde) return false;
+        if (fechaHasta && rep.fecha_reporte_fmt && rep.fecha_reporte_fmt > fechaHasta) return false;
         if (rep.estado_jornada === 'JORNADA_EN_CURSO' && !rep.fecha_termino_servicio) return false;
         if (rep.estado_reporte === 'ANULADO') return false;
         return true;
@@ -6646,6 +6694,7 @@ exports.getPerspectivaContabilidad = async (req, res) => {
             equipo_modelo: rep.equipo_modelo || rep.equipo_nombre,
             valor_hora_operador: valorHoraOpDia,
             cliente_nombre: p.cliente_nombre,
+            vendedor_nombre: vendedorNombre,
             report_nro: reportFolio,
             folio_fisico: rep.folio_fisico || null,
             valor_hora_servicio: valorHoraServicioOt,
@@ -6721,6 +6770,7 @@ exports.getPerspectivaContabilidad = async (req, res) => {
               equipo_modelo: rep.equipo_modelo || rep.equipo_nombre,
               valor_hora_operador: valorHoraOpDia,
               cliente_nombre: p.cliente_nombre,
+              vendedor_nombre: vendedorNombre,
               report_nro: reportFolio,
               valor_hora_servicio: montoFleteDiaCliente,
               horas: hrsFletePagar,
@@ -6847,6 +6897,7 @@ exports.getPerspectivaContabilidad = async (req, res) => {
             equipo_modelo: rep.equipo_modelo || rep.equipo_nombre,
             valor_hora_operador: 0,
             cliente_nombre: p.cliente_nombre,
+            vendedor_nombre: vendedorNombre,
             report_nro: reportFolio,
             folio_fisico: rep.folio_fisico || null,
             valor_hora_servicio: valorHoraServicioOt,
@@ -6944,8 +6995,8 @@ exports.getPerspectivaContabilidad = async (req, res) => {
           for (const v of viajesGpsValidos) {
             usedViajeGpsIds.add(v.id_log_desplazamiento);
             const fViaje = v.fecha_viaje_fmt || (v.fecha_registro ? formatFechaHoraCl(v.fecha_registro).slice(0, 10) : '');
-            if (fecha_desde && fViaje && fViaje < fecha_desde) continue;
-            if (fecha_hasta && fViaje && fViaje > fecha_hasta) continue;
+            if (fechaDesde && fViaje && fViaje < fechaDesde) continue;
+            if (fechaHasta && fViaje && fViaje > fechaHasta) continue;
 
             const eqViajeRel = (v.id_equipo ? equiposRelPry.find(eq => Number(eq.id_equipo) === Number(v.id_equipo)) : null)
               || (chof.id_equipo ? equiposRelPry.find(eq => Number(eq.id_equipo) === Number(chof.id_equipo)) : null);
@@ -7000,8 +7051,8 @@ exports.getPerspectivaContabilidad = async (req, res) => {
           const hPlan = Number.isFinite(hPlanRaw) ? hPlanRaw : 0;
 
           for (const fTramo of fechasTramo) {
-            if (fecha_desde && fTramo < fecha_desde) continue;
-            if (fecha_hasta && fTramo > fecha_hasta) continue;
+            if (fechaDesde && fTramo < fechaDesde) continue;
+            if (fechaHasta && fTramo > fechaHasta) continue;
             jornadasChofer.push({
               viaje: null,
               fecha: fTramo,
@@ -7073,6 +7124,7 @@ exports.getPerspectivaContabilidad = async (req, res) => {
             equipo_modelo: modeloChofer,
             valor_hora_operador: 7000,
             cliente_nombre: p.cliente_nombre,
+            vendedor_nombre: vendedorNombre,
             report_nro: v?.id_log_desplazamiento ? `LOG-${v.id_log_desplazamiento}` : (p.codi_proyecto || `OT-${p.id_proyecto}`),
             valor_hora_servicio: 0,
             horas: hrsFleteChofer,
@@ -7640,9 +7692,7 @@ exports.getPerspectivaContabilidad = async (req, res) => {
         if (!esMiCarteraC) continue;
       }
 
-      const fechaRefCIso = c.fecha_plan_ini
-        ? new Date(c.fecha_plan_ini).toISOString().slice(0, 10)
-        : (c.fecha_creacion ? new Date(c.fecha_creacion).toISOString().slice(0, 10) : null);
+      const fechaRefCIso = toIsoChile(c.fecha_plan_ini) || toIsoChile(c.fecha_creacion);
       if (fechaDesde && (!fechaRefCIso || fechaRefCIso < fechaDesde)) continue;
       if (fechaHasta && (!fechaRefCIso || fechaRefCIso > fechaHasta)) continue;
 
@@ -7683,9 +7733,9 @@ exports.getPerspectivaContabilidad = async (req, res) => {
         vendedor_nombre: crmC.vendedor_nombre || jfC.vendedor_nombre || c.creador_nombre || 'Comercial GSP',
         vendedor_email: vendedorEmailC,
         familia_servicio: crmC.familia_servicio || lineasC[0]?.subcategoria || lineasC[0]?.tipo || 'Por definir',
-        fecha_creacion: c.fecha_creacion ? new Date(c.fecha_creacion).toISOString().split('T')[0] : null,
-        fecha_inicio: c.fecha_plan_ini ? new Date(c.fecha_plan_ini).toISOString().split('T')[0] : null,
-        fecha_termino: c.fecha_plan_fin ? new Date(c.fecha_plan_fin).toISOString().split('T')[0] : null,
+        fecha_creacion: toIsoChile(c.fecha_creacion),
+        fecha_inicio: toIsoChile(c.fecha_plan_ini),
+        fecha_termino: toIsoChile(c.fecha_plan_fin),
         monto_cotizado_neto: montoCotNeto,
         versiones_count: histC.length,
         cotizacion_enviada: enviadaC,
@@ -8778,26 +8828,30 @@ exports.reversarEdp = async (req, res) => {
     txStarted = true;
 
     const uPinRes = await client.query(
-      'SELECT id_user, pass_hash_fes FROM tsec_users WHERE id_user = $1',
+      'SELECT id_user, name_frst, apellido_pat, email, pass_hash_fes FROM tsec_users WHERE id_user = $1',
       [authUser.id_user]
     );
-    const hashAdmin = uPinRes.rows[0]?.pass_hash_fes;
+    const adminEdpRow = uPinRes.rows[0] || {};
+    const hashAdmin = adminEdpRow.pass_hash_fes;
+    const nombreAdminEdp = `${adminEdpRow.name_frst || ''} ${adminEdpRow.apellido_pat || ''}`.trim() || adminEdpRow.email || authUser.nombre_usuario || `ID #${authUser.id_user}`;
+    const emailAdminEdp = adminEdpRow.email || authUser.email || 'sin correo';
     if (!hashAdmin) {
       await client.query('ROLLBACK');
       txStarted = false;
       return res.status(400).json({
         success: false,
-        code: 'PIN_NO_ENROLADO',
-        message: 'El Administrador no tiene un PIN FES enrolado en el sistema.'
+        code: 'SIN_PIN_FES',
+        message: `La cuenta activa ${nombreAdminEdp} (${emailAdminEdp}) no tiene un PIN FES enrolado.`
       });
     }
-    if (passFes.toLowerCase() !== String(hashAdmin).trim().toLowerCase()) {
+    const pinValidoEdp = await verificarPinFesContraHash(passFes, hashAdmin);
+    if (!pinValidoEdp) {
       await client.query('ROLLBACK');
       txStarted = false;
       return res.status(401).json({
         success: false,
-        code: 'PIN_FES_INCORRECTO',
-        message: 'PIN de firma FES incorrecto.'
+        code: 'PIN_INVALIDO',
+        message: `PIN de firma FES incorrecto para la sesión activa de ${nombreAdminEdp} (${emailAdminEdp}). Verifique el PIN enrolado en esta cuenta.`
       });
     }
 
