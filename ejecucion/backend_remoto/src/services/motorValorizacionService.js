@@ -2234,6 +2234,9 @@ async function calcularLiquidacionProyecto(idProyecto, dbPool, options = {}) {
         e.folio_factura_erp, e.estado_edp, e.incluir_traslado, e.snapshot_conciliacion_json,
         COALESCE(e.edicion_manual_lineas, false) AS edicion_manual_lineas,
         e.dias_respaldados_override,
+        e.horas_facturables_override,
+        e.horas_sobretiempo_override,
+        e.monto_sobretiempo_override,
         COALESCE(e.incluir_anexos_dossier, true) AS incluir_anexos_dossier
       FROM tedp_estado_pago e
       WHERE e.id_proyecto = $1 AND COALESCE(e.estado_edp, '') != 'ANULADO'
@@ -2242,7 +2245,7 @@ async function calcularLiquidacionProyecto(idProyecto, dbPool, options = {}) {
     edpsExistentes = edpRes.rows || [];
   } catch (_) {
     try {
-      const edpResFallback = await dbPool.query(`
+      const edpResMid = await dbPool.query(`
         SELECT 
           e.id_edp, e.id_proyecto, e.numero_edp, e.correlativo_edp, e.tipo_emision,
           e.cerrar_ot_al_facturar, e.excepcion_piso_minimo, e.motivo_excepcion,
@@ -2250,15 +2253,40 @@ async function calcularLiquidacionProyecto(idProyecto, dbPool, options = {}) {
           e.monto_neto, e.monto_total, e.monto_acumulado_obra_neto, e.monto_descuento_edp_anteriores,
           e.edps_anteriores_json, e.fecha_corte_inicio, e.fecha_corte_fin, e.dias_arriendo_cobrados,
           e.folio_factura_erp, e.estado_edp, e.incluir_traslado, e.snapshot_conciliacion_json,
-          false AS edicion_manual_lineas,
-          NULL::integer AS dias_respaldados_override,
-          true AS incluir_anexos_dossier
+          COALESCE(e.edicion_manual_lineas, false) AS edicion_manual_lineas,
+          e.dias_respaldados_override,
+          NULL::numeric AS horas_facturables_override,
+          NULL::numeric AS horas_sobretiempo_override,
+          NULL::numeric AS monto_sobretiempo_override,
+          COALESCE(e.incluir_anexos_dossier, true) AS incluir_anexos_dossier
         FROM tedp_estado_pago e
         WHERE e.id_proyecto = $1 AND COALESCE(e.estado_edp, '') != 'ANULADO'
         ORDER BY e.correlativo_edp ASC, e.id_edp ASC;
       `, [idProy]);
-      edpsExistentes = edpResFallback.rows || [];
-    } catch (_) {}
+      edpsExistentes = edpResMid.rows || [];
+    } catch (_2) {
+      try {
+        const edpResFallback = await dbPool.query(`
+          SELECT 
+            e.id_edp, e.id_proyecto, e.numero_edp, e.correlativo_edp, e.tipo_emision,
+            e.cerrar_ot_al_facturar, e.excepcion_piso_minimo, e.motivo_excepcion,
+            e.monto_subtotal_base, e.descuento_tesoreria, e.motivo_descuento,
+            e.monto_neto, e.monto_total, e.monto_acumulado_obra_neto, e.monto_descuento_edp_anteriores,
+            e.edps_anteriores_json, e.fecha_corte_inicio, e.fecha_corte_fin, e.dias_arriendo_cobrados,
+            e.folio_factura_erp, e.estado_edp, e.incluir_traslado, e.snapshot_conciliacion_json,
+            false AS edicion_manual_lineas,
+            NULL::integer AS dias_respaldados_override,
+            NULL::numeric AS horas_facturables_override,
+            NULL::numeric AS horas_sobretiempo_override,
+            NULL::numeric AS monto_sobretiempo_override,
+            true AS incluir_anexos_dossier
+          FROM tedp_estado_pago e
+          WHERE e.id_proyecto = $1 AND COALESCE(e.estado_edp, '') != 'ANULADO'
+          ORDER BY e.correlativo_edp ASC, e.id_edp ASC;
+        `, [idProy]);
+        edpsExistentes = edpResFallback.rows || [];
+      } catch (_3) {}
+    }
   }
 
   let modoEdp = options.modoEdp || 'CIERRE_MENSUAL';
@@ -2420,11 +2448,22 @@ async function calcularLiquidacionProyecto(idProyecto, dbPool, options = {}) {
     diasArriendoCobrados: diasCobradosOpt
   });
 
+  const esUnidadHorariaManualEdp = (uRaw) => {
+    const u = String(uRaw || '').toUpperCase();
+    return (u.includes('HORA') || u.includes('HRS')) &&
+      !['TRASLADO', 'FLETE', 'FIJO', 'ALZADA'].some(k => u.includes(k));
+  };
+
   if (detallesPersistidosManuales.length > 0) {
+    let sumaHorasManuales = 0;
     const detallesManualPdf = detallesPersistidosManuales.map(d => {
       const unid = String(d.unidad_cobro || 'Horas').trim();
-      const cantNum = Number(parseFloat(String(d.cantidad ?? 1).replace(',', '.')) || 0);
-      const esHrs = unid.toUpperCase().includes('HORA');
+      const rawCant = d.cantidad !== undefined && d.cantidad !== null ? parseFloat(String(d.cantidad).replace(',', '.')) : 1;
+      const cantNum = Number.isNaN(rawCant) ? 0 : Number(rawCant);
+      const esHrs = esUnidadHorariaManualEdp(unid);
+      if (esHrs) {
+        sumaHorasManuales += cantNum;
+      }
       return {
         concepto: d.concepto || 'Servicio de Izaje',
         subtitulo: d.subtitulo || '',
@@ -2432,7 +2471,8 @@ async function calcularLiquidacionProyecto(idProyecto, dbPool, options = {}) {
         cantidad: esHrs ? `${cantNum.toFixed(1)} hrs` : cantNum,
         cantidad_numerica: cantNum,
         precio_unitario: Number(d.precio_unitario || 0),
-        monto_subtotal: Math.round(Number(d.monto_subtotal || 0))
+        monto_subtotal: Math.round(Number(d.monto_subtotal || 0)),
+        subtotal_manual: Boolean(d.subtotal_manual)
       };
     });
     const subtotalManual = detallesManualPdf.reduce((acc, d) => acc + Number(d.monto_subtotal || 0), 0);
@@ -2440,12 +2480,15 @@ async function calcularLiquidacionProyecto(idProyecto, dbPool, options = {}) {
     const netoManual = Math.max(0, subtotalManual - descManual);
     const ivaManual = Math.round(netoManual * 0.19);
     const totalManual = netoManual + ivaManual;
+    const horasManualConsolidado = Number(sumaHorasManuales.toFixed(2));
     conciliacion.detalles_pdf = detallesManualPdf;
     conciliacion.lineas_conciliadas = detallesPersistidosManuales.map((d, idx) => {
       const unid = String(d.unidad_cobro || 'Horas').trim();
-      const cantNum = Number(parseFloat(String(d.cantidad ?? 1).replace(',', '.')) || 0);
+      const rawCant = d.cantidad !== undefined && d.cantidad !== null ? parseFloat(String(d.cantidad).replace(',', '.')) : 1;
+      const cantNum = Number.isNaN(rawCant) ? 0 : Number(rawCant);
       const valU = Number(d.precio_unitario || 0);
       const sub = Math.round(Number(d.monto_subtotal || 0));
+      const esSubMan = Boolean(d.subtotal_manual);
       return {
         orden_linea: d.orden_linea || (idx + 1),
         tipo: d.tipo_item || 'EQUIPO',
@@ -2461,6 +2504,8 @@ async function calcularLiquidacionProyecto(idProyecto, dbPool, options = {}) {
         precio_unitario: valU,
         monto_subtotal: sub,
         subtotal_calculado: sub,
+        subtotal_manual: esSubMan,
+        _subtotalManual: esSubMan,
         _edicionManualRelacional: true
       };
     });
@@ -2472,6 +2517,40 @@ async function calcularLiquidacionProyecto(idProyecto, dbPool, options = {}) {
     conciliacion.resumen_financiero.monto_iva = ivaManual;
     conciliacion.resumen_financiero.total_bruto = totalManual;
     conciliacion.resumen_financiero.monto_total = totalManual;
+    conciliacion.resumen_financiero.horas_facturables_totales = horasManualConsolidado;
+    conciliacion.resumen_financiero.total_horas_facturables = horasManualConsolidado;
+    conciliacion.resumen_financiero.horas_sobretiempo_totales = 0;
+    conciliacion.resumen_financiero.total_horas_sobretiempo = 0;
+    conciliacion.resumen_financiero.monto_sobretiempo_neto = 0;
+  }
+
+  if (
+    targetEdp?.horas_facturables_override !== null &&
+    targetEdp?.horas_facturables_override !== undefined &&
+    String(targetEdp.horas_facturables_override).trim() !== '' &&
+    !Number.isNaN(Number(targetEdp.horas_facturables_override))
+  ) {
+    const hrsOvr = Math.max(0, Number(Number(targetEdp.horas_facturables_override).toFixed(2)));
+    conciliacion.resumen_financiero.horas_facturables_totales = hrsOvr;
+    conciliacion.resumen_financiero.total_horas_facturables = hrsOvr;
+  }
+  if (
+    targetEdp?.horas_sobretiempo_override !== null &&
+    targetEdp?.horas_sobretiempo_override !== undefined &&
+    String(targetEdp.horas_sobretiempo_override).trim() !== '' &&
+    !Number.isNaN(Number(targetEdp.horas_sobretiempo_override))
+  ) {
+    const stOvr = Math.max(0, Number(Number(targetEdp.horas_sobretiempo_override).toFixed(2)));
+    conciliacion.resumen_financiero.horas_sobretiempo_totales = stOvr;
+    conciliacion.resumen_financiero.total_horas_sobretiempo = stOvr;
+  }
+  if (
+    targetEdp?.monto_sobretiempo_override !== null &&
+    targetEdp?.monto_sobretiempo_override !== undefined &&
+    String(targetEdp.monto_sobretiempo_override).trim() !== '' &&
+    !Number.isNaN(Number(targetEdp.monto_sobretiempo_override))
+  ) {
+    conciliacion.resumen_financiero.monto_sobretiempo_neto = Math.max(0, Math.round(Number(targetEdp.monto_sobretiempo_override)));
   }
 
   if (

@@ -713,6 +713,32 @@
                 class="w-24 bg-[#050810] border border-amber-500/40 rounded-lg px-2.5 py-1.5 text-xs font-mono text-white focus:border-amber-400 outline-none"
               />
             </div>
+            <div v-if="!esValorFijo">
+              <label class="text-[10px] font-mono font-bold uppercase text-amber-300 block mb-1" title="Vacío = suma automática de horas de las líneas cobradas en este EDP">
+                ⏱️ Horas Facturables
+              </label>
+              <input
+                type="number"
+                min="0"
+                step="0.5"
+                v-model="formFechasEdp.horas_facturables_override"
+                placeholder="Auto"
+                class="w-24 bg-[#050810] border border-amber-500/40 rounded-lg px-2.5 py-1.5 text-xs font-mono text-white focus:border-amber-400 outline-none"
+              />
+            </div>
+            <div v-if="!esValorFijo">
+              <label class="text-[10px] font-mono font-bold uppercase text-amber-300 block mb-1" title="Vacío = 0 en edición manual, o automático desde reports">
+                ⚡ Hrs Sobretiempo
+              </label>
+              <input
+                type="number"
+                min="0"
+                step="0.5"
+                v-model="formFechasEdp.horas_sobretiempo_override"
+                placeholder="Auto"
+                class="w-24 bg-[#050810] border border-amber-500/40 rounded-lg px-2.5 py-1.5 text-xs font-mono text-white focus:border-amber-400 outline-none"
+              />
+            </div>
           </div>
           <button
             type="button"
@@ -729,7 +755,7 @@
           <div class="bg-[#050810] border border-white/15 rounded-xl p-4 space-y-1">
             <span class="text-xs text-slate-400 font-bold uppercase font-mono block">Días de Arriendo</span>
             <div class="text-2xl font-black font-mono text-white">
-              {{ edpData?.resumen_financiero?.dias_totales || 0 }} <span class="text-xs text-slate-400 font-normal">DÍAS</span>
+              {{ diasArriendoDisplay }} <span class="text-xs text-slate-400 font-normal">DÍAS</span>
             </div>
             <div class="text-[11px] text-amber-300 font-mono font-medium truncate" :title="periodoArriendoTexto">
               📅 {{ periodoArriendoTexto }}
@@ -747,7 +773,7 @@
             </template>
             <template v-else>
               <div class="text-2xl font-black font-mono text-white">
-                {{ edpData?.resumen_financiero?.horas_facturables_totales || 0 }} <span class="text-xs text-slate-400 font-normal">HRS</span>
+                {{ horasFacturablesDisplay }} <span class="text-xs text-slate-400 font-normal">HRS</span>
               </div>
               <span class="text-xs text-slate-400 block">Netas a cobrar</span>
             </template>
@@ -763,9 +789,9 @@
             </template>
             <template v-else>
               <div class="text-2xl font-black font-mono text-yellow-400">
-                +{{ edpData?.resumen_financiero?.horas_sobretiempo_totales || 0 }} <span class="text-xs text-yellow-500 font-normal">HRS</span>
+                +{{ horasSobretiempoDisplay }} <span class="text-xs text-yellow-500 font-normal">HRS</span>
               </div>
-              <span class="text-xs text-slate-400 block font-mono">{{ formatMoneda(edpData?.resumen_financiero?.monto_sobretiempo_neto) }}</span>
+              <span class="text-xs text-slate-400 block font-mono">{{ formatMoneda(montoSobretiempoDisplay) }}</span>
             </template>
           </div>
 
@@ -882,13 +908,15 @@
                     <span v-else>{{ l.tipo }}</span>
                   </td>
                   <td class="py-2.5 px-3 text-center font-mono text-slate-300">
-                    <input 
-                      v-if="modoAjusteTesoreria"
-                      v-model="l.unidad"
-                      @input="marcarTarifaEditada(l)"
-                      type="text"
-                      class="w-24 bg-[#080d1a] border border-white/20 rounded px-1.5 py-1 text-slate-300 text-xs text-center outline-none"
-                    />
+                    <template v-if="modoAjusteTesoreria">
+                      <input 
+                        v-model="l.unidad"
+                        @input="marcarTarifaEditada(l)"
+                        list="edp-unidades-estandar"
+                        type="text"
+                        class="w-28 bg-[#080d1a] border border-white/20 rounded px-1.5 py-1 text-slate-300 text-xs text-center outline-none"
+                      />
+                    </template>
                     <span v-else>{{ (l.tipo === 'TRASLADOS' || String(l.unidad || '').startsWith('TRASLADO')) ? (l.unidad || 'TRASLADO IDA/VUELTA') : (String(l.unidad || '').toUpperCase().includes('FIJO') ? 'Valor Fijo' : l.unidad) }}</span>
                   </td>
                   <td class="py-2.5 px-3 text-center font-mono font-bold text-white">
@@ -897,10 +925,11 @@
                       v-model.number="l.cantidad"
                       @input="marcarTarifaEditada(l)"
                       type="number"
-                      step="0.5"
-                      class="w-16 bg-[#080d1a] border border-amber-500/40 rounded px-1.5 py-1 text-center text-white font-mono outline-none"
+                      min="0"
+                      step="0.1"
+                      class="w-20 bg-[#080d1a] border border-amber-500/40 rounded px-1.5 py-1 text-center text-white font-mono outline-none"
                     />
-                    <span v-else>{{ esLineaTrasladoOFijo(l) ? (Number(l.cantidad) > 0 && Number(l.cantidad) !== 0.5 && !String(l.unidad || '').toUpperCase().includes('FIJO') ? l.cantidad : 1) : (l.cantidad || 1) }}</span>
+                    <span v-else>{{ esLineaTrasladoOFijo(l) ? (Number(l.cantidad) > 0 && Number(l.cantidad) !== 0.5 && !String(l.unidad || '').toUpperCase().includes('FIJO') ? l.cantidad : 1) : (l.cantidad ?? 1) }}</span>
                   </td>
                   <td class="py-2.5 px-3.5 text-right font-mono text-slate-300">
                     <input 
@@ -908,14 +937,36 @@
                       v-model.number="l.valorUnitario"
                       @input="marcarTarifaEditada(l)"
                       type="number"
+                      min="0"
                       step="1000"
                       class="w-28 bg-[#080d1a] border border-amber-500/50 rounded px-2 py-1 text-right text-white font-mono outline-none focus:border-amber-400"
                     />
                     <span v-else>{{ formatMoneda(l.valorUnitario || l.valor_unitario || l.valor_unitario_aplicado || l.precio_unitario || l.tarifa) }}</span>
                   </td>
                   <td class="py-2.5 px-3.5 text-right font-mono font-bold text-amber-300">
-                    <div class="flex items-center justify-end gap-2">
-                      <span>{{ formatMoneda(calcularSubtotalLinea(l)) }}</span>
+                    <div class="flex items-center justify-end gap-1.5">
+                      <template v-if="modoAjusteTesoreria">
+                        <input
+                          :value="calcularSubtotalLinea(l)"
+                          @input="marcarSubtotalManual(l, $event.target.value)"
+                          type="number"
+                          min="0"
+                          step="1000"
+                          title="Editable directamente. Se recalcula automáticamente al cambiar Cantidad o Tarifa."
+                          class="w-32 bg-[#080d1a] rounded px-2 py-1 text-right font-mono font-bold outline-none border"
+                          :class="(l._subtotalManual || l.subtotal_manual) ? 'border-cyan-400 text-cyan-300' : 'border-amber-500/50 text-amber-300'"
+                        />
+                        <button
+                          v-if="l._subtotalManual || l.subtotal_manual"
+                          type="button"
+                          @click="limpiarSubtotalManual(l)"
+                          title="Volver a cálculo automático (Cantidad × Tarifa)"
+                          class="px-1.5 py-1 rounded bg-cyan-950 hover:bg-cyan-900 text-cyan-300 text-[10px] cursor-pointer"
+                        >
+                          ↺
+                        </button>
+                      </template>
+                      <span v-else>{{ formatMoneda(calcularSubtotalLinea(l)) }}</span>
                       <button
                         v-if="modoAjusteTesoreria"
                         type="button"
@@ -929,8 +980,8 @@
                   </td>
                 </tr>
 
-                <!-- Fila de Sobretiempos si aplica -->
-                <tr v-if="Number(edpData?.resumen_financiero?.horas_sobretiempo_totales) > 0" class="bg-yellow-500/5">
+                <!-- Fila de Sobretiempos solo si aplica y NO está suprimida por edición manual -->
+                <tr v-if="!modoAjusteTesoreria && !esEdicionManualActiva && Number(edpData?.resumen_financiero?.horas_sobretiempo_totales) > 0 && Number(edpData?.resumen_financiero?.monto_sobretiempo_neto) > 0" class="bg-yellow-500/5">
                   <td class="py-3 px-3.5 font-bold text-yellow-300">
                     ⏱️ Sobretiempo de Izaje en Terreno
                   </td>
@@ -1018,6 +1069,14 @@
                 </tr>
               </tfoot>
             </table>
+            <datalist id="edp-unidades-estandar">
+              <option value="Horas" />
+              <option value="Horas Diarias Minimas" />
+              <option value="Horas Mes Minimas" />
+              <option value="Valor Fijo" />
+              <option value="TRASLADO IDA/VUELTA" />
+              <option value="GL" />
+            </datalist>
           </div>
         </div>
 
@@ -2461,7 +2520,9 @@ const formFechasEdp = ref({
   fecha_emision: '',
   fecha_corte_inicio: '',
   fecha_corte_fin: '',
-  dias_respaldados_override: ''
+  dias_respaldados_override: '',
+  horas_facturables_override: '',
+  horas_sobretiempo_override: ''
 })
 const guardandoFechasEdp = ref(false)
 const reportesSeleccionadosBorrador = ref([])
@@ -2917,6 +2978,11 @@ const esLineaTrasladoOFijo = (linea) => {
 const calcularSubtotalLinea = (linea) => {
   if (!linea) return 0
 
+  if (Boolean(linea._subtotalManual || linea.subtotal_manual) && linea.subtotal_calculado !== undefined && linea.subtotal_calculado !== null) {
+    const subManual = Number(linea.subtotal_calculado)
+    if (!Number.isNaN(subManual)) return Math.max(0, Math.round(subManual))
+  }
+
   const valUnit = Number(linea.valorUnitario ?? linea.valor_unitario ?? linea.valor_unitario_aplicado ?? linea.precio_unitario ?? linea.tarifa ?? 0)
   const esTrasladoOFijo = esLineaTrasladoOFijo(linea)
 
@@ -2929,26 +2995,29 @@ const calcularSubtotalLinea = (linea) => {
     }
   }
 
+  const esEdicionManualLinea = Boolean(
+    linea._tarifaEditada || modoAjusteTesoreria.value ||
+    props.edpData?.edicion_manual_lineas || props.edpData?.edp_activo?.edicion_manual_lineas
+  )
+  const cantRaw = linea.cantidad !== undefined && linea.cantidad !== null && String(linea.cantidad).trim() !== ''
+    ? Number(linea.cantidad)
+    : 1
+  const cant = Number.isNaN(cantRaw) ? 1 : Math.max(0, cantRaw)
+
+  // SPEC-038 INV-EDP-26: En modo edición manual, toda línea calcula deterministamente cantidad × valorUnitario
+  if (esEdicionManualLinea) {
+    return Math.round(valUnit * cant)
+  }
+
   const unidad = String(linea.unidad || '').toUpperCase()
   const tipo = String(linea.tipo || '').toUpperCase()
 
   // Cobro único (Valor Fijo / TRASLADOS / Fletes) -> 100% pactado (sin factor 0.5)
   if (esTrasladoOFijo) {
-    const cantRaw = Number(linea.cantidad)
-    const cantEfectiva = (cantRaw > 0 && cantRaw !== 0.5 && !unidad.includes('FIJO') && !unidad.includes('ALZADA')) ? cantRaw : 1
+    const cantEfectiva = (cant > 0 && cant !== 0.5 && !unidad.includes('FIJO') && !unidad.includes('ALZADA')) ? cant : 1
     return Math.round(valUnit * cantEfectiva)
   }
 
-  const cant = Number(linea.cantidad ?? 1)
-  // SPEC-038 INV-EDP-22 (ampliada, DEV-23): edición manual de unidad horaria (incl. mínimas diarias/mensuales) -> cantidad × tarifa
-  const esEdicionManualLinea = Boolean(
-    linea._tarifaEditada || modoAjusteTesoreria.value ||
-    props.edpData?.edicion_manual_lineas || props.edpData?.edp_activo?.edicion_manual_lineas
-  )
-  const esUnidadHoraria = unidad.includes('HORA') || unidad.includes('HRS')
-  if (esEdicionManualLinea && esUnidadHoraria && !unidad.includes('MENSUAL') && !unidad.includes('DIARIO') && !unidad.includes('TRASLADO') && !unidad.includes('FLETE') && !unidad.includes('FIJO') && !unidad.includes('ALZADA')) {
-    return Math.round(valUnit * cant)
-  }
   if (unidad.includes('MES') || unidad.includes('MENSUAL')) {
     return Math.round(valUnit * cant)
   } else if (unidad.includes('DIARIO') || unidad.includes('DIA') || unidad.includes('JORNADA')) {
@@ -2979,8 +3048,73 @@ const calcularSubtotalLinea = (linea) => {
 const marcarTarifaEditada = (linea) => {
   if (!linea) return
   linea._tarifaEditada = true
+  linea._subtotalManual = false
+  linea.subtotal_manual = false
   linea.subtotal_calculado = calcularSubtotalLinea(linea)
 }
+
+const marcarSubtotalManual = (linea, nuevoValor) => {
+  if (!linea) return
+  const num = Number(nuevoValor)
+  linea._tarifaEditada = true
+  linea._subtotalManual = true
+  linea.subtotal_manual = true
+  linea.subtotal_calculado = Number.isNaN(num) ? 0 : Math.max(0, Math.round(num))
+}
+
+const limpiarSubtotalManual = (linea) => {
+  if (!linea) return
+  linea._subtotalManual = false
+  linea.subtotal_manual = false
+  linea._tarifaEditada = true
+  linea.subtotal_calculado = calcularSubtotalLinea(linea)
+}
+
+const esEdicionManualActiva = computed(() => Boolean(
+  props.edpData?.edicion_manual_lineas || props.edpData?.edp_activo?.edicion_manual_lineas
+))
+
+const diasArriendoDisplay = computed(() => {
+  const ovr = formFechasEdp.value.dias_respaldados_override
+  if (ovr !== '' && ovr !== null && ovr !== undefined && !Number.isNaN(Number(ovr))) {
+    return Math.max(0, Math.round(Number(ovr)))
+  }
+  return Number(props.edpData?.resumen_financiero?.dias_totales || 0)
+})
+
+const horasFacturablesDisplay = computed(() => {
+  const ovr = formFechasEdp.value.horas_facturables_override
+  if (ovr !== '' && ovr !== null && ovr !== undefined && !Number.isNaN(Number(ovr))) {
+    return Math.max(0, Number(Number(ovr).toFixed(2)))
+  }
+  if (modoAjusteTesoreria.value || esEdicionManualActiva.value) {
+    const sumaHrs = (lineasEditables.value || []).reduce((acc, l) => {
+      const u = String(l?.unidad || l?.unidad_cobro || '').toUpperCase()
+      const esHr = (u.includes('HORA') || u.includes('HRS')) && !['TRASLADO', 'FLETE', 'FIJO', 'ALZADA'].some(k => u.includes(k))
+      if (!esHr) return acc
+      const c = Number(l?.cantidad ?? 0)
+      return acc + (Number.isNaN(c) ? 0 : c)
+    }, 0)
+    return Number(sumaHrs.toFixed(2))
+  }
+  return Number(props.edpData?.resumen_financiero?.horas_facturables_totales || 0)
+})
+
+const horasSobretiempoDisplay = computed(() => {
+  const ovr = formFechasEdp.value.horas_sobretiempo_override
+  if (ovr !== '' && ovr !== null && ovr !== undefined && !Number.isNaN(Number(ovr))) {
+    return Math.max(0, Number(Number(ovr).toFixed(2)))
+  }
+  if (modoAjusteTesoreria.value || esEdicionManualActiva.value) return 0
+  return Number(props.edpData?.resumen_financiero?.horas_sobretiempo_totales || 0)
+})
+
+const montoSobretiempoDisplay = computed(() => {
+  if (modoAjusteTesoreria.value || esEdicionManualActiva.value) {
+    return Number(props.edpData?.edp_activo?.monto_sobretiempo_override ?? props.edpData?.monto_sobretiempo_override ?? 0) || 0
+  }
+  return Number(props.edpData?.resumen_financiero?.monto_sobretiempo_neto || 0)
+})
 
 const totalNetoCalculado = computed(() => {
   if (!modoAjusteTesoreria.value && props.edpData?.resumen_financiero?.total_neto !== undefined) {
@@ -2990,8 +3124,9 @@ const totalNetoCalculado = computed(() => {
   for (const l of (lineasEditables.value || [])) {
     sub += calcularSubtotalLinea(l)
   }
-  const sobretiempo = Number(props.edpData?.resumen_financiero?.monto_sobretiempo_neto) || 0
-  sub += sobretiempo
+  if (!esEdicionManualActiva.value && !modoAjusteTesoreria.value) {
+    sub += Number(props.edpData?.resumen_financiero?.monto_sobretiempo_neto) || 0
+  }
   sub -= Number(descuentoTesoreria.value) || 0
   return Math.max(0, sub)
 })
@@ -3093,23 +3228,33 @@ const anularBorradorEdp = async () => {
 // Sincronizar líneas editables, OC, fechas del EDP y formulario de próxima Factura DTE (100% relacional sobre este id_edp)
 watch(() => props.edpData, (nuevo) => {
   facturaRecienGuardada.value = false
-  if (nuevo?.lineas_cotizadas && Array.isArray(nuevo.lineas_cotizadas)) {
-    lineasEditables.value = nuevo.lineas_cotizadas.map(l => ({
-      ...l,
-      subtitulo: l.subtitulo || '',
-      valorUnitario: Number(l.valorUnitario ?? l.valor_unitario ?? l.valor_unitario_aplicado ?? l.precio_unitario ?? l.tarifa ?? 0)
-    }))
-  }
   const edpObj = nuevo?.edp_activo || nuevo?.edp || nuevo || {}
   const diasOvr = edpObj.dias_respaldados_override ?? nuevo?.dias_respaldados_override
-  formFechasEdp.value = {
-    fecha_emision: extraerFechaIsoLocal(edpObj.fecha_emision || nuevo?.fecha_emision, true),
-    fecha_corte_inicio: extraerFechaIsoLocal(edpObj.fecha_corte_inicio || nuevo?.fecha_corte_inicio),
-    fecha_corte_fin: extraerFechaIsoLocal(edpObj.fecha_corte_fin || nuevo?.fecha_corte_fin),
-    dias_respaldados_override: (diasOvr !== null && diasOvr !== undefined) ? Number(diasOvr) : ''
+  const hrsFactOvr = edpObj.horas_facturables_override ?? nuevo?.horas_facturables_override
+  const hrsStOvr = edpObj.horas_sobretiempo_override ?? nuevo?.horas_sobretiempo_override
+
+  if (!modoAjusteTesoreria.value) {
+    if (nuevo?.lineas_cotizadas && Array.isArray(nuevo.lineas_cotizadas)) {
+      lineasEditables.value = nuevo.lineas_cotizadas.map(l => ({
+        ...l,
+        subtitulo: l.subtitulo || '',
+        subtotal_manual: Boolean(l.subtotal_manual || l._subtotalManual),
+        _subtotalManual: Boolean(l.subtotal_manual || l._subtotalManual),
+        valorUnitario: Number(l.valorUnitario ?? l.valor_unitario ?? l.valor_unitario_aplicado ?? l.precio_unitario ?? l.tarifa ?? 0)
+      }))
+    }
+    formFechasEdp.value = {
+      fecha_emision: extraerFechaIsoLocal(edpObj.fecha_emision || nuevo?.fecha_emision, true),
+      fecha_corte_inicio: extraerFechaIsoLocal(edpObj.fecha_corte_inicio || nuevo?.fecha_corte_inicio),
+      fecha_corte_fin: extraerFechaIsoLocal(edpObj.fecha_corte_fin || nuevo?.fecha_corte_fin),
+      dias_respaldados_override: (diasOvr !== null && diasOvr !== undefined) ? Number(diasOvr) : '',
+      horas_facturables_override: (hrsFactOvr !== null && hrsFactOvr !== undefined) ? Number(hrsFactOvr) : '',
+      horas_sobretiempo_override: (hrsStOvr !== null && hrsStOvr !== undefined) ? Number(hrsStOvr) : ''
+    }
+    descuentoTesoreria.value = Number(nuevo?.descuento_tesoreria ?? nuevo?.edp_activo?.descuento_tesoreria ?? 0)
+    motivoDescuentoTesoreria.value = nuevo?.motivo_descuento || nuevo?.edp_activo?.motivo_descuento || ''
+    observacionesEdpLocal.value = nuevo?.edp_activo?.observaciones || nuevo?.observaciones || ''
   }
-  descuentoTesoreria.value = Number(nuevo?.descuento_tesoreria ?? nuevo?.edp_activo?.descuento_tesoreria ?? 0)
-  motivoDescuentoTesoreria.value = nuevo?.motivo_descuento || nuevo?.edp_activo?.motivo_descuento || ''
   const idsActivos = Array.isArray(edpObj.reportes_ids) && edpObj.reportes_ids.length > 0
     ? edpObj.reportes_ids.map(Number)
     : (Array.isArray(nuevo?.reports_validados) ? nuevo.reports_validados.map(r => Number(r.id_reporte_avance)).filter(Boolean) : [])
@@ -3156,15 +3301,16 @@ watch(() => props.edpData, (nuevo) => {
     observaciones: ''
   }
 
-  // Sincronizar observaciones del Estado de Pago activo (100% relacional)
-  observacionesEdpLocal.value = nuevo?.edp_activo?.observaciones || nuevo?.observaciones || ''
-
   // Sincronizar configuración de Dossier Completo con Hoja Verde vs Ejecutivo (REQ-1198 / REQ-1218)
   const incAnexos = nuevo?.edp_activo?.incluir_anexos_dossier ?? nuevo?.incluir_anexos_dossier ?? true
   excluirAnexosDossier.value = !Boolean(incAnexos)
 }, { immediate: true })
 
 const guardarFechasEdp = async () => {
+  if (modoAjusteTesoreria.value) {
+    await guardarAjustesTesoreria()
+    return
+  }
   const targetIdEdp = idEdpActivo.value
   const idProyecto = props.edpData?.proyecto?.id_proyecto || props.edpData?.id_proyecto
   if (!targetIdEdp && !idProyecto) return
@@ -3179,6 +3325,12 @@ const guardarFechasEdp = async () => {
   const diasOverridePayload = (formFechasEdp.value.dias_respaldados_override === '' || formFechasEdp.value.dias_respaldados_override === null)
     ? null
     : Number(formFechasEdp.value.dias_respaldados_override)
+  const hrsFactOvrPayload = (formFechasEdp.value.horas_facturables_override === '' || formFechasEdp.value.horas_facturables_override === null)
+    ? null
+    : Number(formFechasEdp.value.horas_facturables_override)
+  const hrsStOvrPayload = (formFechasEdp.value.horas_sobretiempo_override === '' || formFechasEdp.value.horas_sobretiempo_override === null)
+    ? null
+    : Number(formFechasEdp.value.horas_sobretiempo_override)
   guardandoFechasEdp.value = true
   try {
     const res = targetIdEdp
@@ -3187,6 +3339,8 @@ const guardarFechasEdp = async () => {
           fecha_corte_inicio: formFechasEdp.value.fecha_corte_inicio || null,
           fecha_corte_fin: formFechasEdp.value.fecha_corte_fin || null,
           dias_respaldados_override: diasOverridePayload,
+          horas_facturables_override: hrsFactOvrPayload,
+          horas_sobretiempo_override: hrsStOvrPayload,
           id_user: currentUser.value?.id_user || 1
         })
       : await apiAxios.post('/operaciones/edp/ajustes-tesoreria', {
@@ -3196,7 +3350,9 @@ const guardarFechasEdp = async () => {
           fecha_emision: formFechasEdp.value.fecha_emision || null,
           fecha_corte_inicio: formFechasEdp.value.fecha_corte_inicio || null,
           fecha_corte_fin: formFechasEdp.value.fecha_corte_fin || null,
-          dias_respaldados_override: diasOverridePayload
+          dias_respaldados_override: diasOverridePayload,
+          horas_facturables_override: hrsFactOvrPayload,
+          horas_sobretiempo_override: hrsStOvrPayload
         })
     if (res.data?.success) {
       const nuevoId = res.data?.data?.id_edp
@@ -3206,16 +3362,20 @@ const guardarFechasEdp = async () => {
         props.edpData.fecha_corte_inicio = formFechasEdp.value.fecha_corte_inicio
         props.edpData.fecha_corte_fin = formFechasEdp.value.fecha_corte_fin
         props.edpData.dias_respaldados_override = diasOverridePayload
+        props.edpData.horas_facturables_override = hrsFactOvrPayload
+        props.edpData.horas_sobretiempo_override = hrsStOvrPayload
         if (props.edpData.edp_activo) {
           props.edpData.edp_activo.fecha_emision = formFechasEdp.value.fecha_emision
           props.edpData.edp_activo.fecha_corte_inicio = formFechasEdp.value.fecha_corte_inicio
           props.edpData.edp_activo.fecha_corte_fin = formFechasEdp.value.fecha_corte_fin
           props.edpData.edp_activo.dias_respaldados_override = diasOverridePayload
+          props.edpData.edp_activo.horas_facturables_override = hrsFactOvrPayload
+          props.edpData.edp_activo.horas_sobretiempo_override = hrsStOvrPayload
         }
       }
       pdfPreviewTimestampEdp.value = Date.now()
       emit('edp-actualizado', nuevoId ? { id_edp: nuevoId } : undefined)
-      alert('✅ Fechas del Estado de Pago actualizadas correctamente.')
+      alert('✅ Fechas y parámetros del Estado de Pago actualizados correctamente.')
     } else {
       alert(`⚠️ ${res.data?.message || 'No se pudieron actualizar las fechas del EDP.'}`)
     }
@@ -3228,6 +3388,10 @@ const guardarFechasEdp = async () => {
 }
 
 const guardarObservacionesEdp = async () => {
+  if (modoAjusteTesoreria.value) {
+    await guardarAjustesTesoreria()
+    return
+  }
   const targetIdEdp = props.edpData?.edp_activo?.id_edp || props.edpData?.id_edp
   const idProyecto = props.edpData?.proyecto?.id_proyecto || props.edpData?.id_proyecto
   if (!targetIdEdp && !idProyecto) return
@@ -3292,12 +3456,19 @@ const guardarAjustesTesoreria = async () => {
       concepto: String(l.descripcion || l.concepto || '').trim(),
       descripcion: String(l.descripcion || l.concepto || '').trim(),
       subtitulo: l.subtitulo || '',
+      subtotal_manual: Boolean(l._subtotalManual || l.subtotal_manual),
       monto_subtotal: calcularSubtotalLinea(l),
       subtotal_calculado: calcularSubtotalLinea(l)
     }))
     const diasOverrideAj = (formFechasEdp.value.dias_respaldados_override === '' || formFechasEdp.value.dias_respaldados_override === null)
       ? null
       : Number(formFechasEdp.value.dias_respaldados_override)
+    const hrsFactOverrideAj = (formFechasEdp.value.horas_facturables_override === '' || formFechasEdp.value.horas_facturables_override === null)
+      ? null
+      : Number(formFechasEdp.value.horas_facturables_override)
+    const hrsStOverrideAj = (formFechasEdp.value.horas_sobretiempo_override === '' || formFechasEdp.value.horas_sobretiempo_override === null)
+      ? null
+      : Number(formFechasEdp.value.horas_sobretiempo_override)
     const payload = {
       id_proyecto: idProyecto,
       id_edp: idEdpActivo.value,
@@ -3306,7 +3477,9 @@ const guardarAjustesTesoreria = async () => {
       descuento_global: descuentoTesoreria.value,
       motivo_ajuste: motivoDescuentoTesoreria.value,
       observaciones: observacionesEdpLocal.value || '',
-      dias_respaldados_override: diasOverrideAj
+      dias_respaldados_override: diasOverrideAj,
+      horas_facturables_override: hrsFactOverrideAj,
+      horas_sobretiempo_override: hrsStOverrideAj
     }
     if (formFechasEdp.value.fecha_emision) {
       payload.fecha_emision = formFechasEdp.value.fecha_emision

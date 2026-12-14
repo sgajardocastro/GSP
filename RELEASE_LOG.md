@@ -2,6 +2,17 @@
 
 Este archivo contiene el historial detallado de versiones y mejoras liberadas en los ambientes del Ecosistema GSP (Web, PWA y Backend).
 
+## [Portal Web GSP y Backend API] - Versión 2.0.47 (Frontend) / `2.0.49` (Backend) (DEV) - Ampliación Edición Completa en EDP, Totalizadores KPI desde Líneas Cobradas y Blindaje Anti-Reversión (`SPEC-038 §17 INV-EDP-26`)
+- **Ambiente:** `dev` (SOLO DEV — rama `dev`)
+- **Fecha:** 2026-12-14
+- **Ruta de Despliegue:** `/var/www/html/lg-gsp-dev`, `/home/nodeadmin/proyectos/lean-services-gsp` (PM2 ID 10) y esquema PostgreSQL `sch_leangsp`
+- **Requerimiento Backlog:** `REQ-1254` — Habilitación de edición completa en Estados de Pago (incluyendo `Subtotal Neto` manual, override/recálculo de KPI `Horas Facturables` desde líneas cobradas sin sobretiempo rígido y protección contra reversiones al guardar fechas/observaciones).
+- **Especificación Técnica:**
+  - **[Spec Maestra (`.agents/specs/38_liquidacion_edp_y_facturacion_spec.md` §17 `INV-EDP-26`)]**: Contrato E2E de 5 eslabones para edición libre integral y totalizadores reactivos Web/PDF.
+  - **[BD DEV (`ejecucion/bd/20261214_req1254_ampliacion_edicion_completa_edp_dev.sql`)]**: Columnas `horas_facturables_override`, `horas_sobretiempo_override`, `monto_sobretiempo_override` en `tedp_estado_pago` y `subtotal_manual` en `tedp_estado_pago_detalle` (`sch_leangsp`).
+  - **[Backend (`motorValorizacionService.js`, `estadoPagoController.js`, `reportDiarioController.js`, `edpPdfService.js`)]**: Soporte completo de `subtotal_manual`, recálculo uniforme `cantidad × valorUnitario` en edición manual sin exclusiones por nombre de unidad, actualización de `resumen_financiero.horas_facturables_totales` y KPIs del PDF Oficial desde líneas cobradas/overrides.
+  - **[Frontend (`ModalCaratulaEDP.vue`)]**: Edición directa de las 6 columnas (incl. `Subtotal Neto ($)` con botón `↺`), inputs `Horas Facturables` / `Hrs Sobretiempo` en barra de parámetros, tarjetas KPI reactivas en vivo y blindaje anti-reversión en `watch(props.edpData)`, `guardarFechasEdp` y `guardarObservacionesEdp`.
+
 ## [Portal Web GSP y Backend API] - Versión 2.0.46 (Frontend) / `2.0.48` (Backend) (DEV) - Remediación de Observaciones QA en DEV (`DEV-04`, `DEV-08`, `DEV-10`, `DEV-12`, `DEV-17`, Contabilidad, Comercial y PMO)
 - **Ambiente:** `dev` (SOLO DEV — rama `dev`)
 - **Fecha:** 2026-12-14

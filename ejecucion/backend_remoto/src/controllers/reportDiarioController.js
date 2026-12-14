@@ -5212,8 +5212,8 @@ const reportDiarioController = {
       }
       const proyecto = proyRes.rows[0];
 
-      // 5.3 Obtener lista 100% relacional de EDPs activos del proyecto con firmantes y saldos DTE (SPEC-141)
-      const buildEdpsQuery = (conColAnexos) => `
+      // 5.3 Obtener lista 100% relacional de EDPs activos del proyecto con firmantes y saldos DTE (SPEC-141 & INV-EDP-26)
+      const buildEdpsQuery = (conColAnexos, conColsHorasOverride = true) => `
         SELECT 
           e.id_edp, e.id_proyecto, e.numero_edp, e.correlativo_edp, e.tipo_emision,
           COALESCE(e.naturaleza_edp, 'DE_COBRO') AS naturaleza_edp,
@@ -5224,6 +5224,9 @@ const reportDiarioController = {
           e.observaciones,
           COALESCE(e.edicion_manual_lineas, false) AS edicion_manual_lineas,
           e.dias_respaldados_override,
+          ${conColsHorasOverride
+            ? 'e.horas_facturables_override, e.horas_sobretiempo_override, e.monto_sobretiempo_override,'
+            : 'NULL::numeric AS horas_facturables_override, NULL::numeric AS horas_sobretiempo_override, NULL::numeric AS monto_sobretiempo_override,'}
           TO_CHAR(e.fecha_emision, 'YYYY-MM-DD') AS fecha_emision_iso,
           TO_CHAR(e.fecha_corte_inicio, 'YYYY-MM-DD') AS fecha_corte_inicio_iso,
           TO_CHAR(e.fecha_corte_fin, 'YYYY-MM-DD') AS fecha_corte_fin_iso,
@@ -5281,10 +5284,13 @@ const reportDiarioController = {
       `;
       let edpsRes;
       try {
-        edpsRes = await db.query(buildEdpsQuery(true), [id_proyecto]);
+        edpsRes = await db.query(buildEdpsQuery(true, true), [id_proyecto]);
       } catch (errEdpsQ) {
-        if (String(errEdpsQ.message || '').includes('incluir_anexos_dossier')) {
-          edpsRes = await db.query(buildEdpsQuery(false), [id_proyecto]);
+        const msgQ = String(errEdpsQ.message || '');
+        if (msgQ.includes('horas_facturables_override') || msgQ.includes('horas_sobretiempo_override')) {
+          edpsRes = await db.query(buildEdpsQuery(true, false), [id_proyecto]);
+        } else if (msgQ.includes('incluir_anexos_dossier')) {
+          edpsRes = await db.query(buildEdpsQuery(false, false), [id_proyecto]);
         } else {
           throw errEdpsQ;
         }
@@ -5575,6 +5581,9 @@ const reportDiarioController = {
           edicion_manual_lineas: Boolean(edpActivo?.edicion_manual_lineas),
           observaciones: edpActivo?.observaciones || null,
           dias_respaldados_override: edpActivo?.dias_respaldados_override ?? null,
+          horas_facturables_override: edpActivo?.horas_facturables_override ?? null,
+          horas_sobretiempo_override: edpActivo?.horas_sobretiempo_override ?? null,
+          monto_sobretiempo_override: edpActivo?.monto_sobretiempo_override ?? null,
           fecha_emision: edpActivo?.fecha_emision_iso || edpActivo?.fecha_emision || null,
           fecha_corte_inicio: edpActivo?.fecha_corte_inicio_iso || edpActivo?.fecha_corte_inicio || null,
           fecha_corte_fin: edpActivo?.fecha_corte_fin_iso || edpActivo?.fecha_corte_fin || null,

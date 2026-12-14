@@ -1512,6 +1512,22 @@ exports.generarPdfEdp = async (req, res) => {
     const fFin = reports[reports.length - 1]?.fecha_reporte || crmV1.fecha_termino || jf.datos_generales?.fecha_termino || proyecto.fecha_plan_fin || fInicio;
     const hoySantiagoIso = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Santiago' });
 
+    const horasManualesPdf = tieneEdicionManual && Array.isArray(detalles_adicionales)
+      ? Number(detalles_adicionales.reduce((acc, it) => {
+          const u = String(it?.unidad_cobro || it?.unidad || '').toUpperCase();
+          const esHr = (u.includes('HORA') || u.includes('HRS')) && !['TRASLADO', 'FLETE', 'FIJO', 'ALZADA'].some(k => u.includes(k));
+          if (!esHr) return acc;
+          const rawC = it?.cantidad_numerica !== undefined && it?.cantidad_numerica !== null
+            ? Number(it.cantidad_numerica)
+            : parseFloat(String(it?.cantidad ?? 0).replace(',', '.'));
+          return acc + (Number.isNaN(rawC) ? 0 : rawC);
+        }, 0).toFixed(2))
+      : null;
+    const tieneHorasOvrPdf = edp?.horas_facturables_override !== null &&
+      edp?.horas_facturables_override !== undefined &&
+      String(edp.horas_facturables_override).trim() !== '' &&
+      !Number.isNaN(Number(edp.horas_facturables_override));
+
     const edpConsolidado = {
       id_edp: edp?.id_edp || 1,
       numero_edp: edp?.numero_edp || `EDP-${String(proyecto.id_proyecto).padStart(3, '0')}`,
@@ -1524,9 +1540,15 @@ exports.generarPdfEdp = async (req, res) => {
       fecha_corte_fin: edp?.fecha_corte_fin_iso || normalizarFechaCorteIso(edp?.fecha_corte_fin) || normalizarFechaCorteIso(fFin) || fFin,
       dias_totales: reports.length > 0 ? reports.length : Math.max(Number(edp?.dias_arriendo_cobrados || edp?.dias_liquidados || 1), 1),
       dias_respaldados_override: edp?.dias_respaldados_override ?? null,
+      edicion_manual_lineas: Boolean(tieneEdicionManual),
+      horas_facturables_override: edp?.horas_facturables_override ?? null,
+      horas_sobretiempo_override: edp?.horas_sobretiempo_override ?? null,
+      monto_sobretiempo_override: edp?.monto_sobretiempo_override ?? null,
       dias_arriendo_cobrados: edp?.dias_arriendo_cobrados ?? null,
       dias_liquidados: edp?.dias_liquidados ?? null,
-      horas_facturables_totales: totalHorasFact,
+      horas_facturables_totales: tieneHorasOvrPdf
+        ? Number(edp.horas_facturables_override)
+        : (tieneEdicionManual && horasManualesPdf !== null ? horasManualesPdf : totalHorasFact),
       monto_subtotal_base: subtotalBase,
       monto_acumulado_obra_neto: conciliacion.monto_acumulado_obra_neto || subtotalBase,
       monto_descuento_edp_anteriores: montoDescuentoEdpAnteriores,
@@ -1807,7 +1829,10 @@ exports.actualizarFechasEdp = async (req, res) => {
       return res.status(perm.status).json({ success: false, message: perm.message });
     }
 
-    const { fecha_emision, fecha_corte_inicio, fecha_corte_fin, dias_respaldados_override } = req.body || {};
+    const {
+      fecha_emision, fecha_corte_inicio, fecha_corte_fin,
+      dias_respaldados_override, horas_facturables_override, horas_sobretiempo_override
+    } = req.body || {};
     const fEmiIso = fecha_emision ? normalizarFechaCorteIso(fecha_emision) : null;
     const fIniIso = fecha_corte_inicio ? normalizarFechaCorteIso(fecha_corte_inicio) : null;
     const fFinIso = fecha_corte_fin ? normalizarFechaCorteIso(fecha_corte_fin) : null;
@@ -1817,6 +1842,20 @@ exports.actualizarFechasEdp = async (req, res) => {
       : Math.max(0, Math.round(Number(dias_respaldados_override)));
     if (hasDiasOverride && diasOverrideVal !== null && Number.isNaN(diasOverrideVal)) {
       return res.status(400).json({ success: false, message: 'dias_respaldados_override debe ser un número entero válido o null.' });
+    }
+    const hasHorasFactOvr = horas_facturables_override !== undefined;
+    const horasFactOvrVal = (!hasHorasFactOvr || horas_facturables_override === null || String(horas_facturables_override).trim() === '')
+      ? null
+      : Math.max(0, Number(Number(String(horas_facturables_override).replace(',', '.')).toFixed(2)));
+    if (hasHorasFactOvr && horasFactOvrVal !== null && Number.isNaN(horasFactOvrVal)) {
+      return res.status(400).json({ success: false, message: 'horas_facturables_override debe ser numérico válido o null.' });
+    }
+    const hasHorasStOvr = horas_sobretiempo_override !== undefined;
+    const horasStOvrVal = (!hasHorasStOvr || horas_sobretiempo_override === null || String(horas_sobretiempo_override).trim() === '')
+      ? null
+      : Math.max(0, Number(Number(String(horas_sobretiempo_override).replace(',', '.')).toFixed(2)));
+    if (hasHorasStOvr && horasStOvrVal !== null && Number.isNaN(horasStOvrVal)) {
+      return res.status(400).json({ success: false, message: 'horas_sobretiempo_override debe ser numérico válido o null.' });
     }
 
     if (fecha_emision && !fEmiIso) {
@@ -1864,6 +1903,8 @@ exports.actualizarFechasEdp = async (req, res) => {
            fecha_corte_inicio = COALESCE($2::date, fecha_corte_inicio),
            fecha_corte_fin = COALESCE($3::date, fecha_corte_fin),
            dias_respaldados_override = CASE WHEN $5::boolean THEN $6::integer ELSE dias_respaldados_override END,
+           horas_facturables_override = CASE WHEN $7::boolean THEN $8::numeric ELSE horas_facturables_override END,
+           horas_sobretiempo_override = CASE WHEN $9::boolean THEN $10::numeric ELSE horas_sobretiempo_override END,
            id_doc_pdf_edp = NULL
        WHERE id_edp = $4
        RETURNING id_edp, numero_edp,
@@ -1871,8 +1912,10 @@ exports.actualizarFechasEdp = async (req, res) => {
                  TO_CHAR(fecha_corte_inicio, 'YYYY-MM-DD') AS fecha_corte_inicio,
                  TO_CHAR(fecha_corte_fin, 'YYYY-MM-DD') AS fecha_corte_fin,
                  dias_respaldados_override,
+                 horas_facturables_override,
+                 horas_sobretiempo_override,
                  estado_edp;`,
-      [fEmiIso, fIniIso, fFinIso, idEdp, hasDiasOverride, diasOverrideVal]
+      [fEmiIso, fIniIso, fFinIso, idEdp, hasDiasOverride, diasOverrideVal, hasHorasFactOvr, horasFactOvrVal, hasHorasStOvr, horasStOvrVal]
     );
 
     return res.status(200).json({
@@ -2025,7 +2068,8 @@ exports.guardarAjustesTesoreria = async (req, res) => {
   try {
     const {
       id_proyecto, id_edp, id_user, lineas_ajustadas, descuento_global, motivo_ajuste,
-      fecha_emision, fecha_corte_inicio, fecha_corte_fin, observaciones, dias_respaldados_override
+      fecha_emision, fecha_corte_inicio, fecha_corte_fin, observaciones, dias_respaldados_override,
+      horas_facturables_override, horas_sobretiempo_override, monto_sobretiempo_override
     } = req.body;
     if (!id_proyecto || !id_user) {
       return res.status(400).json({ success: false, message: 'id_proyecto e id_user son requeridos' });
@@ -2056,6 +2100,30 @@ exports.guardarAjustesTesoreria = async (req, res) => {
       : Math.max(0, Math.round(Number(dias_respaldados_override)));
     if (hasDiasOverride && diasOverrideVal !== null && Number.isNaN(diasOverrideVal)) {
       return res.status(400).json({ success: false, message: 'dias_respaldados_override debe ser un entero válido o null.' });
+    }
+
+    const hasHorasFactOvr = horas_facturables_override !== undefined;
+    const horasFactOvrVal = (!hasHorasFactOvr || horas_facturables_override === null || String(horas_facturables_override).trim() === '')
+      ? null
+      : Math.max(0, Number(Number(String(horas_facturables_override).replace(',', '.')).toFixed(2)));
+    if (hasHorasFactOvr && horasFactOvrVal !== null && Number.isNaN(horasFactOvrVal)) {
+      return res.status(400).json({ success: false, message: 'horas_facturables_override debe ser numérico válido o null.' });
+    }
+
+    const hasHorasStOvr = horas_sobretiempo_override !== undefined;
+    const horasStOvrVal = (!hasHorasStOvr || horas_sobretiempo_override === null || String(horas_sobretiempo_override).trim() === '')
+      ? null
+      : Math.max(0, Number(Number(String(horas_sobretiempo_override).replace(',', '.')).toFixed(2)));
+    if (hasHorasStOvr && horasStOvrVal !== null && Number.isNaN(horasStOvrVal)) {
+      return res.status(400).json({ success: false, message: 'horas_sobretiempo_override debe ser numérico válido o null.' });
+    }
+
+    const hasMontoStOvr = monto_sobretiempo_override !== undefined;
+    const montoStOvrVal = (!hasMontoStOvr || monto_sobretiempo_override === null || String(monto_sobretiempo_override).trim() === '')
+      ? null
+      : Math.max(0, Math.round(Number(monto_sobretiempo_override)));
+    if (hasMontoStOvr && montoStOvrVal !== null && Number.isNaN(montoStOvrVal)) {
+      return res.status(400).json({ success: false, message: 'monto_sobretiempo_override debe ser numérico válido o null.' });
     }
 
     const hasDescuento = descuento_global !== undefined;
@@ -2135,8 +2203,11 @@ exports.guardarAjustesTesoreria = async (req, res) => {
       await client.query(`DELETE FROM tedp_estado_pago_detalle WHERE id_edp = $1`, [edpRow.id_edp]);
       let ordIdx = 1;
       for (const l of lineas_ajustadas) {
-        const cant = Number(l.cantidad) || 1;
-        const valU = Number(l.valorUnitario ?? l.valor_unitario ?? l.precio_unitario ?? 0);
+        const rawCant = (l.cantidad !== undefined && l.cantidad !== null && String(l.cantidad).trim() !== '')
+          ? Number(String(l.cantidad).replace(',', '.'))
+          : 1;
+        const cant = Number.isNaN(rawCant) ? 1 : Math.max(0, rawCant);
+        const valU = Number(l.valorUnitario ?? l.valor_unitario ?? l.precio_unitario ?? 0) || 0;
         const rawUnidad = String(l.unidad || l.unidad_cobro || l.unidad_medida || 'GL').trim();
         const normalizarUnidadDb20 = (uRaw) => {
           const s = String(uRaw || 'GL').trim();
@@ -2152,24 +2223,18 @@ exports.guardarAjustesTesoreria = async (req, res) => {
           return s.slice(0, 20).trim();
         };
         const unidadStr = normalizarUnidadDb20(rawUnidad);
-        const rawUnidadUp = rawUnidad.toUpperCase();
-        const unidadUp = unidadStr.toUpperCase();
-        // SPEC-038 INV-EDP-22 (ampliada, DEV-23): toda unidad horaria (incl. mínimas diarias/mensuales) = cantidad × valor unitario
-        const esUnidadNoHoraria = (u) => ['TRASLADO', 'FLETE', 'FIJO', 'ALZADA', 'MENSUAL', 'DIARIO'].some(k => u.includes(k));
-        const esHoraDirecta = (rawUnidadUp.includes('HORA') || rawUnidadUp.includes('HRS') || unidadUp.includes('HORA') || unidadUp.includes('HRS')) &&
-          !esUnidadNoHoraria(rawUnidadUp) &&
-          !esUnidadNoHoraria(unidadUp);
-        const sub = (esHoraDirecta && cant > 0 && valU > 0)
-          ? Math.round(cant * valU)
-          : ((l.monto_subtotal !== undefined && l.monto_subtotal !== null && !isNaN(Number(l.monto_subtotal)))
-              ? Math.round(Number(l.monto_subtotal))
-              : Math.round(cant * valU));
+        // SPEC-038 INV-EDP-26: En edición manual de líneas, si subtotal_manual es true se respeta el monto_subtotal digitado;
+        // en caso contrario es siempre Math.round(cant * valU), sin exclusiones por nombre de unidad.
+        const esSubManual = Boolean(l.subtotal_manual || l._subtotalManual);
+        const sub = (esSubManual && l.monto_subtotal !== undefined && l.monto_subtotal !== null && !Number.isNaN(Number(l.monto_subtotal)))
+          ? Math.round(Number(l.monto_subtotal))
+          : Math.round(cant * valU);
         sumLineas += sub;
         await client.query(`
           INSERT INTO tedp_estado_pago_detalle (
             id_edp, orden_linea, concepto, subtitulo, unidad_cobro, cantidad,
-            precio_unitario, monto_subtotal, tipo_item
-          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+            precio_unitario, monto_subtotal, tipo_item, subtotal_manual
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
         `, [
           edpRow.id_edp,
           ordIdx++,
@@ -2179,7 +2244,8 @@ exports.guardarAjustesTesoreria = async (req, res) => {
           cant,
           valU,
           sub,
-          String(l.tipo || l.tipo_item || l.categoria_linea || 'EQUIPO').slice(0, 50)
+          String(l.tipo || l.tipo_item || l.categoria_linea || 'EQUIPO').slice(0, 50),
+          esSubManual
         ]);
       }
     }
@@ -2211,7 +2277,10 @@ exports.guardarAjustesTesoreria = async (req, res) => {
               fecha_corte_inicio = COALESCE($11::date, fecha_corte_inicio),
               fecha_corte_fin = COALESCE($12::date, fecha_corte_fin),
               observaciones = CASE WHEN $13::boolean THEN $14 ELSE observaciones END,
-              dias_respaldados_override = CASE WHEN $15::boolean THEN $16::integer ELSE dias_respaldados_override END
+              dias_respaldados_override = CASE WHEN $15::boolean THEN $16::integer ELSE dias_respaldados_override END,
+              horas_facturables_override = CASE WHEN $18::boolean THEN $19::numeric ELSE horas_facturables_override END,
+              horas_sobretiempo_override = CASE WHEN $20::boolean THEN $21::numeric ELSE horas_sobretiempo_override END,
+              monto_sobretiempo_override = CASE WHEN $22::boolean THEN $23::numeric ELSE monto_sobretiempo_override END
         WHERE id_edp = $17`,
       [
         subtotalBase, descuentoEfectivo, Boolean(motivo_ajuste), motivoLimpio, Number(usuario.id_user),
@@ -2219,7 +2288,10 @@ exports.guardarAjustesTesoreria = async (req, res) => {
         fEmiIso, fIniIso, fFinIso,
         hasObs, obsVal,
         hasDiasOverride, diasOverrideVal,
-        edpRow.id_edp
+        edpRow.id_edp,
+        hasHorasFactOvr, horasFactOvrVal,
+        hasHorasStOvr, horasStOvrVal,
+        hasMontoStOvr, montoStOvrVal
       ]
     );
     await client.query(
@@ -2434,6 +2506,9 @@ exports.restaurarLineasCotizacionEdp = async (req, res) => {
     await client.query(
       `UPDATE tedp_estado_pago
        SET edicion_manual_lineas = false,
+           horas_facturables_override = NULL,
+           horas_sobretiempo_override = NULL,
+           monto_sobretiempo_override = NULL,
            snapshot_conciliacion_json = NULL,
            id_doc_pdf_edp = NULL
        WHERE id_edp = $1`,

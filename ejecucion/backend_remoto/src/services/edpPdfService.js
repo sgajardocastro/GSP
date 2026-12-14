@@ -250,9 +250,41 @@ function buildEdpHtml(data) {
     `;
   }).join('');
 
-  if (totalHorasFacturables === 0 && Number(edp?.horas_facturables_totales) > 0) {
+  // SPEC-038 INV-EDP-26: Si existe override explícito o edición manual de líneas, los KPIs de horas del PDF
+  // reflejan las horas cobradas en este EDP (o el override) sin arrastrar sobretiempo rígido de reports.
+  const tieneOverrideHorasPdf = edp?.horas_facturables_override !== null &&
+    edp?.horas_facturables_override !== undefined &&
+    String(edp.horas_facturables_override).trim() !== '' &&
+    !Number.isNaN(Number(edp.horas_facturables_override));
+  const tieneOverrideStPdf = edp?.horas_sobretiempo_override !== null &&
+    edp?.horas_sobretiempo_override !== undefined &&
+    String(edp.horas_sobretiempo_override).trim() !== '' &&
+    !Number.isNaN(Number(edp.horas_sobretiempo_override));
+  const esEdicionManualPdf = Boolean(edp?.edicion_manual_lineas === true);
+
+  if (tieneOverrideHorasPdf) {
+    totalHorasFacturables = Math.max(0, Number(edp.horas_facturables_override));
+  } else if (esEdicionManualPdf && Array.isArray(detalles_adicionales) && detalles_adicionales.length > 0) {
+    const sumHrsDet = detalles_adicionales.reduce((acc, it) => {
+      const u = String(it?.unidad_cobro || it?.unidad || '').toUpperCase();
+      const esHr = (u.includes('HORA') || u.includes('HRS')) && !['TRASLADO', 'FLETE', 'FIJO', 'ALZADA'].some(k => u.includes(k));
+      if (!esHr) return acc;
+      const rawC = it?.cantidad_numerica !== undefined && it?.cantidad_numerica !== null
+        ? Number(it.cantidad_numerica)
+        : parseFloat(String(it?.cantidad ?? 0).replace(',', '.'));
+      return acc + (Number.isNaN(rawC) ? 0 : rawC);
+    }, 0);
+    totalHorasFacturables = Number(sumHrsDet.toFixed(2));
+  } else if (totalHorasFacturables === 0 && Number(edp?.horas_facturables_totales) > 0) {
     totalHorasFacturables = Number(edp.horas_facturables_totales);
   }
+
+  if (tieneOverrideStPdf) {
+    totalSobretiempo = Math.max(0, Number(edp.horas_sobretiempo_override));
+  } else if (esEdicionManualPdf) {
+    totalSobretiempo = 0;
+  }
+
   const lineasCrm = Array.isArray(proyecto?.json_field?.crm_v1?.lineas_servicio) ? proyecto.json_field.crm_v1.lineas_servicio : [];
   const lineaMensualCrm = lineasCrm.find(l => String(l?.unidad || l?.unidad_cobro || l?.unidad_medida || '').toLowerCase().includes('mes'));
   const horasMesMinimas = Number(
@@ -264,7 +296,7 @@ function buildEdpHtml(data) {
     0
   );
   let totalHorasBase = Math.max(0, Number((totalHorasFacturables - totalSobretiempo).toFixed(1)));
-  if (horasMesMinimas > 0 && totalHorasFacturables > 0) {
+  if (!esEdicionManualPdf && !tieneOverrideHorasPdf && !tieneOverrideStPdf && horasMesMinimas > 0 && totalHorasFacturables > 0) {
     totalHorasBase = Number(Math.min(totalHorasFacturables, horasMesMinimas).toFixed(1));
     totalSobretiempo = Math.max(0, Number((totalHorasFacturables - totalHorasBase).toFixed(1)));
   }
