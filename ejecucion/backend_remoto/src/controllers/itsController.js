@@ -899,24 +899,45 @@ const itsController = {
         }
       });
 
-      const resolverLineaEquipoComercial = (idEquipo, tipoEquipo = '', modeloEquipo = '') => {
+      const resolverLineaEquipoComercial = (idEquipo, tipoEquipo = '', modeloEquipo = '', opts = {}) => {
         const eqIdNum = Number(idEquipo || 0);
+        const usedSet = opts?.usedLineIdx instanceof Set ? opts.usedLineIdx : null;
+        const isAvailable = (i) => !usedSet || !usedSet.has(i);
+        const pick = (idx) => {
+          if (idx < 0) return null;
+          if (usedSet) usedSet.add(idx);
+          return lineasEquiposComerciales[idx];
+        };
+
         // Prioridad 1 (SSOT Relacional): Match determinista por uid_linea_comercial
         if (eqIdNum > 0 && uidPorEquipoItsMap.has(eqIdNum)) {
           const uidBuscado = uidPorEquipoItsMap.get(eqIdNum);
-          const porUid = lineasEquiposComerciales.find(l => String(l._uid || l.uid_linea_comercial || '').trim() === uidBuscado);
-          if (porUid) return porUid;
+          const idxUid = lineasEquiposComerciales.findIndex((l, i) => isAvailable(i) && String(l._uid || l.uid_linea_comercial || '').trim() === uidBuscado);
+          if (idxUid >= 0) return pick(idxUid);
         }
         const eqInfo = { id_equipo: eqIdNum, tipo_equipo: tipoEquipo, modelo: modeloEquipo };
         if (eqIdNum > 0) {
-          const porId = lineasEquiposComerciales.find(l =>
+          const idxId = lineasEquiposComerciales.findIndex((l, i) =>
+            isAvailable(i) &&
             Number(l.equipo_asignado_id || l.id_equipo || l.id_equipo_sugerido || 0) === eqIdNum &&
             esCompatibleFamiliaEquipo(l, eqInfo)
           );
-          if (porId) return porId;
+          if (idxId >= 0) return pick(idxId);
         }
-        const matchCompatible = lineasEquiposComerciales.find(l => esCompatibleFamiliaEquipo(l, eqInfo));
-        if (matchCompatible) return matchCompatible;
+        // Prioridad 3: Match por tarifa real de jornada cuando existen múltiples líneas de la misma familia
+        const tarifaRef = Number(opts?.tarifaRef || 0);
+        if (tarifaRef > 0) {
+          const idxTarifa = lineasEquiposComerciales.findIndex((l, i) => {
+            if (!isAvailable(i) || !esCompatibleFamiliaEquipo(l, eqInfo)) return false;
+            const valLin = Number(l.valorUnitario || l.precio_unitario || l.valor_unitario || 0);
+            return valLin > 0 && Math.abs(valLin - tarifaRef) < 1;
+          });
+          if (idxTarifa >= 0) return pick(idxTarifa);
+        }
+        const idxCompatible = lineasEquiposComerciales.findIndex((l, i) => isAvailable(i) && esCompatibleFamiliaEquipo(l, eqInfo));
+        if (idxCompatible >= 0) return pick(idxCompatible);
+        const idxLibre = lineasEquiposComerciales.findIndex((_, i) => isAvailable(i));
+        if (idxLibre >= 0) return pick(idxLibre);
         return lineasEquiposComerciales[0] || null;
       };
 
@@ -2602,6 +2623,7 @@ const itsController = {
         lista.push({ id_user: id_user ? Number(id_user) : null, nombre: cleanNom, cargo });
       };
 
+      const usedLineIdxCabecera = new Set();
       equiposAsignados = equiposArr.map(eq => {
         const normP = (eq.patente || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
         const matchEquipo = (item) =>
@@ -2698,11 +2720,14 @@ const itsController = {
         }
         riggersList.forEach(p => tripPartes.push(`${p.nombre} (${p.cargo})`));
 
-        const lineaComercialEq = resolverLineaEquipoComercial(eq.id_equipo, eq.tipo_equipo, eq.modelo);
         const jorEqMatch = (jornadas || []).find(j => !esJornadaTraslado(j) && j.tipo_servicio !== 'Registro de Viaje' && (
           (eq.id_equipo && j.id_equipo && Number(j.id_equipo) === Number(eq.id_equipo)) ||
           (normP && (j.patente || '').replace(/[^A-Z0-9]/gi, '').toUpperCase() === normP)
         ));
+        const lineaComercialEq = resolverLineaEquipoComercial(eq.id_equipo, eq.tipo_equipo, eq.modelo, {
+          usedLineIdx: (!esTransporte || esGrua) ? usedLineIdxCabecera : null,
+          tarifaRef: Number(jorEqMatch?.tarifa_hora || 0)
+        });
         const esOperativoReal = Boolean(
           (reportsRows || []).some(r => (eq.id_equipo && r.id_equipo && Number(r.id_equipo) === Number(eq.id_equipo)) || (normP && (r.patente || '').replace(/[^A-Z0-9]/gi, '').toUpperCase() === normP)) ||
           (lineaComercialEq && Number(lineaComercialEq.equipo_asignado_id || lineaComercialEq.id_equipo || 0) === Number(eq.id_equipo)) ||

@@ -2308,6 +2308,7 @@ const onSubtotalFilaManual = (j) => {
 };
 
 const onIngresosManualesChange = () => {
+  edicionManualIngresos.value = true;
   its.value.total_ingresos_facturables = (Number(its.value.total_ingresos_horas) || 0) + (Number(its.value.valor_fijo_pactado) || 0) + (Number(its.value.total_ingresos_fletes) || 0);
   recalcularTotales();
 };
@@ -3614,9 +3615,8 @@ const recalcularTotales = () => {
     its.value.total_ingresos_facturables = Number(resumenFinancieroCanonica.value.total_neto || (totalIngHoras + vAdicNew + totalIngFletes));
   } else {
     its.value.total_horas_report = totalHrs;
-    if (modoAjusteIngresos.value) {
-      const vAdicManual = esFijo ? Number(its.value.valor_adicionales_fijos || 0) : Number(its.value.valor_fijo_pactado || 0);
-      its.value.total_ingresos_facturables = (Number(its.value.total_ingresos_horas) || 0) + (esFijo ? vAdicManual : (Number(its.value.valor_fijo_pactado) || 0)) + (Number(its.value.total_ingresos_fletes) || 0);
+    if (modoAjusteIngresos.value || edicionManualIngresos.value) {
+      its.value.total_ingresos_facturables = (Number(its.value.total_ingresos_horas) || 0) + (Number(its.value.valor_fijo_pactado) || 0) + (Number(its.value.total_ingresos_fletes) || 0);
     } else {
       // SPEC-128 / REQ-1220: En servicio de Valor Fijo, usar valor_fijo_principal para horas y sumar valor_adicionales_fijos ortogonalmente (Caso I8)
       const fijoPrincipal = Number(

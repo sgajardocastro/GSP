@@ -85,7 +85,10 @@ class Usuario {
         }
         await this.pool.query(
           `UPDATE tsec_users
-           SET email = $1, flag_proc_enrol = true, codi_user = $1, id_empresa = $2,
+           SET email = $1,
+               flag_proc_enrol = CASE WHEN NULLIF(TRIM(COALESCE(pass_hash_fes, '')), '') IS NULL THEN true ELSE COALESCE(flag_proc_enrol, false) END,
+               codi_user = $1,
+               id_empresa = $2,
                name_frst = COALESCE(NULLIF(TRIM(name_frst), ''), $3),
                apellido_pat = COALESCE(NULLIF(TRIM(apellido_pat), ''), $4),
                activo = COALESCE(activo, true),
