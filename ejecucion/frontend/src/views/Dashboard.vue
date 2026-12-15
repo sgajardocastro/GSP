@@ -2119,6 +2119,9 @@ const exportarExcelBI = async () => {
     link.remove()
     window.URL.revokeObjectURL(url)
   } catch (err) {
+    if (err?.response?.status === 401) {
+      return
+    }
     errorMsg.value = 'No se pudo generar la planilla Data Warehouse BI (.xlsx). Verifique su sesión e intente nuevamente.'
     console.error('[EXPORTAR-BI-EXCEL]', err)
   } finally {
@@ -2164,6 +2167,9 @@ const cargarDashboard = async () => {
       errorMsg.value = data?.message || 'No se pudo cargar el dashboard ejecutivo.'
     }
   } catch (err) {
+    if (err?.response?.status === 401) {
+      return
+    }
     errorMsg.value = err?.response?.data?.error || err.message || 'Error cargando dashboard.'
   } finally {
     cargando.value = false

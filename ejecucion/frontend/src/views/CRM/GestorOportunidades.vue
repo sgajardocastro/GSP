@@ -9658,6 +9658,7 @@ const serviciosArbol = ref([])
 const estructuradorArbolRef = ref(null)
 const modoEstructurador = ref('clasico')
 const usuarios = ref([])
+const usuariosCatalogoTodos = ref([])
 
 const nombreEjecutivoComercial = computed(() => {
   if (opportunity.value.vendedor_nombre) return opportunity.value.vendedor_nombre
@@ -9957,6 +9958,7 @@ const hydrateEquiposExtraFromApi = (auxList = []) => {
     id_rel_equipo: aux.id_rel_equipo ? Number(aux.id_rel_equipo) : null,
     id_equipo: aux.id_equipo || '',
     chofer_id: aux.chofer_id || '',
+    chofer_nombre: aux.chofer_nombre || '',
     descripcion: aux.descripcion || aux.rol_equipo || '',
     fecha_plan_ini: aux.fecha_plan_ini ? String(aux.fecha_plan_ini).slice(0, 10) : '',
     fecha_plan_fin: aux.fecha_plan_fin ? String(aux.fecha_plan_fin).slice(0, 10) : '',
@@ -10517,10 +10519,31 @@ const getPatenteEquipoAsignado = (eqId) => {
   return eq?.patente || 'S/P'
 }
 
-const getNombrePersonaAsignada = (userId) => {
+const getNombrePersonaAsignada = (userId, hintNombre = '') => {
   if (!userId) return 'Personal Asignado'
-  const u = usuarios.value.find(usr => usr.id_user === userId || usr.id_user == userId)
-  return u ? (u.nombre_user || u.name_user || u.name_frst) : `Usuario #${userId}`
+  const idNum = Number(userId)
+  const buscarUsuario = (lista) => (lista || []).find(usr => Number(usr.id_user || usr.id) === idNum || usr.id_user == userId)
+  const u = buscarUsuario(usuarios.value) || buscarUsuario(usuariosCatalogoTodos.value)
+  if (u) {
+    const completo = [u.name_frst, u.apellido_pat].filter(Boolean).join(' ').trim()
+    const nombreReal = u.nombre_user || u.name_user || completo || u.nombre || u.email
+    if (nombreReal && !/^Usuario #/i.test(String(nombreReal).trim())) {
+      return nombreReal
+    }
+  }
+  const hint = String(hintNombre || '').trim()
+  if (hint && !/^(Usuario|Operador) #\d+$/i.test(hint) && !/^Operador$/i.test(hint)) {
+    return hint
+  }
+  const repMatch = (reportsProyecto.value || []).find(r =>
+    (Number(r.id_user_operador) === idNum && r.operador_nombre && !/^Operador$/i.test(String(r.operador_nombre).trim())) ||
+    (Number(r.id_user_rigger) === idNum && r.rigger_nombre)
+  )
+  if (repMatch) {
+    if (Number(repMatch.id_user_operador) === idNum && repMatch.operador_nombre) return repMatch.operador_nombre
+    if (Number(repMatch.id_user_rigger) === idNum && repMatch.rigger_nombre) return repMatch.rigger_nombre
+  }
+  return `Usuario #${userId}`
 }
 
 const agregarDocAdHoc = (categoria) => {
@@ -11942,24 +11965,28 @@ const tripulacionAsignada = computed(() => {
         : [];
       if (turnos.length > 1) {
         turnos.forEach((t, tIdx) => {
+          const opUid = t.operador_id || t.id_user || null;
           list.push({
-            id_user: t.operador_id || null,
+            id_user: opUid,
+            nombre: opUid ? getNombrePersonaAsignada(opUid, t.nombre_completo || t.nombre || '') : '',
             cargo,
             requerimiento: `${line.descripcion || line.subcategoria || cargo} (Turno #${tIdx + 1}: ${t.fecha_ini || ''} al ${t.fecha_fin || ''})`,
             equipo_asignado_id: line.equipo_asignado_id || '',
-            semaforo: getSemaforoTripulante(t.operador_id),
+            semaforo: getSemaforoTripulante(opUid),
             is_linea_base: line.is_linea_base !== false,
             fecha_plan_ini: t.fecha_ini || line.fecha_plan_ini || operacionesAssignment.value?.fecha_salida_plan || '',
             fecha_plan_fin: t.fecha_fin || line.fecha_plan_fin || operacionesAssignment.value?.fecha_fin_plan || ''
           });
         });
       } else {
+        const opUid = line.operador_asignado_id || null;
         list.push({
-          id_user: line.operador_asignado_id || null,
+          id_user: opUid,
+          nombre: opUid ? getNombrePersonaAsignada(opUid, line.operador_titular_nombre || '') : '',
           cargo,
           requerimiento: line.descripcion || line.subcategoria || cargo,
           equipo_asignado_id: line.equipo_asignado_id || '',
-          semaforo: getSemaforoTripulante(line.operador_asignado_id),
+          semaforo: getSemaforoTripulante(opUid),
           is_linea_base: line.is_linea_base !== false,
           fecha_plan_ini: line.fecha_plan_ini || operacionesAssignment.value?.fecha_salida_plan || '',
           fecha_plan_fin: line.fecha_plan_fin || operacionesAssignment.value?.fecha_fin_plan || ''
@@ -11971,6 +11998,7 @@ const tripulacionAsignada = computed(() => {
     if (line.rigger_asignado_id) {
       list.push({
         id_user: line.rigger_asignado_id,
+        nombre: getNombrePersonaAsignada(line.rigger_asignado_id, line.rigger_nombre || ''),
         cargo: 'Rigger',
         requerimiento: `Rigger - ${line.descripcion || line.subcategoria || 'Grúa'}`,
         equipo_asignado_id: line.equipo_asignado_id || '',
@@ -11994,10 +12022,12 @@ const tripulacionAsignada = computed(() => {
       const cargo = isEscolta ? 'Escolta / Guía' : (isContrapeso ? 'Chofer Transporte' : 'Chofer Cama Baja')
       const eqId = (typeof eqEx === 'object' && eqEx !== null) ? eqEx.id_equipo : eqEx
       const choferId = (typeof eqEx === 'object' && eqEx !== null) ? eqEx.chofer_id : null
+      const choferHint = (typeof eqEx === 'object' && eqEx !== null) ? (eqEx.chofer_nombre || '') : ''
       const ini = (typeof eqEx === 'object' && eqEx !== null && eqEx.fecha_plan_ini) ? eqEx.fecha_plan_ini : (operacionesAssignment.value?.fecha_salida_plan || '')
       const fin = (typeof eqEx === 'object' && eqEx !== null && eqEx.fecha_plan_fin) ? eqEx.fecha_plan_fin : (operacionesAssignment.value?.fecha_fin_plan || '')
       list.push({
         id_user: choferId || null,
+        nombre: choferId ? getNombrePersonaAsignada(choferId, choferHint) : '',
         cargo,
         requerimiento: rol,
         equipo_asignado_id: eqId || '',
@@ -12018,6 +12048,7 @@ const tripulacionAsignada = computed(() => {
       }
       list.push({
         id_user: esp.id_user || null,
+        nombre: esp.id_user ? getNombrePersonaAsignada(esp.id_user, esp.nombre_completo || esp.nombre || '') : '',
         cargo: esp.cargo || 'Especialista',
         requerimiento: esp.requerimiento || '',
         equipo_asignado_id: '',
@@ -13316,6 +13347,7 @@ const fetchUsuarios = async () => {
   try {
     const { data } = await apiAxios.get('/servicio/leanglobal/obtenerUsuarios')
     const userArray = Array.isArray(data?.data) ? data.data : (Array.isArray(data) ? data : (data?.usuarios || []))
+    usuariosCatalogoTodos.value = userArray
     usuarios.value = userArray.filter(esUsuarioActivo)
   } catch (error) {
     console.error('Error fetching users:', error)
@@ -16284,7 +16316,9 @@ const cargarDatosCotizacion = async () => {
                     valorUnitario: 0,
                     equipo_asignado_id: idEq,
                     operador_asignado_id: eqRel.operador_asignado_id || '',
+                    operador_titular_nombre: eqRel.operador_titular_nombre || '',
                     rigger_asignado_id: eqRel.rigger_asignado_id || '',
+                    rigger_nombre: eqRel.rigger_nombre || '',
                     turnos_operadores: (() => {
                       const rawT = Array.isArray(eqRel.turnos_operadores) ? eqRel.turnos_operadores : []
                       const seen = new Set()
@@ -16311,7 +16345,9 @@ const cargarDatosCotizacion = async () => {
                   }
                   if (idEq) targetLine.equipo_asignado_id = idEq
                   if (eqRel.operador_asignado_id) targetLine.operador_asignado_id = eqRel.operador_asignado_id
+                  if (eqRel.operador_titular_nombre) targetLine.operador_titular_nombre = eqRel.operador_titular_nombre
                   if (eqRel.rigger_asignado_id) targetLine.rigger_asignado_id = eqRel.rigger_asignado_id
+                  if (eqRel.rigger_nombre) targetLine.rigger_nombre = eqRel.rigger_nombre
                   if (Array.isArray(eqRel.turnos_operadores)) {
                     const seen = new Set()
                     targetLine.turnos_operadores = eqRel.turnos_operadores.filter(t => {
@@ -16352,11 +16388,13 @@ const cargarDatosCotizacion = async () => {
                   )
                   if (matchEsp) {
                     matchEsp.id_user = espRel.id_user
+                    if (espRel.nombre_completo) matchEsp.nombre_completo = espRel.nombre_completo
                     if (espRel.fecha_plan_ini) matchEsp.fecha_plan_ini = espRel.fecha_plan_ini
                     if (espRel.fecha_plan_fin) matchEsp.fecha_plan_fin = espRel.fecha_plan_fin
                   } else {
                     especialistasTerreno.value.push({
                       id_user: espRel.id_user,
+                      nombre_completo: espRel.nombre_completo || '',
                       cargo: espRel.cargo || 'Especialista',
                       requerimiento: espRel.cargo || '',
                       is_linea_base: false,
@@ -17802,19 +17840,26 @@ const listaOperadoresParaRegularizar = computed(() => {
     if (uid && !map.has(uid)) {
       map.set(uid, {
         id_user: uid,
-        nombre: t.nombre || t.name_frst || `Usuario #${uid}`,
+        nombre: getNombrePersonaAsignada(uid, t.nombre || t.nombre_completo || t.name_frst || ''),
         cargo: t.cargo || t.rol_asignado || 'Especialista Terreno'
       })
     }
   })
   ;(reportsProyecto.value || []).forEach(r => {
     const uid = Number(r.id_user_operador)
-    if (uid && !map.has(uid)) {
+    if (!uid) return
+    const nombreResuelto = getNombrePersonaAsignada(uid, r.operador_nombre || '')
+    if (!map.has(uid)) {
       map.set(uid, {
         id_user: uid,
-        nombre: r.operador_nombre || `Operador #${uid}`,
+        nombre: nombreResuelto,
         cargo: 'Operador'
       })
+    } else {
+      const existing = map.get(uid)
+      if (/^(Usuario|Operador) #\d+$/i.test(String(existing.nombre || '').trim()) && !/^(Usuario|Operador) #\d+$/i.test(nombreResuelto)) {
+        existing.nombre = nombreResuelto
+      }
     }
   })
   return Array.from(map.values())

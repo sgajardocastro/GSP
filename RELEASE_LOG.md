@@ -2,6 +2,16 @@
 
 Este archivo contiene el historial detallado de versiones y mejoras liberadas en los ambientes del Ecosistema GSP (Web, PWA y Backend).
 
+## [Portal Web GSP y Backend API] - Versión 2.0.48 (Frontend) / `2.0.50` (Backend) (DEV) - Fix Pre-Producción: Sesión JWT/Blob en Dashboard BI, Nombres de Operadores en Regularización Manual y Selector de Flota en Visor Report (`SPEC-138 §5`, `SPEC-088 §6.14`)
+- **Ambiente:** `dev` (SOLO DEV — rama `dev`)
+- **Fecha:** 2026-12-14
+- **Ruta de Despliegue:** `/var/www/html/lg-gsp-dev`, `/home/nodeadmin/proyectos/lean-services-gsp` (PM2 ID 10) y esquema PostgreSQL `sch_leangsp`
+- **Requerimiento Backlog:** `REQ-1255` — Corrección estructural de 3 defectos pre-producción en `dev`: expiración de sesión sin redirección al exportar BI Data Warehouse (`.xlsx`), operadores desplegados por ID (`Usuario #62`, `Usuario #9`) en modal `Regularizar Reporte Diario Físico`, y selector `Grúa Móvil / Patente` vacío en modo edición de `ModalVisorReport.vue`.
+- **Especificación Técnica:**
+  - **[Specs Maestras (`.agents/specs/138_dashboard_ejecutivo_comercial_y_rentabilidad_flota_spec.md` §5, `.agents/specs/88_jornada_canonica_report_diario_spec.md` §6.14)]**: Contratos E2E de autenticación Dashboard BI + errores `Blob`, resolución nominal de tripulación en regularización y edición de equipo en Report Diario.
+  - **[Backend (`dashboardEjecutivoRoutes.js`, `authMiddleware.js`, `reportDiarioController.js`)]**: Middleware `verifyToken` en `/ejecutivo` y `/equipo/:id_equipo/costo-fijo`; respuesta `401` con códigos canónicos (`TOKEN_FALTANTE`, `TOKEN_NO_DESCIFRABLE`, `TOKEN_EXPIRADO`, `TOKEN_FIRMA_INVALIDA`); concatenación segura de nombres SQL ante `apellido_pat NULL`; y exposición de `equipo_patente`/`equipo_modelo` en `reportActualizado` de `validarReportDiario`.
+  - **[Frontend (`api.js`, `Dashboard.vue`, `Login.vue`, `GestorOportunidades.vue`, `ModalVisorReport.vue`)]**: Interceptor `async` para parsear errores JSON dentro de `Blob` y redirigir a `/login?expired=1`; manejo limpio en `Dashboard.vue` y aviso en `Login.vue`; resolución nominal en cascada (`resumen` + `usuarios` + `usuariosCatalogoTodos` + `reportsProyecto`) en `tripulacionAsignada` y `listaOperadoresParaRegularizar`; y corrección `/tequ-equipos` + `flotaEquiposOpciones` + `equipoMostrado` + `restablecerAjustes` en `ModalVisorReport.vue`.
+
 ## [Portal Web GSP y Backend API] - Versión 2.0.47 (Frontend) / `2.0.49` (Backend) (DEV) - Ampliación Edición Completa en EDP, Totalizadores KPI desde Líneas Cobradas y Blindaje Anti-Reversión (`SPEC-038 §17 INV-EDP-26`)
 - **Ambiente:** `dev` (SOLO DEV — rama `dev`)
 - **Fecha:** 2026-12-14

@@ -278,14 +278,21 @@
                   class="w-full bg-[#0a0f1e] border border-amber-500/50 rounded px-1.5 py-1 text-[11px] text-amber-300 font-bold focus:outline-none truncate"
                 >
                   <option :value="null">-- Seleccionar Grúa --</option>
-                  <option v-for="eq in flotaEquipos" :key="'eq-vis-'+eq.id_equipo" :value="Number(eq.id_equipo)">
+                  <option v-for="eq in flotaEquiposOpciones" :key="'eq-vis-'+eq.id_equipo" :value="Number(eq.id_equipo)">
                     {{ eq.patente }} - {{ eq.modelo || eq.tipo_equipo }}
                   </option>
                 </select>
               </div>
               <template v-else>
-                <strong class="text-amber-300 font-mono text-xs block mt-0.5 truncate">{{ reportLocal?.equipo_patente || 'N/A' }}</strong>
-                <span class="text-[10px] text-slate-400 block truncate">{{ reportLocal?.equipo_modelo }}</span>
+                <span
+                  v-if="reportLocal?.ajustes_analista?.valores_originales?.equipo_patente && reportLocal?.ajustes_analista?.valores_originales?.equipo_patente !== equipoMostrado.patente"
+                  class="line-through text-rose-400 text-[10px] font-mono block truncate"
+                  title="Equipo originalmente registrado"
+                >
+                  {{ reportLocal.ajustes_analista.valores_originales.equipo_patente }}
+                </span>
+                <strong class="text-amber-300 font-mono text-xs block mt-0.5 truncate" :class="{ 'text-emerald-400': esEquipoModificado || (reportLocal?.ajustes_analista?.valores_originales?.equipo_patente && reportLocal?.ajustes_analista?.valores_originales?.equipo_patente !== equipoMostrado.patente) }">{{ equipoMostrado.patente || 'N/A' }}</strong>
+                <span class="text-[10px] text-slate-400 block truncate">{{ equipoMostrado.modelo }}</span>
               </template>
             </div>
             <div>
@@ -2219,7 +2226,7 @@ const cargarUsuariosOperativos = async () => {
 const cargarFlotaEquipos = async () => {
   if (flotaEquipos.value.length > 0) return
   try {
-    const { data } = await apiAxios.get('/api/tequ-equipos')
+    const { data } = await apiAxios.get('/tequ-equipos')
     const raw = Array.isArray(data?.data) ? data.data : (Array.isArray(data) ? data : [])
     flotaEquipos.value = raw
       .filter(e => e && e.id_equipo)
@@ -2228,12 +2235,30 @@ const cargarFlotaEquipos = async () => {
         patente: e.patente || 'S/P',
         modelo: e.modelo || e.nombre_modelo || '',
         marca: e.marca || e.nombre_marca || '',
-        tipo_equipo: e.tipo_equipo || 'Grúa'
+        tipo_equipo: e.tipo_equipo || e.nombre_subcategoria || 'Grúa',
+        estado: e.estado || ''
       }))
+      .sort((a, b) => String(a.patente || '').localeCompare(String(b.patente || ''), 'es'))
   } catch (e) {
     console.warn('[ModalVisorReport] Error cargando flota:', e)
   }
 }
+
+const flotaEquiposOpciones = computed(() => {
+  const list = Array.isArray(flotaEquipos.value) ? [...flotaEquipos.value] : []
+  const currId = formAjustes.value.id_equipo
+    ? Number(formAjustes.value.id_equipo)
+    : (reportLocal.value?.id_equipo ? Number(reportLocal.value.id_equipo) : null)
+  if (currId && !list.some(e => Number(e.id_equipo) === currId)) {
+    list.unshift({
+      id_equipo: currId,
+      patente: reportLocal.value?.equipo_patente || `Equipo #${currId}`,
+      modelo: reportLocal.value?.equipo_modelo || '',
+      tipo_equipo: 'Grúa'
+    })
+  }
+  return list
+})
 
 const usuariosOperativos = computed(() => usuariosLista.value)
 
@@ -2794,6 +2819,7 @@ const restablecerAjustes = () => {
     const origObsCli = reportLocal.value?.ajustes_analista?.valores_originales?.observaciones_cliente ?? reportLocal.value?.observaciones_cliente ?? ''
     formAjustes.value = {
       fecha_reporte: extraerFechaYYYYMMDD(reportLocal.value),
+      folio_fisico: String(reportLocal.value.folio_fisico || '').trim().toUpperCase().slice(0, 7),
       id_equipo: reportLocal.value.id_equipo ? Number(reportLocal.value.id_equipo) : null,
       hora_inicio: formatHoraSimple(reportLocal.value.fecha_inicio_servicio, '08:00'),
       hora_termino: formatHoraSimple(reportLocal.value.fecha_termino_servicio, '18:00'),
@@ -2802,6 +2828,8 @@ const restablecerAjustes = () => {
       horometro_termino: Number(reportLocal.value.horometro_termino || 0),
       odometro_inicio: Number(reportLocal.value.odometro_inicio || 0),
       odometro_termino: Number(reportLocal.value.odometro_termino || 0),
+      horometro_superestructura_ini: reportLocal.value.horometro_superestructura_ini !== undefined && reportLocal.value.horometro_superestructura_ini !== null && reportLocal.value.horometro_superestructura_ini !== '' ? Number(reportLocal.value.horometro_superestructura_ini) : null,
+      horometro_superestructura_fin: reportLocal.value.horometro_superestructura_fin !== undefined && reportLocal.value.horometro_superestructura_fin !== null && reportLocal.value.horometro_superestructura_fin !== '' ? Number(reportLocal.value.horometro_superestructura_fin) : null,
       id_user_operador: reportLocal.value.id_user_operador ? Number(reportLocal.value.id_user_operador) : null,
       id_user_rigger: reportLocal.value.id_user_rigger ? Number(reportLocal.value.id_user_rigger) : null,
       horas_standby_cliente: Number(reportLocal.value.horas_standby_cliente || 0),
@@ -2813,6 +2841,22 @@ const restablecerAjustes = () => {
     inicializarLiquidacionDesdeReport(reportLocal.value)
   }
 }
+
+const equipoMostrado = computed(() => {
+  if (formAjustes.value.id_equipo && flotaEquipos.value.length > 0) {
+    const found = flotaEquipos.value.find(e => Number(e.id_equipo) === Number(formAjustes.value.id_equipo))
+    if (found) {
+      return {
+        patente: found.patente || 'N/A',
+        modelo: found.modelo || found.tipo_equipo || ''
+      }
+    }
+  }
+  return {
+    patente: reportLocal.value?.ajustes_analista?.valores_ajustados?.equipo_patente || reportLocal.value?.equipo_patente || 'N/A',
+    modelo: reportLocal.value?.ajustes_analista?.valores_ajustados?.equipo_modelo || reportLocal.value?.equipo_modelo || ''
+  }
+})
 
 const nombreOperadorMostrado = computed(() => {
   if (formAjustes.value.id_user_operador && usuariosLista.value.length > 0) {

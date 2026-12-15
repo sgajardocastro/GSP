@@ -67,19 +67,33 @@ const AUTH_401_CODES = new Set([
 
 apiAxios.interceptors.response.use(
   (response) => response,
-  (error) => {
+  async (error) => {
     const status = error?.response?.status
-    const data = error?.response?.data || {}
+    let data = error?.response?.data || {}
+
+    if (typeof Blob !== 'undefined' && data instanceof Blob) {
+      try {
+        const text = await data.text()
+        data = JSON.parse(text)
+      } catch (_) {
+        data = {}
+      }
+    }
+
     const code = String(data.code || '').toUpperCase()
     const msg = String(data.message || data.error || '').toLowerCase()
 
+    const esMensajeToken =
+      AUTH_401_CODES.has(code) ||
+      msg.includes('token expirado') ||
+      msg.includes('desencriptar el token') ||
+      msg.includes('token jwt válido') ||
+      msg.includes('no se proveyó un token') ||
+      msg.includes('formato de token inválido')
+
     const esFalloJwt =
-      status === 401 &&
-      code !== 'PIN_INVALIDO' &&
-      (AUTH_401_CODES.has(code) ||
-        msg.includes('token expirado') ||
-        msg.includes('desencriptar el token') ||
-        msg.includes('token jwt válido'))
+      (status === 401 && code !== 'PIN_INVALIDO' && esMensajeToken) ||
+      (status === 403 && esMensajeToken && code !== 'ROL_NO_AUTORIZADO')
 
     if (esFalloJwt && typeof window !== 'undefined') {
       clearAuthSession()

@@ -70,6 +70,11 @@
 
         <!-- Google SSO Box -->
         <div class="space-y-4 pt-2">
+          <!-- Session Expired Notification -->
+          <div v-if="sessionExpired && !error" class="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-center text-xs text-amber-300 font-semibold">
+            Tu sesión ha expirado. Inicia sesión nuevamente para continuar.
+          </div>
+
           <!-- GIS Google Container (Clean 100% integrated layout) -->
           <div class="w-full flex justify-center items-center py-1">
             <div ref="googleBtnRef" class="w-full flex justify-center"></div>
@@ -90,8 +95,12 @@
 </template>
 
 <script setup>
+import { computed } from 'vue'
+import { useRoute } from 'vue-router'
 import { useAuth } from '@/composables/useAuth'
 
+const route = useRoute()
+const sessionExpired = computed(() => route.query?.expired === '1')
 const appVersion = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '1.0.36'
 const { error, googleBtnRef } = useAuth()
 </script>

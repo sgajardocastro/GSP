@@ -2223,9 +2223,9 @@ const reportDiarioController = {
           r.obs_validador,
           e.patente AS equipo_patente,
           e.modelo AS equipo_modelo,
-          COALESCE(u_op.name_frst || ' ' || u_op.apellido_pat, 'Operador') AS operador_nombre,
-          CASE WHEN r.id_user_rigger IS NOT NULL THEN (u_rig.name_frst || ' ' || u_rig.apellido_pat) ELSE NULL END AS rigger_nombre,
-          COALESCE(u_val.name_frst || ' ' || u_val.apellido_pat, 'Analista GSP') AS validador_nombre,
+          COALESCE(NULLIF(TRIM(COALESCE(u_op.name_frst, '') || ' ' || COALESCE(u_op.apellido_pat, '')), ''), u_op.email, 'Operador') AS operador_nombre,
+          CASE WHEN r.id_user_rigger IS NOT NULL THEN NULLIF(TRIM(COALESCE(u_rig.name_frst, '') || ' ' || COALESCE(u_rig.apellido_pat, '')), '') ELSE NULL END AS rigger_nombre,
+          COALESCE(NULLIF(TRIM(COALESCE(u_val.name_frst, '') || ' ' || COALESCE(u_val.apellido_pat, '')), ''), 'Analista GSP') AS validador_nombre,
           p.codi_proyecto,
           COALESCE(p.json_field->'crm_v1'->>'obra_nombre', p.json_field->>'obra_nombre', p.nombre_proyecto, 'Faena') AS obra_nombre,
           p.json_field AS proyecto_json,
@@ -2393,9 +2393,9 @@ const reportDiarioController = {
           COALESCE(p.json_field->'crm_v1'->>'obra_nombre', p.json_field->>'obra_nombre', 'Faena') AS obra_nombre,
           COALESCE(e.patente, 'S/P') AS equipo_patente,
           COALESCE(e.modelo, '') AS equipo_modelo,
-          COALESCE(u_op.name_frst || ' ' || u_op.apellido_pat, 'Operador') AS operador_nombre,
-          CASE WHEN ra.id_user_rigger IS NOT NULL THEN (u_rig.name_frst || ' ' || u_rig.apellido_pat) ELSE NULL END AS rigger_nombre,
-          COALESCE(u_val.name_frst || ' ' || u_val.apellido_pat, 'Analista GSP') AS validador_nombre,
+          COALESCE(NULLIF(TRIM(COALESCE(u_op.name_frst, '') || ' ' || COALESCE(u_op.apellido_pat, '')), ''), u_op.email, 'Operador') AS operador_nombre,
+          CASE WHEN ra.id_user_rigger IS NOT NULL THEN NULLIF(TRIM(COALESCE(u_rig.name_frst, '') || ' ' || COALESCE(u_rig.apellido_pat, '')), '') ELSE NULL END AS rigger_nombre,
+          COALESCE(NULLIF(TRIM(COALESCE(u_val.name_frst, '') || ' ' || COALESCE(u_val.apellido_pat, '')), ''), 'Analista GSP') AS validador_nombre,
           ra.id_edp,
           edp.numero_edp,
           edp.estado_edp,
@@ -4636,6 +4636,8 @@ const reportDiarioController = {
       }
 
       reportActualizado.folio_report = construirFolioReportCanonico(rep.codi_proyecto, rep.id_proyecto, reportActualizado.dia_correlativo);
+      reportActualizado.equipo_patente = nuevoEquipoPatente || rep.equipo_patente;
+      reportActualizado.equipo_modelo = nuevoEquipoModelo || rep.equipo_modelo;
       reportActualizado.operador_nombre = `${nuevoOpNombre || ''} ${nuevoOpApellido || ''}`.trim() || 'Operador';
       reportActualizado.rigger_nombre = nuevoIdRigger ? (`${nuevoRigNombre || ''} ${nuevoRigApellido || ''}`.trim() || null) : null;
       reportActualizado.liquidacion_personal_dia = liqFinal;

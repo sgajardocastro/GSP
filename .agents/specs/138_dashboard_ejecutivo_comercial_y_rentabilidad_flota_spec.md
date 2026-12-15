@@ -139,7 +139,7 @@ Para evitar la contaminación de KPIs con acumulados históricos al consultar ra
    - **Acción de Exportación en `Dashboard.vue`:** Botón **`Exportar BI (.xlsx)`** en la cabecera superior del Dashboard Ejecutivo BI, accesible para perfiles con acceso al módulo Dashboard (`ADMIN`, Gerencia, Control de Gestión, Coordinación Operaciones, Comercial/Contabilidad según RBAC vigente), respetando `id_empresa` e `incluir_internos`, descargando por defecto el universo histórico completo de la empresa activa (`alcance=historico`, recomendado para Power BI) o permitiendo corte acotado cuando se solicite por parámetro.
 
 2. **Eslabón 2 — Contrato API:**
-   - **Endpoint:** `GET /api/operaciones/dashboard/exportar-bi-excel` (protegido con `verificarToken` en `dashboardEjecutivoRoutes.js`).
+   - **Endpoint:** `GET /api/operaciones/dashboard/exportar-bi-excel` (protegido con `verifyToken` en `dashboardEjecutivoRoutes.js`, al igual que `GET /ejecutivo` y `PATCH /equipo/:id_equipo/costo-fijo`).
    - **Query Params:**
      - `id_empresa` (opcional, entero: filtra empresa emisora o todas si se omite).
      - `incluir_internos` (opcional, `'true' | 'false'`, default `'false'`).
@@ -192,3 +192,16 @@ Para evitar la contaminación de KPIs con acumulados históricos al consultar ra
    - `periodoInfo` refleja con exactitud el rango abierto, cerrado o `Histórico Completo` devuelto por el backend, manteniendo consistentes los 5 KPIs, gráficos Highcharts 12 y tablas drill-down.
 5. **Eslabón 5 — Salida Excel BI (`GET /api/operaciones/dashboard/exportar-bi-excel`):**
    - Cuando `alcance = 'periodo'`, respeta los mismos parámetros de rango abierto/autoinvertido (`desde`, `hasta`, `todo`), manteniendo coherencia matemática entre lo visualizado en pantalla y el libro `.xlsx` exportado.
+
+---
+
+## 5. Blindaje de Sesión JWT y Manejo de Errores `Blob` en Dashboard BI (`REQ-1255`)
+
+1. **Cobertura Total de Rutas Dashboard (`dashboardEjecutivoRoutes.js`):**
+   - Todas las rutas del módulo (`/ejecutivo`, `/exportar-bi-excel`, `/equipo/:id_equipo/costo-fijo`) exigen el middleware `verifyToken` para impedir que el Dashboard cargue con un JWT de 24h ya expirado.
+2. **Contrato HTTP `401` Canónico (`authMiddleware.js` — `verifyToken`):**
+   - Ausencia de header `Authorization`, formato distinto a `Bearer <token>`, fallo de descifrado AES o JWT expirado/inválido retornan **HTTP `401`** con payload estructurado `{ success: false, code, message }`, usando los códigos canónicos `TOKEN_FALTANTE`, `TOKEN_NO_DESCIFRABLE`, `TOKEN_EXPIRADO` y `TOKEN_FIRMA_INVALIDA`.
+3. **Interceptor de Respuestas Binarias `Blob` (`api.js`):**
+   - El interceptor de respuesta de `apiAxios` es asíncrono y, cuando `error.response.data instanceof Blob` (ej. `exportarExcelBI` con `responseType: 'blob'`), lee y parsea el texto JSON del `Blob` antes de evaluar `esFalloJwt`, garantizando limpieza de sesión (`clearAuthSession()`) y redirección automática a `/login?expired=1&redirect=...`.
+4. **Experiencia en UI (`Dashboard.vue` & `Login.vue`):**
+   - Ante un `401` de sesión expirada en `exportarExcelBI`, `Dashboard.vue` no muestra el banner rojo de error mientras ocurre la redirección al login; `Login.vue` despliega un aviso explícito cuando recibe `?expired=1`.

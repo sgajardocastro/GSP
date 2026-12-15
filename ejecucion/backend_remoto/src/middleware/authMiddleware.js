@@ -20,24 +20,48 @@ const pool = require('../config/postgresPool');
 const verifyToken = (req, res, next) => {
   const authHeader = req.headers['authorization'];
   if (!authHeader) {
-    return res.status(403).json({ message: 'No se proveyó un token (Authorization Header faltante).' });
+    return res.status(401).json({
+      success: false,
+      code: 'TOKEN_FALTANTE',
+      message: 'No se proveyó un token (Authorization Header faltante).'
+    });
   }
 
-  const tokenParts = authHeader.split(' ');
-  if (tokenParts.length !== 2 || tokenParts[0] !== 'Bearer') {
-    return res.status(403).json({ message: 'Formato de token inválido. Use: Bearer <token>' });
+  const tokenParts = String(authHeader).trim().split(/\s+/);
+  if (
+    tokenParts.length !== 2 ||
+    tokenParts[0].toLowerCase() !== 'bearer' ||
+    !tokenParts[1] ||
+    tokenParts[1] === 'null' ||
+    tokenParts[1] === 'undefined'
+  ) {
+    return res.status(401).json({
+      success: false,
+      code: 'TOKEN_FALTANTE',
+      message: 'Formato de token inválido. Use: Bearer <token>'
+    });
   }
 
   const encryptedToken = tokenParts[1];
   const decryptedToken = decryptToken(encryptedToken, jwtEncryptSecret);
 
   if (!decryptedToken) {
-    return res.status(401).json({ message: 'Fallo al desencriptar el token.' });
+    return res.status(401).json({
+      success: false,
+      code: 'TOKEN_NO_DESCIFRABLE',
+      message: 'Fallo al desencriptar el token.'
+    });
   }
 
   jwt.verify(decryptedToken, jwtSecret, async (err, decoded) => {
     if (err) {
-      return res.status(401).json({ message: 'Token expirado o inválido.', error: err.message });
+      const code = err.name === 'TokenExpiredError' ? 'TOKEN_EXPIRADO' : 'TOKEN_FIRMA_INVALIDA';
+      return res.status(401).json({
+        success: false,
+        code,
+        message: 'Token expirado o inválido.',
+        error: err.message
+      });
     }
     // Inyecta el usuario decodificado (con su id_empresa) en el request
     req.user = decoded;
