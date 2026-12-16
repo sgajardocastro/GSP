@@ -2864,7 +2864,8 @@ const cargarITS = async () => {
       proyecto.value = res.data.data.proyecto || {};
       its.value = { ...its.value, ...res.data.data.its };
       resumenFinancieroCanonica.value = res.data.data.resumen_financiero || null;
-      edicionManualIngresos.value = false;
+      const metaEdicionLibreLoad = res.data.data.its?.categorias_sin_costo?.edicion_libre_v1;
+      edicionManualIngresos.value = Boolean(metaEdicionLibreLoad && metaEdicionLibreLoad.total_ingresos_facturables !== undefined);
       // REQ-1104: Normalización y detección de servicio Valor Fijo sin degradar grúas por hora ante fila secundaria Rigger
       const rawJornadas = res.data.data.jornadas || [];
       const tieneJornadaHoraLoad = rawJornadas.some(j => {
@@ -3636,7 +3637,10 @@ const recalcularTotales = () => {
         its.value.total_ingresos_fletes = parseFloat(its.value.valor_flete_pactado || 0);
       }
       const vAdicionales = Number(its.value.valor_adicionales_fijos !== undefined ? its.value.valor_adicionales_fijos : (!esFijo ? its.value.valor_fijo_pactado : 0)) || 0;
-      its.value.total_ingresos_facturables = its.value.total_ingresos_horas + vAdicionales + its.value.total_ingresos_fletes;
+      const vFijoRespaldo = (its.value.total_ingresos_horas === 0 && vAdicionales === 0 && Number(its.value.valor_fijo_pactado || 0) > 0)
+        ? Number(its.value.valor_fijo_pactado)
+        : vAdicionales;
+      its.value.total_ingresos_facturables = its.value.total_ingresos_horas + vFijoRespaldo + its.value.total_ingresos_fletes;
     }
   }
 

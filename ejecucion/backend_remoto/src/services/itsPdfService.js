@@ -1060,10 +1060,12 @@ function buildItsHtml(data) {
   let ingresoFletes = 0;
 
   if (edicionLibreMeta && edicionLibreMeta.total_ingresos_facturables !== undefined) {
-    totalVenta = Number(edicionLibreMeta.total_ingresos_facturables) || 0;
     ingresoHoras = Number(edicionLibreMeta.total_ingresos_horas) || 0;
     ingresoFijo = Number(edicionLibreMeta.total_ingresos_fijo) || 0;
     ingresoFletes = Number(edicionLibreMeta.total_ingresos_fletes) || 0;
+    const sumaBuckets = ingresoHoras + ingresoFijo + ingresoFletes;
+    const totMeta = Number(edicionLibreMeta.total_ingresos_facturables) || 0;
+    totalVenta = (totMeta > 0 || sumaBuckets === 0) ? totMeta : sumaBuckets;
   } else if (esValorFijo) {
     const fijoPrincipalPdf = (its?.valor_fijo_principal !== undefined && its?.valor_fijo_principal !== null)
       ? Number(its.valor_fijo_principal)
