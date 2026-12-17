@@ -355,3 +355,11 @@ Gate: **100% PASA** en DEV antes de desplegar a PROD. Además: build de la PWA c
 2. **Edición de Patente / Equipo en Visor de Report (`ModalVisorReport.vue` & `reportDiarioController.js`):**
    - **Eslabón 1 (UI):** `ModalVisorReport.vue` (`cargarFlotaEquipos`) invoca `apiAxios.get('/tequ-equipos')` (sin prefijo `/api/` duplicado sobre `baseURL`). El selector `Grúa Móvil / Patente` en `modoAjuste = true` consume `flotaEquiposOpciones` (ordenado por patente y garantizando como respaldo la presencia del `id_equipo` actual del report); en lectura utiliza `equipoMostrado` con tachado de `valores_originales.equipo_patente` si fue ajustado; y `restablecerAjustes()` restaura también `folio_fisico`, `horometro_superestructura_ini` y `horometro_superestructura_fin`.
    - **Eslabón 2, 3, 4 y 5 (API, BD, Consola & PDF):** `validarReportDiario` persiste `id_equipo`, reenumera `dia_correlativo` de forma segura, regenera el PDF oficial con la patente actualizada y retorna `equipo_patente` y `equipo_modelo` en `reportActualizado` para sincronizar de inmediato el visor web y la tabla padre.
+
+---
+
+### 6.15. Candado Granular `candadoCostosIts` por Jornada / ITS Vinculado (`REQ-1256`)
+- En `reportDiarioController.js` (`validarReportDiario`, `getReportsPorProyecto`, `getPendientesAnalista`, `sincronizarLiquidacionReportEnIts`), `candadoCostosIts` se evalúa exclusivamente por `id_reporte_avance` en `tits_jornada_detalle` unido a `tits_informe_termino` con `estado_its IN ('EN_REVISION_OPERACIONES', 'EN_REVISION_CONTABILIDAD', 'CONCLUIDO', 'APROBADO', 'RECIBIDO_CONTABILIDAD')`.
+- Los Reports nuevos no vinculados a un ITS cerrado permanecen desbloqueados para validación FES y liquidación RRHH de Control de Gestión, sincronizándose únicamente contra el ITS abierto editable (`BORRADOR` / `EN_CORRECCION`).
+- `getPendientesAnalista` y `slaAuditorService.js` utilizan `LEFT JOIN LATERAL (... ORDER BY id_its DESC LIMIT 1)` para evitar duplicación de OTs ante múltiples ciclos ITS.
+

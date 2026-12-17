@@ -1213,15 +1213,12 @@ module.exports = {
       }
 
       const { esUsuarioAutorizadoBiblioteca } = require('../services/refBibliotecaService');
-      const autorizado =
-        esUsuarioAutorizadoBiblioteca(usuario) ||
-        usuario.rolesIds.some(idRol => [1, 32].includes(idRol)) ||
-        usuario.rolesNames.some(nom => nom.includes('ADMIN') || nom.includes('JEFATURA') || nom.includes('GSP_APROB'));
+      const autorizado = esUsuarioAutorizadoBiblioteca(usuario);
 
       if (!autorizado) {
         return res.status(403).json({
           success: false,
-          error: "Acceso denegado: solo Control de Gestión (Yiara), Jefatura de Operaciones o Administración pueden reabrir una OT cerrada."
+          error: "Acceso denegado: solo Control de Gestión (Yiara Mendoza) o Administración pueden reabrir una OT cerrada."
         });
       }
 

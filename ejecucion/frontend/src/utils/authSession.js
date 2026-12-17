@@ -21,15 +21,25 @@ export function isJwtPayloadExpired(rawOrEncrypted) {
       if (payload && payload.exp && Date.now() >= payload.exp * 1000) return true
     } catch (_) {}
   }
+  if (typeof localStorage !== 'undefined') {
+    const env = resolveAppEnv()
+    const envToken = localStorage.getItem(`gsp_token_${env}`)
+    if (envToken === rawOrEncrypted) {
+      const expTs = Number(localStorage.getItem(`gsp_token_exp_${env}`) || 0)
+      if (expTs > 0 && Date.now() >= expTs) return true
+    }
+  }
   return false
 }
 
-export function saveAuthSession(token, user) {
+export function saveAuthSession(token, user, expiresAt = null) {
   if (typeof localStorage === 'undefined') return
   const env = resolveAppEnv()
   const userJson = JSON.stringify(user || {})
+  const expTs = Number(expiresAt) > 0 ? Number(expiresAt) : (Date.now() + 24 * 60 * 60 * 1000)
   if (token) {
     localStorage.setItem(`gsp_token_${env}`, token)
+    localStorage.setItem(`gsp_token_exp_${env}`, String(expTs))
     localStorage.setItem('token', token)
   }
   localStorage.setItem(`gsp_user_${env}`, userJson)
@@ -82,6 +92,7 @@ export function clearAuthSession() {
   if (typeof localStorage === 'undefined') return
   const env = resolveAppEnv()
   localStorage.removeItem(`gsp_token_${env}`)
+  localStorage.removeItem(`gsp_token_exp_${env}`)
   localStorage.removeItem(`gsp_user_${env}`)
   const taggedEnv = localStorage.getItem('gsp_auth_env')
   if (!taggedEnv || taggedEnv === env) {

@@ -107,7 +107,7 @@ export function useAuth() {
   }
 
   const handleLoginSuccess = (data) => {
-    saveAuthSession(data.token, data.user)
+    saveAuthSession(data.token, data.user, data.expiresAt)
     window.dispatchEvent(new Event('auth-change'))
     
     const isEnrolPending = data.user?.flag_proc_enrol === true || data.user?.flag_proc_enrol === 't' || data.user?.flag_proc_enrol === 1

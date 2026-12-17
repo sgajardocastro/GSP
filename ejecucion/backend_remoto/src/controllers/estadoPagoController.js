@@ -1767,6 +1767,14 @@ exports.generarPdfEdp = async (req, res) => {
         String(req.query?.preview_borrador || '').trim() === '1' ||
         String(req.query?.preview_borrador || '').trim().toLowerCase() === 'true';
       const solicitante = await resolverUsuarioSolicitantePdf(req, db);
+      if (esPreviewBorrador && !solicitante && req._jwtAuthError) {
+        return res.status(401).json({
+          success: false,
+          code: req._jwtAuthError,
+          error: 'Tu sesión ha expirado. Inicia sesión nuevamente para continuar.',
+          message: 'Tu sesión ha expirado. Inicia sesión nuevamente para continuar.'
+        });
+      }
       const rolesIds = solicitante?.rolesIds || [];
       const rolesNames = solicitante?.rolesNames || [];
       const emailSol = solicitante?.email || '';
@@ -4583,7 +4591,11 @@ exports.despacharEdpCliente = async (req, res) => {
 
     const solicitante = await resolverUsuarioSolicitantePdf(req, db);
     if (!solicitante) {
-      return res.status(401).json({ success: false, message: 'Usuario no autenticado o sesión expirada.' });
+      return res.status(401).json({
+        success: false,
+        code: req._jwtAuthError || 'TOKEN_EXPIRADO',
+        message: 'Tu sesión ha expirado. Inicia sesión nuevamente para continuar.'
+      });
     }
 
     const edpRes = await db.query(`
@@ -5709,8 +5721,8 @@ exports.eliminarFacturaDteEdp = async (req, res) => {
       if (!authUser) {
         return res.status(401).json({
           success: false,
-          code: 'NO_AUTENTICADO',
-          message: 'Autenticación JWT requerida para desvincular una Factura DTE de un EDP cerrado.'
+          code: req._jwtAuthError || 'NO_AUTENTICADO',
+          message: 'Tu sesión ha expirado o no es válida. Inicia sesión nuevamente para continuar.'
         });
       }
       if (!esUsuarioSoloAdminReversa(authUser)) {
@@ -9776,8 +9788,8 @@ exports.reversarEdp = async (req, res) => {
     if (!authUser) {
       return res.status(401).json({
         success: false,
-        code: 'NO_AUTENTICADO',
-        message: 'Autenticación JWT requerida para reversar un Estado de Pago.'
+        code: req._jwtAuthError || 'NO_AUTENTICADO',
+        message: 'Tu sesión ha expirado o no es válida. Inicia sesión nuevamente para continuar.'
       });
     }
     if (!esUsuarioSoloAdminReversa(authUser)) {

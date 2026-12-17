@@ -133,23 +133,11 @@ Garantizar que la Columna de Ejecución / Faena (`id_proyecto_estado = 5`) refle
      - Facturación DTE de corte parcial (`PARCIAL_AVANCE`) o cierre mensual (`CIERRE_MENSUAL`) mientras la OT siga operativamente abierta (`cerrar_ot_al_facturar = false`).
 
 3. **`INV-CIERRE-03` (Únicas Dos Vías Válidas de Cierre Operativo):**
-   - El tránsito operativo de una OT desde `Estado 5` hacia `Estado 6` (o habilitación de cierre definitivo) ocurre exclusivamente por una de estas dos vías auditables:
-     - **Vía A — Acción Operativa Explícita (`POST /api/proyectos/:id/cerrar-operacion`):**
-       - Ejecutada únicamente por perfiles habilitados (`OPERACIONES`, `PMO` / `CONTROL_GESTION`, `ADMIN`).
-       - Valida obligatoriamente que existan **0 jornadas en estado `JORNADA_EN_CURSO`** en `tedp_reporte_avance`; en caso contrario rechaza con **`HTTP 409 Conflict`**.
-       - Persiste trazabilidad en `tpry_proyecto.json_field->'ejecucion_v1'->'cierre_operativo'` (usuario, timestamp, motivo/observación).
-       - Finaliza las asignaciones activas de la OT en `tpry_rel_equipo`, libera en `tequ_equipo` (`DISPONIBLE`) únicamente los equipos que no tengan otra OT activa en `Estado 5`, cierra viajes pendientes en `tequ_log_desplazamiento` (`FINALIZADO`) y promueve `tpry_proyecto.id_proyecto_estado = 6`.
-       - **Reapertura por Excepción (`POST /api/proyectos/:id/reabrir-operacion`):** Permitida exclusivamente para `ADMIN` y `JEFATURA_OPERACIONES`, exigiendo `motivo` con longitud $\ge 10$ caracteres; **bloqueada (`HTTP 409 Conflict`) si el ITS ya alcanzó estado `CONCLUIDO`**.
-     - **Vía B — Conclusión Formal del ITS (`CONCLUIDO`):**
-       - Firma electrónica FES del **Paso 3 (`orden === 3`, `estado_its = 'CONCLUIDO'`)** del Informe de Término de Servicio (`SPEC-046` / `SPEC-142`), que sella costos e ingresos internos y promueve la OT a `id_proyecto_estado = 6`.
+   - El tránsito operativo de una OT desde `Estado 5` hacia `Estado 6` ocurre exclusivamente mediante el botón manual explícito **`🏁 Finalizar Servicio / Desmovilizar`** (`POST /api/proyectos/:id/cerrar-operacion`) reservado a Control de Gestión (Yiara / `GSP_PROG`) y `ADMIN`. Ningún ITS (`CONCLUIDO`) ni factura DTE mueve la OT automáticamente (`REQ-1256`).
 
-4. **`INV-CIERRE-04` (Desacoplamiento Administrativo y Continuidad Operativa):**
-   - La emisión, visación FES y facturación DTE de EDPs (`PARCIAL_AVANCE` o `CIERRE_MENSUAL` con `cerrar_ot_al_facturar = false`), así como la exportación de sábanas de Contabilidad/RRHH o la elaboración preliminar del ITS, operan de manera desacoplada respecto de la continuidad operativa de la faena en `Estado 5` (`SPEC-038` `INV-EDP-16`).
-
-### 7.3. Regla Determinista en `Torre.vue` (`esFinalizadoOperacional(p)`) y Píldora en Ejecución
-- **Prohibición de Heurística Visual en `Torre.vue`:** La función `esFinalizadoOperacional(p)` evalúa estrictamente el estado persistido y el cierre operativo explícito:
-  - Retorna `true` únicamente cuando `Number(p.id_proyecto_estado) >= 6` o existe cierre operativo explícito registrado (`Boolean(p.cierre_operativo?.cerrado)` / `estado_its === 'CONCLUIDO'`).
-  - Queda prohibido usar cálculos de fecha (`hoy > fecha_plan_fin`), cumplimiento de días planificados o existencia de DTEs/EDPs facturados para mover visualmente tarjetas fuera de la Columna 6 (*En Ejecución / Faena*).
+### 7.3. Regla Determinista en `Torre.vue` (`esFinalizadoOperacional(p)`) y Paso a Biblioteca desde Columna 6
+- `esFinalizadoOperacional(p)` retorna `true` únicamente cuando `Number(p.id_proyecto_estado) >= 6` o `Boolean(p.cierre_operativo?.cerrado)`. Un ITS en `CONCLUIDO` **nunca** mueve la tarjeta fuera de Ejecución.
+- En la Columna 6 (*Finalizado / Contabilidad*), las tarjetas exhiben el botón **`📚 Pasar a Biblioteca`** (visible solo para Control de Gestión / `ADMIN`) para archivar en `Documentos.vue` y retirar la OT del Kanban una vez cumplidos los 4 pilares REF con saldo `$0`.
 - **Píldora Discreta de Facturación Activa en Columna de Ejecución:** Cuando una OT activa en `Estado 5` posee uno o más Estados de Pago emitidos o facturados (`edps_emitidos > 0` o `edps_facturados > 0`), la tarjeta Kanban en la Columna de Ejecución permanece en su carril operativo y exhibe una **píldora informativa discreta** (ej. `💳 N EDP Facturado(s)` / `📄 N EDP en Gestión`) indicando continuidad operativa con avance administrativo parcial/mensual.
 
 

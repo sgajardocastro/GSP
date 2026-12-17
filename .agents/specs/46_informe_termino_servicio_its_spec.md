@@ -815,3 +815,54 @@ Verificar que ningún registro con pensiones a cargo del mandante tenga inflado 
    - En `itsPdfService.js` (`buildItsHtml`, líneas `1209-1235`), la tabla `HISTORIAL CRONOLÓGICO DE FIRMAS, OBSERVACIONES Y RECHAZOS (TRAZABILIDAD FES)` reconoce `ev.aprueba_rechaza === 'REVERSA'`, imprimiendo el badge ámbar/rojo **`REVERSA ADMIN (FES)`** junto a las 3 firmas históricas previas, mientras las 3 casillas superiores de firma activa quedan en `⏳ PENDIENTE` hasta completar el nuevo ciclo `1 ➔ 2 ➔ 3`.
    - Envío de correo SMTP (`SOLO CORREO`) a Control de Gestión y Contabilidad con el motivo y Deep Link directo a `/crm?id_proyecto={id}&subtab=liquidacion&paso=its`.
 
+---
+
+## 16. Gobernanza "Cero Cierres Autónomos", Multi-Ciclo ITS (`PARCIAL`, `MENSUAL`, `DEFINITIVO`) y Recálculo Incremental (`REQ-1256` — Acuerdo 17-Dic-2026)
+
+### 16.1. Reglas de Negocio Vinculantes
+1. **Cero Cierres Autónomos (Opción B — Servicios Spot y Continuos):**
+   - Ningún ITS (`PARCIAL`, `MENSUAL` o `DEFINITIVO`), ningún EDP/DTE facturado, ni retorno de camión o fecha planificada vencida puede mover `tpry_proyecto.id_proyecto_estado` fuera de `5` ni cerrar viajes en `tequ_log_desplazamiento`.
+   - En `itsController.firmarFesITS` (`orden === 3`), concluir un ITS sella únicamente ese ciclo (`CONCLUIDO`), dejando `id_proyecto_estado` intacto.
+2. **Responsabilidad Exclusiva de Cierre, Paso a Biblioteca y Reapertura en Control de Gestión (Yiara) + Admin (Opción A):**
+   - **Cierre Operativo (`5 -> 6`):** Exclusivo de Yiara Mendoza (`GSP_PROG`) y `ADMIN` vía botón verde `🏁 Finalizar Servicio / Desmovilizar`.
+   - **Paso a Biblioteca REF (`6/7 -> archivado_biblioteca = true`):** Exclusivo de Yiara Mendoza y `ADMIN` desde la última columna del Kanban (`Torre.vue`), ficha OT (`GestorOportunidades.vue`) o `MatrizSeguimientoComercial.vue`, exigiendo `4/4` pilares REF y saldo pendiente `$0`, retirando la tarjeta del Kanban activo.
+   - **Reapertura (`6 / Biblioteca -> 5`):** Habilitada para Control de Gestión (`GSP_PROG`), Jefatura de Operaciones (`GSP_APROB`) y `ADMIN`, desarchivando (`archivado_biblioteca = false`) y retornando la OT a `Estado 5` aunque existan ITS `CONCLUIDO`.
+3. **Modalidades, Rango de Fechas y Ciclos Sucesivos:**
+   - Columnas en `tits_informe_termino`: `modalidad_cierre IN ('PARCIAL', 'MENSUAL', 'PARCIAL_MENSUAL', 'DEFINITIVO')`, `ciclo_correlativo INT`, `periodo_inicio DATE`, `periodo_fin DATE`, `es_consolidado_mensual BOOLEAN`.
+   - Al concluir Paso 3 FES de un ITS `PARCIAL` o `MENSUAL`, se abre automáticamente el siguiente ciclo en `BORRADOR` (`-002`, `-003`...) sin duplicar jornadas ni costos de ciclos ya cerrados.
+4. **Botón `🔄 Recalcular / Incorporar Nuevos Reports` e Inmutabilidad de Firmados:**
+   - Disponible exclusivamente en ciclos `BORRADOR` / `EN_CORRECCION` (`POST /api/operaciones/its/:id_proyecto/recalcular`). Incorpora nuevos `tedp_reporte_avance` del período, homologa unidades de cobro en el borrador y recalcula totales sin alterar documentos ya firmados ni glosas manuales previas.
+
+---
+
+## 17. Mejoras Operativas ITS — Selector Flota, Detalle Homologado, Segmentación Flete/Report, Firma Paso 2 Control de Gestión y Paridad Revisión Ejecutiva (`REQ-1260` — Acuerdos 16-Dic-2026)
+
+### 17.1. Reglas de Negocio Vinculantes
+1. **Selector `PATENTE` Priorizado (OT + Flota Completa):**
+   - Todas las categorías de costos con asociación de vehículo/equipo (`peajes`, `combustible`, `costo_hora_operador`, `alimentacion`, `gastos_extraordinarios`) muestran `<select v-model="it.patente">` con dos `<optgroup>`:
+     - **1.ª Prioridad (`Equipos asignados a la OT`):** Equipos presentes en `asignaciones.equipos`.
+     - **2.ª Prioridad (`Flota completa GSP`):** Resto de equipos en `tequ_equipo` ordenados por patente, excluyendo los ya listados en la OT.
+2. **Campos COPEC + `Detalle / Observación` Homologado en Web y PDF:**
+   - Se preservan todos los campos de comprobante existentes (`numero_oc` / N.º Comprobante COPEC / Boleta, `archivo_comprobante_url` / Voucher, `tipo_estanque`, `litros`, desglose de comidas en `pensiones`).
+   - Se habilita `concepto_detalle` editable en UI en las categorías faltantes (`combustible`, `pensiones`, `costo_hora_operador`, además de `movilizacion`, `alimentacion`, `peajes` y genéricos). El texto visible se separa limpiamente del bloque oculto `<!--AUDIT:{...}-->` sin perder trazabilidad.
+   - El PDF oficial (`itsPdfService.js`) imprime `concepto_detalle` limpio en `pensiones`, `combustible` y `costo_hora_operador`, además de `numero_oc` (N.º Comprobante / COPEC / Boleta) en `combustible` y `movilizacion`.
+3. **Segmentación `Costo Valor Hora Operador` (2 Líneas por Período: `Flete / Traslado` vs. `Horas Report`):**
+   - Para ITS en estado editable sin edición manual guardada (`!costos_guardados_usuario`) o al invocar `Re-proponer Flete + Report`, el motor propone **2 líneas por operador/equipo en el período**:
+     - **`Flete / Traslado` (`tramo_operador = 'FLETE'`):** Horas calculadas desde los traslados declarados en `tequ_log_desplazamiento` (calculando diferencias reales de trayecto cuando aplique o `horas_flete_pagar` del período).
+     - **`Horas Report` (`tramo_operador = 'REPORT'`):** Horas efectivas/pagables provenientes de los reports diarios `tedp_reporte_avance` del período.
+   - El usuario tiene potestad total para editar horas, valor hora, patente, `Detalle / Observación`, agregar nuevas líneas o eliminar cualquiera de ellas; al guardar (`costos_guardados_usuario = true`), las ediciones y eliminaciones prevalecen.
+   - Se mantiene compatibilidad de lectura con ITS históricos que contengan filas diarias previas.
+4. **Firma y Rechazo con Observaciones en Paso 2 (`EN_REVISION_OPERACIONES`) para Control de Gestión (Yiara Mendoza):**
+   - En `getFlujoITS` y `firmarFesITS`, el Paso 2 (`orden === 2`) habilita a `ADMIN` (`1`), rol `10`, `GSP_APROB` (`32`) y **`GSP_PROG` (`31` — Control de Gestión / Yiara Mendoza)**, manteniendo excluido a `SECRETARIA` (`38`) del Paso 2.
+   - Al reenviar desde Paso 1 hacia Paso 2 tras un rechazo previo, cualquier paso posterior (`orden > 2`) que hubiese quedado en `'RECHAZADO'` de un ciclo anterior se restablece a `'EN ESPERA'`.
+5. **Paridad Panel `Revisión Ejecutiva` en `ModalITS.vue`:**
+   - El panel lateral derecho lee `its.total_ingresos_facturables` y `its.margen_porcentaje` (erradicando `its.total_venta_neta` e `its.margen_operacional_porcentaje`) y preserva totales fidedignos al PDF en `EN_REVISION_OPERACIONES`, `EN_REVISION_CONTABILIDAD` y `CONCLUIDO`.
+
+### 17.2. Contrato E2E de 5 Eslabones
+1. **Eslabón 1 — Captura UI (`ModalITS.vue`):** Selector `<optgroup>` de patentes, inputs editables `concepto_detalle` en todas las pestañas de costos, tabla segmentada de `Costo Valor Hora Operador` (`Flete / Traslado` | `Horas Report`) con edición/eliminación/alta/re-propuesta, y botones FES Paso 2 visibles para `GSP_PROG` (`id_rol = 31`).
+2. **Eslabón 2 — Contrato API (`itsController.js` & `reportDiarioController.js`):** `GET /operaciones/its/:id_proyecto` retorna `flota_equipos` y `costo_hora_operador` segmentado; `POST /operaciones/its/guardar` preserva `concepto_detalle` limpio + tag `<!--AUDIT:...-->` y líneas editadas/eliminadas; `GET /operaciones/its/flujo/:id_proyecto` y `POST /operaciones/its/firmar-fes` validan `id_rol IN (1, 10, 31, 32)` en Paso 2.
+3. **Eslabón 3 — Persistencia PostgreSQL (`tits_costo_operacional`, `tflw_flow_steps`):** Sin nuevas columnas obligatorias (usa `patente`, `concepto_detalle` con metadata `tramo_operador` en `<!--AUDIT:{...}-->`, `cantidad_unidades`, `precio_unitario`, `monto_total`). Cero esquemas hardcodeados.
+4. **Eslabón 4 — Consola Web (`ModalITS.vue`):** Panel `Revisión Ejecutiva` cuadrando 100% con el visor PDF izquierdo para Jorge, Yiara y Maritza, y stepper sin falsos badges rojos de ciclos previos.
+5. **Eslabón 5 — Salida PDF (`itsPdfService.js`):** Bloques `Combustible`, `Movilización`, `Pensiones` y `Costo Valor Hora Operador` reflejando `Detalle / Observación`, referencias COPEC/boleta y el desglose `Flete / Traslado` vs. `Horas Report`.
+
+

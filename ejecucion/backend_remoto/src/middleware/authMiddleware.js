@@ -23,7 +23,7 @@ const verifyToken = (req, res, next) => {
     return res.status(401).json({
       success: false,
       code: 'TOKEN_FALTANTE',
-      message: 'No se proveyó un token (Authorization Header faltante).'
+      message: 'Debes iniciar sesión para continuar.'
     });
   }
 
@@ -38,7 +38,7 @@ const verifyToken = (req, res, next) => {
     return res.status(401).json({
       success: false,
       code: 'TOKEN_FALTANTE',
-      message: 'Formato de token inválido. Use: Bearer <token>'
+      message: 'Tu sesión no es válida. Inicia sesión nuevamente para continuar.'
     });
   }
 
@@ -49,7 +49,7 @@ const verifyToken = (req, res, next) => {
     return res.status(401).json({
       success: false,
       code: 'TOKEN_NO_DESCIFRABLE',
-      message: 'Fallo al desencriptar el token.'
+      message: 'Tu sesión ya no es válida. Inicia sesión nuevamente para continuar.'
     });
   }
 
@@ -59,7 +59,7 @@ const verifyToken = (req, res, next) => {
       return res.status(401).json({
         success: false,
         code,
-        message: 'Token expirado o inválido.',
+        message: 'Tu sesión ha expirado. Inicia sesión nuevamente para continuar.',
         error: err.message
       });
     }

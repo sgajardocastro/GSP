@@ -468,6 +468,46 @@ function buildEdpHtml(data) {
     </tr>
   ` : '';
 
+  // Hoja 2 (Exclusivo PDF): Resumen diario de reports firmados mostrando únicamente horas firmadas (sin ST ni montos)
+  const reportsOrdenadosHoja2 = [...reportsComerciales].sort(
+    (a, b) => new Date(a.fecha_reporte_iso || a.fecha_reporte || 0) - new Date(b.fecha_reporte_iso || b.fecha_reporte || 0)
+      || (Number(a.dia_correlativo || 0) - Number(b.dia_correlativo || 0))
+  );
+  let totalHorasFirmadasHoja2 = 0;
+  const rowsResumenDiarioHtml = reportsOrdenadosHoja2.map((rep, idx) => {
+    const diaNum = rep.dia_correlativo || (idx + 1);
+    const fechaTxt = formatDateCL(rep.fecha_reporte_iso || rep.fecha_reporte);
+    const folioRep = sanitizeHtml(String(rep.folio_fisico || rep.codigo_reporte || `REP-${codigoOt}-D${diaNum}`));
+    const pat = sanitizeHtml(String(rep.patente || rep.equipo_patente || 'S/P'));
+    const mod = sanitizeHtml(String(rep.modelo || rep.equipo_modelo || 'Grúa'));
+    const ajFull = typeof rep.ajustes_analista === 'string'
+      ? (() => { try { return JSON.parse(rep.ajustes_analista); } catch (_) { return {}; } })()
+      : (rep.ajustes_analista || {});
+    const aj = ajFull.valores_ajustados || ajFull.valores_originales || {};
+    const horaIni = formatTimeCL(rep.hora_inicio || aj.hora_inicio, rep.fecha_inicio_servicio, '08:00');
+    const horaFin = formatTimeCL(rep.hora_termino || aj.hora_termino, rep.fecha_termino_servicio, '18:00');
+    const horasFactRep = Math.max(0, parseNumStrict(rep.horas_facturables) ?? 0);
+    const horasOpRep = Math.max(0, parseNumStrict(rep.horas_operadas) ?? 0);
+    const codRepH2 = normalizarUnidadCanon(rep.unidad_cobro || '');
+    const esNoHorarioH2 = resumenOp.modo_kpi === 'NO_HORARIO' || UNIDADES_NO_HORARIAS_CANON.includes(codRepH2);
+    const horasFirmadasRep = (esNoHorarioH2 && horasFactRep === 0 && horasOpRep > 0) ? horasOpRep : horasFactRep;
+    totalHorasFirmadasHoja2 += horasFirmadasRep;
+    const receptorRaw = String(
+      rep.cliente_nombre || rep.motivo_sin_firma_cliente || (rep.contingencia_sin_firma ? 'Validado por Contingencia' : 'Recepción Mandante')
+    ).trim();
+    return `
+      <tr>
+        <td class="text-center font-mono font-bold">Día ${diaNum}</td>
+        <td class="text-center font-mono">${sanitizeHtml(fechaTxt)}</td>
+        <td class="text-center font-mono">${folioRep}</td>
+        <td><span class="font-bold text-dark">${pat}</span> <span class="text-muted" style="font-size: 8.5px;">(${mod})</span></td>
+        <td class="text-center font-mono">${sanitizeHtml(horaIni)} - ${sanitizeHtml(horaFin)}</td>
+        <td class="text-right font-mono font-bold text-dark">${horasFirmadasRep.toFixed(1)} hrs</td>
+        <td>${sanitizeHtml(receptorRaw)}</td>
+      </tr>
+    `;
+  }).join('');
+
   // Generar fichas de anexos con firmas manuscritas o glosa de contingencia
   const anexosReportsHtml = reportsComerciales.map((rep, idx) => {
     const firmaCanvas = rep.cliente_firma_canvas_base64;
@@ -983,6 +1023,51 @@ function buildEdpHtml(data) {
       </tr>
     </table>
   </div>
+
+  <!-- ==================== HOJA 2: RESUMEN DIARIO DE HORAS FIRMADAS (SOLO PDF) ==================== -->
+  ${reportsComerciales.length > 0 ? `
+  <div class="page-break" style="padding-top: 4px;">
+    <table class="w-full" style="border-bottom: 2px solid #cbd5e1; padding-bottom: 6px; margin-bottom: 10px;">
+      <tr>
+        <td>
+          <div class="font-mono font-black text-dark" style="font-size: 12px; text-transform: uppercase;">RESUMEN DIARIO DE REPORTS FIRMADOS</div>
+          <div class="text-muted" style="font-size: 9.5px;">Detalle operativo de jornadas validadas del período (horas firmadas en terreno)</div>
+        </td>
+        <td class="text-right">
+          <span class="font-mono font-bold text-amber" style="background: #fffbeb; border: 1px solid #fcd34d; padding: 3px 8px; border-radius: 4px; font-size: 9.5px;">
+            ${numeroEdp} — ${codigoOt}
+          </span>
+        </td>
+      </tr>
+    </table>
+
+    <table class="fin-table">
+      <thead>
+        <tr>
+          <th class="text-center" style="width: 9%;">Día</th>
+          <th class="text-center" style="width: 12%;">Fecha</th>
+          <th class="text-center" style="width: 18%;">Folio Report</th>
+          <th class="text-left" style="width: 21%;">Equipo / Patente</th>
+          <th class="text-center" style="width: 14%;">Horario</th>
+          <th class="text-right" style="width: 12%;">Horas Firmadas</th>
+          <th class="text-left" style="width: 14%;">Receptor Mandante</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${rowsResumenDiarioHtml}
+      </tbody>
+      <tfoot class="font-mono">
+        <tr class="fin-total-row">
+          <td colspan="5" class="text-right">
+            TOTAL HORAS FIRMADAS (${reportsOrdenadosHoja2.length} ${reportsOrdenadosHoja2.length === 1 ? 'REPORT' : 'REPORTS'} / ${diasUnicosRespaldados} ${diasUnicosRespaldados === 1 ? 'DÍA' : 'DÍAS'}):
+          </td>
+          <td class="text-right">${totalHorasFirmadasHoja2.toFixed(1)} hrs</td>
+          <td></td>
+        </tr>
+      </tfoot>
+    </table>
+  </div>
+  ` : ''}
 
   <!-- ==================== ANEXO: RESPALDOS FIRMADOS ==================== -->
   ${(!omitirAnexoResumenHtml && reportsComerciales.length > 0) ? `

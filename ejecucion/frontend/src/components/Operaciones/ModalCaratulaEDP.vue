@@ -2452,7 +2452,9 @@ const guardandoConfigDossier = ref(false)
 
 const urlPdfPreviewEdpIframe = computed(() => {
   const baseApi = (apiAxios.defaults.baseURL || '').replace(/\/$/, '')
-  const token = typeof localStorage !== 'undefined' ? encodeURIComponent(localStorage.getItem('token') || '') : ''
+  const rawToken = syncActiveEnvSession()?.token || ''
+  if (!rawToken) return null
+  const token = encodeURIComponent(rawToken)
   const excluirFlag = excluirAnexosDossier.value ? 'true' : 'false'
   const previewFlag = !edpVisadoHito1.value ? '&preview_borrador=1' : ''
   if (idEdpActivo.value) {
@@ -4695,7 +4697,7 @@ const pinInputsReversaEdp = ref([])
 const abrirModalReversaEdp = async () => {
   const synced = syncActiveEnvSession()
   errorReversaEdp.value = !synced?.token
-    ? 'Sesión expirada o no sincronizada en DEV. Recargue e inicie sesión nuevamente.'
+    ? 'Tu sesión ha expirado. Inicia sesión nuevamente para continuar.'
     : ''
   formReversaEdp.value = {
     modo_reversa: edpPoseeFirma2.value ? 'QUITAR_APROBACION_CONTA' : 'A_BORRADOR',
@@ -4797,7 +4799,7 @@ const abrirModalDesvincularDteFes = async (dte) => {
   motivoDesvinculoDte.value = ''
   pinDigitsDesvinculoDte.value = ['', '', '', '']
   errorDesvinculoDte.value = !synced?.token
-    ? 'Sesión expirada o no sincronizada en DEV. Recargue e inicie sesión nuevamente.'
+    ? 'Tu sesión ha expirado. Inicia sesión nuevamente para continuar.'
     : ''
   modalDesvinculoDteAbierto.value = true
   await nextTick()
@@ -4919,7 +4921,12 @@ const descargarDossierPdf = () => {
     return
   }
   const baseApi = (apiAxios.defaults.baseURL || '').replace(/\/$/, '')
-  const token = typeof localStorage !== 'undefined' ? encodeURIComponent(localStorage.getItem('token') || '') : ''
+  const rawToken = syncActiveEnvSession()?.token || ''
+  if (!rawToken) {
+    alert('Tu sesión ha expirado. Inicia sesión nuevamente para continuar.')
+    return
+  }
+  const token = encodeURIComponent(rawToken)
   const excluirFlag = excluirAnexosDossier.value ? 'true' : 'false'
   let pdfUrl = null
   if (idEdpActivo.value) {

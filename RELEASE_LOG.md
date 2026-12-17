@@ -2,6 +2,38 @@
 
 Este archivo contiene el historial detallado de versiones y mejoras liberadas en los ambientes del Ecosistema GSP (Web, PWA y Backend).
 
+## [Portal Web GSP y Backend API] - Versión `2.0.53` (Frontend) / `2.0.55` (Backend) (DEV) - Hoja 2 Resumen Diario en PDF EDP, Saneamiento Sesión Yiara Mendoza y Mensajes Claros de Expiración (`REQ-1261`)
+- **Ambiente:** `dev` (SOLO DEV — rama `dev`)
+- **Fecha:** 2026-12-17
+- **Ruta de Despliegue:** `/var/www/html/lg-gsp-dev`, `/home/nodeadmin/proyectos/lean-services-gsp` (PM2 ID 10) y esquema PostgreSQL `sch_leangsp`
+- **Requerimiento Backlog:** `REQ-1261` — Reincorporación de Hoja 2 (Resumen Diario de Reports Firmados mostrando exclusivamente `Horas Firmadas`, sin sobretiempo ni montos diarios) únicamente en el PDF oficial del EDP; corrección de selección de usuario ante colisiones en login/Google SSO manteniendo vigencia `24h`; y estandarización de respuestas/alertas claras ante expiración de sesión.
+- **Especificación Técnica:**
+  - **[Spec Maestra (`.agents/specs/38_liquidacion_edp_y_facturacion_spec.md` §20)]**: Contrato de Hoja 2 exclusivo PDF y regla `Valor Fijo`.
+  - **[Backend (`edpPdfService.js`, `authModel.js`, `authController.js`, `authMiddleware.js`, `estadoPagoController.js`)]**: Tabla `RESUMEN DIARIO DE REPORTS FIRMADOS` como Página 2 desacoplada de `omitirAnexoResumenHtml`; filtro `activo = true` y orden `flag_proc_enrol ASC, id_user ASC`; `expiresAt` (`24h`) en login; `401` real en `generarPdfEdp` borrador expirado y mensajes sin jerga técnica.
+  - **[Frontend (`authSession.js`, `useAuth.js`, `api.js`, `ModalCaratulaEDP.vue`, `ModalITS.vue`)]**: Validación `gsp_token_exp_${env}` sobre tokens AES cifrados, interceptor `401` ampliado sin alertas técnicas concurrentes y textos amigables en apertura de PDFs y modales.
+  - **[BD DEV (`sch_leangsp.tsec_users`)]**: Desactivación de registro colisionado `id_user = 104` dejando a `id_user = 65` (Yiara Mendoza) como única titular activa de `controlflota@arriendosanpablo.cl` (confirmado también en solo lectura sobre PROD).
+
+## [Portal Web GSP y Backend API] - Versión `2.0.52` (Frontend) / `2.0.54` (Backend) (DEV) - Selector Flota en Costos ITS, Detalle Homologado + COPEC, Segmentación Operador Flete/Report, Firma Paso 2 Control de Gestión y Paridad Revisión Ejecutiva (`REQ-1260`)
+- **Ambiente:** `dev` (SOLO DEV — rama `dev`)
+- **Fecha:** 2026-12-17
+- **Ruta de Despliegue:** `/var/www/html/lg-gsp-dev`, `/home/nodeadmin/proyectos/lean-services-gsp` (PM2 ID 10) y esquema PostgreSQL `sch_leangsp`
+- **Requerimiento Backlog:** `REQ-1260` — Implementación de los 5 acuerdos operativos ITS de la reunión 16-Dic-2026: (1) selector `PATENTE` priorizando equipos OT + flota completa `tequ_equipo`, (2) campos COPEC/comprobantes intactos + `Detalle / Observación` editable e impreso en PDF, (3) segmentación de `Costo Valor Hora Operador` en 2 líneas del período (`Flete / Traslado` vs. `Horas Report`), (4) habilitación de firma/devolución Paso 2 (`EN_REVISION_OPERACIONES`) para `GSP_PROG` (`id_rol = 31` / Yiara Mendoza) + limpieza de pasos previos rechazados, y (5) corrección de `Total Venta Neta` (`total_ingresos_facturables`) y `Margen Bruto` (`margen_porcentaje`) en `Revisión Ejecutiva`.
+- **Especificación Técnica:**
+  - **[Spec Maestra (`.agents/specs/46_informe_termino_servicio_its_spec.md` §17)]** + Minuta `2026-12-16`.
+  - **[Backend (`itsController.js`, `reportDiarioController.js`, `itsPdfService.js`)]**: Catálogo `flota_equipos` en `getITS`; `construirPropuestaPersonalSegmentada` (2 líneas por período `FLETE` / `REPORT`); alineación `reportDiarioController`; `id_rol IN (1, 10, 31, 32)` en `getFlujoITS` y `firmarFesITS` Paso 2 + reset de pasos rechazados previos al aprobar Paso 1; impresión PDF de `concepto_detalle`, `numero_oc` y tramo operador.
+  - **[Frontend (`ModalITS.vue`)]**: Corrección `total_ingresos_facturables` / `margen_porcentaje`, `<optgroup>` OT + Flota en costos, inputs editables `concepto_detalle`, selector de tramo + botón `↻ Re-proponer Flete + Report` y `syncActiveEnvSession()`.
+
+## [Portal Web GSP y Backend API] - Versión `2.0.51` (Frontend) / `2.0.53` (Backend) (DEV) - Gobernanza "Cero Cierres Autónomos", Multi-Ciclo ITS (`PARCIAL`/`MENSUAL`/`DEFINITIVO`), Recálculo Incremental y Paso a Biblioteca desde Kanban (`REQ-1256`)
+- **Ambiente:** `dev` (SOLO DEV — rama `dev`)
+- **Fecha:** 2026-12-17
+- **Ruta de Despliegue:** `/var/www/html/lg-gsp-dev`, `/home/nodeadmin/proyectos/lean-services-gsp` (PM2 ID 10) y esquema PostgreSQL `sch_leangsp`
+- **Requerimiento Backlog:** `REQ-1256` — Eliminación total de cierres autónomos desde ITS y Facturación/EDP (Opción B); centralización exclusiva de cierre operativo (`5 -> 6`), paso a Biblioteca REF desde última columna del Kanban (`6/7 -> archivado_biblioteca = true`) y reapertura (`6/Biblioteca -> 5`) en Control de Gestión (Yiara) y `ADMIN` (Opción A); soporte multi-ciclo ITS (`PARCIAL`, `MENSUAL`, `DEFINITIVO`) con rango de fechas y botón `🔄 Recalcular / Incorporar Reports` en borradores; y `candadoCostosIts` granular por jornada/ITS vinculado (sin tocar PWA).
+- **Especificación Técnica:**
+  - **[Specs Maestras (`.agents/specs/46_informe_termino_servicio_its_spec.md` §16, `88_jornada_canonica_report_diario_spec.md` §6.15, `38_liquidacion_edp_y_facturacion_spec.md` §19, `20_torre_de_control_spec.md` §7.2-7.3)]** + Minuta oficial `2026-12-17`.
+  - **[BD DEV (`ejecucion/backend_remoto/src/database/20261217_req1256_gobernanza_cierres_multi_its_dev.sql`)]**: Columnas `modalidad_cierre`, `ciclo_correlativo`, `periodo_inicio`, `periodo_fin`, `es_consolidado_mensual` e índice `idx_tits_informe_proy_ciclo`.
+  - **[Backend (`itsController.js`, `itsRoutes.js`, `reportDiarioController.js`, `estadoPagoController.js`, `proyectosController.js`, `proyectoModel.js`, `viajeModel.js`, `viajeController.js`, `controlVivoController.js`, `comprasModel.js`, `refBibliotecaService.js`, `slaAuditorService.js`, `itsPdfService.js`)]**: Cero cierres autónomos en `firmarFesITS`, `firmarPasoEdp`, `guardarSoporteDocumentalEDP`, `actualizarEstadoEdp` y `cerrarFacturacion`; apertura automática/asistida de ciclo `-002/-003` y recálculo incremental `POST /recalcular`; `candadoCostosIts` granular por `tits_jornada_detalle.id_reporte_avance`; RBAC estricto Yiara/Admin en cierre operativo y reapertura permitida con ITS `CONCLUIDO`.
+  - **[Frontend (`ModalITS.vue`, `GestorOportunidades.vue`, `Torre.vue`)]**: Tira de ciclos ITS, modalidad + fechas + botón `🔄 Recalcular / Incorporar Reports`, botón verde exclusivo Yiara/Admin, botón `📚 Pasar a Biblioteca` en última columna del Kanban y ficha OT, y retiro de cierres visuales por `estado_its === 'CONCLUIDO'`.
+
 ## [Portal Web GSP y Backend API] - Versión 2.0.50 (Frontend) / `2.0.52` (Backend) (DEV) - Inmutabilidad Atómica de PDFs y Detalle de Estados de Pago (EDP) Firmados con FES (`SPEC-038 §19 INV-EDP-28`)
 - **Ambiente:** `dev` (SOLO DEV — rama `dev`)
 - **Fecha:** 2026-12-17

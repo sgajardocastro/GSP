@@ -280,6 +280,11 @@ async function sincronizarLiquidacionReportEnIts(dbClient, id_proyecto, reportRo
     String(r.categoria || '').toUpperCase() === 'COSTO_HORA_OPERADOR' &&
     matchPersona(r, idOperador, nombreOperador, true)
   );
+  const tieneSegmentadosIts = !rowHoraOp && (await client.query(`
+    SELECT 1 FROM tits_costo_operacional
+    WHERE id_its = $1 AND UPPER(categoria) = 'COSTO_HORA_OPERADOR' AND concepto_detalle LIKE '%"tramo_operador"%'
+    LIMIT 1;
+  `, [its.id_its])).rows.length > 0;
 
   if (rowHoraOp) {
     let conceptoUpd = String(rowHoraOp.concepto_detalle || `Liquidación Diaria Operador (${fechaIso})`);
@@ -305,7 +310,7 @@ async function sincronizarLiquidacionReportEnIts(dbClient, id_proyecto, reportRo
           nombre_personal = COALESCE(NULLIF(nombre_personal, ''), $6)
       WHERE id_costo_item = $7;
     `, [cantHorasOp, precioUnitOp, montoTotalOp, conceptoUpd, idOperador, nombreOperador || null, rowHoraOp.id_costo_item]);
-  } else if (montoTotalOp > 0) {
+  } else if (montoTotalOp > 0 && !tieneSegmentadosIts) {
     const auditObj = {
       rol_personal: 'OPERADOR',
       horas_faena_pagar: Number(liqDia.horas_faena_pagar ?? cantHorasOp),
@@ -719,6 +724,182 @@ function construirPropuestaPersonalDiaria({
     costo_hora_operador: nuevosHoraOperador,
     alimentacion: nuevosAlimentacion
   };
+}
+
+/**
+ * REQ-1260: Segmenta la propuesta de Costo Valor Hora Operador en 2 líneas por período
+ * por cada combinación (operador/rigger, patente):
+ *   1) Flete / Traslado (desde traslados reales en tequ_log_desplazamiento o horas_flete_pagar)
+ *   2) Horas Report (desde horas de faena reportadas en el período)
+ */
+function construirPropuestaPersonalSegmentada({
+  costoHoraDiario = [],
+  viajesRows = [],
+  fechaInicio = null,
+  fechaFin = null,
+  idIts = null
+}) {
+  const toMinHHMM = (hhmm) => {
+    if (!hhmm || !/^\d{2}:\d{2}$/.test(String(hhmm).trim())) return null;
+    const [h, m] = String(hhmm).trim().split(':').map(Number);
+    return h * 60 + m;
+  };
+  const diffHorasTramo = (ini, fin) => {
+    const m1 = toMinHHMM(ini);
+    const m2 = toMinHHMM(fin);
+    if (m1 === null || m2 === null) return 0;
+    let d = m2 - m1;
+    if (d < 0) d += 24 * 60;
+    return Number((d / 60).toFixed(2));
+  };
+
+  // Calcular horas reales de traslado declaradas en tequ_log_desplazamiento por (id_user_chofer / patente)
+  const calcHorasViajesGrupo = (idPersonal, nombrePersonal, patenteNorm) => {
+    let totalHrs = 0;
+    (viajesRows || []).forEach(v => {
+      const vPat = String(v.patente || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
+      const vNom = `${v.chofer_nombre || ''} ${v.chofer_apellido || ''}`.replace(/\s+/g, ' ').trim().toUpperCase();
+      const coincidePat = patenteNorm && vPat && patenteNorm === vPat;
+      const coincideChofer = (idPersonal && v.id_user_chofer && Number(idPersonal) === Number(v.id_user_chofer)) ||
+        (nombrePersonal && vNom && nombrePersonal.toUpperCase() === vNom);
+      if (!coincidePat && !coincideChofer) return;
+      totalHrs += diffHorasTramo(v.hora_salida_patio, v.hora_llegada_faena);
+      totalHrs += diffHorasTramo(v.hora_salida_faena, v.hora_llegada_patio);
+    });
+    return Number(totalHrs.toFixed(2));
+  };
+
+  const grupos = new Map();
+  (costoHoraDiario || []).forEach(item => {
+    const persKey = item.id_personal ? `U_${item.id_personal}` : `N_${String(item.nombre_personal || '').trim().toUpperCase()}`;
+    const patNorm = String(item.patente || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
+    const rolKey = String(item.rol_personal || 'OPERADOR').toUpperCase();
+    const key = `${persKey}__${rolKey}__${patNorm}`;
+
+    if (!grupos.has(key)) {
+      grupos.set(key, {
+        base: item,
+        patNorm,
+        esRigger: rolKey === 'RIGGER' || item.tarifa_no_aplica === true,
+        horasFaena: 0,
+        horasFleteReport: 0,
+        fechas: [],
+        tarifa: Number(item.precio_unitario || 0),
+        tarifaSugerida: Number(item.tarifa_sugerida || item.precio_unitario || 0),
+        tarifaModificada: Boolean(item.tarifa_modificada),
+        modificadoPor: item.modificado_por || null,
+        reportValidado: Boolean(item.report_validado),
+        vbValidado: item.vb_validado !== undefined ? Boolean(item.vb_validado) : true
+      });
+    }
+    const g = grupos.get(key);
+    const hrsFleteItem = Number(item.horas_flete_pagar || 0);
+    const hrsTotItem = Number(item.cantidad_unidades || 0);
+    const hrsFaenaItem = item.horas_faena_pagar !== undefined && item.horas_faena_pagar !== null
+      ? Number(item.horas_faena_pagar)
+      : Math.max(0, hrsTotItem - hrsFleteItem);
+    g.horasFaena += hrsFaenaItem;
+    g.horasFleteReport += hrsFleteItem;
+    if (item.fecha) g.fechas.push(String(item.fecha).slice(0, 10));
+    if (Number(item.precio_unitario || 0) > 0 && g.tarifa === 0) g.tarifa = Number(item.precio_unitario);
+    if (item.tarifa_modificada) g.tarifaModificada = true;
+    if (item.report_validado) g.reportValidado = true;
+  });
+
+  const resultado = [];
+  for (const g of grupos.values()) {
+    const b = g.base;
+    const fechasOrd = g.fechas.filter(Boolean).sort();
+    const fRef = fechaFin || fechasOrd[fechasOrd.length - 1] || fechaInicio || fechasOrd[0] || new Date().toISOString().slice(0, 10);
+    const fDesde = fechaInicio || fechasOrd[0] || fRef;
+    const fHasta = fechaFin || fechasOrd[fechasOrd.length - 1] || fRef;
+    const rangoLabel = fDesde === fHasta ? fDesde : `${fDesde} a ${fHasta}`;
+
+    const hrsViajesLog = g.esRigger ? 0 : calcHorasViajesGrupo(b.id_personal, b.nombre_personal, g.patNorm);
+    const hrsFleteFinal = Number((g.horasFleteReport > 0 ? g.horasFleteReport : hrsViajesLog).toFixed(2));
+    const hrsReportFinal = Number(g.horasFaena.toFixed(2));
+    const tarifaFinal = g.esRigger ? 0 : Number(g.tarifa || 0);
+
+    // Línea 1: Flete / Traslado
+    resultado.push({
+      id_costo_item: null,
+      id_its: idIts,
+      id_reporte_avance: b.id_reporte_avance || null,
+      report_validado: g.reportValidado,
+      categoria: 'COSTO_HORA_OPERADOR',
+      tramo_operador: 'FLETE',
+      fecha: fRef,
+      id_personal: b.id_personal || null,
+      nombre_personal: b.nombre_personal || 'OPERADOR S/N',
+      rol_personal: b.rol_personal || 'OPERADOR',
+      id_equipo: b.id_equipo || null,
+      patente: b.patente || '',
+      equipo_modelo: b.equipo_modelo || '',
+      glosa_comercial: b.glosa_comercial || '',
+      toneladas_comercial: b.toneladas_comercial || 0,
+      numero_oc: null,
+      concepto_detalle: `Flete / Traslado (${rangoLabel})`,
+      tipo_calculo: 'HORA_OPERADOR',
+      horas_faena_pagar: 0,
+      horas_flete_pagar: hrsFleteFinal,
+      cantidad_unidades: hrsFleteFinal,
+      precio_unitario: tarifaFinal,
+      monto_total: g.esRigger ? 0 : Math.round(hrsFleteFinal * tarifaFinal),
+      tarifa_sugerida: g.esRigger ? 0 : g.tarifaSugerida,
+      tarifa_no_aplica: g.esRigger,
+      tarifa_modificada: g.tarifaModificada,
+      modificado_por: g.modificadoPor,
+      vb_validado: g.vbValidado,
+      monto_desayuno: 0,
+      monto_almuerzo: 0,
+      monto_cena: 0,
+      monto_alojamiento: 0,
+      monto_traslado: 0,
+      tipo_estanque: null,
+      archivo_comprobante_url: null
+    });
+
+    // Línea 2: Horas Report
+    resultado.push({
+      id_costo_item: null,
+      id_its: idIts,
+      id_reporte_avance: b.id_reporte_avance || null,
+      report_validado: g.reportValidado,
+      categoria: 'COSTO_HORA_OPERADOR',
+      tramo_operador: 'REPORT',
+      fecha: fRef,
+      id_personal: b.id_personal || null,
+      nombre_personal: b.nombre_personal || 'OPERADOR S/N',
+      rol_personal: b.rol_personal || 'OPERADOR',
+      id_equipo: b.id_equipo || null,
+      patente: b.patente || '',
+      equipo_modelo: b.equipo_modelo || '',
+      glosa_comercial: b.glosa_comercial || '',
+      toneladas_comercial: b.toneladas_comercial || 0,
+      numero_oc: null,
+      concepto_detalle: `Horas Report (${rangoLabel})`,
+      tipo_calculo: 'HORA_OPERADOR',
+      horas_faena_pagar: hrsReportFinal,
+      horas_flete_pagar: 0,
+      cantidad_unidades: hrsReportFinal,
+      precio_unitario: tarifaFinal,
+      monto_total: g.esRigger ? 0 : Math.round(hrsReportFinal * tarifaFinal),
+      tarifa_sugerida: g.esRigger ? 0 : g.tarifaSugerida,
+      tarifa_no_aplica: g.esRigger,
+      tarifa_modificada: g.tarifaModificada,
+      modificado_por: g.modificadoPor,
+      vb_validado: g.vbValidado,
+      monto_desayuno: 0,
+      monto_almuerzo: 0,
+      monto_cena: 0,
+      monto_alojamiento: 0,
+      monto_traslado: 0,
+      tipo_estanque: null,
+      archivo_comprobante_url: null
+    });
+  }
+
+  return resultado;
 }
 
 /**
@@ -2075,7 +2256,13 @@ const itsController = {
                 prevHoraOperador: costos.costo_hora_operador,
                 prevAlimentacion: costos.alimentacion
               });
-              costos.costo_hora_operador = propPersonal.costo_hora_operador;
+              costos.costo_hora_operador = construirPropuestaPersonalSegmentada({
+                costoHoraDiario: propPersonal.costo_hora_operador,
+                viajesRows,
+                fechaInicio: its.periodo_inicio ? String(its.periodo_inicio).slice(0, 10) : null,
+                fechaFin: its.periodo_fin ? String(its.periodo_fin).slice(0, 10) : null,
+                idIts: its.id_its
+              });
               if (!its.categorias_sin_costo?.alimentacion) {
                 costos.alimentacion = propPersonal.alimentacion;
               }
@@ -2448,7 +2635,7 @@ const itsController = {
           }
         }
 
-        // Precalcular día a día Hora Operador (Operador + Rigger) y Viático Alimentación según SPEC-078
+        // Precalcular Hora Operador segmentado (Flete / Traslado + Horas Report) y Viático Alimentación
         if (movimientosDiarios.length > 0) {
           const propPersonal = construirPropuestaPersonalDiaria({
             movimientosDiarios,
@@ -2460,7 +2647,13 @@ const itsController = {
             prevHoraOperador: [],
             prevAlimentacion: []
           });
-          costos.costo_hora_operador = propPersonal.costo_hora_operador;
+          costos.costo_hora_operador = construirPropuestaPersonalSegmentada({
+            costoHoraDiario: propPersonal.costo_hora_operador,
+            viajesRows,
+            fechaInicio: its.periodo_inicio ? String(its.periodo_inicio).slice(0, 10) : null,
+            fechaFin: its.periodo_fin ? String(its.periodo_fin).slice(0, 10) : null,
+            idIts: null
+          });
           costos.alimentacion = propPersonal.alimentacion;
         }
 
@@ -3092,6 +3285,19 @@ const itsController = {
         ocs: Array.from(ocsPensionesSet).join(', ')
       };
 
+      let flotaEquipos = [];
+      try {
+        const flotaRes = await pool.query(`
+          SELECT id_equipo, patente, modelo, marca, tipo_equipo, estado
+          FROM tequ_equipo
+          WHERE patente IS NOT NULL AND TRIM(patente) <> ''
+          ORDER BY patente ASC;
+        `);
+        flotaEquipos = flotaRes.rows || [];
+      } catch (flotaErr) {
+        console.warn('[ITS] Advertencia consultando flota tequ_equipo:', flotaErr.message);
+      }
+
       return res.status(200).json({
         success: true,
         data: {
@@ -3102,6 +3308,7 @@ const itsController = {
           costos,
           crm_pensiones: crmPensionesProyecto,
           resumen_pensiones: resumenPensiones,
+          flota_equipos: flotaEquipos,
           asignaciones: {
             equipos: equiposAsignados,
             personal: personalAsignado
@@ -3460,6 +3667,7 @@ const itsController = {
 
                 const auditPayload = {
                   rol_personal: item.rol_personal || 'Operador',
+                  tramo_operador: item.tramo_operador || null,
                   tarifa_no_aplica: item.tarifa_no_aplica === true,
                   categoria_tarifa: item.categoria_tarifa || null,
                   hora_salida: item.hora_salida || null,
@@ -4895,11 +5103,13 @@ const itsController = {
           // REQ-1122: Elaboración (Paso 1) habilitada para Analista / Operaciones / Secretaria autenticada
           puedeFirmar = true;
         } else {
+          // REQ-1260: Paso 2 habilita Admin (1), Coord/legacy (10), Control de Gestión / Yiara (31 = GSP_PROG) y Jefatura Ops (32 = GSP_APROB)
+          const rolesPermitidos = pasoPendiente.orden === 2 ? [1, 10, 31, 32] : [1, 10, 33];
           const rolCheck = await pool.query(`
             SELECT ur.id_rol 
             FROM tsec_user_roles ur 
-            WHERE ur.id_user = $1 AND ur.id_rol IN (1, 10, $2);
-          `, [id_user_query, pasoPendiente.orden === 2 ? 32 : 33]);
+            WHERE ur.id_user = $1 AND ur.id_rol = ANY($2::int[]);
+          `, [id_user_query, rolesPermitidos]);
           puedeFirmar = rolCheck.rows.length > 0;
         }
       } else if (pasoPendiente && !id_user_query) {
@@ -5100,6 +5310,24 @@ const itsController = {
 
       const pasoActual = pasoPendRes.rows[0];
       const orden = pasoActual.flow_tmpl_step_orden;
+
+      // REQ-1260: Validación simétrica de rol en servidor para Pasos 2 y 3 (Paso 2 incluye GSP_PROG = 31 / Yiara)
+      if (orden > 1) {
+        const rolesPermitidosPaso = orden === 2 ? [1, 10, 31, 32] : [1, 10, 33];
+        const rolPermitidoRes = await client.query(`
+          SELECT ur.id_rol FROM tsec_user_roles ur
+          WHERE ur.id_user = $1 AND ur.id_rol = ANY($2::int[])
+          LIMIT 1;
+        `, [id_user, rolesPermitidosPaso]);
+        if (rolPermitidoRes.rows.length === 0) {
+          await client.query('ROLLBACK');
+          return res.status(403).json({
+            success: false,
+            message: `Su perfil no tiene autorización para firmar o devolver el Paso ${orden} de este ITS.`
+          });
+        }
+      }
+
       const uuidValidacion = crypto.randomUUID();
       const codigoValidacionFmt = `FES-ITS-${id_its}-${orden}-${uuidValidacion.replace(/-/g, '').slice(0, 8).toUpperCase()}`;
 
@@ -5131,6 +5359,10 @@ const itsController = {
           await client.query(`
             UPDATE tflw_flow_steps SET estado = 'PENDIENTE'
             WHERE id_flow = $1 AND flow_tmpl_step_orden = 2;
+          `, [idFlow]);
+          await client.query(`
+            UPDATE tflw_flow_steps SET estado = 'EN ESPERA', id_fes = NULL
+            WHERE id_flow = $1 AND flow_tmpl_step_orden > 2 AND estado = 'RECHAZADO';
           `, [idFlow]);
 
           await client.query(`

@@ -9048,13 +9048,8 @@ const extraerIdsYTokensRol = () => {
 }
 
 const puedeCerrarOperacion = computed(() => {
-  const { u, idsRol, textosRol } = extraerIdsYTokensRol()
-  const uid = Number(u.id_user || u.id || 0)
-  const emailLow = String(u.email || '').trim().toLowerCase()
-  if (Boolean(u.is_admin || u.es_admin || u.isAdmin)) return true
-  if (idsRol.has(1) || ['ADMIN', 'ADMINISTRADOR', 'GSP_ADMIN'].some(t => textosRol.includes(t))) return true
-  if (uid === 65 || ['controlflota@arriendosanpablo.cl', 'ymendoza@arriendosanpablo.cl'].includes(emailLow)) return true
-  return textosRol.includes('GSP_PROG')
+  const { textosRol } = extraerIdsYTokensRol()
+  return textosRol.includes('GSP_PROG') || textosRol.includes('CONTROL GESTION') || textosRol.includes('CONTROL_GESTION')
 })
 
 const pasarProcesoABibliotecaDesdeFicha = async () => {
@@ -9075,14 +9070,7 @@ const pasarProcesoABibliotecaDesdeFicha = async () => {
 }
 
 const puedeReabrirOperacion = computed(() => {
-  const { u, idsRol, textosRol } = extraerIdsYTokensRol()
-  const uid = Number(u.id_user || u.id || 0)
-  const emailLow = String(u.email || '').trim().toLowerCase()
-  if (Boolean(u.is_admin || u.es_admin || u.isAdmin)) return true
-  if ([1, 32].some(rid => idsRol.has(rid))) return true
-  if (uid === 65 || ['controlflota@arriendosanpablo.cl', 'ymendoza@arriendosanpablo.cl'].includes(emailLow)) return true
-  return ['ADMIN', 'GSP_PROG', 'JEFE OPERAC', 'JEFATURA OPERAC', 'GSP_APROB', 'GEREN', 'DIRECTOR', 'SISTEMA']
-    .some(t => textosRol.includes(t))
+  return puedeCerrarOperacion.value
 })
 
 const jornadasAbiertasEnCurso = computed(() => {

@@ -2435,13 +2435,9 @@ const esFinalizadoOperacional = (p) => {
 const puedeArchivarBibliotecaKanban = computed(() => {
   let u = {}
   try { u = JSON.parse(localStorage.getItem('user') || '{}') } catch (_) { u = {} }
-  const uid = Number(u.id_user || u.id || 0)
-  const emailLow = String(u.email || '').trim().toLowerCase()
   const rolesArr = [...(Array.isArray(u.roles) ? u.roles : []), ...(Array.isArray(rolesUsuarioFrescos.value) ? rolesUsuarioFrescos.value : [])]
   const rolesTxt = rolesArr.map(r => String(r?.name_rol || r?.nombre || r || '').toUpperCase())
-  if (Boolean(u.is_admin || u.es_admin) || rolesTxt.some(r => ['ADMIN', 'ADMINISTRADOR', 'GSP_ADMIN'].includes(r))) return true
-  if (uid === 65 || ['controlflota@arriendosanpablo.cl', 'ymendoza@arriendosanpablo.cl'].includes(emailLow)) return true
-  return rolesTxt.includes('GSP_PROG')
+  return rolesTxt.some(r => r === 'GSP_PROG' || r.includes('CONTROL_GESTION') || r.includes('CONTROL GESTION'))
 })
 
 const archivarProyectoBibliotecaKanban = async (p) => {

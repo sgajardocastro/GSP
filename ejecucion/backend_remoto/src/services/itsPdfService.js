@@ -814,11 +814,16 @@ function buildItsHtml(data) {
     const pensionBodyHtml = pensionRows.map(r => {
       const ocStr = r.numero_oc || r.numero_comprobante || (ocPensionTexto || '—');
       const perStr = r.nombre_personal || r.personal || 'Personal Faena';
+      const obsPen = String(r.concepto_detalle || '').replace(/\s*<!--AUDIT:.*?-->/g, '').trim();
+      const mostrarObsPen = obsPen && obsPen.toLowerCase() !== 'gasto operacional';
 
       return `
         <tr style="border-bottom: 1px solid #f1f5f9; font-size: 8px;">
           <td style="padding: 2.5px 4px; text-align: center; border-right: 1px solid #e2e8f0;">${formatDateCL(r.fecha)}</td>
-          <td style="padding: 2.5px 4px; font-weight: bold; border-right: 1px solid #e2e8f0;">${perStr}</td>
+          <td style="padding: 2.5px 4px; font-weight: bold; border-right: 1px solid #e2e8f0;">
+            ${perStr}
+            ${mostrarObsPen ? `<div style="font-size: 7px; font-weight: 500; color: #475569; margin-top: 1px;">${obsPen}</div>` : ''}
+          </td>
           <td style="padding: 2.5px 4px; text-align: center; font-family: monospace; border-right: 1px solid #e2e8f0;">${ocStr}</td>
           <td style="padding: 2.5px 4px; text-align: right; border-right: 1px solid #e2e8f0;">$${formatCLP(r._pen.des)}</td>
           <td style="padding: 2.5px 4px; text-align: right; border-right: 1px solid #e2e8f0;">$${formatCLP(r._pen.alm)}</td>
@@ -893,15 +898,21 @@ function buildItsHtml(data) {
             </tr>
           </thead>
           <tbody>
-            ${combRows.map(r => `
+            ${combRows.map(r => {
+              const detComb = String(r.concepto_detalle || r.detalle || (r.litros ? `${r.litros} Lts Diesel` : 'Carga Combustible')).replace(/\s*<!--AUDIT:.*?-->/g, '').trim();
+              const compComb = String(r.numero_oc || r.numero_comprobante || '').trim();
+              return `
               <tr style="border-bottom: 1px solid #f1f5f9;">
                 <td style="padding: 3px 4px; text-align: center; border-right: 1px solid #e2e8f0;">${formatDateCL(r.fecha)}</td>
                 <td style="padding: 3px 4px; text-align: center; font-weight: 800; border-right: 1px solid #e2e8f0;">${r.patente || '—'}</td>
                 <td style="padding: 3px 4px; font-weight: bold; border-right: 1px solid #e2e8f0;">${r.personal || r.nombre_personal || '—'}</td>
-                <td style="padding: 3px 4px; border-right: 1px solid #e2e8f0;">${r.concepto_detalle || r.detalle || (r.litros ? `${r.litros} Lts Diesel` : 'Carga Combustible')}</td>
+                <td style="padding: 3px 4px; border-right: 1px solid #e2e8f0;">
+                  ${detComb}
+                  ${compComb ? `<div style="font-size: 7.5px; color: #475569;">Comprobante / COPEC: <strong>${compComb}</strong></div>` : ''}
+                </td>
                 <td style="padding: 3px 4px; text-align: right; font-weight: 800;">$${formatCLP(r.monto_total || r.monto || 0)}</td>
               </tr>
-            `).join('')}
+            `;}).join('')}
           </tbody>
         </table>
       </div>
@@ -928,12 +939,16 @@ function buildItsHtml(data) {
             ${movilRows.map(r => {
               const textoMovil = (r.tipo_movilizacion && r.ruta_detalle && !String(r.concepto_detalle || '').includes(r.ruta_detalle))
                 ? `${r.tipo_movilizacion} — ${r.ruta_detalle}`
-                : (r.concepto_detalle || r.detalle || r.concepto || r.glosa || '—');
+                : String(r.concepto_detalle || r.detalle || r.concepto || r.glosa || '—').replace(/\s*<!--AUDIT:.*?-->/g, '').trim();
+              const compMovil = String(r.numero_oc || r.numero_comprobante || '').trim();
               return `
               <tr style="border-bottom: 1px solid #f1f5f9;">
                 <td style="padding: 3px 4px; text-align: center; font-weight: bold; color: #0f172a; border-right: 1px solid #e2e8f0;">${formatDateCL(r.fecha)}</td>
                 <td style="padding: 3px 4px; font-weight: bold; color: #0f172a; border-right: 1px solid #e2e8f0;">${r.personal || r.nombre_personal || '—'}</td>
-                <td style="padding: 3px 4px; font-weight: bold; color: #1e293b; border-right: 1px solid #e2e8f0;">${textoMovil}</td>
+                <td style="padding: 3px 4px; font-weight: bold; color: #1e293b; border-right: 1px solid #e2e8f0;">
+                  ${textoMovil}
+                  ${compMovil ? `<div style="font-size: 7.5px; font-weight: 500; color: #475569;">Boleta / Voucher: <strong>${compMovil}</strong></div>` : ''}
+                </td>
                 <td style="padding: 3px 4px; text-align: right; font-weight: 800; font-size: 10px; color: #0f172a;">$${formatCLP(r.monto_total || r.monto || 0)}</td>
               </tr>
             `;}).join('')}
@@ -1037,17 +1052,17 @@ function buildItsHtml(data) {
     bloquesCostosHtml += `
       <div style="border: 1px solid #cbd5e1; margin-bottom: 5px; page-break-inside: avoid; break-inside: avoid;">
         <div style="background-color: #f1f5f9; padding: 4px 8px; font-size: 9.5px; font-weight: 800; color: #0f172a; border-bottom: 1px solid #cbd5e1; display: flex; justify-content: space-between; align-items: center;">
-          <span>⬢ COSTO VALOR HORA OPERADOR (HORAS REPORT)</span>
+          <span>⬢ COSTO VALOR HORA OPERADOR (FLETE / TRASLADO Y HORAS REPORT)</span>
           <span style="font-weight: 800; font-size: 9.5px; color: #0f172a;">Total: $${formatCLP(totCostoOperadores)}</span>
         </div>
         <table style="width: 100%; border-collapse: collapse; font-size: 9.5px;">
           <thead>
             <tr style="background-color: #f8fafc; color: #0f172a; font-weight: 800; border-bottom: 1px solid #e2e8f0;">
-              <th style="padding: 3px 4px; text-align: left; width: 25%; border-right: 1px solid #e2e8f0;">Equipo (Patente / Subcat)</th>
-              <th style="padding: 3px 4px; text-align: left; border-right: 1px solid #e2e8f0;">Categoría Equipo / Maestra</th>
-              <th style="padding: 3px 4px; text-align: right; width: 18%; border-right: 1px solid #e2e8f0;">Valor Hora ($)</th>
-              <th style="padding: 3px 4px; text-align: right; width: 15%; border-right: 1px solid #e2e8f0;">Horas Report</th>
-              <th style="padding: 3px 4px; text-align: right; width: 20%;">Total Costo Operador ($)</th>
+              <th style="padding: 3px 4px; text-align: left; width: 22%; border-right: 1px solid #e2e8f0;">Equipo (Patente / Subcat)</th>
+              <th style="padding: 3px 4px; text-align: left; border-right: 1px solid #e2e8f0;">Personal / Concepto y Observación</th>
+              <th style="padding: 3px 4px; text-align: right; width: 15%; border-right: 1px solid #e2e8f0;">Valor Hora ($)</th>
+              <th style="padding: 3px 4px; text-align: right; width: 13%; border-right: 1px solid #e2e8f0;">Horas</th>
+              <th style="padding: 3px 4px; text-align: right; width: 18%;">Total Costo ($)</th>
             </tr>
           </thead>
           <tbody>
@@ -1056,13 +1071,20 @@ function buildItsHtml(data) {
               const subcatOp = r.subcategoria || modeloGruaReal || 'Grúa Telescópica';
               const hrsOp = Number(r.cantidad_unidades || r.horas_report || 0);
               const valHoraOp = Number(r.precio_unitario || r.valor_hora || 0);
+              const tramoLabel = r.tramo_operador === 'FLETE'
+                ? 'Flete / Traslado'
+                : (r.tramo_operador === 'REPORT' ? 'Horas Report' : '');
+              const obsOp = String(r.concepto_detalle || '').replace(/\s*<!--AUDIT:.*?-->/g, '').trim();
               return `
               <tr style="border-bottom: 1px solid #f1f5f9;">
                 <td style="padding: 3px 4px; border-right: 1px solid #e2e8f0;">
                   <div style="font-weight: 800; color: #0f172a; font-size: 10px;">${patOp}</div>
                   <div style="font-size: 8.5px; color: #475569; font-weight: bold;">${subcatOp}</div>
                 </td>
-                <td style="padding: 3px 4px; font-weight: bold; color: #0f172a; border-right: 1px solid #e2e8f0;">${r.nombre_personal ? `${r.nombre_personal} (${r.rol_personal || 'OPERADOR'})` : (r.rol_personal || r.categoria || 'OPERADOR')}</td>
+                <td style="padding: 3px 4px; font-weight: bold; color: #0f172a; border-right: 1px solid #e2e8f0;">
+                  <div>${r.nombre_personal ? `${r.nombre_personal} (${r.rol_personal || 'OPERADOR'})` : (r.rol_personal || r.categoria || 'OPERADOR')}${tramoLabel ? ` · <span style="color:#1e40af;">${tramoLabel}</span>` : ''}</div>
+                  ${obsOp ? `<div style="font-size: 7.5px; font-weight: 500; color: #475569; margin-top: 1px;">${obsOp}</div>` : ''}
+                </td>
                 <td style="padding: 3px 4px; text-align: right; font-weight: bold; color: #0f172a; border-right: 1px solid #e2e8f0;">$${formatCLP(valHoraOp)}</td>
                 <td style="padding: 3px 4px; text-align: right; font-weight: bold; color: #0f172a; border-right: 1px solid #e2e8f0;">${hrsOp > 0 ? formatMinutesToHHMM(Math.round(hrsOp * 60)) : '00:00'}</td>
                 <td style="padding: 3px 4px; text-align: right; font-weight: 800; font-size: 10px; color: #0f172a;">$${formatCLP(r.monto_total || r.monto || 0)}</td>

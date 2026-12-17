@@ -22,25 +22,11 @@ const ROLES_ADMIN = new Set(['ADMIN', 'ADMINISTRADOR', 'GSP_ADMIN']);
  */
 function esUsuarioAutorizadoBiblioteca(usuario) {
   if (!usuario) return false;
-  const uid = Number(usuario.id_user || 0);
-  const emailLow = String(usuario.email || '').trim().toLowerCase();
-  const rolesIds = Array.isArray(usuario.rolesIds)
-    ? usuario.rolesIds.map(Number).filter(Boolean)
-    : [];
   const rolesNames = Array.isArray(usuario.rolesNames)
     ? usuario.rolesNames.map(r => String(r || '').trim().toUpperCase()).filter(Boolean)
     : [];
 
-  const esAdmin =
-    rolesIds.includes(1) ||
-    rolesNames.some(r => ROLES_ADMIN.has(r)) ||
-    emailLow === 'sgajardoc@gmail.com';
-
-  const esYiara =
-    uid === YIARA_USER_ID ||
-    YIARA_EMAILS.has(emailLow);
-
-  return Boolean(esAdmin || esYiara);
+  return rolesNames.some(r => r === 'GSP_PROG' || r.includes('CONTROL_GESTION') || r.includes('CONTROL GESTION'));
 }
 
 /**

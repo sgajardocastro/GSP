@@ -1483,3 +1483,26 @@ COMMIT;
    - En `buildEdpHtml`, cuando `edp.horas_facturables_override != null` o `edp.edicion_manual_lineas === true`, `totalHorasFacturables` y `totalSobretiempo` toman los valores efectivos del EDP editado (en lugar de sumar `rep.horas_facturables`), cuadrando 1:1 el bloque KPI superior del PDF con la tabla `3. LIQUIDACIÓN FINANCIERA DEL ESTADO DE PAGO`.
 
 
+
+## 19. Blindaje contra Cierres Autónomos desde Facturación y Paso a Biblioteca desde Columna Final Kanban (`REQ-1256`)
+- **Prohibición de Transición `Estado 5 -> Estado 7` desde Facturación:** Ningún endpoint (`firmarPasoEdp`, `guardarSoporteDocumentalEDP`, `actualizarEstadoEdp`, `cerrarFacturacion`, `CERRADO_INTERNO`) puede promover una OT a `Estado 7` si `id_proyecto_estado < 6` o si existen reports libres, ciclos ITS abiertos o saldo pendiente por facturar `> 0`.
+- **Paso a Biblioteca REF desde Columna 6 del Kanban (`Torre.vue`):** En las tarjetas de `Finalizado / Contabilidad`, Control de Gestión (`Yiara` / `ADMIN`) dispone del botón `📚 Pasar a Biblioteca` (`POST /api/proyectos/:id/archivar-biblioteca`), que valida los 4 pilares REF con saldo `$0`, marca `id_proyecto_estado = 7` + `archivado_biblioteca = true` y retira la tarjeta del Kanban activo.
+
+## 20. Reincorporación de Hoja 2 en el PDF del EDP: Resumen Diario de Horas Firmadas (Exclusivo PDF)
+1. **Alcance Estricto (Solo PDF, Cero Cambios en Carátula Web):**
+   - `ModalCaratulaEDP.vue` conserva intacta su vista web ejecutiva actual sin agregar la tabla diaria.
+   - La tabla resumen diaria se genera únicamente dentro del documento PDF oficial en `edpPdfService.js` (`buildEdpHtml`), inmediatamente después de la Carátula Ejecutiva (Página 1) mediante salto de página explícito (`page-break-before: always`), convirtiéndose en la **Página 2** del dossier, justo antes de los comprobantes individuales de Report Diario (Páginas `3+`).
+2. **Condición de Renderizado y Desacople de `omitirAnexoResumenHtml`:**
+   - La Hoja 2 se renderiza siempre que `reportsComerciales.length > 0`, **independientemente** del flag `omitirAnexoResumenHtml` (que solo controla la omisión de las fichas HTML individuales `anexosReportsHtml` para no duplicar los PDFs oficiales adjuntos).
+   - Cuando el EDP no tiene reports diarios asociados (`reportsComerciales.length === 0`, ej. arriendos RENTAL sin reports), la Hoja 2 se omite para no imprimir una página en blanco.
+3. **Columnas Obligatorias y Prohibición de Sobretiempo / Montos Diarios:**
+   - Columnas exclusivas de la tabla: `Día / N°` (`Día N`), `Fecha`, `Folio Report` (`folio_fisico` o `REP-{OT}-D{N}`), `Equipo / Patente`, `Horario` (`HH:MM - HH:MM`), **`Horas Firmadas`** (`X.X hrs`) y `Receptor en Terreno`.
+   - **Prohibido** incluir columnas de sobretiempo (`ST` / `+X hrs`), tarifas unitarias o montos monetarios (`$`) por día, evitando confusiones en servicios con piso mínimo o valor fijo.
+   - **Regla de Horas Firmadas por Modalidad:** Por defecto muestra `horas_facturables` del report; si el servicio es `Valor Fijo` (`unidad_cobro = 'VALOR_FIJO'`) y `horas_facturables === 0` pero existen `horas_operadas > 0` firmadas en terreno, muestra `horas_operadas` (homologado con `reportDiarioPdfService.js`).
+   - Fila totalizadora al pie con la cantidad de jornadas/reports firmados y la suma de `Horas Firmadas` (`X.X hrs`).
+4. **Contrato de 5 Eslabones E2E:**
+   - **Eslabón 1 (Captura UI):** Horas de inicio/término, firma mandante y receptor capturados en Report Diario (PWA / Regularización PMO).
+   - **Eslabón 2 (Contrato API):** `GET /api/operaciones/edp/:id_edp/pdf` (`estadoPagoController.generarPdfEdp`) entrega `reports` completos con `fecha_reporte_iso`, `hora_inicio`, `hora_termino`, `patente`, `modelo`, `horas_facturables`, `horas_operadas` y receptor.
+   - **Eslabón 3 (Persistencia PostgreSQL):** `tope_reporte_avance` / `tits_jornada_detalle` vinculados al `id_edp` / `id_its`.
+   - **Eslabón 4 (Consola Web):** Sin cambios en `ModalCaratulaEDP.vue` por definición explícita de negocio.
+   - **Eslabón 5 (Salida PDF):** `edpPdfService.js` (`buildEdpHtml` + `generarPdfEdpBuffer`) genera Página 1 (Carátula) + Página 2 (Resumen Diario de Horas Firmadas) + Páginas `3+` (Reports individuales oficiales).

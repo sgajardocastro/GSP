@@ -89,13 +89,24 @@ apiAxios.interceptors.response.use(
       msg.includes('desencriptar el token') ||
       msg.includes('token jwt válido') ||
       msg.includes('no se proveyó un token') ||
-      msg.includes('formato de token inválido')
+      msg.includes('formato de token inválido') ||
+      msg.includes('sesión expirada') ||
+      msg.includes('sesión expiró') ||
+      msg.includes('tu sesión ha expirado') ||
+      msg.includes('no autenticado') ||
+      msg.includes('sesión jwt inválida')
 
     const esFalloJwt =
       (status === 401 && code !== 'PIN_INVALIDO' && esMensajeToken) ||
       (status === 403 && esMensajeToken && code !== 'ROL_NO_AUTORIZADO')
 
     if (esFalloJwt && typeof window !== 'undefined') {
+      const msgAmigable = 'Tu sesión ha expirado. Inicia sesión nuevamente para continuar.'
+      error.userMessage = msgAmigable
+      if (error?.response?.data && typeof error.response.data === 'object' && !(error.response.data instanceof Blob)) {
+        error.response.data.message = msgAmigable
+        error.response.data.error = msgAmigable
+      }
       clearAuthSession()
       window.dispatchEvent(new Event('auth-change'))
       const p = window.location.pathname || ''
@@ -103,6 +114,7 @@ apiAxios.interceptors.response.use(
         const base = String(import.meta.env.BASE_URL || '/').replace(/\/+$/, '')
         const redirect = encodeURIComponent(window.location.pathname + window.location.search)
         window.location.assign(`${base}/login?expired=1&redirect=${redirect}`)
+        return new Promise(() => {})
       }
     }
     return Promise.reject(error)

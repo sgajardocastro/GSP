@@ -135,7 +135,13 @@ exports.login = async (req, res) => {
   }
 
   try {
-    const sql = `SELECT * FROM tsec_users WHERE UPPER(rut) = UPPER($1) OR UPPER(email) = UPPER($1) OR UPPER(codi_user) = UPPER($1)`;
+    const sql = `
+      SELECT *
+      FROM tsec_users
+      WHERE (UPPER(rut) = UPPER($1) OR UPPER(email) = UPPER($1) OR UPPER(codi_user) = UPPER($1))
+        AND COALESCE(activo, true) = true
+      ORDER BY COALESCE(flag_proc_enrol, false) ASC, id_user ASC
+    `;
     const result = await db.query(sql, [identifier]);
 
     if (result.rows.length === 0) {
@@ -182,7 +188,11 @@ exports.login = async (req, res) => {
       roles: roles
     };
 
-    res.status(200).json({ token: encryptedToken, user: safeUser });
+    res.status(200).json({
+      token: encryptedToken,
+      expiresAt: Date.now() + (24 * 60 * 60 * 1000),
+      user: safeUser
+    });
   } catch (err) {
     console.error("[LOGIN] Error:", err.message);
     res.status(401).json({ message: err.message });
@@ -200,7 +210,13 @@ exports.loginPorEmail = async (req, res) => {
   }
 
   try {
-    const sql = `SELECT * FROM tsec_users WHERE LOWER(codi_user) = LOWER($1)`;
+    const sql = `
+      SELECT *
+      FROM tsec_users
+      WHERE LOWER(codi_user) = LOWER($1)
+        AND COALESCE(activo, true) = true
+      ORDER BY COALESCE(flag_proc_enrol, false) ASC, id_user ASC
+    `;
     const result = await db.query(sql, [email]);
 
     if (result.rows.length === 0) {
@@ -389,6 +405,7 @@ exports.loginGoogle = async (req, res) => {
 
     res.status(200).json({
       token: encryptedToken,
+      expiresAt: Date.now() + (24 * 60 * 60 * 1000),
       user: safeUser
     });
 

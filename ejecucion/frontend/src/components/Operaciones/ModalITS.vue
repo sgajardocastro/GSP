@@ -380,7 +380,7 @@
               </div>
               <div class="flex items-center justify-between">
                 <span class="text-slate-400">Total Venta Neta:</span>
-                <span class="text-emerald-400 font-black">{{ formatMoneda(its.total_venta_neta) }}</span>
+                <span class="text-emerald-400 font-black">{{ formatMoneda(its.total_ingresos_facturables) }}</span>
               </div>
               <div class="flex items-center justify-between">
                 <span class="text-slate-400">Costos Operacionales:</span>
@@ -388,8 +388,8 @@
               </div>
               <div class="flex items-center justify-between pt-1 border-t border-white/10">
                 <span class="text-slate-400">Margen Bruto:</span>
-                <span :class="Number(its.margen_operacional_porcentaje || 0) >= 60 ? 'text-emerald-400' : 'text-amber-400'" class="font-black">
-                  {{ Number(its.margen_operacional_porcentaje || 0).toFixed(1) }}%
+                <span :class="Number(its.margen_porcentaje || 0) >= 60 ? 'text-emerald-400' : 'text-amber-400'" class="font-black">
+                  {{ Number(its.margen_porcentaje || 0).toFixed(1) }}%
                 </span>
               </div>
             </div>
@@ -1123,6 +1123,7 @@
                       <th class="p-2">Estanque</th>
                       <th class="p-2 text-right">Litros</th>
                       <th class="p-2">N° Comprobante / Copec</th>
+                      <th class="p-2">Detalle / Observación</th>
                       <th class="p-2 text-center">Voucher / Evidencia</th>
                       <th class="p-2 text-center">Origen</th>
                       <th class="p-2 text-right text-rose-300">Total Costo ($)</th>
@@ -1133,12 +1134,19 @@
                     <tr v-for="(it, idx) in costos.combustible" :key="idx" class="hover:bg-white/[0.02]">
                       <td class="p-1.5"><input type="date" v-model="it.fecha" class="bg-slate-900 border border-white/10 rounded px-1 py-1 text-xs text-white" /></td>
                       <td class="p-1.5">
-                        <select v-model="it.patente" class="w-28 bg-slate-900 border border-white/10 rounded px-1 py-1 text-xs text-white font-bold font-mono">
+                        <select v-model="it.patente" class="w-32 bg-slate-900 border border-white/10 rounded px-1 py-1 text-xs text-white font-bold font-mono">
                           <option value="" disabled>Patente...</option>
-                          <option v-for="eq in patentesAsignadas" :key="eq.patente" :value="eq.patente">
-                            {{ eq.patente }} ({{ eq.tipo_equipo || eq.modelo || 'Equipo' }})
-                          </option>
-                          <option v-if="it.patente && !patentesAsignadas.some(e => e.patente === it.patente)" :value="it.patente">{{ it.patente }}</option>
+                          <optgroup v-if="patentesAsignadas.length" label="Equipos de la OT">
+                            <option v-for="eq in patentesAsignadas" :key="`ot-${eq.patente}`" :value="eq.patente">
+                              {{ eq.patente }} ({{ eq.tipo_equipo || eq.modelo || 'Equipo' }})
+                            </option>
+                          </optgroup>
+                          <optgroup v-if="patentesFlotaResto.length" label="Flota Completa GSP">
+                            <option v-for="eq in patentesFlotaResto" :key="`fl-${eq.patente}`" :value="eq.patente">
+                              {{ eq.patente }} ({{ eq.tipo_equipo || eq.modelo || 'Flota' }})
+                            </option>
+                          </optgroup>
+                          <option v-if="it.patente && !patenteEnCatalogos(it.patente)" :value="it.patente">{{ it.patente }}</option>
                         </select>
                       </td>
                       <td class="p-1.5">
@@ -1150,6 +1158,7 @@
                       </td>
                       <td class="p-1.5 text-right"><input type="number" step="0.5" v-model.number="it.cantidad_unidades" @input="recalcularTotales" class="w-16 bg-slate-900 border border-white/10 rounded px-1 py-1 text-xs text-white text-right font-bold text-amber-300" /></td>
                       <td class="p-1.5"><input type="text" v-model="it.numero_oc" placeholder="#COPEC-123" class="w-28 bg-slate-900 border border-white/10 rounded px-1 py-1 text-xs text-white font-mono" /></td>
+                      <td class="p-1.5"><input type="text" v-model="it.concepto_detalle" placeholder="Detalle / Observación carga..." class="w-44 bg-slate-900 border border-white/10 rounded px-1.5 py-1 text-xs text-white font-sans" /></td>
                       <td class="p-1.5 text-center">
                         <div class="flex items-center justify-center gap-1.5">
                           <div v-if="it.archivo_comprobante_url" class="relative group">
@@ -1183,7 +1192,7 @@
                       <td class="p-1.5 text-center"><button type="button" @click="eliminarItemCosto('combustible', idx)" class="text-rose-400 hover:text-rose-200 cursor-pointer">🗑️</button></td>
                     </tr>
                     <tr v-if="costos.combustible.length === 0">
-                      <td colspan="9" class="p-4 text-center text-slate-500 font-sans">Sin cargas de combustible registradas.</td>
+                      <td colspan="10" class="p-4 text-center text-slate-500 font-sans">Sin cargas de combustible registradas.</td>
                     </tr>
                   </tbody>
                 </table>
@@ -1293,6 +1302,7 @@
                       <th class="p-2">Fecha</th>
                       <th class="p-2">N° OC</th>
                       <th class="p-2">Personal</th>
+                      <th class="p-2">Detalle / Observación</th>
                       <th class="p-2">
                         <span>Desayuno ($)</span>
                         <span class="block text-[9px] font-normal" :class="crmPensiones.desayuno_costeado === 'SAN_PABLO' ? 'text-amber-400' : 'text-emerald-400'">({{ crmPensiones.desayuno_costeado === 'SAN_PABLO' ? 'GSP' : 'Mandante' }})</span>
@@ -1323,6 +1333,7 @@
                       <td class="p-1.5"><input type="date" v-model="it.fecha" class="bg-slate-900 border border-white/10 rounded px-1 py-1 text-xs text-white" /></td>
                       <td class="p-1.5"><input type="text" v-model="it.numero_oc" placeholder="OC-994" class="w-20 bg-slate-900 border border-white/10 rounded px-1 py-1 text-xs text-white font-mono" /></td>
                       <td class="p-1.5"><input type="text" v-model="it.nombre_personal" list="lista-conductores-its" placeholder="Nombre" class="w-28 bg-slate-900 border border-white/10 rounded px-1.5 py-1 text-xs text-white" /></td>
+                      <td class="p-1.5"><input type="text" v-model="it.concepto_detalle" placeholder="Detalle / Observación pensión..." class="w-36 bg-slate-900 border border-white/10 rounded px-1.5 py-1 text-xs text-white font-sans" /></td>
                       <td class="p-1.5"><input type="number" v-model.number="it.monto_desayuno" @input="recalcularPension(it)" class="w-20 bg-slate-900 border border-white/10 rounded px-1 py-1 text-xs text-white text-right" /></td>
                       <td class="p-1.5"><input type="number" v-model.number="it.monto_almuerzo" @input="recalcularPension(it)" class="w-20 bg-slate-900 border border-white/10 rounded px-1 py-1 text-xs text-white text-right" /></td>
                       <td class="p-1.5"><input type="number" v-model.number="it.monto_cena" @input="recalcularPension(it)" class="w-20 bg-slate-900 border border-white/10 rounded px-1 py-1 text-xs text-white text-right" /></td>
@@ -1335,12 +1346,12 @@
                       </td>
                     </tr>
                     <tr v-if="costos.pensiones.length === 0">
-                      <td colspan="11" class="p-4 text-center text-slate-500 font-sans">Sin gastos de pensión registrados.</td>
+                      <td colspan="12" class="p-4 text-center text-slate-500 font-sans">Sin gastos de pensión registrados.</td>
                     </tr>
                   </tbody>
                   <tfoot v-if="costos.pensiones.length > 0" class="border-t-2 border-white/20 bg-slate-900/90 font-mono text-[11px] font-bold">
                     <tr>
-                      <td colspan="3" class="p-2 text-right text-slate-300 uppercase">Totales Pensión:</td>
+                      <td colspan="4" class="p-2 text-right text-slate-300 uppercase">Totales Pensión:</td>
                       <td class="p-2 text-right text-slate-300">{{ formatMoneda(totalesColumnasPensiones.desayuno) }}</td>
                       <td class="p-2 text-right text-slate-300">{{ formatMoneda(totalesColumnasPensiones.almuerzo) }}</td>
                       <td class="p-2 text-right text-slate-300">{{ formatMoneda(totalesColumnasPensiones.cena) }}</td>
@@ -1351,7 +1362,7 @@
                       <td class="p-2 text-center text-slate-500">—</td>
                     </tr>
                     <tr v-if="subtotalPensionesMandante > 0" class="bg-emerald-950/40 text-emerald-300 text-[10px]">
-                      <td colspan="11" class="p-1.5 px-3">
+                      <td colspan="12" class="p-1.5 px-3">
                         💡 Hay <strong>{{ formatMoneda(subtotalPensionesMandante) }}</strong> en gastos de pensión a cargo del Mandante{{ ocsPensionesResumen ? ` (respaldados por ${ocsPensionesResumen})` : '' }}: son gastos reembolsables que se auditan en terreno pero <strong>no reducen la Utilidad Bruta ni el Margen de GSP</strong>.
                       </td>
                     </tr>
@@ -1388,13 +1399,23 @@
                   </div>
                 </div>
 
-                <!-- BANNER AUDITORÍA CONTROL DE GESTIÓN (YARA) -->
-                <div v-if="costos.costo_hora_operador.some(it => it.tarifa_modificada)" class="mb-3 px-3 py-2 bg-amber-500/10 border border-amber-500/30 rounded-lg flex items-center justify-between text-amber-300 text-xs">
-                  <div class="flex items-center gap-2">
+                <!-- BANNER AUDITORÍA CONTROL DE GESTIÓN (YARA) + ACCIÓN SEGMENTAR -->
+                <div class="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+                  <div v-if="costos.costo_hora_operador.some(it => it.tarifa_modificada)" class="px-3 py-1.5 bg-amber-500/10 border border-amber-500/30 rounded-lg flex items-center gap-2 text-amber-300 text-xs">
                     <span class="text-amber-400 font-bold">⚠️ Tarifa Modificada por Control de Gestión</span>
-                    <span class="text-slate-400 text-[11px]">(Valores editados respecto a la tarifa comercial sugerida en tpar_tarifa_operador)</span>
+                    <span class="text-slate-400 text-[11px]">(Valores editados respecto a tpar_tarifa_operador)</span>
                   </div>
-                  <span class="text-[10px] bg-amber-500/20 px-2 py-0.5 rounded text-amber-200 font-mono">Auditoría Control de Gestión</span>
+                  <div v-else class="text-[11px] text-slate-400 font-mono">
+                    Segmentación de período: <strong class="text-purple-300">Flete / Traslado</strong> + <strong class="text-emerald-300">Horas Report</strong> (100% editable o eliminable)
+                  </div>
+                  <button
+                    type="button"
+                    @click="reproponerOperadorSegmentado"
+                    class="px-2.5 py-1 rounded bg-indigo-500/20 hover:bg-indigo-500/30 text-indigo-300 border border-indigo-500/40 text-[11px] font-mono font-bold transition-colors cursor-pointer"
+                    title="Re-proponer 2 líneas del período (Flete / Traslado y Horas Report) por operador y patente"
+                  >
+                    ↻ Re-proponer Flete + Report
+                  </button>
                 </div>
 
                 <div class="overflow-x-auto">
@@ -1403,7 +1424,7 @@
                       <tr>
                         <th class="p-2">Fecha</th>
                         <th class="p-2">Equipo</th>
-                        <th class="p-2">Persona / Rol</th>
+                        <th class="p-2">Persona / Rol / Tramo y Observación</th>
                         <th class="p-1.5 text-center">Salida</th>
                         <th class="p-1.5 text-center">Llegada</th>
                         <th class="p-1.5 text-center">Término</th>
@@ -1424,10 +1445,15 @@
                       <tr v-for="(it, idx) in costos.costo_hora_operador" :key="idx" :class="['hover:bg-white/[0.02]', (it.rol_personal === 'RIGGER' || it.tarifa_no_aplica) ? 'bg-purple-950/10' : '']">
                         <td class="p-1.5"><input type="date" v-model="it.fecha" class="bg-slate-900 border border-white/10 rounded px-1 py-1 text-[11px] text-white w-28" /></td>
                         <td class="p-1.5">
-                          <select v-model="it.patente" @change="onPatenteOperadorChange(it)" class="w-24 bg-slate-900 border border-white/10 rounded px-1 py-1 text-[11px] text-white font-bold font-mono">
+                          <select v-model="it.patente" @change="onPatenteOperadorChange(it)" class="w-28 bg-slate-900 border border-white/10 rounded px-1 py-1 text-[11px] text-white font-bold font-mono">
                             <option value="" disabled>Patente...</option>
-                            <option v-for="eq in patentesAsignadas" :key="eq.patente" :value="eq.patente">{{ eq.patente }}</option>
-                            <option v-if="it.patente && !patentesAsignadas.some(e => e.patente === it.patente)" :value="it.patente">{{ it.patente }}</option>
+                            <optgroup v-if="patentesAsignadas.length" label="Equipos de la OT">
+                              <option v-for="eq in patentesAsignadas" :key="`op-ot-${eq.patente}`" :value="eq.patente">{{ eq.patente }}</option>
+                            </optgroup>
+                            <optgroup v-if="patentesFlotaResto.length" label="Flota Completa GSP">
+                              <option v-for="eq in patentesFlotaResto" :key="`op-fl-${eq.patente}`" :value="eq.patente">{{ eq.patente }}</option>
+                            </optgroup>
+                            <option v-if="it.patente && !patenteEnCatalogos(it.patente)" :value="it.patente">{{ it.patente }}</option>
                           </select>
                         </td>
                         <td class="p-1.5">
@@ -1449,14 +1475,32 @@
                               <option value="RIGGER" class="bg-slate-900 text-purple-300 font-bold">Rigger</option>
                               <option value="CONDUCTOR" class="bg-slate-900 text-amber-300 font-bold">Conductor</option>
                             </select>
+                            <select
+                              v-model="it.tramo_operador"
+                              @change="onTramoOperadorChange(it)"
+                              :class="[
+                                'px-1 py-0.5 rounded text-[9px] font-bold uppercase cursor-pointer outline-none border',
+                                it.tramo_operador === 'FLETE'
+                                  ? 'bg-purple-950/80 text-purple-200 border-purple-500/50'
+                                  : (it.tramo_operador === 'REPORT' ? 'bg-emerald-950/80 text-emerald-200 border-emerald-500/50' : 'bg-slate-900 text-slate-300 border-white/15')
+                              ]"
+                              title="Tipo de línea: Flete / Traslado o Horas Report"
+                            >
+                              <option value="FLETE" class="bg-slate-900 text-purple-200">Flete / Traslado</option>
+                              <option value="REPORT" class="bg-slate-900 text-emerald-200">Horas Report</option>
+                              <option value="" class="bg-slate-900 text-slate-300">Diario</option>
+                            </select>
                             <input type="text" v-model="it.nombre_personal" @input="onNombrePersonalInput(it)" placeholder="Tripulante" class="w-28 bg-slate-900 border border-white/10 rounded px-1.5 py-0.5 text-[11px] text-white font-bold" />
                             <span v-if="it.report_validado" class="px-1 py-0.5 rounded text-[9px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-500/40" title="Traspasado desde Report Diario Validado">
                               ✓ Report
                             </span>
                           </div>
-                          <div v-if="it.concepto_detalle" class="text-[9px] text-slate-400 mt-0.5 truncate max-w-[170px]" :title="it.concepto_detalle">
-                            {{ it.concepto_detalle }}
-                          </div>
+                          <input
+                            type="text"
+                            v-model="it.concepto_detalle"
+                            placeholder="Detalle / Observación..."
+                            class="mt-1 w-full bg-slate-900 border border-white/10 rounded px-1.5 py-0.5 text-[10px] text-slate-200 font-sans"
+                          />
                         </td>
                         <td class="p-1 text-center">
                           <input type="time" v-model="it.hora_salida" @change="onHorarioOperadorChange(it)" class="bg-slate-900 border border-white/10 rounded px-1 py-0.5 text-[11px] text-slate-200 font-mono" />
@@ -1570,7 +1614,18 @@
                     <tbody class="divide-y divide-white/5 font-mono">
                       <tr v-for="(it, idx) in costos.alimentacion" :key="idx" class="hover:bg-white/[0.02]">
                         <td class="p-1.5"><input type="date" v-model="it.fecha" class="bg-slate-900 border border-white/10 rounded px-1 py-1 text-[11px] text-white w-28" /></td>
-                        <td class="p-1.5 text-[11px] font-bold text-slate-300">{{ it.patente || 'S/P' }}</td>
+                        <td class="p-1.5">
+                          <select v-model="it.patente" class="w-28 bg-slate-900 border border-white/10 rounded px-1 py-1 text-[11px] text-white font-bold font-mono">
+                            <option value="">S/P</option>
+                            <optgroup v-if="patentesAsignadas.length" label="Equipos de la OT">
+                              <option v-for="eq in patentesAsignadas" :key="`al-ot-${eq.patente}`" :value="eq.patente">{{ eq.patente }}</option>
+                            </optgroup>
+                            <optgroup v-if="patentesFlotaResto.length" label="Flota Completa GSP">
+                              <option v-for="eq in patentesFlotaResto" :key="`al-fl-${eq.patente}`" :value="eq.patente">{{ eq.patente }}</option>
+                            </optgroup>
+                            <option v-if="it.patente && !patenteEnCatalogos(it.patente)" :value="it.patente">{{ it.patente }}</option>
+                          </select>
+                        </td>
                         <td class="p-1.5">
                           <div class="flex items-center gap-1">
                             <span :class="[
@@ -1647,10 +1702,10 @@
                   <thead class="bg-slate-900 text-slate-400 font-mono uppercase text-[10px] border-b border-white/10">
                     <tr>
                       <th class="p-2">Fecha</th>
-                      <th class="p-2" v-if="tabCostoActiva === 'peajes'">Patente</th>
+                      <th class="p-2" v-if="tabCostoActiva === 'peajes' || tabCostoActiva === 'gastos_extraordinarios'">Patente</th>
                       <th class="p-2" v-if="necesitaColumnaOC(tabCostoActiva)">N° OC Cabecera</th>
                       <th class="p-2">{{ tabCostoActiva === 'alimentacion' ? 'Nombre Personal' : 'Personal / Proveedor' }}</th>
-                      <th class="p-2">{{ tabCostoActiva === 'alimentacion' ? 'Concepto' : 'Detalle / Concepto' }}</th>
+                      <th class="p-2">{{ tabCostoActiva === 'alimentacion' ? 'Concepto' : 'Detalle / Observación' }}</th>
                       <th class="p-2 text-center" v-if="tabCostoActiva === 'peajes'">Comprobante</th>
                       <th class="p-2 text-right">Monto ($)</th>
                       <th class="p-2 text-center">Acción</th>
@@ -1659,11 +1714,16 @@
                   <tbody class="divide-y divide-white/5 font-mono">
                     <tr v-for="(it, idx) in (costos[tabCostoActiva] || [])" :key="idx" class="hover:bg-white/[0.02]">
                       <td class="p-1.5"><input type="date" v-model="it.fecha" class="bg-slate-900 border border-white/10 rounded px-1.5 py-1 text-xs text-white" /></td>
-                      <td class="p-1.5" v-if="tabCostoActiva === 'peajes'">
-                        <select v-model="it.patente" class="w-28 bg-slate-900 border border-white/10 rounded px-1.5 py-1 text-xs text-white font-bold font-mono">
-                          <option value="" disabled>Seleccione...</option>
-                          <option v-for="eq in patentesAsignadas" :key="eq.patente" :value="eq.patente">{{ eq.patente }}</option>
-                          <option v-if="it.patente && !patentesAsignadas.some(e => e.patente === it.patente)" :value="it.patente">{{ it.patente }}</option>
+                      <td class="p-1.5" v-if="tabCostoActiva === 'peajes' || tabCostoActiva === 'gastos_extraordinarios'">
+                        <select v-model="it.patente" class="w-32 bg-slate-900 border border-white/10 rounded px-1.5 py-1 text-xs text-white font-bold font-mono">
+                          <option value="">Seleccione...</option>
+                          <optgroup v-if="patentesAsignadas.length" label="Equipos de la OT">
+                            <option v-for="eq in patentesAsignadas" :key="`gen-ot-${eq.patente}`" :value="eq.patente">{{ eq.patente }}</option>
+                          </optgroup>
+                          <optgroup v-if="patentesFlotaResto.length" label="Flota Completa GSP">
+                            <option v-for="eq in patentesFlotaResto" :key="`gen-fl-${eq.patente}`" :value="eq.patente">{{ eq.patente }}</option>
+                          </optgroup>
+                          <option v-if="it.patente && !patenteEnCatalogos(it.patente)" :value="it.patente">{{ it.patente }}</option>
                         </select>
                       </td>
                       <td class="p-1.5" v-if="necesitaColumnaOC(tabCostoActiva)"><input type="text" v-model="it.numero_oc" placeholder="OC-1029" class="w-24 bg-slate-900 border border-white/10 rounded px-1.5 py-1 text-xs text-white font-mono" /></td>
@@ -2450,6 +2510,7 @@ const its = ref({
 
 const jornadas = ref([]);
 const asignaciones = ref({ equipos: [], personal: [] });
+const flotaEquipos = ref([]);
 const resumenFinancieroCanonica = ref(null);
 const edicionManualIngresos = ref(false);
 
@@ -2534,10 +2595,30 @@ const esServicioValorFijo = computed(() => {
   );
 });
 
-// Computeds de Asignaciones para selectores
+// Computeds de Asignaciones y Flota Completa para selectores de Patente (REQ-1260)
 const patentesAsignadas = computed(() => {
   return asignaciones.value.equipos || [];
 });
+
+const patentesFlotaResto = computed(() => {
+  const norm = (p) => String(p || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
+  const asignadasSet = new Set((patentesAsignadas.value || []).map(e => norm(e.patente)).filter(Boolean));
+  const vistos = new Set();
+  return (flotaEquipos.value || []).filter(eq => {
+    const pNorm = norm(eq.patente);
+    if (!pNorm || asignadasSet.has(pNorm) || vistos.has(pNorm)) return false;
+    vistos.add(pNorm);
+    return true;
+  });
+});
+
+const patenteEnCatalogos = (pat) => {
+  const norm = (p) => String(p || '').replace(/[^A-Z0-9]/gi, '').toUpperCase();
+  const pNorm = norm(pat);
+  if (!pNorm) return true;
+  return (patentesAsignadas.value || []).some(e => norm(e.patente) === pNorm) ||
+    (flotaEquipos.value || []).some(e => norm(e.patente) === pNorm);
+};
 
 const personalAsignadoLista = computed(() => {
   const lista = (asignaciones.value.personal || []).map(p => ({
@@ -3183,6 +3264,7 @@ const cargarITS = async (idItsTarget = null) => {
         };
       });
       asignaciones.value = res.data.data.asignaciones || { equipos: [], personal: [] };
+      flotaEquipos.value = res.data.data.flota_equipos || [];
       const rawCostos = res.data.data.costos || {};
       const formatearItems = (lista) => (lista || []).map(it => {
         const f = normalizarFechaYYYYMMDD(it.fecha);
@@ -4387,7 +4469,8 @@ const agregarItemCosto = (cat) => {
       patente: defaultPat,
       nombre_personal: defaultTripulante,
       rol_personal: 'OPERADOR',
-      concepto_detalle: 'Horas Operador Estándar Faena',
+      tramo_operador: 'REPORT',
+      concepto_detalle: 'Horas Report (Manual)',
       hora_salida: null,
       hora_llegada: null,
       hora_termino: null,
@@ -4615,6 +4698,114 @@ const onHorarioOperadorChange = (it) => {
   recalcularCostoOperador(it, true);
 };
 
+const onTramoOperadorChange = (it) => {
+  const horas = parseFloat(it.cantidad_unidades) || 0;
+  if (it.tramo_operador === 'FLETE') {
+    it.horas_flete_pagar = horas;
+    it.horas_faena_pagar = 0;
+    if (!it.concepto_detalle || String(it.concepto_detalle).startsWith('Horas Report')) {
+      it.concepto_detalle = 'Flete / Traslado (Período)';
+    }
+  } else if (it.tramo_operador === 'REPORT') {
+    it.horas_faena_pagar = horas;
+    it.horas_flete_pagar = 0;
+    if (!it.concepto_detalle || String(it.concepto_detalle).startsWith('Flete / Traslado')) {
+      it.concepto_detalle = 'Horas Report (Período)';
+    }
+  }
+  recalcularCostoOperador(it, true);
+};
+
+const reproponerOperadorSegmentado = () => {
+  const toMinHHMM = (hhmm) => {
+    if (!hhmm || !/^\d{2}:\d{2}$/.test(String(hhmm).trim())) return null;
+    const [h, m] = String(hhmm).trim().split(':').map(Number);
+    return h * 60 + m;
+  };
+  const diffHoras = (ini, fin) => {
+    const m1 = toMinHHMM(ini);
+    const m2 = toMinHHMM(fin);
+    if (m1 === null || m2 === null) return 0;
+    let d = m2 - m1;
+    if (d < 0) d += 24 * 60;
+    return d / 60;
+  };
+  const tarifaBase = Number(tarifaOperadorComercial.value?.valor_hora || 5000);
+  const fechasJor = (jornadas.value || []).map(j => normalizarFechaYYYYMMDD(j.fecha)).filter(Boolean).sort();
+  const fDesde = its.value?.periodo_inicio || fechasJor[0] || fechaLocalYYYYMMDD();
+  const fHasta = its.value?.periodo_fin || fechasJor[fechasJor.length - 1] || fDesde;
+  const rangoLabel = fDesde === fHasta ? fDesde : `${fDesde} a ${fHasta}`;
+
+  const grupos = new Map();
+  (jornadas.value || []).forEach(j => {
+    if (j.es_oculta) return;
+    const pat = j.patente || patentesAsignadas.value?.[0]?.patente || '';
+    const nom = j.operador_nombre || j.conductor_nombre || personalAsignadoLista.value?.[0]?.nombre || 'OPERADOR';
+    const key = `${String(nom).trim().toUpperCase()}__${String(pat).trim().toUpperCase()}`;
+    if (!grupos.has(key)) {
+      grupos.set(key, { patente: pat, nombre_personal: nom, hrsFlete: 0, hrsReport: 0 });
+    }
+    const g = grupos.get(key);
+    const esViaje = j.tipo_servicio === 'Registro de Viaje' || String(j.tipo_servicio || '').toUpperCase().includes('TRASLADO');
+    if (esViaje) {
+      g.hrsFlete += diffHoras(j.hora_salida, j.hora_llegada) + diffHoras(j.hora_termino, j.hora_retorno);
+    } else {
+      g.hrsReport += Number(j.horas_report || j.horas_reales || 0);
+      if (j.hora_salida && j.hora_llegada) g.hrsFlete += diffHoras(j.hora_salida, j.hora_llegada);
+      if (j.hora_termino && j.hora_retorno) g.hrsFlete += diffHoras(j.hora_termino, j.hora_retorno);
+    }
+  });
+
+  if (grupos.size === 0) {
+    grupos.set('DEFAULT', {
+      patente: patentesAsignadas.value?.[0]?.patente || '',
+      nombre_personal: personalAsignadoLista.value?.[0]?.nombre || 'OPERADOR',
+      hrsFlete: 0,
+      hrsReport: 0
+    });
+  }
+
+  const nuevas = [];
+  for (const g of grupos.values()) {
+    const hf = Number(g.hrsFlete.toFixed(2));
+    const hr = Number(g.hrsReport.toFixed(2));
+    nuevas.push({
+      fecha: fHasta,
+      patente: g.patente,
+      nombre_personal: g.nombre_personal,
+      rol_personal: 'OPERADOR',
+      tramo_operador: 'FLETE',
+      concepto_detalle: `Flete / Traslado (${rangoLabel})`,
+      horas_faena_pagar: 0,
+      horas_flete_pagar: hf,
+      cantidad_unidades: hf,
+      precio_unitario: tarifaBase,
+      tarifa_sugerida: tarifaBase,
+      tarifa_modificada: false,
+      vb_validado: true,
+      monto_total: Math.round(hf * tarifaBase)
+    });
+    nuevas.push({
+      fecha: fHasta,
+      patente: g.patente,
+      nombre_personal: g.nombre_personal,
+      rol_personal: 'OPERADOR',
+      tramo_operador: 'REPORT',
+      concepto_detalle: `Horas Report (${rangoLabel})`,
+      horas_faena_pagar: hr,
+      horas_flete_pagar: 0,
+      cantidad_unidades: hr,
+      precio_unitario: tarifaBase,
+      tarifa_sugerida: tarifaBase,
+      tarifa_modificada: false,
+      vb_validado: true,
+      monto_total: Math.round(hr * tarifaBase)
+    });
+  }
+  costos.value.costo_hora_operador = nuevas;
+  recalcularTotales();
+};
+
 const onFleteOperadorChange = (it) => {
   const faena = parseFloat(it.horas_faena_pagar) || 0;
   const flete = Math.max(0, parseFloat(it.horas_flete_pagar) || 0);
@@ -4636,8 +4827,16 @@ const recalcularCostoOperador = (it, forzarModificado = false) => {
   const precio = parseFloat(it.precio_unitario) || 0;
   const horas = parseFloat(it.cantidad_unidades) || 0;
   if (forzarModificado && horas >= 0) {
-    const flete = parseFloat(it.horas_flete_pagar) || 0;
-    it.horas_faena_pagar = Math.max(0, parseFloat((horas - flete).toFixed(2)));
+    if (it.tramo_operador === 'FLETE') {
+      it.horas_flete_pagar = horas;
+      it.horas_faena_pagar = 0;
+    } else if (it.tramo_operador === 'REPORT') {
+      it.horas_faena_pagar = horas;
+      it.horas_flete_pagar = 0;
+    } else {
+      const flete = parseFloat(it.horas_flete_pagar) || 0;
+      it.horas_faena_pagar = Math.max(0, parseFloat((horas - flete).toFixed(2)));
+    }
   }
   it.monto_total = Math.round(precio * horas);
 
@@ -4819,10 +5018,9 @@ const formatHorasHHMM = (val) => {
 // Restricción de gobernanza: Editabilidad de Horas de Servicio y Viáticos exclusiva para Yara Mendoza
 const esPerfilYara = computed(() => {
   try {
-    const raw = localStorage.getItem('user') || localStorage.getItem('user_data') || localStorage.getItem('usuario') || '{}';
-    const u = JSON.parse(raw);
+    const u = syncActiveEnvSession() || JSON.parse(localStorage.getItem('user_data') || localStorage.getItem('usuario') || '{}');
     const email = String(u.email || '').toLowerCase();
-    const name = String(u.nombre || u.name_usuario || u.name || '').toLowerCase();
+    const name = String(u.nombre || u.name_usuario || u.name_frst || u.name || '').toLowerCase();
     const uid = Number(u.id_user || u.id);
     return email.includes('ymendoza') || email.includes('yara') || name.includes('yara') || uid === 65;
   } catch {
@@ -4846,8 +5044,7 @@ const onHorasViaticosManualChange = (j) => {
 // REQ-1122: Restricción del Resumen Ejecutivo Financiero exclusivamente para el perfil SECRETARIA
 const esRolSecretaria = computed(() => {
   try {
-    const raw = localStorage.getItem('user_data') || localStorage.getItem('usuario') || '{}';
-    const u = JSON.parse(raw);
+    const u = syncActiveEnvSession() || JSON.parse(localStorage.getItem('user_data') || localStorage.getItem('usuario') || '{}');
     const rolesArr = Array.isArray(u.roles) ? u.roles : [u.rol || u.name_rol || ''];
     const cargoStr = String(u.cargo || u.rol_activo || '').toUpperCase();
     const tieneAdmin = rolesArr.some(r => {
@@ -4890,7 +5087,7 @@ const formatearFechaHoraReversaIts = (iso) => {
 const abrirModalReversaIts = async () => {
   const synced = syncActiveEnvSession();
   errorReversaIts.value = !synced?.token
-    ? 'Sesión expirada o no sincronizada en DEV. Recargue e inicie sesión nuevamente.'
+    ? 'Tu sesión ha expirado. Inicia sesión nuevamente para continuar.'
     : '';
   formReversaIts.value = {
     afectar_edp: false,
