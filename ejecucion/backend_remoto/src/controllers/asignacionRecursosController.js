@@ -738,9 +738,10 @@ const guardarAsignacionOperativa = async (req, res) => {
                     SET rol_equipo = $1, seccion_asignacion = $5, genera_report_diario = $6,
                         fecha_plan_ini = $2, fecha_plan_fin = $3,
                         uid_linea_comercial = COALESCE($7, uid_linea_comercial), rol_nodo = $8,
+                        id_equipo = $9,
                         estado_real = 'PROGRAMADO', fecha_actualizacion = NOW()
                     WHERE id_rel_equipo = $4;
-                `, [rol, fIni, fFin, relId, seccionFinal, generaRepFinal, uidLinea, rolNodo]);
+                `, [rol, fIni, fFin, relId, seccionFinal, generaRepFinal, uidLinea, rolNodo, eqId]);
             } else {
                 const ins = await client.query(`
                     INSERT INTO tpry_rel_equipo (id_proyecto, id_equipo, rol_equipo, seccion_asignacion, genera_report_diario, fecha_plan_ini, fecha_plan_fin, estado_real, id_user_creacion, uid_linea_comercial, rol_nodo)

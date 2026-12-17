@@ -71,6 +71,10 @@
 | `SUP-20261215-06` | 15/12 | `GSP-2611-00004` (`33`) — METTCO | `INMUTABILIDAD_COSTOS_ITS` bloqueaba reports de Dic tras cierre parcial de `ITS #24` | `Falla Software` | `Datafix` | `SUP-20261215-02` | 12:34 | 12:41 | 7m | 7m | Respaldo `bak_req1256_proy33`, creado `ITS #96` (`v2 BORRADOR`), restaurado estado `5` + barrido Dic | ✅ Resuelto | — |
 | `SUP-20261215-07` | 15/12 | `LDS-2612-00004` (`199`) — Indura | PDF ITS mostraba ambas grúas (70T y 140T) a `$110.000/hr` en cabecera | `Falla Software` | `Modificación Software` | `SUP-20261211-01` | 12:50 | 13:04 | 14m | 14m | Corregido `resolverLineaEquipoComercial` en `itsController.js` (`usedLineIdx` + `tarifaRef`), DEV/PROD + `git push` `d9e3d7a` | ✅ Resuelto | — |
 | `SUP-20261216-01` | 16/12 | `GSP-2612-00163` (`290`, `id_its=95`) | Reincidencia: al eliminar horas en servicio fijo, `TOTAL INGRESOS FACTURABLES` quedaba en `$0` en web y PDF | `Falla Software` | `Mixta (Código + Datafix)` | `SUP-20261215-05` | 10:16 | 10:27 | 11m | 11m | Corregido `recalcularTotales`/hidratación en `ModalITS.vue` (`v2.0.48`) y fallback suma buckets en `itsPdfService.js` (DEV/PROD) + datafix `id_its=95` (`$600k`, margen `76.77%`) | ✅ Resuelto | — |
+| `SUP-20261216-02` | 16/12 | `LDS-2612-00010` (`251`) — Frasal | Comercial quedó en `Valor Fijo` (`$850k`) y al editarlo volvía atrás tras guardar | `Falla Software` | `Datafix` | `Nuevo` | 17:46 | 09:53 | 15m | 967m | Candado `proyectoModel.js` revertía ediciones sin reenvío; datafix a `Valor Fijo Diario` (`7d × $850k = $5.95M`) en proyecto e `ITS #77` | ✅ Resuelto | — |
+| `SUP-20261217-01` | 17/12 | `LDS-2612-00010` (`251`) — Frasal | PDF EDP mostraba `76.0` / `68.5 HRS FACTURABLES` pese a dejar "A FACTURAR" en `0` + auditoría matriz | `Falla Software` | `Datafix` | `SUP-20261216-02` | 09:24 | 11:10 | 33m | 33m | Fallback `\|\|` en `reportDiarioController` y `ITS #77` (`68.5h`) pisaban `0`; datafix `horas_facturables=0` en 9 reports y `horas_report=0` en `tits_jornada_detalle` (`ITS #77`) + matriz SSOT | ✅ Resuelto | [Matriz SSOT](file:///C:/Users/sgaja/.gemini/antigravity/brain/1ae3eb3e-3f81-46ab-94f7-1046008b23e7/matriz_reglas_modalidades_gsp.md) |
+| `SUP-20261217-02` | 17/12 | `GSP-2611-00088` (`161`, `EDP-161-01`) — Ingevec | EDP firmado `04/12` (`$6.985M`) mutó hoy a `Diario 7 × $110k = $770k` al reabrir PDF | `Falla Software` | `Datafix` | `SUP-20261216-02` | 11:55 | 12:10 | 15m | 15m | PDF no congelado (`id_doc_pdf_edp=null`, `detalles=[]`) recalculó `crm_v1` (`Diario` V1); datafix a `Horas Diarias Minimas` + `tedp_estado_pago_detalle` (`63.5h`) + abierto `Dev - 27` | ✅ Resuelto | — |
+| `SUP-20261217-03` | 17/12 | `GSP-2612-00177` (`320`) | Al cambiar grúa a `VCTR.81-9` y asignar relevo, al reingresar volvía a `TLXF.37-9` sin operador | `Falla Software` | `Mixta (Código + Datafix)` | `Nuevo` | 15:33 | 15:47 | 14m | 14m | `UPDATE tpry_rel_equipo` en `asignacionRecursosController.js` omitía `id_equipo`; agregado `id_equipo=$9` en DEV/PROD + datafix `id_rel_equipo=389` (`id_equipo=35`) | ✅ Resuelto | — |
 
 ---
 
@@ -78,18 +82,18 @@
 
 > *Nota: Los 7 casos heredados de la bitácora previa sin timestamp exacto (`30/11`, `01/12` iniciales, `09/12` `00132` y `15/12` `311`) se contabilizan en cantidad y clasificación, pero no suman minutos en el acumulado de tiempos.*
 
-### 1. Distribución por Origen y Tipo de Resolución (Total: 46 casos)
+### 1. Distribución por Origen y Tipo de Resolución (Total: 50 casos)
 | Dimensión | Categoría | Cantidad | % |
 | :--- | :--- | :---: | :---: |
-| **Origen** | `Falla Software` | 34 | 73.9% |
-| **Origen** | `Datos / Operación` | 5 | 10.9% |
-| **Origen** | `Error Usuario` | 5 | 10.9% |
-| **Origen** | `Requerimiento` | 2 | 4.3% |
-| **Resolución** | `Modificación Software` | 17 | 37.0% |
-| **Resolución** | `Datafix` | 14 | 30.4% |
-| **Resolución** | `Mixta (Código + Datafix)` | 13 | 28.3% |
-| **Resolución** | `Soporte / Guía` | 2 | 4.3% |
+| **Origen** | `Falla Software` | 38 | 76.0% |
+| **Origen** | `Datos / Operación` | 5 | 10.0% |
+| **Origen** | `Error Usuario` | 5 | 10.0% |
+| **Origen** | `Requerimiento` | 2 | 4.0% |
+| **Resolución** | `Modificación Software` | 17 | 34.0% |
+| **Resolución** | `Datafix` | 17 | 34.0% |
+| **Resolución** | `Mixta (Código + Datafix)` | 14 | 28.0% |
+| **Resolución** | `Soporte / Guía` | 2 | 4.0% |
 
-### 2. Acumulado de Tiempos Medidos (39 casos con timestamp)
-* **Tiempo Efectivo Total:** **924 min** (**15.4 hrs**)
-* **Tiempo Total Transcurrido (Lead Time):** **1,411 min** (**23.5 hrs**)
+### 2. Acumulado de Tiempos Medidos (43 casos con timestamp)
+* **Tiempo Efectivo Total:** **1,001 min** (**16.7 hrs**)
+* **Tiempo Total Transcurrido (Lead Time):** **2,440 min** (**40.7 hrs**)
