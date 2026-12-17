@@ -75,6 +75,7 @@
 | `SUP-20261217-01` | 17/12 | `LDS-2612-00010` (`251`) — Frasal | PDF EDP mostraba `76.0` / `68.5 HRS FACTURABLES` pese a dejar "A FACTURAR" en `0` + auditoría matriz | `Falla Software` | `Datafix` | `SUP-20261216-02` | 09:24 | 11:10 | 33m | 33m | Fallback `\|\|` en `reportDiarioController` y `ITS #77` (`68.5h`) pisaban `0`; datafix `horas_facturables=0` en 9 reports y `horas_report=0` en `tits_jornada_detalle` (`ITS #77`) + matriz SSOT | ✅ Resuelto | [Matriz SSOT](file:///C:/Users/sgaja/.gemini/antigravity/brain/1ae3eb3e-3f81-46ab-94f7-1046008b23e7/matriz_reglas_modalidades_gsp.md) |
 | `SUP-20261217-02` | 17/12 | `GSP-2611-00088` (`161`, `EDP-161-01`) — Ingevec | EDP firmado `04/12` (`$6.985M`) mutó hoy a `Diario 7 × $110k = $770k` al reabrir PDF | `Falla Software` | `Datafix` | `SUP-20261216-02` | 11:55 | 12:10 | 15m | 15m | PDF no congelado (`id_doc_pdf_edp=null`, `detalles=[]`) recalculó `crm_v1` (`Diario` V1); datafix a `Horas Diarias Minimas` + `tedp_estado_pago_detalle` (`63.5h`) + abierto `Dev - 27` | ✅ Resuelto | — |
 | `SUP-20261217-03` | 17/12 | `GSP-2612-00177` (`320`) | Al cambiar grúa a `VCTR.81-9` y asignar relevo, al reingresar volvía a `TLXF.37-9` sin operador y OT PDF solo listaba 1 operador | `Falla Software` | `Mixta (Código + Datafix)` | `Nuevo` | 15:33 | 16:21 | 26m | 26m | `asignacionRecursosController.js` omitía `id_equipo=$9`; `proyectoModel.js` usaba mapa 1-a-1 en Sección 3 OT PDF; corregidos ambos en DEV/PROD + datafix `id_rel_equipo=389` | ✅ Resuelto | — |
+| `SUP-20261217-04` | 17/12 | `GSP-2611-00071` (`133`) + `BMQ-2612-00012`, `00098`, `00166` | Report (`#248`) y Excel horas operador asignaban al Rigger (`Cristóbal Becerra`) como operador en vez de `Víctor Márquez` | `Falla Software` | `Mixta (Código + Datafix)` | `Nuevo` | 17:25 | 17:35 | 10m | 10m | `reportDiarioController.js:1155` tenía `OR id_equipo=$2` anulando filtro de rol; corregido en DEV/PROD + datafix 6 reports (`#248,#676,#525,#533,#583,#673`) | ✅ Resuelto | — |
 
 ---
 
@@ -82,18 +83,18 @@
 
 > *Nota: Los 7 casos heredados de la bitácora previa sin timestamp exacto (`30/11`, `01/12` iniciales, `09/12` `00132` y `15/12` `311`) se contabilizan en cantidad y clasificación, pero no suman minutos en el acumulado de tiempos.*
 
-### 1. Distribución por Origen y Tipo de Resolución (Total: 50 casos)
+### 1. Distribución por Origen y Tipo de Resolución (Total: 51 casos)
 | Dimensión | Categoría | Cantidad | % |
 | :--- | :--- | :---: | :---: |
-| **Origen** | `Falla Software` | 38 | 76.0% |
-| **Origen** | `Datos / Operación` | 5 | 10.0% |
-| **Origen** | `Error Usuario` | 5 | 10.0% |
-| **Origen** | `Requerimiento` | 2 | 4.0% |
-| **Resolución** | `Modificación Software` | 17 | 34.0% |
-| **Resolución** | `Datafix` | 17 | 34.0% |
-| **Resolución** | `Mixta (Código + Datafix)` | 14 | 28.0% |
-| **Resolución** | `Soporte / Guía` | 2 | 4.0% |
+| **Origen** | `Falla Software` | 39 | 76.5% |
+| **Origen** | `Datos / Operación` | 5 | 9.8% |
+| **Origen** | `Error Usuario` | 5 | 9.8% |
+| **Origen** | `Requerimiento` | 2 | 3.9% |
+| **Resolución** | `Modificación Software` | 17 | 33.3% |
+| **Resolución** | `Datafix` | 17 | 33.3% |
+| **Resolución** | `Mixta (Código + Datafix)` | 15 | 29.4% |
+| **Resolución** | `Soporte / Guía` | 2 | 3.9% |
 
-### 2. Acumulado de Tiempos Medidos (43 casos con timestamp)
-* **Tiempo Efectivo Total:** **1,013 min** (**16.9 hrs**)
-* **Tiempo Total Transcurrido (Lead Time):** **2,452 min** (**40.9 hrs**)
+### 2. Acumulado de Tiempos Medidos (44 casos con timestamp)
+* **Tiempo Efectivo Total:** **1,023 min** (**17.1 hrs**)
+* **Tiempo Total Transcurrido (Lead Time):** **2,462 min** (**41.0 hrs**)

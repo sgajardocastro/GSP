@@ -831,8 +831,12 @@ async function sincronizarLiquidacionReportEnIts(dbClient, {
     }
   }
 
-  // Si el ITS ya tenía filas guardadas en tits_costo_operacional pero faltaba la fila del día, insertarla
-  if (allRows.length > 0 && opHoraRows.length === 0) {
+  // Si el ITS ya tenía filas guardadas en tits_costo_operacional pero faltaba la fila del día, insertarla (excepto si usa filas segmentadas del período REQ-1260)
+  const usaSegmentacionPeriodo = allRows.some(r =>
+    String(r.categoria || '').toUpperCase() === 'COSTO_HORA_OPERADOR' &&
+    String(r.concepto_detalle || '').includes('"tramo_operador"')
+  );
+  if (allRows.length > 0 && opHoraRows.length === 0 && !usaSegmentacionPeriodo) {
     const conceptoOpH = _buildConceptoCostoConAudit(
       `Liquidación Diaria Operador (${fechaStr})`,
       `Liquidación Diaria Operador (${fechaStr})`,
@@ -1148,8 +1152,9 @@ async function ejecutarRolloverJornadasProyecto(dbClient, id_proyecto) {
          WHERE id_proyecto = $1
            AND (id_equipo = $2 OR id_equipo IS NULL)
            AND COALESCE(estado_real, 'PROGRAMADO') NOT IN ('CANCELADO', 'REEMPLAZADO')
-           AND (UPPER(COALESCE(rol_asignado, '')) LIKE '%OPERADOR%' OR UPPER(COALESCE(rol_asignado, '')) LIKE '%CHOFER%' OR id_equipo = $2)
-         ORDER BY CASE WHEN id_equipo = $2 THEN 0 ELSE 1 END ASC, id_rel_persona DESC
+           AND (UPPER(COALESCE(rol_asignado, '')) LIKE '%OPERADOR%' OR UPPER(COALESCE(rol_asignado, '')) LIKE '%CHOFER%')
+           AND UPPER(COALESCE(rol_asignado, '')) NOT LIKE '%RIGGER%'
+         ORDER BY CASE WHEN id_equipo = $2 THEN 0 ELSE 1 END ASC, COALESCE(orden_turno, 1) ASC, id_rel_persona DESC
          LIMIT 1`,
         [id_proyecto, idEq]
       );
