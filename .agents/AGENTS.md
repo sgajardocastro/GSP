@@ -304,3 +304,14 @@
    Antes de explorar el repositorio o consultar el servidor ante un incidente de Producción, el agente DEBE leer [Soporte/BITACORA_PROD.md](file:///d:/SGajardo/Google%20Drive/Antigravity/Grúas%20San%20Pablo/Propuesta%20Gestión Operación Grúas/Soporte/BITACORA_PROD.md) para aprovechar el historial de causas raíz, IDs de entorno y soluciones ya aplicadas con mínimo consumo de tokens.
 2. **Actualización Obligatoria al Cerrar Cada Incidente:**  
    Al concluir y verificar cualquier caso de soporte en Producción, el agente DEBE agregar una fila compacta (1 línea) en la tabla de [Soporte/BITACORA_PROD.md](file:///d:/SGajardo/Google%20Drive/Antigravity/Grúas%20San%20Pablo/Propuesta%20Gestión Operación Grúas/Soporte/BITACORA_PROD.md) con fecha, OT/ID, síntoma, causa raíz, archivo/BD intervenida y estado.
+
+---
+
+## 📌 ARTÍCULO 14: Protocolo Seguro de `git commit` en Windows (`core.fsmonitor=false`)
+
+1. **Prohibido ejecutar `git commit` interactivo directo desde shells automatizadas en este workspace:**  
+   Este repositorio tiene `core.fsmonitor=true` en `.git/config`, lo que retiene handles/pipes en Windows y deja colgada la sesión indefinidamente al invocar `git commit`.
+2. **Procedimiento Obligatorio (< 2 segundos):**  
+   - Para `git add` / `git status`: pasar siempre `-c core.fsmonitor=false`.  
+   - Para crear el commit: usar Node `spawnSync` con `{ windowsHide: true, timeout: 4000 }` y `-c core.fsmonitor=false -c core.untrackedcache=false` ejecutando `git write-tree` $\rightarrow$ `git commit-tree` $\rightarrow$ `git update-ref refs/heads/<rama>`.
+
