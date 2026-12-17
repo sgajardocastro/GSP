@@ -42,10 +42,8 @@ class ProyectoModel {
       SELECT 
         p.*,
         CASE
-          WHEN p.id_proyecto_estado = 5 AND (
-            UPPER(COALESCE(its.estado_its, '')) = 'CONCLUIDO'
-            OR COALESCE((p.json_field->'ejecucion_v1'->'cierre_operativo'->>'cerrado')::boolean, false) = true
-          ) THEN 6
+          WHEN p.id_proyecto_estado = 5 AND COALESCE((p.json_field->'ejecucion_v1'->'cierre_operativo'->>'cerrado')::boolean, false) = true
+          THEN 6
           ELSE p.id_proyecto_estado
         END AS id_proyecto_estado,
         its.id_its,
@@ -4245,7 +4243,7 @@ ProyectoModel.prototype.reabrirOperacionProyecto = async function(id_proyecto, {
     await client.query('BEGIN');
 
     const proyRes = await client.query(
-      'SELECT id_proyecto, codi_proyecto, id_proyecto_estado, json_field FROM tpry_proyecto WHERE id_proyecto = $1 FOR UPDATE',
+      'SELECT id_proyecto, codi_proyecto, id_proyecto_estado, archivado_biblioteca, json_field FROM tpry_proyecto WHERE id_proyecto = $1 FOR UPDATE',
       [id_proyecto]
     );
     if (proyRes.rows.length === 0) {
@@ -4255,19 +4253,8 @@ ProyectoModel.prototype.reabrirOperacionProyecto = async function(id_proyecto, {
     }
     const proy = proyRes.rows[0];
 
-    const itsRes = await client.query(
-      'SELECT id_its, estado_its FROM tits_informe_termino WHERE id_proyecto = $1 ORDER BY id_its DESC LIMIT 1',
-      [id_proyecto]
-    );
-    if (itsRes.rows.length > 0 && String(itsRes.rows[0].estado_its || '').toUpperCase() === 'CONCLUIDO') {
-      const err = new Error('No se puede reabrir una OT con ITS CONCLUIDO');
-      err.statusCode = 409;
-      err.codigo = 'ITS_CONCLUIDO';
-      throw err;
-    }
-
-    if (Number(proy.id_proyecto_estado) !== 6) {
-      const err = new Error(`No es posible reabrir la operación: la OT se encuentra en estado ${proy.id_proyecto_estado} (debe estar en estado 6).`);
+    if (![6, 7].includes(Number(proy.id_proyecto_estado)) && proy.archivado_biblioteca !== true) {
+      const err = new Error(`No es posible reabrir la operación: la OT se encuentra en estado ${proy.id_proyecto_estado} (debe estar finalizada o archivada).`);
       err.statusCode = 409;
       err.codigo = 'ESTADO_NO_REABRILE';
       throw err;
@@ -4303,6 +4290,7 @@ ProyectoModel.prototype.reabrirOperacionProyecto = async function(id_proyecto, {
     const updRes = await client.query(`
       UPDATE tpry_proyecto
       SET id_proyecto_estado = 5,
+          archivado_biblioteca = false,
           json_field = $1::jsonb,
           fecha_modificacion = NOW()
       WHERE id_proyecto = $2

@@ -165,6 +165,80 @@
         </div>
       </header>
 
+      <!-- BANNER MULTI-CICLO, MODALIDAD Y RECÁLCULO ITS (REQ-1256) -->
+      <div class="bg-[#080d1c] border-b border-white/10 px-5 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+        <!-- Tira de Ciclos ITS -->
+        <div class="flex flex-wrap items-center gap-1.5">
+          <span class="text-[10px] font-mono uppercase tracking-wider text-slate-400 mr-1">Ciclos ITS:</span>
+          <button
+            v-for="c in itsCiclos"
+            :key="c.id_its"
+            type="button"
+            @click="seleccionarCicloIts(c.id_its)"
+            class="px-2.5 py-1 rounded-md border font-mono text-[11px] font-bold transition-all cursor-pointer flex items-center gap-1.5"
+            :class="Number(its.id_its) === Number(c.id_its)
+              ? 'bg-blue-600/30 border-blue-400 text-white shadow'
+              : 'bg-slate-900 border-white/10 text-slate-400 hover:text-white'"
+          >
+            <span>{{ c.folio_its }}</span>
+            <span class="text-[9px] px-1 py-0.2 rounded bg-black/40">
+              {{ c.estado_its === 'CONCLUIDO' ? '🔒' : '📝' }} {{ c.modalidad_cierre === 'DEFINITIVO' ? 'Def.' : (c.modalidad_cierre === 'MENSUAL' ? 'Mensual' : 'Parcial') }}
+            </span>
+          </button>
+          <button
+            v-if="!esModoRevisionEjecutiva && !itsAbiertoExiste && ['CONCLUIDO','APROBADO','RECIBIDO_CONTABILIDAD'].includes(String(its.estado_its || '').toUpperCase())"
+            type="button"
+            @click="abrirNuevoCicloIts"
+            :disabled="abriendoCiclo"
+            class="px-2.5 py-1 rounded-md bg-emerald-600/20 hover:bg-emerald-600/35 text-emerald-300 border border-emerald-500/40 font-mono text-[11px] font-bold transition-all cursor-pointer disabled:opacity-50"
+          >
+            {{ abriendoCiclo ? 'Abriendo...' : '+ Nuevo Ciclo ITS' }}
+          </button>
+        </div>
+
+        <!-- Selector Modalidad + Rango de Fechas + Botón Recalcular (Solo Borrador / En Corrección) -->
+        <div class="flex flex-wrap items-center gap-2">
+          <select
+            v-model="its.modalidad_cierre"
+            :disabled="esModoRevisionEjecutiva || readonly"
+            class="bg-slate-900 border border-white/15 rounded-md px-2 py-1 text-[11px] font-mono text-slate-200 disabled:opacity-60"
+            title="Tipo de corte ITS (ningún ITS cierra la OT automáticamente)"
+          >
+            <option value="PARCIAL">✂️ Corte Parcial (Por Fechas)</option>
+            <option value="MENSUAL">📅 Cierre Mensual (Continúa en Ejecución)</option>
+            <option value="PARCIAL_MENSUAL">🔄 Corte Parcial / Mensual</option>
+            <option value="DEFINITIVO">📑 ITS Definitivo (Técnico Final)</option>
+          </select>
+          <div class="flex items-center gap-1 text-[11px] font-mono text-slate-400">
+            <span>Desde:</span>
+            <input
+              type="date"
+              v-model="its.periodo_inicio"
+              :disabled="esModoRevisionEjecutiva || readonly"
+              class="bg-slate-900 border border-white/15 rounded px-1.5 py-0.5 text-[11px] text-slate-200 disabled:opacity-60"
+            />
+            <span>Hasta:</span>
+            <input
+              type="date"
+              v-model="its.periodo_fin"
+              :disabled="esModoRevisionEjecutiva || readonly"
+              class="bg-slate-900 border border-white/15 rounded px-1.5 py-0.5 text-[11px] text-slate-200 disabled:opacity-60"
+            />
+          </div>
+          <button
+            v-if="!esModoRevisionEjecutiva && !readonly && ['BORRADOR','EN_CORRECCION'].includes(String(its.estado_its || 'BORRADOR').toUpperCase()) && its.id_its"
+            type="button"
+            @click="recalcularItsBorrador"
+            :disabled="recalculando"
+            class="px-2.5 py-1 rounded-md bg-cyan-600/25 hover:bg-cyan-600/40 text-cyan-200 border border-cyan-500/40 font-mono text-[11px] font-bold transition-all cursor-pointer disabled:opacity-50 flex items-center gap-1"
+            title="Incorporar automáticamente nuevos Reports del período sin duplicar jornadas cerradas"
+          >
+            <span>🔄</span>
+            <span>{{ recalculando ? 'Recalculando...' : 'Recalcular / Incorporar Reports' }}</span>
+          </button>
+        </div>
+      </div>
+
       <!-- BANNER READONLY EN KANBAN (Spec 57 / REQ-023) -->
       <div v-if="readonly" class="bg-blue-950/40 border-b border-blue-500/30 px-5 py-2.5 flex items-center justify-between gap-3 text-xs">
         <div class="flex items-center gap-2 text-blue-300 font-mono font-bold">
@@ -2299,8 +2373,18 @@ const emit = defineEmits(['close', 'actualizado', 'avanzar-edp']);
 // Estados reactivos
 const cargando = ref(false);
 const guardando = ref(false);
+const recalculando = ref(false);
+const abriendoCiclo = ref(false);
+const itsCiclos = ref([]);
+const idItsSeleccionado = ref(null);
 const alertaGuardadoExito = ref('');
 const modoAjusteIngresos = ref(false);
+
+const itsAbiertoExiste = computed(() =>
+  (itsCiclos.value || []).some(c =>
+    ['BORRADOR', 'EN_CORRECCION', 'EN_REVISION_OPERACIONES', 'EN_REVISION_CONTABILIDAD'].includes(String(c.estado_its || '').toUpperCase())
+  )
+);
 
 const onSubtotalFilaManual = (j) => {
   j.subtotal_manual = true;
@@ -2357,7 +2441,11 @@ const its = ref({
   plantilla_tipo: 'URBANO',
   observaciones: '',
   categorias_sin_costo: {},
-  estado_its: 'BORRADOR'
+  estado_its: 'BORRADOR',
+  modalidad_cierre: 'PARCIAL_MENSUAL',
+  ciclo_correlativo: 1,
+  periodo_inicio: '',
+  periodo_fin: ''
 });
 
 const jornadas = ref([]);
@@ -2742,13 +2830,15 @@ const urlPdfOficial = computed(() => {
   if (!id) return '#';
   const isProd = typeof window !== 'undefined' && window.location.pathname.startsWith('/lg-gsp-prod');
   const base = (api.defaults.baseURL || (isProd ? 'https://servidor.leanglobal.cl/lg-gsp-prod/api' : 'https://servidor.leanglobal.cl/lg-gsp-dev/api')).replace(/\/$/, '');
-  return `${base}/operaciones/its/preview-pdf/${id}`;
+  const qIts = its.value?.id_its ? `?id_its=${its.value.id_its}` : '';
+  return `${base}/operaciones/its/preview-pdf/${id}${qIts}`;
 });
 
 const urlPdfPreviewIframe = computed(() => {
   const id = resolvedIdProyecto.value;
   if (!id) return null;
-  return `${urlPdfOficial.value}?t=${pdfPreviewTimestamp.value}#navpanes=0&view=FitH`;
+  const sep = urlPdfOficial.value.includes('?') ? '&' : '?';
+  return `${urlPdfOficial.value}${sep}t=${pdfPreviewTimestamp.value}#navpanes=0&view=FitH`;
 });
 
 // Modo de Revisión Ejecutiva (SPEC-116 / REQ-1127 / SPEC-122 / REQ-1136): Jefaturas y Contabilidad
@@ -2885,15 +2975,26 @@ const normalizarFolioReportIts = (j, idx = 0) => {
   return num || (j?.id_reporte_avance ? `REP-${ot}-D${dia}` : '');
 };
 
-const cargarITS = async () => {
+const cargarITS = async (idItsTarget = null) => {
   const id = resolvedIdProyecto.value;
   if (!id) return;
   try {
     cargando.value = true;
-    const res = await api.get(`/operaciones/its/${id}`);
+    const idTarget = idItsTarget || idItsSeleccionado.value;
+    const qs = idTarget ? `?id_its=${idTarget}` : '';
+    const res = await api.get(`/operaciones/its/${id}${qs}`);
     if (res.data && res.data.success) {
       proyecto.value = res.data.data.proyecto || {};
-      its.value = { ...its.value, ...res.data.data.its };
+      itsCiclos.value = res.data.data.its_ciclos || [];
+      const itsLoaded = res.data.data.its || {};
+      its.value = {
+        ...its.value,
+        ...itsLoaded,
+        modalidad_cierre: itsLoaded.modalidad_cierre || 'PARCIAL_MENSUAL',
+        periodo_inicio: itsLoaded.periodo_inicio ? String(itsLoaded.periodo_inicio).slice(0, 10) : '',
+        periodo_fin: itsLoaded.periodo_fin ? String(itsLoaded.periodo_fin).slice(0, 10) : ''
+      };
+      idItsSeleccionado.value = its.value.id_its || null;
       resumenFinancieroCanonica.value = res.data.data.resumen_financiero || null;
       const metaEdicionLibreLoad = res.data.data.its?.categorias_sin_costo?.edicion_libre_v1;
       const jornadasMetaLoad = metaEdicionLibreLoad?.jornadas_meta || {};
@@ -3330,11 +3431,64 @@ const guardarYPasarEDP = async () => {
   emit('avanzar-edp');
 };
 
+const seleccionarCicloIts = async (idIts) => {
+  idItsSeleccionado.value = Number(idIts);
+  await cargarITS(Number(idIts));
+  await cargarFlujo();
+  pdfPreviewTimestamp.value = Date.now();
+};
+
+const abrirNuevoCicloIts = async () => {
+  const id = resolvedIdProyecto.value;
+  if (!id) return;
+  try {
+    abriendoCiclo.value = true;
+    const res = await api.post(`/operaciones/its/${id}/nuevo-ciclo`, {
+      modalidad_cierre: 'PARCIAL_MENSUAL'
+    });
+    if (res.data?.success && res.data?.data?.id_its) {
+      idItsSeleccionado.value = Number(res.data.data.id_its);
+      await cargarITS(idItsSeleccionado.value);
+      await cargarFlujo();
+      emit('actualizado', { estado_its: 'BORRADOR' });
+    }
+  } catch (err) {
+    alert(err.response?.data?.message || err.message || 'No se pudo abrir un nuevo ciclo ITS.');
+  } finally {
+    abriendoCiclo.value = false;
+  }
+};
+
+const recalcularItsBorrador = async () => {
+  const id = resolvedIdProyecto.value;
+  if (!id || !its.value?.id_its) return;
+  try {
+    recalculando.value = true;
+    const res = await api.post(`/operaciones/its/${id}/recalcular`, {
+      id_its: its.value.id_its,
+      modalidad_cierre: its.value.modalidad_cierre || 'PARCIAL_MENSUAL',
+      periodo_inicio: its.value.periodo_inicio || null,
+      periodo_fin: its.value.periodo_fin || null
+    });
+    if (res.data?.success) {
+      await cargarITS(its.value.id_its);
+      alertaGuardadoExito.value = res.data.message || 'Reports incorporados correctamente';
+      setTimeout(() => { alertaGuardadoExito.value = ''; }, 4500);
+      emit('actualizado', { estado_its: its.value.estado_its });
+    }
+  } catch (err) {
+    alert(err.response?.data?.message || err.message || 'Error al recalcular ITS.');
+  } finally {
+    recalculando.value = false;
+  }
+};
+
 const cargarFlujo = async () => {
   const id = resolvedIdProyecto.value;
   if (!id) return;
   try {
-    const res = await api.get(`/operaciones/its/flujo/${id}?id_user=${usuarioActual.value?.id_user || 1}`);
+    const qIts = its.value?.id_its ? `&id_its=${its.value.id_its}` : '';
+    const res = await api.get(`/operaciones/its/flujo/${id}?id_user=${usuarioActual.value?.id_user || 1}${qIts}`);
     if (res.data && res.data.success && res.data.data) {
       if (Array.isArray(res.data.data.pasos) && res.data.data.pasos.length > 0) {
         flujoData.value = {

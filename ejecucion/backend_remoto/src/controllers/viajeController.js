@@ -366,8 +366,13 @@ const viajeController = {
       idReporteFlete = repCheck.rows[0].id_reporte_avance;
     }
 
-    // 9.3 Sincronizar en Liquidación ITS (tits_jornada_detalle) si ya existe
-    const itsRes = await db.query('SELECT id_its FROM tits_cabecera WHERE id_proyecto = $1 LIMIT 1', [idPry]);
+    // 9.3 Sincronizar en Liquidación ITS (tits_jornada_detalle) si existe un ciclo ITS editable
+    const itsRes = await db.query(`
+      SELECT id_its FROM tits_informe_termino
+      WHERE id_proyecto = $1
+        AND UPPER(COALESCE(estado_its, 'BORRADOR')) IN ('BORRADOR', 'EN_CORRECCION')
+      ORDER BY id_its DESC LIMIT 1
+    `, [idPry]);
     if (itsRes.rows.length > 0) {
       const idIts = itsRes.rows[0].id_its;
       const jorCheck = await db.query(

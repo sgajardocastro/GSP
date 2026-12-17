@@ -1359,13 +1359,55 @@ const itsController = {
         }
       });
 
-      // 1.3 Buscar si ya existe cabecera de ITS relacional
-      const itsRes = await pool.query(`
-        SELECT * FROM tits_informe_termino
-        WHERE id_proyecto = $1
-        ORDER BY id_its DESC
-        LIMIT 1;
-      `, [id_proyecto]);
+      // 1.3 Buscar si ya existe cabecera de ITS relacional (multi-ciclo REQ-1256)
+      const idItsQuery = req.query?.id_its ? Number(req.query.id_its) : null;
+      let itsCiclosList = [];
+      try {
+        const ciclosRes = await pool.query(`
+          SELECT id_its, folio_its, version, estado_its,
+                 COALESCE(modalidad_cierre, 'PARCIAL_MENSUAL') AS modalidad_cierre,
+                 COALESCE(ciclo_correlativo, 1) AS ciclo_correlativo,
+                 to_char(periodo_inicio, 'YYYY-MM-DD') AS periodo_inicio,
+                 to_char(periodo_fin, 'YYYY-MM-DD') AS periodo_fin,
+                 COALESCE(es_consolidado_mensual, false) AS es_consolidado_mensual,
+                 total_ingresos_facturables, total_costos_operacionales
+          FROM tits_informe_termino
+          WHERE id_proyecto = $1
+          ORDER BY COALESCE(ciclo_correlativo, 1) ASC, id_its ASC;
+        `, [id_proyecto]);
+        itsCiclosList = ciclosRes.rows || [];
+      } catch (_) {
+        const ciclosFallback = await pool.query(`
+          SELECT id_its, folio_its, version, estado_its,
+                 total_ingresos_facturables, total_costos_operacionales
+          FROM tits_informe_termino
+          WHERE id_proyecto = $1
+          ORDER BY id_its ASC;
+        `, [id_proyecto]);
+        itsCiclosList = (ciclosFallback.rows || []).map((c, idx) => ({
+          ...c,
+          modalidad_cierre: 'PARCIAL_MENSUAL',
+          ciclo_correlativo: idx + 1,
+          periodo_inicio: null,
+          periodo_fin: null,
+          es_consolidado_mensual: false
+        }));
+      }
+
+      const itsRes = idItsQuery
+        ? await pool.query(`
+            SELECT * FROM tits_informe_termino
+            WHERE id_proyecto = $1 AND id_its = $2
+            LIMIT 1;
+          `, [id_proyecto, idItsQuery])
+        : await pool.query(`
+            SELECT * FROM tits_informe_termino
+            WHERE id_proyecto = $1
+            ORDER BY
+              CASE WHEN UPPER(COALESCE(estado_its, '')) IN ('BORRADOR', 'EN_CORRECCION', 'EN_REVISION_OPERACIONES', 'EN_REVISION_CONTABILIDAD') THEN 0 ELSE 1 END ASC,
+              id_its DESC
+            LIMIT 1;
+          `, [id_proyecto]);
 
       let its = null;
       let jornadas = [];
@@ -3055,6 +3097,7 @@ const itsController = {
         data: {
           proyecto,
           its,
+          its_ciclos: itsCiclosList,
           jornadas,
           costos,
           crm_pensiones: crmPensionesProyecto,
@@ -3088,12 +3131,13 @@ const itsController = {
 
       await client.query('BEGIN');
 
-      // 2.1 Upsert en tits_informe_termino
-      let idIts = cabecera.id_its;
+      // 2.1 Upsert en tits_informe_termino (multi-ciclo REQ-1256)
+      let idIts = cabecera.id_its ? Number(cabecera.id_its) : null;
       if (!idIts) {
         const existCheck = await client.query(`
           SELECT id_its FROM tits_informe_termino 
-          WHERE id_proyecto = $1 OR (folio_its = $2 AND folio_its IS NOT NULL AND folio_its != '')
+          WHERE (id_proyecto = $1 AND UPPER(COALESCE(estado_its, 'BORRADOR')) IN ('BORRADOR', 'EN_CORRECCION'))
+             OR (folio_its = $2 AND folio_its IS NOT NULL AND folio_its != '')
           ORDER BY id_its DESC LIMIT 1
         `, [id_proyecto, cabecera.folio_its || '']);
         if (existCheck.rows.length > 0) {
@@ -3134,6 +3178,14 @@ const itsController = {
         });
       }
 
+      const modRaw = String(cabecera.modalidad_cierre || 'PARCIAL_MENSUAL').toUpperCase();
+      const modalidadCierreNorm = ['PARCIAL', 'MENSUAL', 'PARCIAL_MENSUAL', 'DEFINITIVO'].includes(modRaw)
+        ? modRaw
+        : 'PARCIAL_MENSUAL';
+      const periodoIniNorm = cabecera.periodo_inicio ? String(cabecera.periodo_inicio).slice(0, 10) : null;
+      const periodoFinNorm = cabecera.periodo_fin ? String(cabecera.periodo_fin).slice(0, 10) : null;
+      const esConsolidadoMensual = Boolean(cabecera.es_consolidado_mensual || modalidadCierreNorm === 'MENSUAL');
+
       if (idIts) {
         const curItsStateRes = await client.query(
           'SELECT estado_its FROM tits_informe_termino WHERE id_its = $1 FOR UPDATE',
@@ -3149,41 +3201,70 @@ const itsController = {
           });
         }
 
-        await client.query(`
-          UPDATE tits_informe_termino SET
-            tipo_contexto = $1,
-            horas_minimas_pactadas = $2,
-            valor_hora_pactado = $3,
-            valor_flete_pactado = $4,
-            total_horas_report = $5,
-            total_ingresos_horas = $6,
-            total_ingresos_fletes = $7,
-            total_ingresos_facturables = $8,
-            total_costos_operacionales = $9,
-            utilidad_bruta = $10,
-            margen_porcentaje = $11,
-            plantilla_tipo = $12,
-            observaciones = $13,
-            categorias_sin_costo = $14,
-            fecha_actualizacion = CURRENT_TIMESTAMP
-          WHERE id_its = $15;
-        `, [
-          cabecera.tipo_contexto || 'URBANO',
-          cabecera.horas_minimas_pactadas || 0,
-          cabecera.valor_hora_pactado || 0,
-          cabecera.valor_flete_pactado || 0,
-          cabecera.total_horas_report || 0,
-          cabecera.total_ingresos_horas || 0,
-          cabecera.total_ingresos_fletes || 0,
-          cabecera.total_ingresos_facturables || 0,
-          cabecera.total_costos_operacionales || 0,
-          cabecera.utilidad_bruta || 0,
-          cabecera.margen_porcentaje || 0,
-          cabecera.plantilla_tipo || 'URBANO',
-          cabecera.observaciones || '',
-          JSON.stringify(categoriasSinCostoObj),
-          idIts
-        ]);
+        await client.query('SAVEPOINT sp_upd_its_meta');
+        try {
+          await client.query(`
+            UPDATE tits_informe_termino SET
+              tipo_contexto = $1,
+              horas_minimas_pactadas = $2,
+              valor_hora_pactado = $3,
+              valor_flete_pactado = $4,
+              total_horas_report = $5,
+              total_ingresos_horas = $6,
+              total_ingresos_fletes = $7,
+              total_ingresos_facturables = $8,
+              total_costos_operacionales = $9,
+              utilidad_bruta = $10,
+              margen_porcentaje = $11,
+              plantilla_tipo = $12,
+              observaciones = $13,
+              categorias_sin_costo = $14,
+              modalidad_cierre = $15,
+              periodo_inicio = $16::date,
+              periodo_fin = $17::date,
+              es_consolidado_mensual = $18,
+              fecha_actualizacion = CURRENT_TIMESTAMP
+            WHERE id_its = $19;
+          `, [
+            cabecera.tipo_contexto || 'URBANO',
+            cabecera.horas_minimas_pactadas || 0,
+            cabecera.valor_hora_pactado || 0,
+            cabecera.valor_flete_pactado || 0,
+            cabecera.total_horas_report || 0,
+            cabecera.total_ingresos_horas || 0,
+            cabecera.total_ingresos_fletes || 0,
+            cabecera.total_ingresos_facturables || 0,
+            cabecera.total_costos_operacionales || 0,
+            cabecera.utilidad_bruta || 0,
+            cabecera.margen_porcentaje || 0,
+            cabecera.plantilla_tipo || 'URBANO',
+            cabecera.observaciones || '',
+            JSON.stringify(categoriasSinCostoObj),
+            modalidadCierreNorm,
+            periodoIniNorm,
+            periodoFinNorm,
+            esConsolidadoMensual,
+            idIts
+          ]);
+          await client.query('RELEASE SAVEPOINT sp_upd_its_meta');
+        } catch (eMeta) {
+          await client.query('ROLLBACK TO SAVEPOINT sp_upd_its_meta');
+          await client.query(`
+            UPDATE tits_informe_termino SET
+              tipo_contexto = $1, horas_minimas_pactadas = $2, valor_hora_pactado = $3, valor_flete_pactado = $4,
+              total_horas_report = $5, total_ingresos_horas = $6, total_ingresos_fletes = $7,
+              total_ingresos_facturables = $8, total_costos_operacionales = $9, utilidad_bruta = $10,
+              margen_porcentaje = $11, plantilla_tipo = $12, observaciones = $13, categorias_sin_costo = $14,
+              fecha_actualizacion = CURRENT_TIMESTAMP
+            WHERE id_its = $15;
+          `, [
+            cabecera.tipo_contexto || 'URBANO', cabecera.horas_minimas_pactadas || 0, cabecera.valor_hora_pactado || 0,
+            cabecera.valor_flete_pactado || 0, cabecera.total_horas_report || 0, cabecera.total_ingresos_horas || 0,
+            cabecera.total_ingresos_fletes || 0, cabecera.total_ingresos_facturables || 0, cabecera.total_costos_operacionales || 0,
+            cabecera.utilidad_bruta || 0, cabecera.margen_porcentaje || 0, cabecera.plantilla_tipo || 'URBANO',
+            cabecera.observaciones || '', JSON.stringify(categoriasSinCostoObj), idIts
+          ]);
+        }
       } else {
         const insRes = await client.query(`
           INSERT INTO tits_informe_termino (
@@ -4700,12 +4781,22 @@ const itsController = {
         return res.status(400).json({ success: false, message: 'id_proyecto es requerido' });
       }
 
-      const itsRes = await pool.query(`
-        SELECT id_its, folio_its, id_flow, estado_its, id_user_elaborado, id_user_aprobado, id_user_recibido
-        FROM tits_informe_termino
-        WHERE id_proyecto = $1
-        ORDER BY id_its DESC LIMIT 1;
-      `, [id_proyecto]);
+      const id_its_query = req.query.id_its ? Number(req.query.id_its) : null;
+      const itsRes = id_its_query
+        ? await pool.query(`
+            SELECT id_its, folio_its, id_flow, estado_its, id_user_elaborado, id_user_aprobado, id_user_recibido
+            FROM tits_informe_termino
+            WHERE id_proyecto = $1 AND id_its = $2 LIMIT 1;
+          `, [id_proyecto, id_its_query])
+        : await pool.query(`
+            SELECT id_its, folio_its, id_flow, estado_its, id_user_elaborado, id_user_aprobado, id_user_recibido
+            FROM tits_informe_termino
+            WHERE id_proyecto = $1
+            ORDER BY
+              CASE WHEN UPPER(COALESCE(estado_its, '')) IN ('BORRADOR', 'EN_CORRECCION', 'EN_REVISION_OPERACIONES', 'EN_REVISION_CONTABILIDAD') THEN 0 ELSE 1 END ASC,
+              id_its DESC
+            LIMIT 1;
+          `, [id_proyecto]);
 
       const its = itsRes.rows[0] || null;
       let idFlow = its?.id_flow || null;
@@ -4909,7 +5000,14 @@ const itsController = {
       const pass_fes = req.body.pass_hash_fes || req.body.pass_fes;
 
       if (!id_its && id_proyecto) {
-        const findIts = await client.query('SELECT id_its FROM tits_informe_termino WHERE id_proyecto = $1 ORDER BY id_its DESC LIMIT 1', [id_proyecto]);
+        const findIts = await client.query(`
+          SELECT id_its FROM tits_informe_termino
+          WHERE id_proyecto = $1
+          ORDER BY
+            CASE WHEN UPPER(COALESCE(estado_its, '')) IN ('BORRADOR', 'EN_CORRECCION', 'EN_REVISION_OPERACIONES', 'EN_REVISION_CONTABILIDAD') THEN 0 ELSE 1 END ASC,
+            id_its DESC
+          LIMIT 1
+        `, [id_proyecto]);
         if (findIts.rows.length > 0) id_its = findIts.rows[0].id_its;
       }
 
@@ -5231,10 +5329,11 @@ const itsController = {
             WHERE id_its = $4;
           `, [nuevoEstadoIts, id_user, codigoValidacionFmt, id_its]);
 
-          // Sincronizar estado en tpry_proyecto: Asegurar que pase a id_proyecto_estado >= 6 y guardar snapshot its_v1 concluido
+          // REQ-1256 (Opción B - Cero cierres autónomos): Ningún ITS cierra operativamente la OT (5 -> 6) ni cierra viajes.
+          // El cierre operativo lo ejecuta exclusivamente Control de Gestión (Yiara) / Admin con el botón verde.
+          const modalidadIts = String(its.modalidad_cierre || 'PARCIAL_MENSUAL').toUpperCase();
           await client.query(`
             UPDATE tpry_proyecto SET
-              id_proyecto_estado = GREATEST(id_proyecto_estado, 6),
               json_field = jsonb_set(
                 jsonb_set(
                   COALESCE(json_field, '{}'::jsonb),
@@ -5246,23 +5345,60 @@ const itsController = {
               )
             WHERE id_proyecto = $3;
           `, [
-            JSON.stringify({ id_its, folio_its: its.folio_its, estado: nuevoEstadoIts, concluido: true, fecha_recibido_contabilidad: new Date().toISOString() }),
+            JSON.stringify({
+              id_its,
+              folio_its: its.folio_its,
+              estado: nuevoEstadoIts,
+              modalidad_cierre: modalidadIts,
+              concluido: true,
+              fecha_recibido_contabilidad: new Date().toISOString()
+            }),
             nuevoEstadoIts,
             id_proyecto
           ]);
 
-          // REQ-1201: Cerrar automáticamente cualquier viaje pendiente (ASIGNADO / EN_RUTA) al concluir ITS
-          await client.query('SAVEPOINT sp_cierre_viajes_its');
-          try {
-            await viajeModel.cerrarViajesPendientesPorProyecto(id_proyecto, {
-              id_user_cierre: id_user,
-              motivo: 'CIERRE_AUTOMATICO_FIRMA_ITS',
-              dbClient: client
-            });
-            await client.query('RELEASE SAVEPOINT sp_cierre_viajes_its');
-          } catch (eViajes) {
-            await client.query('ROLLBACK TO SAVEPOINT sp_cierre_viajes_its').catch(() => {});
-            console.warn('[ITS] Advertencia cerrando viajes pendientes al concluir ITS:', eViajes.message);
+          // Si el ITS concluido es PARCIAL / MENSUAL / PARCIAL_MENSUAL, abrir automáticamente el siguiente ciclo en BORRADOR (-002, -003...)
+          if (modalidadIts !== 'DEFINITIVO') {
+            await client.query('SAVEPOINT sp_next_ciclo_its');
+            try {
+              const openCheck = await client.query(`
+                SELECT id_its FROM tits_informe_termino
+                WHERE id_proyecto = $1
+                  AND UPPER(COALESCE(estado_its, '')) IN ('BORRADOR', 'EN_CORRECCION', 'EN_REVISION_OPERACIONES', 'EN_REVISION_CONTABILIDAD')
+                LIMIT 1
+              `, [id_proyecto]);
+              if (openCheck.rows.length === 0) {
+                const [cntRes, proyCodRes] = await Promise.all([
+                  client.query(`SELECT COUNT(*)::int AS total FROM tits_informe_termino WHERE id_proyecto = $1`, [id_proyecto]),
+                  client.query(`SELECT codi_proyecto FROM tpry_proyecto WHERE id_proyecto = $1`, [id_proyecto])
+                ]);
+                const nextNum = Number(cntRes.rows[0]?.total || 1) + 1;
+                const codOt = proyCodRes.rows[0]?.codi_proyecto || id_proyecto;
+                const nextFolio = `ITS-${codOt}-${String(nextNum).padStart(3, '0')}`;
+                await client.query(`
+                  INSERT INTO tits_informe_termino (
+                    id_proyecto, folio_its, version, tipo_contexto,
+                    horas_minimas_pactadas, valor_hora_pactado, valor_flete_pactado,
+                    plantilla_tipo, estado_its, modalidad_cierre, ciclo_correlativo
+                  ) VALUES (
+                    $1, $2, 1, $3, $4, $5, $6, $7, 'BORRADOR', 'PARCIAL_MENSUAL', $8
+                  );
+                `, [
+                  id_proyecto,
+                  nextFolio,
+                  its.tipo_contexto || 'URBANO',
+                  its.horas_minimas_pactadas || 8,
+                  its.valor_hora_pactado || 0,
+                  its.valor_flete_pactado || 0,
+                  its.plantilla_tipo || 'URBANO',
+                  nextNum
+                ]);
+              }
+              await client.query('RELEASE SAVEPOINT sp_next_ciclo_its');
+            } catch (eNext) {
+              await client.query('ROLLBACK TO SAVEPOINT sp_next_ciclo_its').catch(() => {});
+              console.warn('[ITS] Aviso creando siguiente ciclo ITS en borrador:', eNext.message);
+            }
           }
 
           // Notificar únicamente a los 4 roles canónicos definidos:
@@ -6004,6 +6140,265 @@ const itsController = {
         message: 'Error interno al reversar el ITS',
         error: error.message
       });
+    } finally {
+      client.release();
+    }
+  },
+
+  // 6. Abrir manualmente un nuevo ciclo ITS en BORRADOR (REQ-1256)
+  async abrirNuevoCicloIts(req, res) {
+    const client = await pool.connect();
+    try {
+      const idProyecto = Number(req.params.id_proyecto || req.body?.id_proyecto);
+      if (!idProyecto) {
+        return res.status(400).json({ success: false, message: 'id_proyecto es requerido' });
+      }
+      await client.query('BEGIN');
+      const openRes = await client.query(`
+        SELECT id_its, folio_its, estado_its
+        FROM tits_informe_termino
+        WHERE id_proyecto = $1
+          AND UPPER(COALESCE(estado_its, '')) IN ('BORRADOR', 'EN_CORRECCION', 'EN_REVISION_OPERACIONES', 'EN_REVISION_CONTABILIDAD')
+        ORDER BY id_its DESC LIMIT 1
+      `, [idProyecto]);
+      if (openRes.rows.length > 0) {
+        await client.query('COMMIT');
+        return res.status(200).json({
+          success: true,
+          reutilizado: true,
+          data: openRes.rows[0],
+          message: `Ya existe un ciclo ITS abierto (${openRes.rows[0].folio_its}).`
+        });
+      }
+
+      const [cntRes, prevRes, proyRes] = await Promise.all([
+        client.query(`SELECT COUNT(*)::int AS total FROM tits_informe_termino WHERE id_proyecto = $1`, [idProyecto]),
+        client.query(`SELECT * FROM tits_informe_termino WHERE id_proyecto = $1 ORDER BY id_its DESC LIMIT 1`, [idProyecto]),
+        client.query(`SELECT codi_proyecto FROM tpry_proyecto WHERE id_proyecto = $1`, [idProyecto])
+      ]);
+      const nextNum = Number(cntRes.rows[0]?.total || 0) + 1;
+      const prev = prevRes.rows[0] || {};
+      const codOt = proyRes.rows[0]?.codi_proyecto || idProyecto;
+      const nextFolio = `ITS-${codOt}-${String(nextNum).padStart(3, '0')}`;
+      const modReq = String(req.body?.modalidad_cierre || 'PARCIAL_MENSUAL').toUpperCase();
+      const modClean = ['PARCIAL', 'MENSUAL', 'PARCIAL_MENSUAL', 'DEFINITIVO'].includes(modReq) ? modReq : 'PARCIAL_MENSUAL';
+
+      let insRes;
+      await client.query('SAVEPOINT sp_ins_nuevo_ciclo');
+      try {
+        insRes = await client.query(`
+          INSERT INTO tits_informe_termino (
+            id_proyecto, folio_its, version, tipo_contexto,
+            horas_minimas_pactadas, valor_hora_pactado, valor_flete_pactado,
+            plantilla_tipo, estado_its, modalidad_cierre, ciclo_correlativo,
+            periodo_inicio, periodo_fin, es_consolidado_mensual
+          ) VALUES (
+            $1, $2, 1, $3, $4, $5, $6, $7, 'BORRADOR', $8, $9, $10::date, $11::date, $12
+          )
+          RETURNING *;
+        `, [
+          idProyecto,
+          nextFolio,
+          prev.tipo_contexto || 'URBANO',
+          prev.horas_minimas_pactadas || 8,
+          prev.valor_hora_pactado || 0,
+          prev.valor_flete_pactado || 0,
+          prev.plantilla_tipo || 'URBANO',
+          modClean,
+          nextNum,
+          req.body?.periodo_inicio ? String(req.body.periodo_inicio).slice(0, 10) : null,
+          req.body?.periodo_fin ? String(req.body.periodo_fin).slice(0, 10) : null,
+          modClean === 'MENSUAL'
+        ]);
+        await client.query('RELEASE SAVEPOINT sp_ins_nuevo_ciclo');
+      } catch (_) {
+        await client.query('ROLLBACK TO SAVEPOINT sp_ins_nuevo_ciclo');
+        insRes = await client.query(`
+          INSERT INTO tits_informe_termino (
+            id_proyecto, folio_its, version, tipo_contexto,
+            horas_minimas_pactadas, valor_hora_pactado, valor_flete_pactado,
+            plantilla_tipo, estado_its
+          ) VALUES (
+            $1, $2, 1, $3, $4, $5, $6, $7, 'BORRADOR'
+          )
+          RETURNING *;
+        `, [
+          idProyecto,
+          nextFolio,
+          prev.tipo_contexto || 'URBANO',
+          prev.horas_minimas_pactadas || 8,
+          prev.valor_hora_pactado || 0,
+          prev.valor_flete_pactado || 0,
+          prev.plantilla_tipo || 'URBANO'
+        ]);
+      }
+
+      await client.query('COMMIT');
+      return res.status(201).json({
+        success: true,
+        reutilizado: false,
+        data: insRes.rows[0],
+        message: `Nuevo ciclo ${nextFolio} abierto en Borrador.`
+      });
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => {});
+      console.error('[ITS] Error abriendo nuevo ciclo:', error);
+      return res.status(500).json({ success: false, message: 'Error abriendo nuevo ciclo ITS', error: error.message });
+    } finally {
+      client.release();
+    }
+  },
+
+  // 7. Recalcular e incorporar nuevos Reports en ITS Borrador / En Corrección (REQ-1256)
+  async recalcularItsBorrador(req, res) {
+    const client = await pool.connect();
+    try {
+      const idProyecto = Number(req.params.id_proyecto || req.body?.id_proyecto);
+      if (!idProyecto) {
+        return res.status(400).json({ success: false, message: 'id_proyecto es requerido' });
+      }
+      await client.query('BEGIN');
+
+      const idItsReq = req.body?.id_its ? Number(req.body.id_its) : null;
+      const itsRes = idItsReq
+        ? await client.query(`SELECT * FROM tits_informe_termino WHERE id_proyecto = $1 AND id_its = $2 FOR UPDATE`, [idProyecto, idItsReq])
+        : await client.query(`
+            SELECT * FROM tits_informe_termino
+            WHERE id_proyecto = $1
+            ORDER BY CASE WHEN UPPER(COALESCE(estado_its,'')) IN ('BORRADOR','EN_CORRECCION') THEN 0 ELSE 1 END ASC, id_its DESC
+            LIMIT 1 FOR UPDATE
+          `, [idProyecto]);
+
+      if (itsRes.rows.length === 0) {
+        await client.query('ROLLBACK');
+        return res.status(404).json({ success: false, message: 'No existe un ITS para recalcular en esta OT.' });
+      }
+
+      const its = itsRes.rows[0];
+      const estUpper = String(its.estado_its || 'BORRADOR').toUpperCase();
+      if (!['BORRADOR', 'EN_CORRECCION'].includes(estUpper)) {
+        await client.query('ROLLBACK');
+        return res.status(409).json({
+          success: false,
+          codigo: 'ITS_INMUTABLE_NO_RECALCULABLE',
+          message: `El ITS ${its.folio_its} está en estado ${estUpper} y es inmutable. Solo se pueden recalcular borradores o ITS en corrección.`
+        });
+      }
+
+      const modRaw = String(req.body?.modalidad_cierre || its.modalidad_cierre || 'PARCIAL_MENSUAL').toUpperCase();
+      const modClean = ['PARCIAL', 'MENSUAL', 'PARCIAL_MENSUAL', 'DEFINITIVO'].includes(modRaw) ? modRaw : 'PARCIAL_MENSUAL';
+      const pIni = req.body?.periodo_inicio ? String(req.body.periodo_inicio).slice(0, 10) : (its.periodo_inicio ? new Date(its.periodo_inicio).toISOString().slice(0, 10) : null);
+      const pFin = req.body?.periodo_fin ? String(req.body.periodo_fin).slice(0, 10) : (its.periodo_fin ? new Date(its.periodo_fin).toISOString().slice(0, 10) : null);
+
+      // Reports ya presentes en ESTE ITS
+      const existingDetRes = await client.query(
+        `SELECT id_reporte_avance, orden FROM tits_jornada_detalle WHERE id_its = $1`,
+        [its.id_its]
+      );
+      const yaEnEsteIts = new Set(existingDetRes.rows.map(r => Number(r.id_reporte_avance)).filter(Boolean));
+      let nextOrden = existingDetRes.rows.reduce((mx, r) => Math.max(mx, Number(r.orden || 0)), 0) + 1;
+
+      // Reports ya cerrados en OTROS ITS cerrados (salvo consolidación mensual explícita)
+      const lockedSet = new Set();
+      if (modClean !== 'MENSUAL') {
+        const lockedRes = await client.query(`
+          SELECT DISTINCT jd.id_reporte_avance
+          FROM tits_jornada_detalle jd
+          JOIN tits_informe_termino i ON jd.id_its = i.id_its
+          WHERE i.id_proyecto = $1
+            AND i.id_its != $2
+            AND jd.id_reporte_avance IS NOT NULL
+            AND UPPER(COALESCE(i.estado_its, '')) IN ('EN_REVISION_OPERACIONES', 'EN_REVISION_CONTABILIDAD', 'CONCLUIDO', 'APROBADO', 'RECIBIDO_CONTABILIDAD')
+        `, [idProyecto, its.id_its]);
+        lockedRes.rows.forEach(r => lockedSet.add(Number(r.id_reporte_avance)));
+      }
+
+      const [proyRes, repsRes] = await Promise.all([
+        client.query(`SELECT codi_proyecto FROM tpry_proyecto WHERE id_proyecto = $1`, [idProyecto]),
+        client.query(`
+          SELECT ra.id_reporte_avance, to_char(ra.fecha_reporte, 'YYYY-MM-DD') AS fecha_iso,
+                 ra.id_equipo, ra.dia_correlativo, ra.unidad_cobro,
+                 ra.horas_operadas, ra.horas_facturables, ra.horas_colacion,
+                 to_char(ra.fecha_inicio_servicio AT TIME ZONE 'America/Santiago', 'HH24:MI') AS h_ini,
+                 to_char(ra.fecha_termino_servicio AT TIME ZONE 'America/Santiago', 'HH24:MI') AS h_fin,
+                 COALESCE(eq.patente, 'S/P') AS patente
+          FROM tedp_reporte_avance ra
+          LEFT JOIN tequ_equipo eq ON ra.id_equipo = eq.id_equipo
+          WHERE ra.id_proyecto = $1
+            AND COALESCE(ra.estado_reporte, '') NOT IN ('ANULADO', 'JORNADA_EN_CURSO')
+            AND COALESCE(ra.es_reporte_interno, false) = false
+            AND ($2::date IS NULL OR ra.fecha_reporte::date >= $2::date)
+            AND ($3::date IS NULL OR ra.fecha_reporte::date <= $3::date)
+          ORDER BY ra.fecha_reporte ASC, ra.dia_correlativo ASC, ra.id_reporte_avance ASC
+        `, [idProyecto, pIni, pFin])
+      ]);
+
+      const codiOt = proyRes.rows[0]?.codi_proyecto || `OT-${idProyecto}`;
+      let incorporadas = 0;
+
+      for (const r of repsRes.rows) {
+        const repId = Number(r.id_reporte_avance);
+        if (yaEnEsteIts.has(repId) || lockedSet.has(repId)) continue;
+
+        const uRaw = String(r.unidad_cobro || '').toUpperCase();
+        const tipoServ = uRaw.includes('FIJO')
+          ? 'Fijo'
+          : (uRaw.includes('MES') || uRaw.includes('MENSUAL') ? 'Mensual' : 'Hora');
+        const colMin = Math.round(Number(r.horas_colacion || 0) * 60);
+        const hReal = Number(r.horas_operadas || 0);
+        const hRep = Number(r.horas_facturables || hReal || 0);
+        const folioRep = `${codiOt}-R${String(r.dia_correlativo || repId).padStart(2, '0')}`;
+
+        await client.query(`
+          INSERT INTO tits_jornada_detalle (
+            id_its, id_reporte_avance, fecha, numero_ot, id_equipo, patente,
+            tipo_servicio, hora_llegada, hora_termino, colacion_minutos,
+            horas_reales, horas_report, numero_report, es_oculta, vb_conciliado, orden
+          ) VALUES (
+            $1, $2, $3::date, $4, $5, $6,
+            $7, $8::time, $9::time, $10,
+            $11, $12, $13, false, true, $14
+          )
+        `, [
+          its.id_its, repId, r.fecha_iso, codiOt, r.id_equipo || null, r.patente || 'S/P',
+          tipoServ, r.h_ini || null, r.h_fin || null, colMin,
+          hReal, hRep, folioRep, nextOrden++
+        ]);
+        incorporadas++;
+      }
+
+      await client.query('SAVEPOINT sp_recalc_meta');
+      try {
+        await client.query(`
+          UPDATE tits_informe_termino
+          SET modalidad_cierre = $1,
+              periodo_inicio = $2::date,
+              periodo_fin = $3::date,
+              es_consolidado_mensual = $4,
+              fecha_actualizacion = CURRENT_TIMESTAMP
+          WHERE id_its = $5
+        `, [modClean, pIni, pFin, modClean === 'MENSUAL', its.id_its]);
+        await client.query('RELEASE SAVEPOINT sp_recalc_meta');
+      } catch (_) {
+        await client.query('ROLLBACK TO SAVEPOINT sp_recalc_meta');
+      }
+
+      await client.query('COMMIT');
+      return res.status(200).json({
+        success: true,
+        data: {
+          id_its: its.id_its,
+          folio_its: its.folio_its,
+          jornadas_incorporadas: incorporadas
+        },
+        message: incorporadas > 0
+          ? `Recálculo completado: se incorporaron ${incorporadas} jornada(s) nueva(s) en ${its.folio_its}.`
+          : `Recálculo completado: ${its.folio_its} ya contenía todas las jornadas elegibles del período.`
+      });
+    } catch (error) {
+      await client.query('ROLLBACK').catch(() => {});
+      console.error('[ITS] Error recalculando borrador:', error);
+      return res.status(500).json({ success: false, message: 'Error recalculando ITS', error: error.message });
     } finally {
       client.release();
     }

@@ -303,16 +303,11 @@ const controlVivoController = {
               WHERE its.id_proyecto = p.id_proyecto 
                 AND (its.fecha_elaborado::date = $1 OR its.fecha_creacion::date = $1)
             )
-            -- 6. O es un servicio activo en faena/ruta cuya conclusión no ocurrió antes de la fecha consultada
+            -- 6. O es un servicio activo en faena/ruta (REQ-1256: un ITS concluido parcial no cierra la operación)
             OR (
-              p.id_proyecto_estado IN (4, 5, 6, 7)
+              p.id_proyecto_estado IN (4, 5)
+              AND COALESCE((p.json_field->'ejecucion_v1'->'cierre_operativo'->>'cerrado')::boolean, false) = false
               AND COALESCE(p.fecha_plan_ini::date, NULLIF(p.json_field->'ejecucion_v1'->>'fecha_salida_plan', '')::date) <= $1
-              AND NOT EXISTS (
-                SELECT 1 FROM tits_informe_termino its 
-                WHERE its.id_proyecto = p.id_proyecto 
-                  AND its.estado_its = 'CONCLUIDO' 
-                  AND its.fecha_elaborado::date < $1
-              )
             )
             -- 7. O existe un equipo/tramo activo en tpry_rel_equipo cuya ventana cubra la fecha consultada
             OR EXISTS (
@@ -360,7 +355,7 @@ const controlVivoController = {
             `, [pIds])
           : { rows: [] },
         pIds.length > 0
-          ? pool.query(`SELECT id_proyecto, id_its, folio_its, estado_its, fecha_creacion, fecha_elaborado, total_ingresos_facturables FROM tits_informe_termino WHERE id_proyecto = ANY($1)`, [pIds])
+          ? pool.query(`SELECT id_proyecto, id_its, folio_its, estado_its, fecha_creacion, fecha_elaborado, total_ingresos_facturables FROM tits_informe_termino WHERE id_proyecto = ANY($1) ORDER BY id_its ASC`, [pIds])
           : { rows: [] },
         pIds.length > 0
           ? pool.query(`SELECT id_proyecto, id_edp, numero_edp, estado_edp, monto_total, folio_factura_erp, fecha_facturacion_erp FROM tedp_estado_pago WHERE id_proyecto = ANY($1)`, [pIds])

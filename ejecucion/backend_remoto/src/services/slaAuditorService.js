@@ -55,7 +55,13 @@ const slaAuditorService = {
       JOIN ${SCHEMA}.tpry_proyecto p ON ra.id_proyecto = p.id_proyecto
       LEFT JOIN ${SCHEMA}.tpar_empresas clt ON p.id_empresa_cliente = clt.id_empresa
       LEFT JOIN ${SCHEMA}.tequ_equipo e ON ra.id_equipo = e.id_equipo
-      LEFT JOIN ${SCHEMA}.tits_informe_termino its ON p.id_proyecto = its.id_proyecto
+      LEFT JOIN LATERAL (
+        SELECT i.id_its, i.folio_its, i.estado_its
+        FROM ${SCHEMA}.tits_informe_termino i
+        WHERE i.id_proyecto = p.id_proyecto
+        ORDER BY i.id_its DESC
+        LIMIT 1
+      ) its ON TRUE
       WHERE p.id_proyecto_estado NOT IN (7, 8, 9) -- No cerrados ni cancelados
         AND ra.fecha_reporte < CURRENT_DATE -- Faena operada en días anteriores
         AND (

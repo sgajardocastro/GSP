@@ -654,17 +654,15 @@ async function sincronizarLiquidacionReportEnIts(dbClient, {
     `SELECT id_its, estado_its, total_ingresos_facturables
      FROM tits_informe_termino
      WHERE id_proyecto = $1
+       AND UPPER(COALESCE(estado_its, 'BORRADOR')) NOT IN ('CONCLUIDO', 'APROBADO', 'RECIBIDO_CONTABILIDAD')
      ORDER BY id_its DESC
      LIMIT 1`,
     [id_proyecto]
   );
-  if (itsRes.rows.length === 0) return { synced: false, reason: 'SIN_ITS' };
+  if (itsRes.rows.length === 0) return { synced: false, reason: 'SIN_ITS_ABIERTO' };
 
   const its = itsRes.rows[0];
   const estadoIts = String(its.estado_its || '').toUpperCase();
-  if (['CONCLUIDO', 'APROBADO', 'RECIBIDO_CONTABILIDAD'].includes(estadoIts)) {
-    return { synced: false, reason: 'ITS_CERRADO', estado_its: estadoIts };
-  }
 
   const fechaStr = normalizarFechaIso(fecha_reporte);
   if (!fechaStr) return { synced: false, reason: 'SIN_FECHA' };
@@ -2277,10 +2275,12 @@ const reportDiarioController = {
         LEFT JOIN tsec_users u_val ON r.id_user_validador = u_val.id_user
         LEFT JOIN tedp_estado_pago edp ON r.id_edp = edp.id_edp
         LEFT JOIN LATERAL (
-          SELECT id_its, folio_its, estado_its
-          FROM tits_informe_termino
-          WHERE id_proyecto = r.id_proyecto
-          ORDER BY id_its DESC
+          SELECT i.id_its, i.folio_its, i.estado_its
+          FROM tits_jornada_detalle jd
+          INNER JOIN tits_informe_termino i ON jd.id_its = i.id_its
+          WHERE jd.id_reporte_avance = r.id_reporte_avance
+            AND UPPER(COALESCE(i.estado_its, '')) IN ('EN_REVISION_OPERACIONES', 'EN_REVISION_CONTABILIDAD', 'CONCLUIDO', 'APROBADO', 'RECIBIDO_CONTABILIDAD')
+          ORDER BY i.id_its DESC
           LIMIT 1
         ) its_rel ON TRUE
         WHERE r.id_proyecto = $1
@@ -2423,10 +2423,12 @@ const reportDiarioController = {
         LEFT JOIN tsec_users u_val ON ra.id_user_validador = u_val.id_user
         LEFT JOIN tedp_estado_pago edp ON ra.id_edp = edp.id_edp
         LEFT JOIN LATERAL (
-          SELECT id_its, folio_its, estado_its
-          FROM tits_informe_termino
-          WHERE id_proyecto = ra.id_proyecto
-          ORDER BY id_its DESC
+          SELECT i.id_its, i.folio_its, i.estado_its
+          FROM tits_jornada_detalle jd
+          INNER JOIN tits_informe_termino i ON jd.id_its = i.id_its
+          WHERE jd.id_reporte_avance = ra.id_reporte_avance
+            AND UPPER(COALESCE(i.estado_its, '')) IN ('EN_REVISION_OPERACIONES', 'EN_REVISION_CONTABILIDAD', 'CONCLUIDO', 'APROBADO', 'RECIBIDO_CONTABILIDAD')
+          ORDER BY i.id_its DESC
           LIMIT 1
         ) its_rel ON TRUE
         WHERE COALESCE(ra.estado_reporte, '') != 'ANULADO'
@@ -2499,7 +2501,13 @@ const reportDiarioController = {
           COUNT(ra.id_reporte_avance) AS total_reports
         FROM tpry_proyecto p
         LEFT JOIN tpar_empresas clt ON p.id_empresa_cliente = clt.id_empresa
-        LEFT JOIN tits_informe_termino its ON p.id_proyecto = its.id_proyecto
+        LEFT JOIN LATERAL (
+          SELECT id_its, folio_its, estado_its, total_ingresos_facturables, total_costos_operacionales, utilidad_bruta, margen_porcentaje
+          FROM tits_informe_termino
+          WHERE id_proyecto = p.id_proyecto
+          ORDER BY id_its DESC
+          LIMIT 1
+        ) its ON TRUE
         LEFT JOIN tedp_reporte_avance ra ON p.id_proyecto = ra.id_proyecto
           AND COALESCE(ra.estado_reporte, '') != 'ANULADO'
           AND (ra.token_report IS NULL OR ra.token_report NOT LIKE 'FLT-%')
@@ -3919,16 +3927,18 @@ const reportDiarioController = {
       const candadoComercialEdp = Boolean(edpActivoRow);
 
       const itsLockRes = await db.query(
-        `SELECT id_its, folio_its, estado_its
-         FROM tits_informe_termino
-         WHERE id_proyecto = $1
-         ORDER BY id_its DESC
+        `SELECT i.id_its, i.folio_its, i.estado_its
+         FROM tits_jornada_detalle jd
+         INNER JOIN tits_informe_termino i ON jd.id_its = i.id_its
+         WHERE jd.id_reporte_avance = $1
+           AND UPPER(COALESCE(i.estado_its, '')) IN ('EN_REVISION_OPERACIONES', 'EN_REVISION_CONTABILIDAD', 'CONCLUIDO', 'APROBADO', 'RECIBIDO_CONTABILIDAD')
+         ORDER BY i.id_its DESC
          LIMIT 1`,
-        [rep.id_proyecto]
+        [Number(id)]
       );
       const itsProyectoRow = itsLockRes.rows[0] || null;
       const estadoItsProyecto = String(itsProyectoRow?.estado_its || '').toUpperCase();
-      const candadoCostosIts = ['CONCLUIDO', 'APROBADO', 'RECIBIDO_CONTABILIDAD'].includes(estadoItsProyecto);
+      const candadoCostosIts = Boolean(itsProyectoRow);
 
       // 4.4 Evaluar si el analista realizó ajustes comerciales o de fecha (INV-15)
       let huboAjustes = false;
@@ -5737,7 +5747,19 @@ const reportDiarioController = {
         estado_financiero: 'FACTURADO_CONFORME'
       };
 
-      // Actualizar estado a 7 (Facturado / Cerrado) sin contaminar tpry_proyecto.json_field con liquidacion_v1 (SPEC-141)
+      // REQ-1256: Prohibir salto directo Estado 5 -> 7 desde facturación si Control de Gestión no cerró operativamente la OT
+      const curPry = await db.query('SELECT id_proyecto_estado FROM tpry_proyecto WHERE id_proyecto = $1', [id_proyecto]);
+      if (curPry.rows.length === 0) {
+        return res.status(404).json({ error: 'Proyecto no encontrado' });
+      }
+      if (Number(curPry.rows[0].id_proyecto_estado || 0) < 6) {
+        return res.status(409).json({
+          success: false,
+          codigo: 'OT_EN_EJECUCION_SIN_CIERRE_OPERATIVO',
+          error: 'No se puede cerrar la OT a Facturado (Estado 7) mientras siga en Ejecución (Estado 5). Control de Gestión debe finalizar el servicio primero.'
+        });
+      }
+
       const updateSql = `
         UPDATE tpry_proyecto
         SET id_proyecto_estado = 7

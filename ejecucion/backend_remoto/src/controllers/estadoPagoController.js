@@ -2443,11 +2443,14 @@ exports.actualizarEstadoEdp = async (req, res) => {
     const edpActualizado = r.rows[0];
 
     if (estado_edp === 'FACTURADO' && edpActualizado.cerrar_ot_al_facturar !== false) {
-      const libRes = await db.query(
-        `SELECT COUNT(*)::int AS libres FROM tedp_reporte_avance WHERE id_proyecto = $1 AND id_edp IS NULL AND COALESCE(estado_reporte, '') != 'ANULADO' AND COALESCE(es_reporte_interno, false) = false`,
-        [edpActualizado.id_proyecto]
-      );
-      if (Number(libRes.rows[0]?.libres || 0) === 0) {
+      const [pryChk, libRes] = await Promise.all([
+        db.query(`SELECT id_proyecto_estado FROM tpry_proyecto WHERE id_proyecto = $1`, [edpActualizado.id_proyecto]),
+        db.query(
+          `SELECT COUNT(*)::int AS libres FROM tedp_reporte_avance WHERE id_proyecto = $1 AND id_edp IS NULL AND COALESCE(estado_reporte, '') != 'ANULADO' AND COALESCE(es_reporte_interno, false) = false`,
+          [edpActualizado.id_proyecto]
+        )
+      ]);
+      if (Number(pryChk.rows[0]?.id_proyecto_estado || 0) >= 6 && Number(libRes.rows[0]?.libres || 0) === 0) {
         await db.query(`UPDATE tpry_proyecto SET id_proyecto_estado = 7 WHERE id_proyecto = $1;`, [edpActualizado.id_proyecto]);
       }
     }
@@ -4477,26 +4480,18 @@ exports.firmarPasoEdp = async (req, res) => {
         }).catch(e => console.warn('[EDP Mail Paso 2 -> Catalina]', e.message));
       }
 
-      // REQ-1206 / REQ-1209: Transicionar tpry_proyecto.id_proyecto_estado = 7 SOLO si FACTURADO_CONFORME,
-      // la OT ya cerró operativamente (>= 6) o es cierre explícito/CIERRE_TOTAL/TERMINO_ANTICIPADO,
-      // 0 reportes comerciales libres y 0 otros EDPs pendientes
+      // REQ-1256 (Cero cierres autónomos): Un EDP facturado NUNCA cierra una OT que siga en Ejecución (< 6).
+      // Solo promueve 6 -> 7 si Yiara ya cerró operativamente (>= 6), 0 reports libres, 0 EDPs pendientes y 0 ITS abiertos.
       if (nuevoEstadoEdp === 'FACTURADO_CONFORME') {
         const prjEstRes = await db.query(
           'SELECT id_proyecto_estado, json_field FROM tpry_proyecto WHERE id_proyecto = $1',
           [id_proyecto]
         );
         const proyectoActual = prjEstRes.rows[0] || {};
-        const esProyRentalEdp = esProyectoRental(proyectoActual);
-        const tipoEmisionU = String(targetEdp.tipo_emision || '').toUpperCase();
-        const esCorteNoCierre = ['ARRIENDO_MENSUAL', 'FACTURA_PARCIAL', 'PARCIAL_AVANCE'].includes(tipoEmisionU);
-        const habilitadoCerrarOt =
-          Number(proyectoActual.id_proyecto_estado || 0) >= 6 ||
-          ['CIERRE_TOTAL', 'TERMINO_ANTICIPADO'].includes(tipoEmisionU) ||
-          (Boolean(targetEdp.cerrar_ot_al_facturar) === true &&
-            ((esProyRentalEdp && !esCorteNoCierre) || parseBoolStrict(req.body?.cerrar_ot_explicito, false)));
+        const habilitadoCerrarOt = Number(proyectoActual.id_proyecto_estado || 0) >= 6;
 
         if (habilitadoCerrarOt) {
-          const [libRes, pendEdpRes] = await Promise.all([
+          const [libRes, pendEdpRes, itsAbiertosRes] = await Promise.all([
             db.query(
               `SELECT COUNT(*)::int AS libres
                FROM tedp_reporte_avance
@@ -4513,9 +4508,20 @@ exports.firmarPasoEdp = async (req, res) => {
                  AND id_edp != $2
                  AND COALESCE(estado_edp, '') IN ('BORRADOR', 'EN_CONTABILIDAD', 'FACTURACION_PARCIAL', 'OBSERVADO_CONTABILIDAD')`,
               [id_proyecto, targetEdp.id_edp]
+            ),
+            db.query(
+              `SELECT COUNT(*)::int AS abiertos
+               FROM tits_informe_termino
+               WHERE id_proyecto = $1
+                 AND UPPER(COALESCE(estado_its, '')) IN ('BORRADOR', 'EN_CORRECCION', 'EN_REVISION_OPERACIONES', 'EN_REVISION_CONTABILIDAD')`,
+              [id_proyecto]
             )
           ]);
-          if (Number(libRes.rows[0]?.libres || 0) === 0 && Number(pendEdpRes.rows[0]?.pendientes || 0) === 0) {
+          if (
+            Number(libRes.rows[0]?.libres || 0) === 0 &&
+            Number(pendEdpRes.rows[0]?.pendientes || 0) === 0 &&
+            Number(itsAbiertosRes.rows[0]?.abiertos || 0) === 0
+          ) {
             await db.query('UPDATE tpry_proyecto SET id_proyecto_estado = 7 WHERE id_proyecto = $1', [id_proyecto]);
           }
         }
@@ -5142,7 +5148,7 @@ exports.guardarSoporteDocumentalEDP = async (req, res) => {
         `, [targetEdpFinal.id_edp, id_proyecto]);
       }
 
-      // Evaluar transición de la OT a Estado 7 si no hay otras dependencias
+      // REQ-1256: Solo promover a Estado 7 si la OT ya estaba cerrada operativamente (>= 6) por Control de Gestión
       const pendEdpRes = await db.query(
         `SELECT COUNT(*)::int AS pendientes
          FROM tedp_estado_pago
@@ -5151,7 +5157,7 @@ exports.guardarSoporteDocumentalEDP = async (req, res) => {
            AND COALESCE(estado_edp, '') IN ('BORRADOR', 'EN_CONTABILIDAD', 'FACTURACION_PARCIAL', 'OBSERVADO_CONTABILIDAD')`,
         [id_proyecto, targetEdpFinal?.id_edp || 0]
       );
-      if (Number(pendEdpRes.rows[0]?.pendientes || 0) === 0) {
+      if (Number(proyecto.id_proyecto_estado || 0) >= 6 && Number(pendEdpRes.rows[0]?.pendientes || 0) === 0) {
         nuevoEstado = 7;
       }
 
@@ -5402,26 +5408,18 @@ exports.guardarSoporteDocumentalEDP = async (req, res) => {
         }
       }
 
-      // REQ-1206 / REQ-1209: Cerrar OT (estado 7) SOLO si FACTURADO_CONFORME (con firma FES de Contabilidad),
-      // la OT ya cerró operativamente (>= 6) o es cierre explícito/CIERRE_TOTAL/TERMINO_ANTICIPADO,
-      // 0 reportes comerciales libres y 0 otros EDPs pendientes
+      // REQ-1256 (Cero cierres autónomos): Solo promover 6 -> 7 si Yiara ya cerró operativamente (>= 6),
+      // 0 reportes comerciales libres, 0 EDPs pendientes y 0 ITS abiertos.
       if (nuevoEstadoEdp === 'FACTURADO_CONFORME') {
         const prjEstRes = await db.query(
           'SELECT id_proyecto_estado, json_field FROM tpry_proyecto WHERE id_proyecto = $1',
           [id_proyecto]
         );
         const proyectoActual = prjEstRes.rows[0] || {};
-        const esProyRentalEdp = esProyectoRental(proyectoActual);
-        const tipoEmisionU = String(targetEdp.tipo_emision || '').toUpperCase();
-        const esCorteNoCierre = ['ARRIENDO_MENSUAL', 'FACTURA_PARCIAL', 'PARCIAL_AVANCE'].includes(tipoEmisionU);
-        const habilitadoCerrarOt =
-          Number(proyectoActual.id_proyecto_estado || 0) >= 6 ||
-          ['CIERRE_TOTAL', 'TERMINO_ANTICIPADO'].includes(tipoEmisionU) ||
-          (Boolean(targetEdp.cerrar_ot_al_facturar) === true &&
-            ((esProyRentalEdp && !esCorteNoCierre) || parseBoolStrict(req.body?.cerrar_ot_explicito, false)));
+        const habilitadoCerrarOt = Number(proyectoActual.id_proyecto_estado || 0) >= 6;
 
         if (habilitadoCerrarOt) {
-          const [libRes, pendEdpRes] = await Promise.all([
+          const [libRes, pendEdpRes, itsAbiertosRes] = await Promise.all([
             db.query(
               `SELECT COUNT(*)::int AS libres
                FROM tedp_reporte_avance
@@ -5436,9 +5434,20 @@ exports.guardarSoporteDocumentalEDP = async (req, res) => {
                  AND id_edp != $2
                  AND COALESCE(estado_edp, '') IN ('BORRADOR', 'EN_CONTABILIDAD', 'FACTURACION_PARCIAL', 'OBSERVADO_CONTABILIDAD')`,
               [id_proyecto, targetEdp.id_edp]
+            ),
+            db.query(
+              `SELECT COUNT(*)::int AS abiertos
+               FROM tits_informe_termino
+               WHERE id_proyecto = $1
+                 AND UPPER(COALESCE(estado_its, '')) IN ('BORRADOR', 'EN_CORRECCION', 'EN_REVISION_OPERACIONES', 'EN_REVISION_CONTABILIDAD')`,
+              [id_proyecto]
             )
           ]);
-          if (Number(libRes.rows[0]?.libres || 0) === 0 && Number(pendEdpRes.rows[0]?.pendientes || 0) === 0) {
+          if (
+            Number(libRes.rows[0]?.libres || 0) === 0 &&
+            Number(pendEdpRes.rows[0]?.pendientes || 0) === 0 &&
+            Number(itsAbiertosRes.rows[0]?.abiertos || 0) === 0
+          ) {
             nuevoEstado = 7;
           }
         }
@@ -7070,7 +7079,6 @@ exports.getPerspectivaContabilidad = async (req, res) => {
       const equipoPrincipalPatente = eqRelLista[0]?.patente || repsProyecto[0]?.equipo_patente || 'S/P';
       const opTerminadaFlag = Boolean(
         Number(p.id_proyecto_estado) >= 6 ||
-        String(p.estado_its || '').toUpperCase() === 'CONCLUIDO' ||
         jf?.ejecucion_v1?.cierre_operativo?.cerrado === true
       );
       const enFaenaFlag = Boolean(

@@ -508,6 +508,18 @@
                 <span v-else class="text-slate-500">{{ col.etiquetaPie }}</span>
                 <span v-if="formatMonto(p)" class="font-mono font-bold text-white">{{ formatMonto(p) }}</span>
               </div>
+              <!-- Botón Pasar a Biblioteca en última columna del Kanban (Exclusivo Control de Gestión / Admin — REQ-1256) -->
+              <div v-if="col.id === 'finalizado' && puedeArchivarBibliotecaKanban" class="pt-1.5 mt-1 border-t border-white/5">
+                <button
+                  type="button"
+                  @click.stop="archivarProyectoBibliotecaKanban(p)"
+                  class="w-full py-1 px-2 rounded-md bg-emerald-600/20 hover:bg-emerald-600/35 text-emerald-300 border border-emerald-500/40 text-[10px] font-bold flex items-center justify-center gap-1 transition-all cursor-pointer"
+                  title="Validar REF 4/4 (saldo $0) y pasar a Biblioteca sacando del Kanban"
+                >
+                  <span>📚</span>
+                  <span>Pasar a Biblioteca</span>
+                </button>
+              </div>
             </div>
 
             <div v-if="col.items.length === 0" class="text-center py-8 text-[11px] text-slate-500 italic">
@@ -2409,16 +2421,43 @@ const desplazamiento = ref([])
 const maniobra       = ref([])
 const completados    = ref([])
 
-// Helper unificado para determinar si un proyecto está operacionalmente finalizado o en contabilidad (REQ-1206 / REQ-1216)
+// Helper unificado para determinar si un proyecto está operacionalmente finalizado o en contabilidad (REQ-1256: cero cierre virtual por ITS)
 const esFinalizadoOperacional = (p) => {
   if (!p) return false
   if (Boolean(p.archivado_biblioteca) === true) return false
   const st = Number(p.id_proyecto_estado)
   if (st >= 99 || (st === 6 && p.motivo_desestimacion)) return false
   if (st === 6 || st === 7 || st === 8) return true
-  if (String(p.estado_its || '').toUpperCase() === 'CONCLUIDO') return true
   if (p.json_field?.ejecucion_v1?.cierre_operativo?.cerrado === true) return true
   return false
+}
+
+const puedeArchivarBibliotecaKanban = computed(() => {
+  let u = {}
+  try { u = JSON.parse(localStorage.getItem('user') || '{}') } catch (_) { u = {} }
+  const uid = Number(u.id_user || u.id || 0)
+  const emailLow = String(u.email || '').trim().toLowerCase()
+  const rolesArr = [...(Array.isArray(u.roles) ? u.roles : []), ...(Array.isArray(rolesUsuarioFrescos.value) ? rolesUsuarioFrescos.value : [])]
+  const rolesTxt = rolesArr.map(r => String(r?.name_rol || r?.nombre || r || '').toUpperCase())
+  if (Boolean(u.is_admin || u.es_admin) || rolesTxt.some(r => ['ADMIN', 'ADMINISTRADOR', 'GSP_ADMIN'].includes(r))) return true
+  if (uid === 65 || ['controlflota@arriendosanpablo.cl', 'ymendoza@arriendosanpablo.cl'].includes(emailLow)) return true
+  return rolesTxt.includes('GSP_PROG')
+})
+
+const archivarProyectoBibliotecaKanban = async (p) => {
+  if (!p?.id_proyecto) return
+  if (!window.confirm(`¿Enviar la OT ${p.codi_proyecto || p.id_proyecto} a Biblioteca? (Valida 4 hitos REF y saldo $0 para sacarla del Kanban)`)) return
+  try {
+    const { data } = await apiAxios.post(`/proyectos/${p.id_proyecto}/archivar-biblioteca`, {})
+    if (data?.success) {
+      alert(data.message || `OT ${p.codi_proyecto} archivada en Biblioteca y retirada del Kanban.`)
+      await cargarProyectos()
+    }
+  } catch (err) {
+    const det = err.response?.data
+    const falt = Array.isArray(det?.faltantes) && det.faltantes.length ? `\n\nFaltantes:\n- ${det.faltantes.join('\n- ')}` : ''
+    alert((det?.error || err.message || 'No se pudo enviar a Biblioteca.') + falt)
+  }
 }
 
 const cargandoProyectos = ref(false)

@@ -153,20 +153,29 @@
             ➕ Extender Servicio
           </button>
           <button
-            v-if="Number(estadoDbActual) === 5 && estadoItsProyecto !== 'CONCLUIDO' && puedeCerrarOperacion"
+            v-if="Number(estadoDbActual) === 5 && puedeCerrarOperacion"
             @click="abrirModalCerrarOperacion"
             type="button"
             class="px-3.5 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-lg text-xs uppercase tracking-wider transition-all shadow-md flex items-center gap-1.5 cursor-pointer"
-            title="Declarar cierre operativo explícito y desmovilización de la OT"
+            title="Declarar cierre operativo explícito y desmovilización de la OT (Exclusivo Control de Gestión)"
           >
             <span>🏁 Finalizar Servicio / Desmovilizar</span>
           </button>
           <button
-            v-if="Number(estadoDbActual) === 6 && !opportunity?.motivo_desestimacion && estadoItsProyecto !== 'CONCLUIDO' && puedeReabrirOperacion"
+            v-if="Number(estadoDbActual) === 6 && !opportunity?.archivado_biblioteca && puedeCerrarOperacion"
+            @click="pasarProcesoABibliotecaDesdeFicha"
+            type="button"
+            class="px-3.5 py-2.5 bg-teal-600 hover:bg-teal-500 text-white font-bold rounded-lg text-xs uppercase tracking-wider transition-all shadow-md flex items-center gap-1.5 cursor-pointer"
+            title="Certificar REF 4/4 (saldo $0) y pasar a Biblioteca (saca el proceso del Kanban)"
+          >
+            <span>📚 Pasar a Biblioteca</span>
+          </button>
+          <button
+            v-if="(Number(estadoDbActual) === 6 || Number(estadoDbActual) === 7 || Boolean(opportunity?.archivado_biblioteca)) && !opportunity?.motivo_desestimacion && puedeReabrirOperacion"
             @click="abrirModalReabrirOperacion"
             type="button"
             class="px-3.5 py-2.5 bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/40 font-bold rounded-lg text-xs uppercase tracking-wider transition-all shadow-sm flex items-center gap-1.5 cursor-pointer"
-            title="Excepción Jefatura/Admin: Reabrir operación cerrada y retornar a Faena"
+            title="Control de Gestión / Jefatura / Admin: Reabrir proceso terminado y volver a Ejecución"
           >
             <span>↩️ Reabrir Operación (Volver a Faena)</span>
           </button>
@@ -4042,7 +4051,7 @@
             :visible="true"
             :embedded="true"
             :id-proyecto="activeProjectId"
-            :readonly="itsEstadoActual === 'CONCLUIDO'"
+            :readonly="false"
             @avanzar-edp="pasoCierreActivo = 'edp'"
             @actualizado="onItsActualizadoKanban"
           />
@@ -9040,17 +9049,39 @@ const extraerIdsYTokensRol = () => {
 
 const puedeCerrarOperacion = computed(() => {
   const { u, idsRol, textosRol } = extraerIdsYTokensRol()
+  const uid = Number(u.id_user || u.id || 0)
+  const emailLow = String(u.email || '').trim().toLowerCase()
   if (Boolean(u.is_admin || u.es_admin || u.isAdmin)) return true
-  if ([1, 6, 31, 32, 35].some(rid => idsRol.has(rid))) return true
-  return ['ADMIN', 'OPERAC', 'PMO', 'COORD', 'GSP_PROG', 'GSP_APROB', 'CONTROL', 'GESTION', 'JEFE', 'GEREN', 'LOGIST']
-    .some(t => textosRol.includes(t))
+  if (idsRol.has(1) || ['ADMIN', 'ADMINISTRADOR', 'GSP_ADMIN'].some(t => textosRol.includes(t))) return true
+  if (uid === 65 || ['controlflota@arriendosanpablo.cl', 'ymendoza@arriendosanpablo.cl'].includes(emailLow)) return true
+  return textosRol.includes('GSP_PROG')
 })
+
+const pasarProcesoABibliotecaDesdeFicha = async () => {
+  const pId = activeProjectId.value || props.proyectoId || currentProyectoId.value
+  if (!pId) return
+  if (!window.confirm('¿Certificar los 4 pilares REF (con saldo por facturar $0) y pasar este proceso a la Biblioteca? Saldrá del Kanban activo.')) return
+  try {
+    const { data } = await apiAxios.post(`/proyectos/${pId}/archivar-biblioteca`, {})
+    if (data?.success) {
+      alert(data.message || 'Proceso enviado a Biblioteca exitosamente.')
+      await cargarDatosCotizacion()
+      emit('creada', { id: pId })
+    }
+  } catch (err) {
+    const msg = err.response?.data?.error || err.message || 'No se pudo enviar a Biblioteca.'
+    alert(msg)
+  }
+}
 
 const puedeReabrirOperacion = computed(() => {
   const { u, idsRol, textosRol } = extraerIdsYTokensRol()
+  const uid = Number(u.id_user || u.id || 0)
+  const emailLow = String(u.email || '').trim().toLowerCase()
   if (Boolean(u.is_admin || u.es_admin || u.isAdmin)) return true
   if ([1, 32].some(rid => idsRol.has(rid))) return true
-  return ['ADMIN', 'JEFE OPERAC', 'JEFATURA OPERAC', 'GSP_APROB', 'GEREN', 'DIRECTOR', 'SISTEMA']
+  if (uid === 65 || ['controlflota@arriendosanpablo.cl', 'ymendoza@arriendosanpablo.cl'].includes(emailLow)) return true
+  return ['ADMIN', 'GSP_PROG', 'JEFE OPERAC', 'JEFATURA OPERAC', 'GSP_APROB', 'GEREN', 'DIRECTOR', 'SISTEMA']
     .some(t => textosRol.includes(t))
 })
 
@@ -18581,7 +18612,8 @@ const cargarResumenEDP = async (projId, idEdp = null) => {
       const itsRes = await apiAxios.get(`/operaciones/its/${id}`)
       if (itsRes?.data?.success && itsRes.data.data?.its) {
         itsEstadoActual.value = itsRes.data.data.its.estado_its || 'BORRADOR'
-        if (itsEstadoActual.value !== 'CONCLUIDO' && pasoCierreActivo.value === 'factura') {
+        const tieneAlgunItsConcluido = (itsRes.data.data.its_ciclos || []).some(c => String(c.estado_its || '').toUpperCase() === 'CONCLUIDO')
+        if (itsEstadoActual.value !== 'CONCLUIDO' && !tieneAlgunItsConcluido && pasoCierreActivo.value === 'factura') {
           pasoCierreActivo.value = 'its'
         }
         if (edpData.value) {

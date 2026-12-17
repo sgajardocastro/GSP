@@ -59,7 +59,6 @@ function evaluarPilaresREF({
   const estadoItsUpper = String(its?.estado_its || '').trim().toUpperCase();
   const opCerrada = Boolean(
     Number(id_proyecto_estado || 0) >= 6 ||
-    estadoItsUpper === 'CONCLUIDO' ||
     cierre_operativo_cerrado === true
   );
 

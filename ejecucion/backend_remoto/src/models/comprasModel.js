@@ -1130,6 +1130,7 @@ class ComprasModel {
         const itsRes = await client.query(`
           SELECT id_its FROM tits_informe_termino
           WHERE id_proyecto = $1
+            AND UPPER(COALESCE(estado_its, 'BORRADOR')) IN ('BORRADOR', 'EN_CORRECCION')
           ORDER BY id_its DESC
           LIMIT 1;
         `, [oc.id_proyecto]);

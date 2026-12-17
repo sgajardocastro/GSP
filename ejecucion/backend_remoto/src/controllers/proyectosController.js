@@ -1150,22 +1150,13 @@ module.exports = {
         return res.status(401).json({ success: false, error: "Usuario no autenticado o inactivo." });
       }
 
-      const autorizado =
-        usuario.rolesIds.some(idRol => [1, 32, 6, 31, 35].includes(idRol)) ||
-        usuario.rolesNames.some(nom =>
-          nom.includes('ADMIN') ||
-          nom.includes('JEFATURA') ||
-          nom.includes('OPERAC') ||
-          nom.includes('PMO') ||
-          nom.includes('COORD') ||
-          nom.includes('GESTION') ||
-          ['GSP_PROG', 'GSP_APROB', 'GSP_ADMIN'].includes(nom)
-        );
+      const { esUsuarioAutorizadoBiblioteca } = require('../services/refBibliotecaService');
+      const autorizado = esUsuarioAutorizadoBiblioteca(usuario);
 
       if (!autorizado) {
         return res.status(403).json({
           success: false,
-          error: "Acceso denegado: no cuenta con permisos operativos para cerrar esta OT."
+          error: "Acceso denegado: solo Control de Gestión (Yiara Mendoza) o Administración pueden cerrar esta OT."
         });
       }
 
@@ -1221,14 +1212,16 @@ module.exports = {
         return res.status(401).json({ success: false, error: "Usuario no autenticado o inactivo." });
       }
 
+      const { esUsuarioAutorizadoBiblioteca } = require('../services/refBibliotecaService');
       const autorizado =
+        esUsuarioAutorizadoBiblioteca(usuario) ||
         usuario.rolesIds.some(idRol => [1, 32].includes(idRol)) ||
-        usuario.rolesNames.some(nom => nom.includes('ADMIN') || nom.includes('JEFATURA'));
+        usuario.rolesNames.some(nom => nom.includes('ADMIN') || nom.includes('JEFATURA') || nom.includes('GSP_APROB'));
 
       if (!autorizado) {
         return res.status(403).json({
           success: false,
-          error: "Acceso denegado: solo Jefatura de Operaciones o Administración pueden reabrir una OT cerrada."
+          error: "Acceso denegado: solo Control de Gestión (Yiara), Jefatura de Operaciones o Administración pueden reabrir una OT cerrada."
         });
       }
 
@@ -1444,10 +1437,11 @@ module.exports = {
       const updRes = await pool.query(`
         UPDATE tpry_proyecto
         SET archivado_biblioteca = true,
+            id_proyecto_estado = CASE WHEN id_proyecto_estado < 7 THEN 7 ELSE id_proyecto_estado END,
             fecha_archivo_biblioteca = COALESCE(fecha_archivo_biblioteca, NOW()),
             id_user_archivo_biblioteca = COALESCE(id_user_archivo_biblioteca, $1)
         WHERE id_proyecto = $2
-        RETURNING id_proyecto, codi_proyecto, archivado_biblioteca, fecha_archivo_biblioteca, id_user_archivo_biblioteca
+        RETURNING id_proyecto, codi_proyecto, id_proyecto_estado, archivado_biblioteca, fecha_archivo_biblioteca, id_user_archivo_biblioteca
       `, [usuario.id_user, idProyecto]);
 
       return res.status(200).json({

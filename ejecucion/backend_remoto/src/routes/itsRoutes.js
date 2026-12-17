@@ -17,6 +17,10 @@ router.post('/transicion/planillas/subir', itsController.subirPlanillaPersistent
 router.post('/reversar', itsController.reversarITS);
 router.post('/:id_proyecto/reversar', itsController.reversarITS);
 
+// 0.2 Multi-ciclo y Recálculo Incremental ITS (REQ-1256)
+router.post('/:id_proyecto/nuevo-ciclo', itsController.abrirNuevoCicloIts);
+router.post('/:id_proyecto/recalcular', itsController.recalcularItsBorrador);
+
 // 1. Obtener contexto completo del ITS (Cabecera, Jornadas y Costos)
 router.get('/proyecto/:id_proyecto', itsController.getITS);
 router.get('/:id_proyecto', itsController.getITS);

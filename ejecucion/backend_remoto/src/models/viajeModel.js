@@ -947,10 +947,7 @@ const viajeModel = {
       WHERE ld.id_user_chofer = $1
         AND COALESCE(p.id_proyecto_estado, 0) IN (2, 3, 4, 5)
         AND COALESCE(ld.estado_trayecto, '') != 'FINALIZADO'
-        AND NOT EXISTS (
-          SELECT 1 FROM tits_informe_termino ti
-          WHERE ti.id_proyecto = ld.id_proyecto AND ti.estado_its = 'CONCLUIDO'
-        )
+        AND COALESCE((p.json_field->'ejecucion_v1'->'cierre_operativo'->>'cerrado')::boolean, false) = false
       ORDER BY
         ${orderByPreferido}
         CASE

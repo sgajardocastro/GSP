@@ -1328,6 +1328,17 @@ function buildItsHtml(data) {
                 <div style="font-size: 10.5px; font-weight: 800; color: #1e3a8a; text-transform: uppercase; margin-top: 2px; letter-spacing: 0.5px;">
                     (${regimen})
                 </div>
+                ${(() => {
+                  const mod = String(its?.modalidad_cierre || '').toUpperCase();
+                  if (!mod) return '';
+                  const labelMod = mod === 'DEFINITIVO'
+                    ? 'CIERRE DEFINITIVO DE SERVICIO'
+                    : (mod === 'MENSUAL' ? 'CIERRE MENSUAL DE SERVICIO (OT EN EJECUCIÓN)' : 'CORTE PARCIAL DE SERVICIO (OT EN EJECUCIÓN)');
+                  const pIni = its?.periodo_inicio ? String(its.periodo_inicio).slice(0, 10).split('-').reverse().join('/') : '';
+                  const pFin = its?.periodo_fin ? String(its.periodo_fin).slice(0, 10).split('-').reverse().join('/') : '';
+                  const rangoTxt = (pIni || pFin) ? ` · PERÍODO: ${pIni || '...'} AL ${pFin || '...'}` : '';
+                  return `<div style="font-size: 8.5px; font-weight: 800; color: #0f766e; background: #f0fdfa; border: 1px solid #99f6e4; border-radius: 3px; padding: 1px 6px; display: inline-block; margin-top: 3px;">${labelMod}${rangoTxt}</div>`;
+                })()}
             </td>
             <td style="width: 28%; vertical-align: middle; text-align: right;">
                 <div style="display: inline-block; text-align: right;">
