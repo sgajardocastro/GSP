@@ -689,15 +689,24 @@
                 </div>
               </div>
 
-              <!-- 5. Horas a Facturar (Calculadas con Piso Mínimo) / Modalidad de Cobro en Valor Fijo -->
+              <!-- 5. Horas a Facturar (Calculadas con Piso Mínimo) / Modalidad de Cobro No Horaria -->
               <div 
                 class="bg-[#050810] border rounded-xl p-3 flex flex-col justify-between" 
                 :class="esValorFijo ? 'border-emerald-500/30 bg-emerald-950/10' : (esHorasFacturablesModificadas ? 'border-amber-400 bg-amber-950/20' : 'border-amber-500/30 bg-amber-950/10')"
               >
                 <div>
-                  <div class="flex items-center justify-between">
+                  <div class="flex items-center justify-between gap-1 flex-wrap">
                     <span class="text-[10px] font-bold uppercase block" :class="esValorFijo ? 'text-emerald-400' : 'text-amber-400'">
                       {{ esValorFijo ? '📋 Modalidad de Cobro' : '💰 A Facturar' }}
+                    </span>
+                    <span v-if="esValorFijo" class="text-[9px] bg-emerald-500/20 text-emerald-300 font-mono font-bold px-1.5 py-0.5 rounded border border-emerald-500/30">
+                      {{ badgeModalidadNoHoraria }}
+                    </span>
+                    <span v-else-if="esHoraEfectiva" class="text-[9px] bg-cyan-500/20 text-cyan-300 font-mono font-bold px-1.5 py-0.5 rounded border border-cyan-500/30">
+                      Hora Efectiva
+                    </span>
+                    <span v-else-if="esModalidadMensualHoras" class="text-[9px] bg-indigo-500/20 text-indigo-300 font-mono font-bold px-1.5 py-0.5 rounded border border-indigo-500/30">
+                      Bolsa Mensual
                     </span>
                     <span v-if="!esValorFijo && esHorasFacturablesModificadas" class="text-[8px] bg-emerald-500/20 text-emerald-300 font-mono font-bold px-1 rounded border border-emerald-500/30">
                       Ajustado
@@ -708,8 +717,8 @@
                     <div v-if="!esValorFijo && esHorasFacturablesModificadas" class="text-[10px] line-through text-rose-400 font-mono">
                       Terreno: {{ formatHorasHHMM(reportLocal?.ajustes_analista?.valores_originales?.horas_facturables ?? reportLocal?.horas_operadas ?? reportLocal?.horas_facturables ?? 0) }}h
                     </div>
-                    <div v-if="esValorFijo" class="text-2xl font-black font-mono text-emerald-400">
-                      Valor Fijo
+                    <div v-if="esValorFijo" class="text-lg font-black font-mono text-emerald-400 leading-tight">
+                      {{ badgeModalidadNoHoraria }}
                     </div>
                     <div v-else-if="modoAjuste" class="flex items-center gap-2 mt-1">
                       <input
@@ -719,7 +728,7 @@
                         v-model.number="formAjustes.horas_facturables"
                         :placeholder="horasFacturablesCalculadas.toFixed(1)"
                         class="w-24 bg-amber-950/40 border border-amber-500/50 rounded px-2 py-1 text-xl font-black font-mono text-amber-300 focus:outline-none focus:border-amber-400 focus:ring-1 focus:ring-amber-400"
-                        title="Horas a facturar ajustables para redondeo contable"
+                        title="Horas a facturar ajustables para redondeo contable (0 permitido)"
                       />
                       <span class="text-xs text-amber-300 font-mono">HRS</span>
                       <button
@@ -740,10 +749,10 @@
 
                 <div class="pt-2 border-t border-white/5 mt-2">
                   <span v-if="esValorFijo" class="text-[10px] text-emerald-400/80 block font-mono truncate">
-                    Suma Alzada OT · Operadas {{ formatHorasHHMM(horasOperacionReal) }}h (RRHH)
+                    {{ subtextoBaseMinima }} · Operadas {{ formatHorasHHMM(horasOperacionReal) }}h (Faena)
                   </span>
                   <span v-else class="text-[10px] text-amber-500/80 block font-mono truncate">
-                    {{ baseMinima > 0 ? `Base ${formatHorasHHMM(baseMinima)}h` : 'Sin mín. diario (Mensual)' }} · Imputables {{ formatHorasHHMM(horasComputablesCliente) }}h
+                    {{ baseMinima > 0 ? `Base ${formatHorasHHMM(baseMinima)}h` : (esHoraEfectiva ? 'Hora Efectiva (Sin piso)' : 'Sin mín. diario (Mensual)') }} · Imputables {{ formatHorasHHMM(horasComputablesCliente) }}h
                   </span>
                 </div>
               </div>
@@ -758,7 +767,7 @@
                 </div>
                 <div class="pt-2 border-t border-white/5 mt-2">
                   <span class="text-[10px] text-slate-400 block font-mono truncate">
-                    {{ esValorFijo ? 'Suma Alzada OT (Sin sobretiempo)' : (baseMinima > 0 ? `Base ${baseMinima}h` : 'Sin mín. diario (Mensual)') }}
+                    {{ esValorFijo ? `${badgeModalidadNoHoraria} (Sin sobretiempo)` : (baseMinima > 0 ? `Base ${baseMinima}h` : (esHoraEfectiva ? 'Hora Efectiva (Sin piso)' : 'Sin mín. diario (Mensual)')) }}
                   </span>
                 </div>
               </div>
@@ -1703,7 +1712,7 @@
                 </div>
                 <div class="flex justify-between items-center text-slate-300">
                   <span class="text-[11px] text-slate-400">{{ esValorFijo ? 'Modalidad Cobro:' : 'Horas a Facturar:' }}</span>
-                  <strong class="text-emerald-400">{{ esValorFijo ? 'Valor Fijo (Suma Alzada)' : `${horasFacturablesCalculadas} hrs` }}</strong>
+                  <strong class="text-emerald-400">{{ esValorFijo ? badgeModalidadNoHoraria : `${horasFacturablesCalculadas} hrs` }}</strong>
                 </div>
                 <div class="flex justify-between items-center text-slate-300 border-t border-white/10 pt-1.5 mt-1">
                   <span class="text-[11px] text-slate-400">Hrs Pagar Operador (RRHH):</span>
@@ -1904,7 +1913,7 @@
             </div>
             <div class="flex justify-between">
               <span class="text-slate-400">{{ esValorFijo ? 'Modalidad Cobro:' : 'Horas Facturables:' }}</span>
-              <strong class="text-cyan-300">{{ esValorFijo ? `Valor Fijo (Operadas: ${reportLocal?.horas_operadas || 0} hrs)` : `${reportLocal?.horas_facturables || 0} hrs` }}</strong>
+              <strong class="text-cyan-300">{{ esValorFijo ? `${badgeModalidadNoHoraria} (Operadas: ${reportLocal?.horas_operadas ?? 0} hrs)` : `${reportLocal?.horas_facturables ?? 0} hrs` }}</strong>
             </div>
           </div>
 
@@ -2322,7 +2331,7 @@ const inicializarLiquidacionDesdeReport = (rep) => {
   const liq = rep?.liquidacion_personal_dia || rep?.ajustes_analista?.liquidacion_personal_dia || {}
   const hFaena = liq.horas_faena_pagar !== undefined && liq.horas_faena_pagar !== null
     ? Number(liq.horas_faena_pagar)
-    : Number(rep?.horas_facturables || rep?.horas_operadas || 9)
+    : Number((rep?.horas_facturables !== undefined && rep?.horas_facturables !== null && Number(rep.horas_facturables) > 0) ? rep.horas_facturables : (rep?.horas_operadas ?? 9))
   const hFlete = liq.horas_flete_pagar !== undefined && liq.horas_flete_pagar !== null
     ? Number(liq.horas_flete_pagar)
     : 0
@@ -2823,7 +2832,7 @@ const restablecerAjustes = () => {
       id_equipo: reportLocal.value.id_equipo ? Number(reportLocal.value.id_equipo) : null,
       hora_inicio: formatHoraSimple(reportLocal.value.fecha_inicio_servicio, '08:00'),
       hora_termino: formatHoraSimple(reportLocal.value.fecha_termino_servicio, '18:00'),
-      horas_colacion: Number(reportLocal.value.horas_colacion !== undefined ? reportLocal.value.horas_colacion : 1.0),
+      horas_colacion: Number(reportLocal.value.horas_colacion !== undefined && reportLocal.value.horas_colacion !== null ? reportLocal.value.horas_colacion : 1.0),
       horometro_inicio: Number(reportLocal.value.horometro_inicio || 0),
       horometro_termino: Number(reportLocal.value.horometro_termino || 0),
       odometro_inicio: Number(reportLocal.value.odometro_inicio || 0),
@@ -2909,7 +2918,7 @@ const horasReportadasObra = computed(() => {
   let minutos = (h2 * 60 + m2) - (h1 * 60 + m1)
   if (minutos < 0) minutos += 24 * 60
   const dur = Number((minutos / 60).toFixed(1))
-  const col = Number(formAjustes.value.horas_colacion || 0)
+  const col = Number(formAjustes.value.horas_colacion ?? 0)
   return Number(Math.max(0, dur - col).toFixed(1))
 })
 
@@ -2933,15 +2942,15 @@ const duracionFaena = computed(() => {
 // Horas Netas Computables al Mandante: Faena - Colación - Standby GSP (Spec 84)
 const horasComputablesCliente = computed(() => {
   const dur = duracionFaena.value
-  const col = Number(formAjustes.value.horas_colacion || 0)
-  const sbGsp = Number(formAjustes.value.horas_standby_gsp || 0)
+  const col = Number(formAjustes.value.horas_colacion ?? 0)
+  const sbGsp = Number(formAjustes.value.horas_standby_gsp ?? 0)
   return Number(Math.max(0, dur - col - sbGsp).toFixed(1))
 })
 
 // Horas de Operación Real de Izaje: Horas Netas - Standby Cliente
 const horasOperacionReal = computed(() => {
   const comp = horasComputablesCliente.value
-  const sbCli = Number(formAjustes.value.horas_standby_cliente || 0)
+  const sbCli = Number(formAjustes.value.horas_standby_cliente ?? 0)
   return Number(Math.max(0, comp - sbCli).toFixed(1))
 })
 
@@ -2959,16 +2968,46 @@ const tieneRigger = computed(() => {
   return rigTrim !== '' && rigTrim !== 'S/R' && rigTrim !== 'RIGGER' && rigTrim !== 'NULL' && rigTrim !== 'UNDEFINED'
 })
 
-const esValorFijo = computed(() => {
-  const u = String(reportLocal.value?.unidad_cobro || '').toUpperCase()
-  return u.includes('FIJO') || u.includes('GLOBAL') || u.includes('SUMA_ALZADA') || u.includes('ALZADA')
+const unidadCobroNorm = computed(() => {
+  return String(reportLocal.value?.unidad_cobro || '').trim().toUpperCase()
 })
 
-// Base mínima contractual (REQ-1109 / SPEC-088 INV-9: preserva 0 cuando el contrato es mensual o valor fijo)
+const esValorFijoDiario = computed(() => {
+  const u = unidadCobroNorm.value
+  return u === 'VALOR_FIJO_DIARIO' || (u.includes('FIJO') && u.includes('DIAR')) || u === 'DIARIO'
+})
+
+const esValorFijoMensual = computed(() => {
+  const u = unidadCobroNorm.value
+  return u === 'VALOR_FIJO_MENSUAL' || (u.includes('FIJO') && u.includes('MENS'))
+})
+
+const esHoraEfectiva = computed(() => {
+  const u = unidadCobroNorm.value
+  return u === 'HORA_EFECTIVA' || (u.includes('HORA') && u.includes('EFECTIVA'))
+})
+
+const esValorFijo = computed(() => {
+  const u = unidadCobroNorm.value
+  return esValorFijoDiario.value || esValorFijoMensual.value || u === 'VALOR_FIJO' || u.includes('FIJO') || u.includes('GLOBAL') || u.includes('SUMA_ALZADA') || u.includes('ALZADA')
+})
+
+const esModalidadMensualHoras = computed(() => {
+  if (esValorFijo.value) return false
+  const u = unidadCobroNorm.value
+  return u === 'HRS_MES' || u === 'HRS_MES_MIN' || u.includes('MES')
+})
+
+const badgeModalidadNoHoraria = computed(() => {
+  if (esValorFijoDiario.value) return 'Valor Fijo Diario (1 jornada)'
+  if (esValorFijoMensual.value) return 'Valor Fijo Mensual'
+  if (esValorFijo.value) return 'Valor Fijo'
+  return ''
+})
+
+// Base mínima contractual (REQ-1109 / SPEC-088 INV-9 / REQ-1258: preserva 0 en Valor Fijo, Hora Efectiva y Bolsa Mensual)
 const baseMinima = computed(() => {
-  if (esValorFijo.value) return 0
-  const u = String(reportLocal.value?.unidad_cobro || '').toUpperCase()
-  if (u.includes('MES')) return 0
+  if (esValorFijo.value || esHoraEfectiva.value || esModalidadMensualHoras.value) return 0
   const raw = reportLocal.value?.horas_minimas ?? reportLocal.value?.horas_minimas_pactadas
   if (raw !== undefined && raw !== null && String(raw).trim() !== '' && !Number.isNaN(Number(raw))) {
     return Number(raw)
@@ -2977,34 +3016,40 @@ const baseMinima = computed(() => {
 })
 
 const baseMinimaTexto = computed(() => {
-  if (esValorFijo.value) return 'Valor Fijo'
+  if (esValorFijo.value) return badgeModalidadNoHoraria.value
+  if (esHoraEfectiva.value) return 'Hora Efectiva (0 hrs)'
   return `${baseMinima.value} hrs`
 })
 
 const subtextoBaseMinima = computed(() => {
+  if (esValorFijoDiario.value) return 'Tarifa diaria (1 jornada)'
+  if (esValorFijoMensual.value) return 'Canon mensual OT'
   if (esValorFijo.value) return 'Suma Alzada OT'
+  if (esHoraEfectiva.value) return 'Sin piso mínimo'
   if (baseMinima.value === 0) return 'Modalidad Mensual'
   return 'Piso mínimo día'
 })
 
-// Horas a facturar: Permite override manual en modoAjuste (acuerdo Yara Mendoza / contabilidad) o cálculo automático Math.max(Base Mínima, Horas Computables al Mandante)
+// Horas a facturar: Permite override manual en modoAjuste (incluyendo 0 explícito) o cálculo automático Math.max(Base Mínima, Horas Computables al Mandante)
 const horasFacturablesCalculadas = computed(() => {
   if (esValorFijo.value) return 0
   if (modoAjuste.value && formAjustes.value.horas_facturables !== null && formAjustes.value.horas_facturables !== undefined && String(formAjustes.value.horas_facturables).trim() !== '') {
-    const manual = parseFloat(formAjustes.value.horas_facturables)
-    if (!isNaN(manual) && manual >= 0) return manual
+    const manual = Number(formAjustes.value.horas_facturables)
+    if (Number.isFinite(manual) && manual >= 0) return manual
   }
   const ajHFact = reportLocal.value?.ajustes_analista?.valores_ajustados?.horas_facturables ?? reportLocal.value?.horas_facturables
-  if (ajHFact !== undefined && ajHFact !== null && String(ajHFact).trim() !== '' && !isNaN(Number(ajHFact)) && Number(ajHFact) >= 0) {
-    return Number(Number(ajHFact).toFixed(1))
+  if (ajHFact !== undefined && ajHFact !== null && String(ajHFact).trim() !== '') {
+    const numAj = Number(ajHFact)
+    if (Number.isFinite(numAj) && numAj >= 0) return Number(numAj.toFixed(1))
   }
   const comp = horasComputablesCliente.value
   const base = baseMinima.value
   return Number((base > 0 ? Math.max(base, comp) : comp).toFixed(1))
 })
 
-// Sobretiempo: Math.max(0, Horas Computables al Mandante - Base Mínima) (Spec 84 corregido / REQ-1109)
+// Sobretiempo: Math.max(0, Horas Computables al Mandante - Base Mínima) (0 en Valor Fijo, Hora Efectiva y Mensual)
 const sobretiempoCalculado = computed(() => {
+  if (esValorFijo.value || esHoraEfectiva.value) return 0
   const comp = horasComputablesCliente.value
   const base = baseMinima.value
   if (base <= 0) return 0
@@ -3070,7 +3115,7 @@ const esHorarioModificado = computed(() => {
 
 const esColacionModificada = computed(() => {
   if (!reportLocal.value) return false
-  const orig = Number(reportLocal.value.horas_colacion !== undefined ? reportLocal.value.horas_colacion : 1.0)
+  const orig = Number(reportLocal.value.horas_colacion !== undefined && reportLocal.value.horas_colacion !== null ? reportLocal.value.horas_colacion : 1.0)
   return Math.abs(Number(formAjustes.value.horas_colacion) - orig) > 0.01
 })
 
@@ -3226,7 +3271,7 @@ watch([() => formAjustes.value.hora_inicio, () => formAjustes.value.hora_termino
 
 const esLiquidacionPersonalModificada = computed(() => {
   const baseLiq = reportLocal.value?.liquidacion_personal_dia || reportLocal.value?.ajustes_analista?.liquidacion_personal_dia || {}
-  const origFaena = Number(baseLiq.horas_faena_pagar ?? (reportLocal.value?.horas_facturables || 0))
+  const origFaena = Number(baseLiq.horas_faena_pagar ?? (reportLocal.value?.horas_facturables ?? 0))
   const origFlete = Number(baseLiq.horas_flete_pagar ?? 0)
   const origPrecio = Number(baseLiq.precio_unitario ?? 5000)
   const origViaticoOp = Number(baseLiq.monto_viatico_operador ?? 0)
@@ -3536,9 +3581,9 @@ const ejecutarValidacionConPin = async () => {
         horas_standby_cliente: formAjustes.value.horas_standby_cliente,
         horas_standby_gsp: formAjustes.value.horas_standby_gsp,
         motivo_standby: formAjustes.value.motivo_standby,
-        horas_operadas: horasEfectivasCalculadas.value,
-        horas_facturables: horasFacturablesCalculadas.value,
-        horas_sobretiempo: sobretiempoCalculado.value,
+        horas_operadas: Number.isFinite(Number(horasEfectivasCalculadas.value)) ? Number(horasEfectivasCalculadas.value) : 0,
+        horas_facturables: Number.isFinite(Number(horasFacturablesCalculadas.value)) ? Number(horasFacturablesCalculadas.value) : 0,
+        horas_sobretiempo: Number.isFinite(Number(sobretiempoCalculado.value)) ? Number(sobretiempoCalculado.value) : 0,
         observaciones_cliente: formAjustes.value.observaciones_cliente
       } : null,
       observaciones_cliente: esSoloRrhh ? (reportLocal.value?.observaciones_cliente || '') : formAjustes.value.observaciones_cliente,

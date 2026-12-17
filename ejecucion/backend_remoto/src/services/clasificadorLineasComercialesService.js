@@ -11,24 +11,32 @@
 'use strict';
 
 const {
+  UNIDADES_CANON,
+  UNIDADES_CANON_LIST,
+  UNIDADES_NO_HORARIAS_CANON,
+  parseNumStrict,
   normalizarUnidad,
+  normalizarUnidadCanon,
+  validarReglaMatrizSpec129,
   calcularSubtotalNodo,
   clasificarLineaNegocio,
-  esCompatibleFamiliaEquipo
+  esCompatibleFamiliaEquipo,
+  esProyectoRental
 } = require('./motorValorizacionService');
 
 const UNIDAD_A_CODIGO = Object.freeze({
-  'Horas Diarias Minimas': 'HRS_DIA_MIN',
-  'Horas Mes Minimas': 'HRS_MES_MIN',
-  'Hora Efectiva': 'HORA_EFECTIVA',
-  'Valor Fijo': 'VALOR_FIJO',
-  'Valor Fijo Diario': 'VALOR_FIJO_DIARIO',
+  'Horas Diarias Minimas': UNIDADES_CANON.HRS_DIA_MIN,
+  'Horas Mes Minimas': UNIDADES_CANON.HRS_MES_MIN,
+  'Hora Efectiva': UNIDADES_CANON.HORA_EFECTIVA,
+  'Valor Fijo': UNIDADES_CANON.VALOR_FIJO,
+  'Valor Fijo Diario': UNIDADES_CANON.VALOR_FIJO_DIARIO,
   'Valor Fijo Semanal': 'VALOR_FIJO_SEMANAL',
-  'Valor Fijo Mensual': 'VALOR_FIJO_MENSUAL',
-  'Traslado Ida': 'TRASLADO_IDA',
-  'Traslado Vuelta': 'TRASLADO_RETORNO',
-  'Traslado Ida/Vuelta': 'TRASLADO_IDA_VUELTA',
-  'Tarifa por Km': 'TARIFA_KM'
+  'Valor Fijo Mensual': UNIDADES_CANON.VALOR_FIJO_MENSUAL,
+  'Traslado Ida': UNIDADES_CANON.TRASLADO_IDA,
+  'Traslado Vuelta': UNIDADES_CANON.TRASLADO_VUELTA,
+  'Traslado Ida/Vuelta': UNIDADES_CANON.TRASLADO_IDA_VUELTA,
+  'Tarifa por Km': 'TARIFA_KM',
+  'Otro': UNIDADES_CANON.OTRO
 });
 
 function getModoClasificador() {
@@ -46,9 +54,8 @@ function normalizarTexto(val) {
     .trim();
 }
 
-function normalizarCodUnidad(unidadRaw) {
-  const canon = normalizarUnidad(unidadRaw);
-  return UNIDAD_A_CODIGO[canon] || 'HRS_DIA_MIN';
+function normalizarCodUnidad(unidadRaw, contextoLinea = {}) {
+  return normalizarUnidadCanon(unidadRaw, contextoLinea);
 }
 
 function esLineaRiggerFantasma(l) {
@@ -117,8 +124,8 @@ function clasificarLineaComercial(l = {}) {
   const desc = normalizarTexto(l.descripcion || l.concepto || l.glosa || l.detalle);
   const rolExplicito = normalizarTexto(l.rol_nodo || l.rol_arbol);
   const unidRaw = l.unidad || l.unidad_cobro || l.unidad_medida || l.tipo_unidad || l.um || '';
-  const codUnidad = normalizarCodUnidad(unidRaw);
-  const unidadCanonica = normalizarUnidad(unidRaw);
+  const codUnidad = normalizarUnidadCanon(unidRaw, l);
+  const unidadCanonica = normalizarUnidad(unidRaw, l);
   const { lineaNegocio } = clasificarLineaNegocio(l);
   const valUnit = Number(l.valorUnitario ?? l.valor_unitario ?? l.precio_unitario ?? l.tarifa ?? 0) || 0;
   const subtotal = calcularSubtotalNodo(l);
@@ -278,54 +285,254 @@ function resolverPrincipalYModalidadOT(jsonField = {}, targetIdEquipo = null, eq
   if (elegida) {
     const { cod_unidad } = elegida.info;
     const l = elegida.linea;
-    if (cod_unidad === 'VALOR_FIJO') {
+    if (cod_unidad === UNIDADES_CANON.VALOR_FIJO) {
       return {
         lineaPrincipal: l,
         clasificacion: elegida.info,
+        unidadCanon: UNIDADES_CANON.VALOR_FIJO,
         modalidadCobro: 'VALOR_FIJO',
         esValorFijo: true,
+        esNoHoraria: true,
+        cobraPorHora: false,
         esMensual: false,
-        horasMinimas: 0.0
+        horasMinimas: 0.0,
+        horasMinimasMes: 0
       };
     }
-    if (cod_unidad === 'HRS_MES_MIN' || cod_unidad === 'VALOR_FIJO_MENSUAL') {
-      const bolsa = Number(l.pisoMinimo ?? l.piso_minimo ?? l.horas_minimas ?? l.cantidad_horas ?? 180) || 180;
+    if (cod_unidad === UNIDADES_CANON.VALOR_FIJO_DIARIO) {
       return {
         lineaPrincipal: l,
         clasificacion: elegida.info,
+        unidadCanon: UNIDADES_CANON.VALOR_FIJO_DIARIO,
+        modalidadCobro: 'VALOR_FIJO_DIARIO',
+        esValorFijo: false,
+        esValorFijoDiario: true,
+        esNoHoraria: true,
+        cobraPorHora: false,
+        esMensual: false,
+        horasMinimas: 0.0,
+        horasMinimasMes: 0
+      };
+    }
+    if (cod_unidad === UNIDADES_CANON.VALOR_FIJO_MENSUAL) {
+      return {
+        lineaPrincipal: l,
+        clasificacion: elegida.info,
+        unidadCanon: UNIDADES_CANON.VALOR_FIJO_MENSUAL,
+        modalidadCobro: 'VALOR_FIJO_MENSUAL',
+        esValorFijo: false,
+        esValorFijoMensual: true,
+        esNoHoraria: true,
+        cobraPorHora: false,
+        esMensual: true,
+        horasMinimas: 0.0,
+        horasMinimasMes: 0
+      };
+    }
+    if (cod_unidad === UNIDADES_CANON.HRS_MES_MIN) {
+      const bolsaRaw = parseNumStrict(l.pisoMinimo ?? l.piso_minimo ?? l.horas_minimas ?? l.cantidad_horas);
+      const bolsa = bolsaRaw !== null ? Math.max(0, bolsaRaw) : 180;
+      return {
+        lineaPrincipal: l,
+        clasificacion: elegida.info,
+        unidadCanon: UNIDADES_CANON.HRS_MES_MIN,
         modalidadCobro: 'HRS_MES',
         esValorFijo: false,
+        esNoHoraria: false,
+        cobraPorHora: true,
         esMensual: true,
         horasMinimas: 0.0,
         horasMinimasMes: bolsa
       };
     }
-    const pmRaw = l.pisoMinimo ?? l.piso_minimo ?? l.horas_minimas ?? l.cantidad_horas;
-    const pmNum = (pmRaw !== undefined && pmRaw !== null && String(pmRaw).trim() !== '' && !Number.isNaN(Number(pmRaw)))
-      ? Number(pmRaw)
-      : null;
+    if (cod_unidad === UNIDADES_CANON.HORA_EFECTIVA) {
+      return {
+        lineaPrincipal: l,
+        clasificacion: elegida.info,
+        unidadCanon: UNIDADES_CANON.HORA_EFECTIVA,
+        modalidadCobro: 'HORA_EFECTIVA',
+        esValorFijo: false,
+        esNoHoraria: false,
+        cobraPorHora: true,
+        esMensual: false,
+        horasMinimas: 0.0,
+        horasMinimasMes: 0
+      };
+    }
+    const pmNum = parseNumStrict(l.pisoMinimo ?? l.piso_minimo ?? l.horas_minimas ?? l.cantidad_horas);
     const horasMin = (pmNum !== null && pmNum >= 0 && pmNum <= 24) ? pmNum : 8.0;
     return {
       lineaPrincipal: l,
       clasificacion: elegida.info,
+      unidadCanon: UNIDADES_CANON.HRS_DIA_MIN,
       modalidadCobro: 'HRS_DIA',
       esValorFijo: false,
+      esNoHoraria: false,
+      cobraPorHora: true,
       esMensual: false,
-      horasMinimas: horasMin
+      horasMinimas: horasMin,
+      horasMinimasMes: 0
     };
   }
 
-  // Fallback si no hay líneas RAIZ (ej. Solo Traslado o Solo Valor Fijo legacy en cabecera)
-  const crm = jf.crm_v1 || {};
-  const unidadCabecera = normalizarCodUnidad(
-    crm.cotizacion?.unidad || crm.snapshot_comercial?.unidad || jf.unidad_cobro || jf.ejecucion_v1?.servicio?.unidad_cobro || ''
-  );
-  if (crm.es_valor_fijo === true || unidadCabecera === 'VALOR_FIJO') {
-    return { lineaPrincipal: null, clasificacion: null, modalidadCobro: 'VALOR_FIJO', esValorFijo: true, esMensual: false, horasMinimas: 0.0 };
+  // Fallback si no hay líneas RAIZ (ej. Solo Traslado, Solo Rigger, o Valor Fijo legacy en cabecera)
+  const activasNoApoyo = clasificadas.filter(x => x.info.rol_nodo !== 'APOYO_OPERATIVO');
+  const soloTraslados = activasNoApoyo.length > 0 && activasNoApoyo.every(x => x.info.es_traslado);
+  if (soloTraslados) {
+    const tr0 = activasNoApoyo[0];
+    return {
+      lineaPrincipal: tr0.linea,
+      clasificacion: tr0.info,
+      unidadCanon: tr0.info.cod_unidad,
+      modalidadCobro: 'SOLO_TRASLADO',
+      esValorFijo: false,
+      esNoHoraria: true,
+      cobraPorHora: false,
+      esMensual: false,
+      horasMinimas: 0.0,
+      horasMinimasMes: 0
+    };
   }
-  const pmCab = jf.ejecucion_v1?.servicio?.horas_minimas ?? jf.horas_minimas ?? crm.pisoMinimo;
-  const horasMin = (pmCab !== undefined && pmCab !== null && !Number.isNaN(Number(pmCab))) ? Number(pmCab) : 8.0;
-  return { lineaPrincipal: null, clasificacion: null, modalidadCobro: 'HRS_DIA', esValorFijo: false, esMensual: false, horasMinimas: horasMin };
+
+  const soloPersonal = activasNoApoyo.filter(x => x.info.es_personal);
+  if (activasNoApoyo.length > 0 && soloPersonal.length === activasNoApoyo.length) {
+    const per0 = soloPersonal[0];
+    const codPer = per0.info.cod_unidad;
+    const noHorariaPer = UNIDADES_NO_HORARIAS_CANON.includes(codPer);
+    const pmPer = parseNumStrict(per0.linea.pisoMinimo ?? per0.linea.piso_minimo ?? per0.linea.horas_minimas);
+    return {
+      lineaPrincipal: per0.linea,
+      clasificacion: per0.info,
+      unidadCanon: codPer,
+      modalidadCobro: codPer === UNIDADES_CANON.HRS_MES_MIN ? 'HRS_MES' : (codPer === UNIDADES_CANON.HRS_DIA_MIN ? 'HRS_DIA' : codPer),
+      esValorFijo: codPer === UNIDADES_CANON.VALOR_FIJO,
+      esNoHoraria: noHorariaPer,
+      cobraPorHora: !noHorariaPer && codPer !== UNIDADES_CANON.OTRO,
+      esMensual: codPer === UNIDADES_CANON.HRS_MES_MIN || codPer === UNIDADES_CANON.VALOR_FIJO_MENSUAL,
+      horasMinimas: codPer === UNIDADES_CANON.HRS_DIA_MIN ? (pmPer !== null ? pmPer : 8.0) : 0.0,
+      horasMinimasMes: codPer === UNIDADES_CANON.HRS_MES_MIN ? (parseNumStrict(per0.linea.pisoMinimo ?? per0.linea.horas_minimas ?? per0.linea.cantidad_horas) ?? 180) : 0
+    };
+  }
+
+  const crm = jf.crm_v1 || {};
+  const pmCab = parseNumStrict(jf.ejecucion_v1?.servicio?.horas_minimas ?? jf.horas_minimas ?? crm.pisoMinimo);
+  const rawUnidadCab = crm.cotizacion?.unidad || crm.snapshot_comercial?.unidad || jf.unidad_cobro || jf.ejecucion_v1?.servicio?.unidad_cobro || '';
+  const unidadCabecera = normalizarUnidadCanon(rawUnidadCab, { pisoMinimo: pmCab });
+
+  if (crm.es_valor_fijo === true || unidadCabecera === UNIDADES_CANON.VALOR_FIJO) {
+    return { lineaPrincipal: null, clasificacion: null, unidadCanon: UNIDADES_CANON.VALOR_FIJO, modalidadCobro: 'VALOR_FIJO', esValorFijo: true, esNoHoraria: true, cobraPorHora: false, esMensual: false, horasMinimas: 0.0, horasMinimasMes: 0 };
+  }
+  if (unidadCabecera === UNIDADES_CANON.VALOR_FIJO_DIARIO) {
+    return { lineaPrincipal: null, clasificacion: null, unidadCanon: UNIDADES_CANON.VALOR_FIJO_DIARIO, modalidadCobro: 'VALOR_FIJO_DIARIO', esValorFijo: false, esNoHoraria: true, cobraPorHora: false, esMensual: false, horasMinimas: 0.0, horasMinimasMes: 0 };
+  }
+  if (unidadCabecera === UNIDADES_CANON.VALOR_FIJO_MENSUAL) {
+    return { lineaPrincipal: null, clasificacion: null, unidadCanon: UNIDADES_CANON.VALOR_FIJO_MENSUAL, modalidadCobro: 'VALOR_FIJO_MENSUAL', esValorFijo: false, esNoHoraria: true, cobraPorHora: false, esMensual: true, horasMinimas: 0.0, horasMinimasMes: 0 };
+  }
+  if (unidadCabecera === UNIDADES_CANON.HORA_EFECTIVA) {
+    return { lineaPrincipal: null, clasificacion: null, unidadCanon: UNIDADES_CANON.HORA_EFECTIVA, modalidadCobro: 'HORA_EFECTIVA', esValorFijo: false, esNoHoraria: false, cobraPorHora: true, esMensual: false, horasMinimas: 0.0, horasMinimasMes: 0 };
+  }
+  if (unidadCabecera === UNIDADES_CANON.HRS_MES_MIN) {
+    return { lineaPrincipal: null, clasificacion: null, unidadCanon: UNIDADES_CANON.HRS_MES_MIN, modalidadCobro: 'HRS_MES', esValorFijo: false, esNoHoraria: false, cobraPorHora: true, esMensual: true, horasMinimas: 0.0, horasMinimasMes: pmCab !== null ? pmCab : 180 };
+  }
+
+  const horasMin = (pmCab !== null && pmCab >= 0 && pmCab <= 24) ? pmCab : 8.0;
+  return { lineaPrincipal: null, clasificacion: null, unidadCanon: UNIDADES_CANON.HRS_DIA_MIN, modalidadCobro: 'HRS_DIA', esValorFijo: false, esNoHoraria: false, cobraPorHora: true, esMensual: false, horasMinimas: horasMin, horasMinimasMes: 0 };
+}
+
+/**
+ * Clasifica un proyecto / OT de forma integral (SPEC-129 + REQ-1258) sin aplicar fallbacks 8.0 / 180
+ * sobre modalidades no horarias ni Hora Efectiva.
+ */
+function clasificarLineasProyecto(proyectoOrJsonField = {}, targetIdEquipo = null, equiposRelacionales = []) {
+  const proyecto = (proyectoOrJsonField && typeof proyectoOrJsonField === 'object' && proyectoOrJsonField.json_field !== undefined)
+    ? proyectoOrJsonField
+    : { json_field: proyectoOrJsonField };
+  const jf = typeof proyecto.json_field === 'string'
+    ? (() => { try { return JSON.parse(proyecto.json_field || '{}'); } catch (_) { return {}; } })()
+    : (proyecto.json_field || {});
+  const crm = jf.crm_v1 || {};
+
+  const lineas = obtenerLineasVigentesOT(jf);
+  const clasificadas = lineas.map(l => ({ linea: l, info: clasificarLineaComercial(l) }));
+  const activas = clasificadas.filter(x => x.info.rol_nodo !== 'APOYO_OPERATIVO');
+  const principales = activas.filter(x => x.info.es_principal_operativo);
+  const traslados = activas.filter(x => x.info.es_traslado);
+  const personales = activas.filter(x => x.info.es_personal);
+  const accesoriosOtros = activas.filter(x => x.info.es_accesorio_u_otros);
+
+  const rawLineaNegocio = String(
+    crm.linea_negocio || proyecto.linea_negocio || crm.categoria_servicio || crm.linea_servicio || proyecto.tipo_servicio || ''
+  ).trim().toUpperCase();
+
+  const esRental = Boolean(
+    esProyectoRental(proyecto, lineas) ||
+    rawLineaNegocio.includes('RENTAL')
+  );
+  const esSoloTraslado = (
+    (traslados.length > 0 && principales.length === 0 && personales.length === 0 && accesoriosOtros.length === 0) ||
+    (principales.length === 0 && rawLineaNegocio.includes('TRASLADO'))
+  );
+  const esSoloRigger = (
+    principales.length === 0 &&
+    !esSoloTraslado &&
+    (personales.length > 0 || rawLineaNegocio.includes('RIGGER') || rawLineaNegocio === 'PROFESIONAL')
+  );
+
+  const unidadesHorarias = [UNIDADES_CANON.HORA_EFECTIVA, UNIDADES_CANON.HRS_DIA_MIN, UNIDADES_CANON.HRS_MES_MIN];
+  const tieneLineaHoraria = activas.some(x => !x.info.es_traslado && unidadesHorarias.includes(x.info.cod_unidad));
+
+  const resPrincipal = resolverPrincipalYModalidadOT(jf, targetIdEquipo, equiposRelacionales);
+  const unidadCanon = esSoloTraslado
+    ? (traslados[0]?.info.cod_unidad || UNIDADES_CANON.TRASLADO_IDA_VUELTA)
+    : resPrincipal.unidadCanon;
+
+  let modalidadPrincipal = 'POR_HORA';
+  if (esSoloTraslado) {
+    modalidadPrincipal = 'SOLO_TRASLADO';
+  } else if (esRental) {
+    if (unidadCanon === UNIDADES_CANON.VALOR_FIJO_MENSUAL) modalidadPrincipal = 'RENTAL_MENSUAL';
+    else if (unidadCanon === UNIDADES_CANON.VALOR_FIJO) modalidadPrincipal = 'VALOR_FIJO';
+    else modalidadPrincipal = 'RENTAL_DIARIO';
+  } else if (esSoloRigger) {
+    modalidadPrincipal = 'SOLO_RIGGER';
+  } else {
+    switch (unidadCanon) {
+      case UNIDADES_CANON.HORA_EFECTIVA: modalidadPrincipal = 'HORA_EFECTIVA'; break;
+      case UNIDADES_CANON.HRS_MES_MIN: modalidadPrincipal = 'BOLSA_MENSUAL'; break;
+      case UNIDADES_CANON.VALOR_FIJO: modalidadPrincipal = 'VALOR_FIJO'; break;
+      case UNIDADES_CANON.VALOR_FIJO_DIARIO: modalidadPrincipal = 'VALOR_FIJO_DIARIO'; break;
+      case UNIDADES_CANON.VALOR_FIJO_MENSUAL: modalidadPrincipal = 'VALOR_FIJO_MENSUAL'; break;
+      case UNIDADES_CANON.HRS_DIA_MIN:
+      default:
+        modalidadPrincipal = 'POR_HORA';
+        break;
+    }
+  }
+
+  const cobraPorHoraPrincipal = unidadesHorarias.includes(unidadCanon);
+  const pisoHorasDia = unidadCanon === UNIDADES_CANON.HRS_DIA_MIN ? resPrincipal.horasMinimas : 0;
+  const horasMesMinimas = unidadCanon === UNIDADES_CANON.HRS_MES_MIN ? (resPrincipal.horasMinimasMes || 0) : 0;
+
+  let lineaNegocio = 'IZAJE';
+  if (esRental) lineaNegocio = 'RENTAL';
+  else if (esSoloTraslado || rawLineaNegocio === 'TRANSPORTE') lineaNegocio = 'TRANSPORTE';
+  else if (esSoloRigger || rawLineaNegocio === 'PROFESIONAL') lineaNegocio = 'PROFESIONAL';
+  else if (rawLineaNegocio === 'INTERNAS') lineaNegocio = 'INTERNAS';
+
+  return {
+    lineaNegocio,
+    esRental,
+    esSoloRigger,
+    esSoloTraslado,
+    modalidadPrincipal,
+    unidadCanon,
+    cobraPorHoraPrincipal,
+    tieneLineaHoraria,
+    pisoHorasDia,
+    horasMesMinimas,
+    lineaPrincipal: resPrincipal.lineaPrincipal,
+    lineasClasificadas: clasificadas
+  };
 }
 
 /**
@@ -338,9 +545,14 @@ function resumirParametrosComercialesOT(jsonField = {}) {
   const clasificadas = lineas.map(l => ({ linea: l, info: clasificarLineaComercial(l) }));
 
   let valorHoraPrincipal = 0;
-  let horasMinimasPrincipal = 8.0;
+  let horasMinimasPrincipal = 0;
+  let tienePrincipalHrsDiaMin = false;
   let valorFijoPrincipal = 0;
   let esValorFijoPrincipal = false;
+  let esValorFijoDiarioPrincipal = false;
+  let esValorFijoMensualPrincipal = false;
+  let tarifaDiariaPrincipal = 0;
+  let tarifaMensualPrincipal = 0;
   let esMensualOT = false;
   let valorAdicionalesFijos = 0;
   const lineasAdicionalesFijas = [];
@@ -367,18 +579,29 @@ function resumirParametrosComercialesOT(jsonField = {}) {
     }
 
     if (info.es_principal_operativo) {
-      if (info.cod_unidad === 'VALOR_FIJO') {
+      if (info.cod_unidad === UNIDADES_CANON.VALOR_FIJO) {
         esValorFijoPrincipal = true;
         valorFijoPrincipal += (sub > 0 ? sub : precio);
+      } else if (info.cod_unidad === UNIDADES_CANON.VALOR_FIJO_DIARIO) {
+        esValorFijoDiarioPrincipal = true;
+        if (tarifaDiariaPrincipal === 0 && precio > 0) tarifaDiariaPrincipal = precio;
+      } else if (info.cod_unidad === UNIDADES_CANON.VALOR_FIJO_MENSUAL) {
+        esValorFijoMensualPrincipal = true;
+        esMensualOT = true;
+        if (tarifaMensualPrincipal === 0 && precio > 0) tarifaMensualPrincipal = precio;
+      } else if (info.cod_unidad === UNIDADES_CANON.HRS_MES_MIN) {
+        esMensualOT = true;
+        if (valorHoraPrincipal === 0 && precio > 0) valorHoraPrincipal = precio;
+      } else if (info.cod_unidad === UNIDADES_CANON.HORA_EFECTIVA) {
+        if (valorHoraPrincipal === 0 && precio > 0) valorHoraPrincipal = precio;
       } else {
-        if (info.cod_unidad === 'HRS_MES_MIN' || info.cod_unidad === 'VALOR_FIJO_MENSUAL') {
-          esMensualOT = true;
-        }
+        tienePrincipalHrsDiaMin = true;
         if (valorHoraPrincipal === 0 && precio > 0) {
           valorHoraPrincipal = precio;
         }
-        const pm = Number(l.pisoMinimo ?? l.piso_minimo ?? l.horas_minimas ?? l.cantidad_horas ?? 0);
-        if (pm > 0) horasMinimasPrincipal = pm;
+        const pm = parseNumStrict(l.pisoMinimo ?? l.piso_minimo ?? l.horas_minimas ?? l.cantidad_horas);
+        if (pm !== null && pm >= 0) horasMinimasPrincipal = pm;
+        else if (horasMinimasPrincipal === 0) horasMinimasPrincipal = 8.0;
       }
       continue;
     }
@@ -420,16 +643,28 @@ function resumirParametrosComercialesOT(jsonField = {}) {
     valorHoraPrincipal = 0;
     horasMinimasPrincipal = 0;
   }
-  if (esValorFijoPrincipal || esSoloTraslado) {
+  if (esValorFijoPrincipal || esValorFijoDiarioPrincipal || esValorFijoMensualPrincipal || esSoloTraslado) {
     valorHoraPrincipal = 0;
     horasMinimasPrincipal = 0;
   }
+  if (!tienePrincipalHrsDiaMin) {
+    horasMinimasPrincipal = 0;
+  }
+
+  const clsPry = clasificarLineasProyecto(jf);
 
   return {
     esValorFijoPrincipal,
+    esValorFijoDiarioPrincipal,
+    esValorFijoMensualPrincipal,
+    tarifaDiariaPrincipal,
+    tarifaMensualPrincipal,
     esMensualOT,
     esSoloTraslado,
     sinMaquinaRaiz: principales.length === 0,
+    unidadCanonPrincipal: clsPry.unidadCanon,
+    modalidadPrincipal: clsPry.modalidadPrincipal,
+    tieneLineaHoraria: clsPry.tieneLineaHoraria,
     valorHoraPrincipal,
     horasMinimasPrincipal,
     valorFijoPrincipal,
@@ -456,11 +691,17 @@ function registrarShadowDiff(modulo, idProyecto, legacySnapshot, ssotSnapshot) {
 }
 
 module.exports = {
+  UNIDADES_CANON,
+  UNIDADES_CANON_LIST,
+  UNIDAD_A_CODIGO,
   getModoClasificador,
   normalizarCodUnidad,
+  normalizarUnidadCanon,
   obtenerLineasVigentesOT,
   clasificarLineaComercial,
+  clasificarLineasProyecto,
   resolverPrincipalYModalidadOT,
   resumirParametrosComercialesOT,
+  validarReglaMatrizSpec129,
   registrarShadowDiff
 };

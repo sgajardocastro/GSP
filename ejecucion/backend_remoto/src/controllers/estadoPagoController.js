@@ -7,10 +7,24 @@ const estadoPagoModel = require('../models/estadoPagoModel');
 const edpPdfService = require('../services/edpPdfService');
 const { parsearFacturaDtePdf, parsearOrdenCompraPdf } = require('../services/dtePdfParserService');
 const { resolveStoragePath, STORAGE_ROOT, buildStoragePath } = require('../config/storageConfig');
+const config = require('../config/config');
+const ArchivoModel = require('../models/archivoModel');
 const db = require('../config/postgresPool');
 const notificacionService = require('../services/notificacionService');
 const { isLineaCobroUnico, calcularSubtotalLinea } = require('../utils/lineaCobroUnico');
-const { conciliarEdpProyectoCanonica, calcularLiquidacionProyecto, esProyectoRental, calcularDiasCalendarioUtc, calcularSubtotalNodo, normalizarUnidad } = require('../services/motorValorizacionService');
+const {
+  UNIDADES_CANON,
+  UNIDADES_NO_HORARIAS_CANON,
+  parseNumStrict,
+  normalizarUnidadCanon,
+  resolverReglaComercialProyecto,
+  conciliarEdpProyectoCanonica,
+  calcularLiquidacionProyecto,
+  esProyectoRental,
+  calcularDiasCalendarioUtc,
+  calcularSubtotalNodo,
+  normalizarUnidad
+} = require('../services/motorValorizacionService');
 const { getModoClasificador, resolverPrincipalYModalidadOT } = require('../services/clasificadorLineasComercialesService');
 const { decryptToken, verificarUsuarioJwtRequest } = require('../middleware/authMiddleware');
 const { evaluarPilaresREF } = require('../services/refBibliotecaService');
@@ -24,6 +38,483 @@ function parseBoolStrict(val, def = false) {
   if (s === 'true' || s === '1' || s === 'yes' || s === 'si') return true;
   if (s === 'false' || s === '0' || s === 'no' || s === '') return false;
   return Boolean(val);
+}
+
+/**
+ * SPEC-038 INV-EDP-28: Determina si un EDP ya cuenta con Firma Hito 1 FES vigente
+ * (por lo tanto sus líneas, montos, snapshot y PDF oficial son inmutables).
+ */
+function esEdpSelladoFes(edp) {
+  if (!edp) return false;
+  const est = String(edp.estado_edp || 'BORRADOR').toUpperCase();
+  return Boolean(edp.id_user_firma_1) && !['BORRADOR', 'OBSERVADO_CONTABILIDAD', 'ANULADO'].includes(est);
+}
+
+function obtenerAppEnvStorage() {
+  return (config.dbSchema === 'sch_leangsp_prod' || process.env.APP_ENV === 'prod') ? 'prod' : 'dev';
+}
+
+function sanitizarSinBase64(val) {
+  if (val === null || val === undefined) return val;
+  if (typeof val === 'string') {
+    return val.trim().startsWith('data:image/') ? null : val;
+  }
+  if (Array.isArray(val)) return val.map(sanitizarSinBase64);
+  if (typeof val === 'object' && !(val instanceof Date)) {
+    const out = {};
+    for (const [k, v] of Object.entries(val)) {
+      if (k === 'cliente_firma_canvas_base64' || k.endsWith('_base64')) continue;
+      if (typeof v === 'string' && v.trim().startsWith('data:image/')) continue;
+      out[k] = sanitizarSinBase64(v);
+    }
+    return out;
+  }
+  return val;
+}
+
+function construirSnapshotConciliacionJson(edpData) {
+  const proySan = sanitizarSinBase64({ ...(edpData.proyecto || {}) });
+  const repsSan = Array.isArray(edpData.reports) ? edpData.reports.map(r => sanitizarSinBase64(r)) : [];
+  const detsSan = Array.isArray(edpData.detalles_adicionales) ? edpData.detalles_adicionales.map(d => sanitizarSinBase64(d)) : [];
+  return {
+    version_snapshot: 'INV-EDP-28-v1',
+    congelado_en: new Date().toISOString(),
+    es_rental: Boolean(edpData.es_rental),
+    modalidad: edpData.modalidad || 'HORAS',
+    resumen_operativo_edp: edpData.resumen_operativo_edp || null,
+    periodo_rental: edpData.periodo_rental || null,
+    cuadro_acumulativo: edpData.cuadro_acumulativo || null,
+    edp_resumen: sanitizarSinBase64(edpData.edp || {}),
+    proyecto: proySan,
+    detalles_adicionales: detsSan,
+    reports: repsSan,
+    ordenes_compra: sanitizarSinBase64(edpData.ordenes_compra || []),
+    oc_mandante: sanitizarSinBase64(edpData.oc_mandante || null),
+    requiere_oc: Boolean(edpData.edp_flujo_v1?.requiere_oc)
+  };
+}
+
+async function guardarPdfEdpEnStorage(pdfBuffer, { id_edp, numero_edp, codi_proyecto, id_user }) {
+  const appEnv = obtenerAppEnvStorage();
+  const dirRel = buildStoragePath('GSP', 'reportes', appEnv);
+  const dirAbs = path.join(STORAGE_ROOT, dirRel);
+  await fs.promises.mkdir(dirAbs, { recursive: true });
+  const nameInterno = `${crypto.randomUUID()}.pdf`;
+  const destAbs = path.join(dirAbs, nameInterno);
+  await fs.promises.writeFile(destAbs, pdfBuffer);
+  const nameOrig = `EDP_${numero_edp || id_edp}_${codi_proyecto || 'GSP'}.pdf`.replace(/[^a-zA-Z0-9_.-]/g, '_');
+  const archivoModelInst = new ArchivoModel();
+  const fRow = await archivoModelInst.insertarTfmgFile(
+    'EDP_OFICIAL',
+    'application/pdf',
+    nameOrig,
+    nameInterno,
+    dirRel,
+    Number(id_user) || 1,
+    'ACTIVO'
+  );
+  return Number(fRow.id_doc);
+}
+
+async function servirPdfInmutableDesdeStorage(res, dbConn, idDocPdf, filenameFallback) {
+  if (!idDocPdf) return false;
+  try {
+    const fRes = await dbConn.query(
+      `SELECT id_doc, path_doc, name_doc_interno, name_doc_orig, mimetype FROM tfmg_file WHERE id_doc = $1 LIMIT 1;`,
+      [Number(idDocPdf)]
+    );
+    if (fRes.rows.length === 0) return false;
+    const fRow = fRes.rows[0];
+    const absPath = resolveStoragePath(fRow.path_doc || '', fRow.name_doc_interno);
+    if (!absPath || !fs.existsSync(absPath)) return false;
+    const pdfBuffer = await fs.promises.readFile(absPath);
+    const fname = filenameFallback || fRow.name_doc_orig || `EDP_${idDocPdf}.pdf`;
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `inline; filename="${fname}"`);
+    res.setHeader('Content-Length', pdfBuffer.length);
+    res.setHeader('X-EDP-Immutable-Doc', String(idDocPdf));
+    res.end(pdfBuffer);
+    return true;
+  } catch (err) {
+    console.warn('[EDP_IMMUTABLE_READ] Error leyendo PDF desde LG-Storage:', err.message);
+    return false;
+  }
+}
+
+async function reconstruirEdpDataDesdeCongelado(idEdp, dbConn, { excluirAnexosOverride = undefined } = {}) {
+  const edpRes = await dbConn.query(
+    `SELECT e.*, p.codi_proyecto, p.nombre_proyecto, p.fecha_plan_ini, p.fecha_plan_fin, p.json_field AS proy_json,
+            TO_CHAR(e.fecha_emision, 'YYYY-MM-DD') AS fecha_emision_iso,
+            TO_CHAR(e.fecha_corte_inicio, 'YYYY-MM-DD') AS fecha_corte_inicio_iso,
+            TO_CHAR(e.fecha_corte_fin, 'YYYY-MM-DD') AS fecha_corte_fin_iso,
+            COALESCE(c.razon_social, c.name_empresa, p.json_field->'crm_v1'->>'cliente_nombre', p.json_field->'datos_generales'->>'cliente_nombre') AS cliente_nombre,
+            COALESCE(c.rut_empresa, p.json_field->'crm_v1'->>'cliente_rut', p.json_field->'datos_generales'->>'cliente_rut') AS cliente_rut,
+            COALESCE(em.razon_social, em.name_empresa, 'ARRIENDO DE GRÚAS SAN PABLO SPA') AS empresa_razon_social,
+            COALESCE(em.rut_empresa, '76.849.230-1') AS empresa_rut,
+            COALESCE(em.giro, 'Arriendo de Maquinarias y Grúas') AS empresa_giro,
+            COALESCE(em.direccion, em.direccion_facturacion, 'Panamericana Norte #1020') AS empresa_direccion,
+            COALESCE(em.logo_empresa, 'logo-sanpablo.png') AS empresa_logo,
+            u1.name_frst AS u1_name, u1.apellido_pat AS u1_apellido, u1.email AS u1_email, u1.rut AS u1_rut,
+            u2.name_frst AS u2_name, u2.apellido_pat AS u2_apellido, u2.email AS u2_email, u2.rut AS u2_rut,
+            ud.name_frst AS ud_name, ud.apellido_pat AS ud_apellido, ud.email AS ud_email
+     FROM tedp_estado_pago e
+     JOIN tpry_proyecto p ON e.id_proyecto = p.id_proyecto
+     LEFT JOIN tpar_empresas c ON p.id_empresa_cliente = c.id_empresa
+     LEFT JOIN tpar_empresas em ON p.id_empresa = em.id_empresa
+     LEFT JOIN tsec_users u1 ON e.id_user_firma_1 = u1.id_user
+     LEFT JOIN tsec_users u2 ON e.id_user_firma_2 = u2.id_user
+     LEFT JOIN tsec_users ud ON e.id_user_devolucion = ud.id_user
+     WHERE e.id_edp = $1;`,
+    [Number(idEdp)]
+  );
+  if (edpRes.rows.length === 0) {
+    const err = new Error('Estado de Pago no encontrado para reconstrucción.');
+    err.statusCode = 404;
+    throw err;
+  }
+  const edp = edpRes.rows[0];
+  const [detRes, dteRes, puenteRes, itsRes] = await Promise.all([
+    dbConn.query(`SELECT * FROM tedp_estado_pago_detalle WHERE id_edp = $1 ORDER BY orden_linea ASC, id_edp_detalle ASC;`, [edp.id_edp]),
+    dbConn.query(`SELECT * FROM tedp_factura_dte WHERE id_edp = $1 ORDER BY id_factura_dte ASC;`, [edp.id_edp]),
+    dbConn.query(`SELECT id_reporte_avance FROM tedp_estado_pago_reporte WHERE id_edp = $1;`, [edp.id_edp]),
+    dbConn.query(`SELECT folio_its FROM tits_informe_termino WHERE id_proyecto = $1 ORDER BY version DESC, id_its DESC LIMIT 1;`, [edp.id_proyecto])
+  ]);
+  const detallesPersistidos = detRes.rows || [];
+  const facturasEdpRel = dteRes.rows || [];
+  const repsPuenteIds = new Set((puenteRes.rows || []).map(x => Number(x.id_reporte_avance)));
+  const folioIts = itsRes.rows[0]?.folio_its || null;
+
+  const snap = (edp.snapshot_conciliacion_json && typeof edp.snapshot_conciliacion_json === 'object' && edp.snapshot_conciliacion_json.edp_resumen)
+    ? edp.snapshot_conciliacion_json
+    : null;
+
+  if (!snap && detallesPersistidos.length === 0) {
+    const err = new Error(`El EDP ${edp.numero_edp} firmado no posee detalle persistido ni snapshot congelado para reconstruir el PDF sin recalcular.`);
+    err.statusCode = 409;
+    err.code = 'EDP_HISTORICO_SIN_DETALLE';
+    throw err;
+  }
+
+  const jf = typeof edp.proy_json === 'string' ? JSON.parse(edp.proy_json || '{}') : (edp.proy_json || {});
+  const crmV1 = jf.crm_v1 || {};
+  const foliosDteRel = facturasEdpRel.length > 0
+    ? facturasEdpRel.map(f => f.folio_dte).filter(Boolean).join(', ')
+    : (edp.folio_factura_erp || null);
+  const sumaNetoDtePdf = facturasEdpRel.reduce((acc, f) => acc + Math.round(Number(f.monto_neto || 0)), 0);
+  const naturalezaEdpPdf = String(edp.naturaleza_edp || 'DE_COBRO').toUpperCase() === 'INFORMATIVO' ? 'INFORMATIVO' : 'DE_COBRO';
+  const esInformativoPdf = naturalezaEdpPdf === 'INFORMATIVO';
+  const excluirAnexos = excluirAnexosOverride !== undefined
+    ? Boolean(excluirAnexosOverride)
+    : (edp.incluir_anexos_dossier === false);
+
+  const ordenesCompra = snap?.ordenes_compra || crmV1.ordenes_compra || jf.ordenes_compra || [];
+  const ocPrincipal = snap?.oc_mandante || jf.oc_v1 || ordenesCompra[0] || null;
+  const requiereOcPdf = snap ? Boolean(snap.requiere_oc) : Boolean(crmV1.requiere_oc_hes ?? jf.datos_generales?.requiere_oc_hes ?? false);
+  const tieneOcPdf = Boolean(ocPrincipal?.numero_oc || ordenesCompra.length > 0);
+
+  const edpFlujoPdf = reconstruirFlujoEdpRelacional(edp, {
+    requiereOc: requiereOcPdf,
+    tieneOc: tieneOcPdf,
+    foliosOverride: foliosDteRel,
+    sumaNetoDte: sumaNetoDtePdf,
+    cntDte: facturasEdpRel.length
+  });
+  const facturaDtePdf = (!esInformativoPdf && foliosDteRel)
+    ? {
+        factura_numero: foliosDteRel,
+        fecha_facturacion: facturasEdpRel[facturasEdpRel.length - 1]?.fecha_emision || edp.fecha_facturacion_erp || null,
+        monto_facturado_neto: sumaNetoDtePdf,
+        cantidad_facturas: facturasEdpRel.length
+      }
+    : null;
+
+  if (snap) {
+    const detallesFinales = detallesPersistidos.length > 0 ? detallesPersistidos : (snap.detalles_adicionales || []);
+    const edpConsolidado = {
+      ...(snap.edp_resumen || {}),
+      id_edp: edp.id_edp,
+      numero_edp: edp.numero_edp,
+      estado_edp: edp.estado_edp,
+      folio_factura_erp: foliosDteRel || edp.folio_factura_erp || null,
+      incluir_anexos_dossier: edp.incluir_anexos_dossier !== false
+    };
+    const descuentoMonto = Number(edpConsolidado.descuento_tesoreria ?? edp.descuento_tesoreria ?? 0);
+    return {
+      edp,
+      proyectoCod: edp.codi_proyecto,
+      edpData: {
+        edp: edpConsolidado,
+        es_rental: Boolean(snap.es_rental),
+        modalidad: snap.modalidad || 'HORAS',
+        resumen_operativo_edp: snap.resumen_operativo_edp || null,
+        periodo_rental: snap.periodo_rental || null,
+        cuadro_acumulativo: snap.cuadro_acumulativo || null,
+        excluirAnexos,
+        db: dbConn,
+        proyecto: {
+          ...(snap.proyecto || {}),
+          empresa_razon_social: edp.empresa_razon_social || snap.proyecto?.empresa_razon_social,
+          empresa_rut: edp.empresa_rut || snap.proyecto?.empresa_rut,
+          empresa_giro: edp.empresa_giro || snap.proyecto?.empresa_giro,
+          empresa_direccion: edp.empresa_direccion || snap.proyecto?.empresa_direccion,
+          empresa_logo: edp.empresa_logo || snap.proyecto?.empresa_logo
+        },
+        reports: Array.isArray(snap.reports) ? snap.reports : [],
+        detalles_adicionales: detallesFinales,
+        descuento_tesoreria: descuentoMonto > 0 ? { monto: descuentoMonto, motivo: edp.motivo_descuento || '' } : null,
+        firma_comercial: edp.firma_3_comercial || jf.edp_firma_comercial || null,
+        edp_flujo_v1: edpFlujoPdf,
+        ordenes_compra: ordenesCompra,
+        oc_mandante: ocPrincipal,
+        factura_dte: facturaDtePdf
+      }
+    };
+  }
+
+  // Fallback histórico (solo si no existe snapshot_conciliacion_json pero SÍ existen filas en tedp_estado_pago_detalle):
+  // Reconstruye reportes vinculados y cabecera sin llamar jamás a conciliarEdpProyectoCanonica / crm_v1.
+  let reports = [];
+  try {
+    const repRes = await dbConn.query(`
+      SELECT r.*,
+             TO_CHAR(r.fecha_reporte, 'YYYY-MM-DD') AS fecha_reporte_iso,
+             to_char(r.fecha_inicio_servicio AT TIME ZONE 'America/Santiago', 'HH24:MI') AS hora_inicio,
+             to_char(r.fecha_termino_servicio AT TIME ZONE 'America/Santiago', 'HH24:MI') AS hora_termino,
+             e.patente, e.modelo, e.marca, e.tipo_equipo,
+             COALESCE(u_op.name_frst || ' ' || u_op.apellido_pat, 'Operador') AS operador_nombre,
+             COALESCE(NULLIF(TRIM(COALESCE(u_rig.name_frst, '') || ' ' || COALESCE(u_rig.apellido_pat, '')), ''), '') AS rigger_nombre,
+             COALESCE(NULLIF(TRIM(COALESCE(u_val.name_frst, '') || ' ' || COALESCE(u_val.apellido_pat, '')), ''), 'Yiara Mendoza — Control de Gestión') AS validador_nombre,
+             u_val.rut AS validador_rut, u_val.email AS validador_email,
+             u_val.name_frst AS val_nombre, u_val.apellido_pat AS val_apellido
+      FROM tedp_reporte_avance r
+      LEFT JOIN tequ_equipo e ON r.id_equipo = e.id_equipo
+      LEFT JOIN tsec_users u_op ON r.id_user_operador = u_op.id_user
+      LEFT JOIN tsec_users u_rig ON r.id_user_rigger = u_rig.id_user
+      LEFT JOIN tsec_users u_val ON r.id_user_validador = u_val.id_user
+      WHERE r.id_proyecto = $1
+        AND COALESCE(r.estado_reporte, '') != 'ANULADO'
+      ORDER BY r.fecha_reporte ASC, r.dia_correlativo ASC;
+    `, [edp.id_proyecto]);
+    reports = (repRes.rows || [])
+      .filter(r => Number(r.id_edp) === Number(edp.id_edp) || repsPuenteIds.has(Number(r.id_reporte_avance)))
+      .map(r => ({
+        ...r,
+        equipo_patente: r.patente || 'S/P',
+        equipo_modelo: r.modelo || 'Grúa',
+        equipo_marca: r.marca || '',
+        equipo_tipo: r.tipo_equipo || ''
+      }));
+  } catch (_) {
+    reports = [];
+  }
+
+  const descuentoMonto = Math.max(0, Math.round(Number(edp.descuento_tesoreria || 0)));
+  const totalNetoFinal = Math.round(Number(edp.monto_neto || 0));
+  const subtotalBase = Math.round(Number(edp.monto_subtotal_base || (totalNetoFinal + descuentoMonto)));
+  const totalIvaFinal = Math.round(Number(edp.monto_iva || Math.round(totalNetoFinal * 0.19)));
+  const totalBrutoFinal = Math.round(Number(edp.monto_total || (totalNetoFinal + totalIvaFinal)));
+  const esRentalHist = esProyectoRental({ json_field: jf });
+  const resumenOperativoHist = construirResumenOperativoEdp({
+    edp: { ...edp, edicion_manual_lineas: true },
+    esRental: esRentalHist,
+    modalidad: esRentalHist ? 'RENTAL' : 'HORAS',
+    reglaComercial: resolverReglaComercialProyecto(jf, null, []),
+    detalles: detallesPersistidos,
+    reports,
+    proyecto: { json_field: jf, horas_mes_minimas: Number(parseNumStrict(crmV1.horas_mes_minimas) ?? 0) }
+  });
+  const hoyIso = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Santiago' });
+  const edpConsolidadoHist = {
+    id_edp: edp.id_edp,
+    numero_edp: edp.numero_edp,
+    correlativo_edp: edp.correlativo_edp || 1,
+    naturaleza_edp: naturalezaEdpPdf,
+    tipo_emision: edp.tipo_emision || 'CIERRE_MENSUAL',
+    folio_its: folioIts,
+    fecha_emision: edp.fecha_emision_iso || hoyIso,
+    fecha_corte_inicio: edp.fecha_corte_inicio_iso || reports[0]?.fecha_reporte_iso || hoyIso,
+    fecha_corte_fin: edp.fecha_corte_fin_iso || reports[reports.length - 1]?.fecha_reporte_iso || hoyIso,
+    dias_totales: reports.length > 0 ? reports.length : Math.max(Number(edp.dias_arriendo_cobrados || edp.dias_liquidados || 1), 1),
+    dias_respaldados_override: edp.dias_respaldados_override ?? null,
+    edicion_manual_lineas: Boolean(edp.edicion_manual_lineas),
+    horas_facturables_override: edp.horas_facturables_override ?? null,
+    horas_sobretiempo_override: edp.horas_sobretiempo_override ?? null,
+    monto_sobretiempo_override: edp.monto_sobretiempo_override ?? null,
+    dias_arriendo_cobrados: edp.dias_arriendo_cobrados ?? null,
+    dias_liquidados: edp.dias_liquidados ?? null,
+    horas_facturables_totales: resumenOperativoHist.horas_totales_cobradas,
+    horas_sobretiempo_totales: resumenOperativoHist.horas_st_cobradas,
+    monto_subtotal_base: subtotalBase,
+    monto_acumulado_obra_neto: Number(edp.monto_acumulado_obra_neto || subtotalBase),
+    monto_descuento_edp_anteriores: Number(edp.monto_descuento_edp_anteriores || 0),
+    descuento_tesoreria: descuentoMonto,
+    monto_neto: totalNetoFinal,
+    monto_iva: totalIvaFinal,
+    monto_total: totalBrutoFinal,
+    folio_factura_erp: foliosDteRel,
+    estado_edp: edp.estado_edp,
+    observaciones: edp.observaciones || null,
+    motivo_excepcion: edp.motivo_excepcion || null,
+    incluir_traslado: edp.incluir_traslado !== undefined ? Boolean(edp.incluir_traslado) : true,
+    incluir_anexos_dossier: edp.incluir_anexos_dossier !== false
+  };
+
+  return {
+    edp,
+    proyectoCod: edp.codi_proyecto,
+    edpData: {
+      edp: edpConsolidadoHist,
+      es_rental: esRentalHist,
+      modalidad: esRentalHist ? 'RENTAL' : 'HORAS',
+      resumen_operativo_edp: resumenOperativoHist,
+      periodo_rental: null,
+      cuadro_acumulativo: null,
+      excluirAnexos,
+      db: dbConn,
+      proyecto: {
+        id_proyecto: edp.id_proyecto,
+        codi_proyecto: edp.codi_proyecto,
+        folio_its: folioIts,
+        cliente_nombre: edp.cliente_nombre || 'Cliente Mandante',
+        cliente_rut: edp.cliente_rut || 'S/R',
+        obra_nombre: crmV1.obra_nombre || jf.obra_nombre || edp.nombre_proyecto || 'Faena Principal',
+        obra_direccion: crmV1.obra_direccion || jf.obra_direccion || crmV1.direccion_faena || 'En Faena',
+        obra_comuna: crmV1.obra_comuna || '',
+        contacto_nombre: crmV1.contacto_nombre || jf.datos_generales?.contacto_nombre || 'Administración de Obra',
+        forma_pago: edpPdfService.formatearCondicionPagoCrm(crmV1, jf),
+        vendedor_nombre: crmV1.vendedor_nombre || jf.vendedor_nombre || 'Ejecutivo Comercial',
+        vendedor_email: crmV1.vendedor_email || '',
+        empresa_razon_social: edp.empresa_razon_social,
+        empresa_rut: edp.empresa_rut,
+        empresa_giro: edp.empresa_giro,
+        empresa_direccion: edp.empresa_direccion,
+        empresa_logo: edp.empresa_logo,
+        horas_mes_minimas: Number(parseNumStrict(crmV1.horas_mes_minimas) ?? 0)
+      },
+      reports,
+      detalles_adicionales: detallesPersistidos,
+      descuento_tesoreria: descuentoMonto > 0 ? { monto: descuentoMonto, motivo: edp.motivo_descuento || '' } : null,
+      firma_comercial: edp.firma_3_comercial || jf.edp_firma_comercial || null,
+      edp_flujo_v1: edpFlujoPdf,
+      ordenes_compra: ordenesCompra,
+      oc_mandante: ocPrincipal,
+      factura_dte: facturaDtePdf
+    }
+  };
+}
+
+async function regenerarPdfSelladoDesdeCongelado(idEdp, idUserExec, dbConn) {
+  const { edp, proyectoCod, edpData } = await reconstruirEdpDataDesdeCongelado(idEdp, dbConn);
+  const pdfBuffer = await edpPdfService.generarPdfEdpBuffer(edpData);
+  const newDocId = await guardarPdfEdpEnStorage(pdfBuffer, {
+    id_edp: edp.id_edp,
+    numero_edp: edp.numero_edp,
+    codi_proyecto: proyectoCod,
+    id_user: idUserExec
+  });
+  await dbConn.query(
+    `UPDATE tedp_estado_pago SET id_doc_pdf_edp = $1 WHERE id_edp = $2;`,
+    [newDocId, edp.id_edp]
+  );
+  return { id_doc_pdf_edp: newDocId, pdfBuffer };
+}
+
+async function congelarYSellarHito1({ targetEdp, id_proyecto, usuario, codigoFes, obsPaso1, esInformativo, requiereOc, tieneOc, dbConn }) {
+  const [detRes, dteRes, puenteRes] = await Promise.all([
+    dbConn.query(`SELECT * FROM tedp_estado_pago_detalle WHERE id_edp = $1 ORDER BY orden_linea ASC, id_edp_detalle ASC;`, [targetEdp.id_edp]),
+    dbConn.query(`SELECT * FROM tedp_factura_dte WHERE id_edp = $1 ORDER BY id_factura_dte ASC;`, [targetEdp.id_edp]),
+    dbConn.query(`SELECT id_reporte_avance FROM tedp_estado_pago_reporte WHERE id_edp = $1;`, [targetEdp.id_edp])
+  ]);
+  const detallesPersistidos = detRes.rows || [];
+  const facturasEdpRel = dteRes.rows || [];
+  const repsPuenteIds = new Set((puenteRes.rows || []).map(x => Number(x.id_reporte_avance)));
+
+  const dinRes = await construirEdpDataDinamicoParaBorrador({
+    edp: targetEdp,
+    idProyecto: id_proyecto,
+    detallesPersistidos,
+    facturasEdpRel,
+    repsPuenteIds,
+    excluirAnexosQuery: undefined,
+    dbConn
+  });
+  if (dinRes.notFound) {
+    throw new Error('Proyecto no encontrado al congelar Hito 1 FES del EDP.');
+  }
+
+  // Asegurar que tedp_estado_pago_detalle quede poblado antes de sellar
+  const detallesFinales = dinRes.edpData.detalles_adicionales || [];
+  if (detallesPersistidos.length === 0 && detallesFinales.length > 0) {
+    let ord = 1;
+    for (const it of detallesFinales) {
+      const cantNum = extraerCantidadLineaDetalle(it);
+      await dbConn.query(
+        `INSERT INTO tedp_estado_pago_detalle (
+          id_edp, orden_linea, tipo_item, id_equipo, concepto, subtitulo, unidad_cobro, cantidad, precio_unitario, monto_subtotal, subtotal_manual
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11);`,
+        [
+          targetEdp.id_edp,
+          ord++,
+          String(it.tipo_item || it.tipo || 'EQUIPO').slice(0, 40),
+          it.id_equipo ? Number(it.id_equipo) : null,
+          String(it.concepto || it.descripcion || 'Servicio de Izaje').slice(0, 255),
+          it.subtitulo ? String(it.subtitulo) : null,
+          normalizarUnidadCobroDb20(it.unidad_cobro || it.unidad || 'Horas'),
+          cantNum,
+          parseNumStrict(it.precio_unitario ?? it.valorUnitario) ?? 0,
+          Math.round(Number(it.monto_subtotal || 0)),
+          Boolean(it.subtotal_manual)
+        ]
+      );
+    }
+  }
+
+  // Estampar vista previa de Hito 1 en el flujo del PDF que se va a sellar
+  const estadoHito1 = esInformativo ? 'EMITIDO_INFORMATIVO' : 'EN_CONTABILIDAD';
+  const pasoHito1 = esInformativo ? 1 : 2;
+  const edpConFirma1Preview = {
+    ...targetEdp,
+    estado_edp: estadoHito1,
+    paso_actual: pasoHito1,
+    id_user_firma_1: usuario.id_user,
+    fecha_firma_1: new Date(),
+    codigo_fes_1: codigoFes,
+    obs_firma_1: obsPaso1,
+    u1_name: usuario.name_frst,
+    u1_apellido: usuario.apellido_pat,
+    u1_email: usuario.email,
+    u1_rut: usuario.rut
+  };
+  dinRes.edpData.edp = {
+    ...dinRes.edpData.edp,
+    estado_edp: estadoHito1,
+    paso_actual: pasoHito1
+  };
+  dinRes.edpData.edp_flujo_v1 = reconstruirFlujoEdpRelacional(edpConFirma1Preview, {
+    requiereOc,
+    tieneOc,
+    foliosOverride: dinRes.edpData.edp?.folio_factura_erp || null,
+    sumaNetoDte: facturasEdpRel.reduce((a, f) => a + Math.round(Number(f.monto_neto || 0)), 0),
+    cntDte: facturasEdpRel.length
+  });
+
+  const pdfBuffer = await edpPdfService.generarPdfEdpBuffer(dinRes.edpData);
+  const idDocPdf = await guardarPdfEdpEnStorage(pdfBuffer, {
+    id_edp: targetEdp.id_edp,
+    numero_edp: targetEdp.numero_edp,
+    codi_proyecto: dinRes.proyecto?.codi_proyecto,
+    id_user: usuario.id_user
+  });
+  const snapshotJson = construirSnapshotConciliacionJson(dinRes.edpData);
+
+  return {
+    snapshotJson,
+    idDocPdf,
+    subtotalBase: dinRes.subtotalBase,
+    totalNetoFinal: dinRes.totalNetoFinal,
+    totalIvaFinal: dinRes.totalIvaFinal,
+    totalBrutoFinal: dinRes.totalBrutoFinal
+  };
 }
 
 async function resolverUsuarioSolicitantePdf(req, dbConn) {
@@ -116,6 +607,211 @@ function normalizarFechaCorteIso(val) {
   const s = String(val).trim().slice(0, 10);
   return /^\d{4}-\d{2}-\d{2}$/.test(s) ? s : null;
 }
+
+/**
+ * Normaliza cualquier unidad de cobro a un texto limpio <= 20 caracteres para tedp_estado_pago_detalle.unidad_cobro (VARCHAR(20)).
+ */
+function normalizarUnidadCobroDb20(uRaw) {
+  const s = String(uRaw || 'Horas').trim();
+  if (!s) return 'Horas';
+  const uUp = s.toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/_/g, ' ').replace(/\s+/g, ' ').trim();
+  if (uUp === 'HORA EFECTIVA' || uUp === 'HORAS EFECTIVAS') return 'Hora Efectiva';
+  if (uUp === 'HRS DIA' || uUp === 'HRS DIA MIN' || uUp.includes('HORAS DIARIAS MIN') || uUp.includes('HORAS DIA MIN')) return 'Horas Dia Minimas';
+  if (uUp === 'HRS MES' || uUp === 'HRS MES MIN' || uUp.includes('HORAS MES MIN')) return 'Horas Mes Minimas';
+  if (uUp === 'VALOR FIJO DIARIO' || uUp === 'FIJO DIARIO' || uUp === 'DIARIO') return 'Valor Fijo Diario';
+  if (uUp === 'VALOR FIJO MENSUAL' || uUp === 'FIJO MENSUAL' || uUp === 'MENSUAL') return 'Valor Fijo Mensual';
+  if (uUp === 'VALOR FIJO' || uUp === 'SUMA ALZADA') return 'Valor Fijo';
+  if (uUp === 'TRASLADO IDA VUELTA' || uUp.includes('TRASLADO IDA/VUELTA') || uUp.includes('IDA Y VUELTA')) return 'Traslado Ida/Vuelta';
+  if (uUp === 'TRASLADO VUELTA' || uUp.includes('TRASLADO RETORNO')) return 'Traslado Vuelta';
+  if (uUp === 'TRASLADO IDA') return 'Traslado Ida';
+  if (s.length <= 20) return s;
+  const cod = normalizarUnidadCanon(s);
+  switch (cod) {
+    case UNIDADES_CANON.HORA_EFECTIVA: return 'Hora Efectiva';
+    case UNIDADES_CANON.HRS_DIA_MIN: return 'Horas Dia Minimas';
+    case UNIDADES_CANON.HRS_MES_MIN: return 'Horas Mes Minimas';
+    case UNIDADES_CANON.VALOR_FIJO_DIARIO: return 'Valor Fijo Diario';
+    case UNIDADES_CANON.VALOR_FIJO_MENSUAL: return 'Valor Fijo Mensual';
+    case UNIDADES_CANON.VALOR_FIJO: return 'Valor Fijo';
+    case UNIDADES_CANON.TRASLADO_IDA_VUELTA: return 'Traslado Ida/Vuelta';
+    case UNIDADES_CANON.TRASLADO_IDA: return 'Traslado Ida';
+    case UNIDADES_CANON.TRASLADO_VUELTA: return 'Traslado Vuelta';
+    default: return s.slice(0, 20).trim();
+  }
+}
+
+function esLineaDetalleHorariaEdp(it) {
+  if (!it || typeof it !== 'object') return false;
+  const rawU = String(it.unidad_cobro || it.unidad || it.unidad_mostrar || '').trim();
+  const uUp = rawU.toUpperCase();
+  if (!rawU || uUp === 'GL' || uUp.includes('FIJO') || uUp.includes('ALZADA') || uUp.includes('TRASLADO') || uUp.includes('FLETE')) {
+    return false;
+  }
+  const cod = normalizarUnidadCanon(rawU, it);
+  return cod === UNIDADES_CANON.HORA_EFECTIVA || cod === UNIDADES_CANON.HRS_DIA_MIN || cod === UNIDADES_CANON.HRS_MES_MIN;
+}
+
+function extraerCantidadLineaDetalle(it) {
+  if (!it || typeof it !== 'object') return 1;
+  if (typeof it.cantidad === 'string' && /^\s*\d+(?:[.,]\d+)?\s*hrs?\s*$/i.test(it.cantidad)) {
+    const m = it.cantidad.trim().match(/^-?\d+(?:[.,]\d+)?/);
+    const n = m ? parseFloat(m[0].replace(',', '.')) : NaN;
+    if (!Number.isNaN(n) && n >= 0) return n;
+  }
+  if (esLineaDetalleHorariaEdp(it) && typeof it.horas_aplicadas === 'number' && !Number.isNaN(it.horas_aplicadas) && it.horas_aplicadas >= 0) {
+    return it.horas_aplicadas;
+  }
+  const cantNum = parseNumStrict(it.cantidad_numerica);
+  if (cantNum !== null && cantNum >= 0) return cantNum;
+  if (typeof it.cantidad === 'number' && !Number.isNaN(it.cantidad) && it.cantidad >= 0) return it.cantidad;
+  if (it.cantidad !== undefined && it.cantidad !== null) {
+    const m = String(it.cantidad).trim().match(/^-?\d+(?:[.,]\d+)?/);
+    const n = m ? parseFloat(m[0].replace(',', '.')) : NaN;
+    if (!Number.isNaN(n) && n >= 0) return n;
+  }
+  return 1;
+}
+
+/**
+ * Construye el contrato canónico resumen_operativo_edp (SPEC-038 §18.2 / REQ-1258)
+ * asegurando cuadratura 1:1 entre Web, BD y PDF Oficial.
+ */
+function construirResumenOperativoEdp({
+  edp = null,
+  esRental = false,
+  modalidad = '',
+  reglaComercial = null,
+  detalles = [],
+  reports = [],
+  proyecto = null
+} = {}) {
+  const reportsValidos = (Array.isArray(reports) ? reports : []).filter(
+    r => r && r.es_reporte_interno !== true && String(r.estado_reporte || '').toUpperCase() !== 'ANULADO'
+  );
+  const horasOperadasTerreno = Number(
+    reportsValidos.reduce((acc, r) => acc + Math.max(0, parseNumStrict(r.horas_operadas) ?? 0), 0).toFixed(1)
+  );
+
+  const lineas = Array.isArray(detalles) ? detalles : [];
+  const lineasHorarias = lineas.filter(esLineaDetalleHorariaEdp);
+  const regla = reglaComercial || (proyecto?.json_field ? resolverReglaComercialProyecto(proyecto.json_field) : null);
+
+  const esMixtoConHoras = !esRental && (
+    lineas.length > 0
+      ? lineasHorarias.length > 0
+      : Boolean(regla?.tieneLineaHoraria || regla?.cobraPorHora)
+  );
+
+  let modoKpi = 'NO_HORARIO';
+  if (esRental) {
+    modoKpi = 'RENTAL';
+  } else if (esMixtoConHoras) {
+    modoKpi = 'HORARIO';
+  }
+
+  const modUpper = String(modalidad || '').trim().toUpperCase();
+  const unidadPrincipalCanon = regla?.unidadCobro || '';
+
+  let etiquetaModalidad = 'VALOR FIJO / SUMA ALZADA';
+  if (modoKpi === 'RENTAL') {
+    etiquetaModalidad = 'ARRIENDO RENTAL';
+  } else if (modoKpi === 'NO_HORARIO') {
+    const tieneDiario = modUpper === 'VALOR_FIJO_DIARIO' ||
+      unidadPrincipalCanon === UNIDADES_CANON.VALOR_FIJO_DIARIO ||
+      lineas.some(l => normalizarUnidadCanon(l?.unidad_cobro || l?.unidad || l?.unidad_mostrar, l) === UNIDADES_CANON.VALOR_FIJO_DIARIO);
+    const tieneMensual = modUpper === 'VALOR_FIJO_MENSUAL' ||
+      unidadPrincipalCanon === UNIDADES_CANON.VALOR_FIJO_MENSUAL ||
+      lineas.some(l => normalizarUnidadCanon(l?.unidad_cobro || l?.unidad || l?.unidad_mostrar, l) === UNIDADES_CANON.VALOR_FIJO_MENSUAL);
+    if (tieneDiario) etiquetaModalidad = 'VALOR FIJO DIARIO';
+    else if (tieneMensual) etiquetaModalidad = 'VALOR FIJO MENSUAL';
+    else etiquetaModalidad = 'VALOR FIJO / SUMA ALZADA';
+  } else {
+    const tieneBolsaMes = modUpper === 'HRS_MES' ||
+      modUpper === 'BOLSA_MENSUAL' ||
+      unidadPrincipalCanon === UNIDADES_CANON.HRS_MES_MIN ||
+      lineasHorarias.some(l => normalizarUnidadCanon(l?.unidad_cobro || l?.unidad || l?.unidad_mostrar, l) === UNIDADES_CANON.HRS_MES_MIN);
+    const esHoraEfectiva = modUpper === 'HORA_EFECTIVA' ||
+      unidadPrincipalCanon === UNIDADES_CANON.HORA_EFECTIVA ||
+      (modUpper !== 'POR_HORA' &&
+        unidadPrincipalCanon !== UNIDADES_CANON.HRS_DIA_MIN &&
+        lineasHorarias.length > 0 &&
+        lineasHorarias.every(l =>
+          normalizarUnidadCanon(l?.unidad_cobro || l?.unidad || l?.unidad_mostrar, l) === UNIDADES_CANON.HORA_EFECTIVA &&
+          !(parseNumStrict(l?.pisoMinimo ?? l?.piso_minimo ?? l?.horas_minimas) > 0) &&
+          !(parseNumStrict(regla?.pisoHorasDia) > 0)
+        ));
+    if (tieneBolsaMes) etiquetaModalidad = 'BOLSA MENSUAL';
+    else if (esHoraEfectiva) etiquetaModalidad = 'HORA EFECTIVA';
+    else etiquetaModalidad = 'TARIFA HORARIA';
+  }
+
+  let horasTotalesCobradas = 0;
+  let horasStCobradas = 0;
+  let horasBaseCobradas = 0;
+
+  if (modoKpi === 'HORARIO') {
+    const hrsFactOvr = parseNumStrict(edp?.horas_facturables_override);
+    const hrsStOvr = parseNumStrict(edp?.horas_sobretiempo_override);
+    const esEdManual = Boolean(edp?.edicion_manual_lineas === true);
+
+    if (hrsFactOvr !== null) {
+      horasTotalesCobradas = Math.max(0, Number(hrsFactOvr.toFixed(2)));
+    } else if (lineasHorarias.length > 0) {
+      const sumaHrsLineas = lineasHorarias.reduce((acc, it) => acc + Math.max(0, extraerCantidadLineaDetalle(it)), 0);
+      horasTotalesCobradas = Math.max(0, Number(sumaHrsLineas.toFixed(2)));
+    } else {
+      const hEdp = parseNumStrict(edp?.horas_facturables_totales);
+      if (hEdp !== null) {
+        horasTotalesCobradas = Math.max(0, Number(hEdp.toFixed(2)));
+      } else {
+        const sumReps = reportsValidos.reduce((acc, r) => {
+          const codR = normalizarUnidadCanon(r.unidad_cobro || '');
+          if (UNIDADES_NO_HORARIAS_CANON.includes(codR)) return acc;
+          const hf = parseNumStrict(r.horas_facturables);
+          return acc + Math.max(0, hf ?? 0);
+        }, 0);
+        horasTotalesCobradas = Math.max(0, Number(sumReps.toFixed(2)));
+      }
+    }
+
+    if (hrsStOvr !== null) {
+      horasStCobradas = Math.max(0, Number(hrsStOvr.toFixed(2)));
+    } else if (hrsFactOvr !== null || esEdManual) {
+      horasStCobradas = 0;
+    } else if (etiquetaModalidad === 'BOLSA MENSUAL') {
+      const bolsaMes = Math.max(0, parseNumStrict(proyecto?.horas_mes_minimas ?? regla?.horasMesMinimas ?? edp?.horas_mes_minimas) ?? 0);
+      horasStCobradas = (bolsaMes > 0 && horasTotalesCobradas > bolsaMes)
+        ? Number((horasTotalesCobradas - bolsaMes).toFixed(2))
+        : 0;
+    } else if (etiquetaModalidad === 'HORA EFECTIVA') {
+      horasStCobradas = 0;
+    } else {
+      const sumStReps = reportsValidos.reduce((acc, r) => {
+        const codR = normalizarUnidadCanon(r.unidad_cobro || '');
+        if (UNIDADES_NO_HORARIAS_CANON.includes(codR)) return acc;
+        return acc + Math.max(0, parseNumStrict(r.horas_sobretiempo) ?? 0);
+      }, 0);
+      horasStCobradas = Math.min(horasTotalesCobradas, Number(sumStReps.toFixed(2)));
+    }
+
+    horasBaseCobradas = Math.max(0, Number((horasTotalesCobradas - horasStCobradas).toFixed(2)));
+  }
+
+  return {
+    modo_kpi: modoKpi,
+    etiqueta_modalidad: etiquetaModalidad,
+    es_mixto_con_horas: esMixtoConHoras,
+    horas_operadas_terreno: horasOperadasTerreno,
+    horas_base_cobradas: horasBaseCobradas,
+    horas_st_cobradas: horasStCobradas,
+    horas_totales_cobradas: horasTotalesCobradas
+  };
+}
+
+exports.normalizarUnidadCobroDb20 = normalizarUnidadCobroDb20;
+exports.esLineaDetalleHorariaEdp = esLineaDetalleHorariaEdp;
+exports.extraerCantidadLineaDetalle = extraerCantidadLineaDetalle;
+exports.construirResumenOperativoEdp = construirResumenOperativoEdp;
 
 /**
  * Detecta si las filas persistidas en tedp_estado_pago_detalle corresponden a una glosa sintética genérica 1.00 GL
@@ -728,19 +1424,9 @@ exports.emitirCorteEdp = async (req, res) => {
       : liquidacion.lineas_conciliadas || [];
     let ordenIdx = 1;
     for (const it of lineasDetalle) {
-      let cantNum = 1;
-      if (typeof it.cantidad_numerica === 'number' && !isNaN(it.cantidad_numerica)) {
-        cantNum = it.cantidad_numerica;
-      } else if (typeof it.cantidad === 'number' && !isNaN(it.cantidad)) {
-        cantNum = it.cantidad;
-      } else if (it.cantidad !== undefined && it.cantidad !== null) {
-        const strCant = String(it.cantidad).trim();
-        const m = strCant.match(/^-?\d+(?:[\.,]\d+)?/);
-        cantNum = m ? parseFloat(m[0].replace(',', '.')) : 1;
-      }
-      if (isNaN(cantNum) || cantNum < 0) cantNum = 1;
+      const cantNum = extraerCantidadLineaDetalle(it);
 
-      const precioUnit = Number(it.precio_unitario ?? it.tarifa_unitaria ?? 0) || 0;
+      const precioUnit = parseNumStrict(it.precio_unitario ?? it.tarifa_unitaria) ?? 0;
       const montoSub = (it.monto_subtotal !== undefined && it.monto_subtotal !== null && !isNaN(Number(it.monto_subtotal)))
         ? Math.round(Number(it.monto_subtotal))
         : ((it.subtotal !== undefined && it.subtotal !== null && !isNaN(Number(it.subtotal)))
@@ -756,7 +1442,7 @@ exports.emitirCorteEdp = async (req, res) => {
         ordenIdx++,
         String(it.concepto || it.descripcion || 'Servicio Operativo').slice(0, 255),
         it.subtitulo ? String(it.subtitulo) : null,
-        String(it.unidad_cobro || it.unidad || 'Horas').slice(0, 20),
+        normalizarUnidadCobroDb20(it.unidad_cobro || it.unidad || 'Horas'),
         cantNum,
         precioUnit,
         montoSub
@@ -1112,8 +1798,72 @@ exports.generarPdfEdp = async (req, res) => {
       }
     }
 
+    // SPEC-038 INV-EDP-28: Lectura estrictamente inmutable para todo EDP firmado con Hito 1 FES
+    if (esEdpSelladoFes(edp)) {
+      const filenameSellado = `EDP_${edp.numero_edp}_${edp.codi_proyecto || 'GSP'}.pdf`;
+      if (edp.id_doc_pdf_edp) {
+        const servido = await servirPdfInmutableDesdeStorage(res, db, edp.id_doc_pdf_edp, filenameSellado);
+        if (servido) return;
+      }
+      try {
+        const { pdfBuffer } = await regenerarPdfSelladoDesdeCongelado(edp.id_edp, 1, db);
+        res.setHeader('Content-Type', 'application/pdf');
+        res.setHeader('Content-Disposition', `inline; filename="${filenameSellado}"`);
+        res.setHeader('Content-Length', pdfBuffer.length);
+        return res.end(pdfBuffer);
+      } catch (errFrozen) {
+        const status = errFrozen.statusCode || 500;
+        return res.status(status).json({
+          success: false,
+          code: errFrozen.code || 'EDP_PDF_CONGELADO_ERROR',
+          message: errFrozen.message || 'No se pudo reconstruir el PDF inmutable del EDP firmado.'
+        });
+      }
+    }
+
+    const dinRes = await construirEdpDataDinamicoParaBorrador({
+      edp,
+      idProyecto,
+      detallesPersistidos,
+      facturasEdpRel,
+      repsPuenteIds,
+      excluirAnexosQuery: req.query.excluir_anexos,
+      dbConn: db
+    });
+    if (dinRes.notFound) {
+      return res.status(404).json({ success: false, message: 'Proyecto no encontrado para generar EDP' });
+    }
+
+    // 7. Generar buffer PDF con wkhtmltopdf (0% Puppeteer)
+    const pdfBuffer = await edpPdfService.generarPdfEdpBuffer(dinRes.edpData);
+
+    // 8. Transmitir archivo PDF
+    const filename = `EDP_${dinRes.edpData.edp.numero_edp}_${dinRes.proyecto.codi_proyecto || 'GSP'}.pdf`;
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', `inline; filename="${filename}"`);
+    res.setHeader('Content-Length', pdfBuffer.length);
+    return res.end(pdfBuffer);
+
+  } catch (error) {
+    console.error("[EDP_PDF] Error generando PDF de estado de pago:", error);
+    res.status(500).json({ success: false, message: "Error al generar PDF del Estado de Pago", error: error.message });
+  }
+};
+
+async function construirEdpDataDinamicoParaBorrador({
+  edp,
+  idProyecto,
+  detallesPersistidos = [],
+  facturasEdpRel = [],
+  repsPuenteIds = new Set(),
+  excluirAnexosQuery = undefined,
+  dbConn = db
+}) {
+    let reports = [];
+    let detalles_adicionales = [...detallesPersistidos];
+
     // 2. Obtener datos completos del Proyecto, Cliente Mandante y Empresa Emisora
-    const proyRes = await db.query(`
+    const proyRes = await dbConn.query(`
       SELECT p.*, 
              COALESCE(c.razon_social, c.name_empresa, p.json_field->'crm_v1'->>'cliente_nombre', p.json_field->'datos_generales'->>'cliente_nombre') AS cliente_nombre,
              COALESCE(c.rut_empresa, p.json_field->'crm_v1'->>'cliente_rut', p.json_field->'datos_generales'->>'cliente_rut') AS cliente_rut,
@@ -1129,7 +1879,7 @@ exports.generarPdfEdp = async (req, res) => {
     `, [idProyecto]);
 
     if (proyRes.rows.length === 0) {
-      return res.status(404).json({ success: false, message: "Proyecto no encontrado para generar EDP" });
+      return { notFound: true };
     }
     const proyecto = proyRes.rows[0];
     const jf = typeof proyecto.json_field === 'string' ? JSON.parse(proyecto.json_field || '{}') : (proyecto.json_field || {});
@@ -1312,26 +2062,19 @@ exports.generarPdfEdp = async (req, res) => {
     }
 
     const buscarHorasMinimasParaReporte = (r) => {
-      if (r.horas_minimas !== undefined && r.horas_minimas !== null && String(r.horas_minimas).trim() !== '' && !Number.isNaN(Number(r.horas_minimas))) {
-        return Number(r.horas_minimas);
+      const hm = parseNumStrict(r.horas_minimas);
+      if (hm !== null && hm >= 0) {
+        return hm;
+      }
+      const codRep = normalizarUnidadCanon(r.unidad_cobro || '');
+      if (UNIDADES_NO_HORARIAS_CANON.includes(codRep) || codRep === UNIDADES_CANON.HORA_EFECTIVA || codRep === UNIDADES_CANON.HRS_MES_MIN) {
+        return 0;
       }
       if (getModoClasificador() === 'ACTIVE') {
-        return resolverPrincipalYModalidadOT(jf, r.id_equipo).horasMinimas;
+        return resolverPrincipalYModalidadOT(jf, r.id_equipo, equiposRelacionales).horasMinimas;
       }
-      const eqId = Number(r.id_equipo || 0);
-      const linesArr = Array.isArray(snapLines) ? snapLines : [];
-      const lineEq = (eqId > 0 ? linesArr.find(l => Number(l?.equipo_asignado_id || l?.id_equipo || 0) === eqId) : null) ||
-        linesArr.find(l => {
-          const t = String(l?.tipo || l?.categoria || '').toUpperCase();
-          return t.includes('GRUA') || t.includes('GRÚA') || t.includes('MAQUINARIA') || t.includes('EQUIPO');
-        }) ||
-        linesArr[0] ||
-        null;
-      if (!lineEq) return 8;
-      const u = String(lineEq.unidad || lineEq.unidad_cobro || '').toUpperCase();
-      if (u.includes('MES') || u.includes('FIJO')) return 0;
-      const p = Number(lineEq.pisoMinimo ?? lineEq.piso_minimo ?? lineEq.horas_minimas ?? lineEq.cantidad_horas ?? 8);
-      return Number.isNaN(p) ? 8 : p;
+      const reglaFallback = resolverReglaComercialProyecto(jf, r.id_equipo, equiposRelacionales);
+      return reglaFallback.unidadCobro === UNIDADES_CANON.HRS_DIA_MIN ? reglaFallback.pisoHorasDia : 0;
     };
 
     reports = reports.map(r => {
@@ -1468,16 +2211,7 @@ exports.generarPdfEdp = async (req, res) => {
           await db.query(`DELETE FROM tedp_estado_pago_detalle WHERE id_edp = $1;`, [edp.id_edp]);
           let ordRep = 1;
           for (const it of detallesReparados) {
-            let cantNum = 1;
-            if (typeof it.cantidad_numerica === 'number' && !isNaN(it.cantidad_numerica)) {
-              cantNum = it.cantidad_numerica;
-            } else if (typeof it.cantidad === 'number' && !isNaN(it.cantidad)) {
-              cantNum = it.cantidad;
-            } else if (it.cantidad !== undefined && it.cantidad !== null) {
-              const m = String(it.cantidad).trim().match(/^-?\d+(?:[\.,]\d+)?/);
-              cantNum = m ? parseFloat(m[0].replace(',', '.')) : 1;
-            }
-            if (isNaN(cantNum) || cantNum < 0) cantNum = 1;
+            const cantNum = extraerCantidadLineaDetalle(it);
             await db.query(`
               INSERT INTO tedp_estado_pago_detalle (
                 id_edp, orden_linea, concepto, subtitulo, unidad_cobro, cantidad, precio_unitario, monto_subtotal
@@ -1487,9 +2221,9 @@ exports.generarPdfEdp = async (req, res) => {
               ordRep++,
               String(it.concepto || 'Servicio de Izaje').slice(0, 255),
               it.subtitulo ? String(it.subtitulo) : null,
-              String(it.unidad_cobro || it.unidad || 'Horas').slice(0, 20),
+              normalizarUnidadCobroDb20(it.unidad_cobro || it.unidad || 'Horas'),
               cantNum,
-              Number(it.precio_unitario || 0) || 0,
+              parseNumStrict(it.precio_unitario) ?? 0,
               Math.round(Number(it.monto_subtotal || 0))
             ]);
           }
@@ -1528,6 +2262,32 @@ exports.generarPdfEdp = async (req, res) => {
       String(edp.horas_facturables_override).trim() !== '' &&
       !Number.isNaN(Number(edp.horas_facturables_override));
 
+    const horasMesMinimasPdf = Number(
+      parseNumStrict(crmV1.horas_mes_minimas) ??
+      (Array.isArray(crmV1.lineas_servicio)
+        ? (() => {
+            const linMes = crmV1.lineas_servicio.find(l => normalizarUnidadCanon(l?.unidad || l?.unidad_cobro || l?.unidad_medida, l) === UNIDADES_CANON.HRS_MES_MIN);
+            return linMes ? (parseNumStrict(linMes.pisoMinimo ?? linMes.piso_minimo ?? linMes.horas_minimas ?? linMes.cantidad_horas) ?? 0) : 0;
+          })()
+        : 0)
+    );
+    const reglaComercialPdf = resolverReglaComercialProyecto(jf, null, equiposRelacionales);
+    const resumenOperativoEdp = construirResumenOperativoEdp({
+      edp: {
+        ...(edp || {}),
+        tipo_emision: edp?.tipo_emision || modoEdp,
+        edicion_manual_lineas: Boolean(tieneEdicionManual),
+        horas_facturables_totales: totalHorasFact,
+        horas_mes_minimas: horasMesMinimasPdf
+      },
+      esRental: Boolean(esRentalProyPdf),
+      modalidad: conciliacion.modalidad,
+      reglaComercial: reglaComercialPdf,
+      detalles: detalles_adicionales,
+      reports,
+      proyecto: { json_field: jf, horas_mes_minimas: horasMesMinimasPdf }
+    });
+
     const edpConsolidado = {
       id_edp: edp?.id_edp || 1,
       numero_edp: edp?.numero_edp || `EDP-${String(proyecto.id_proyecto).padStart(3, '0')}`,
@@ -1546,9 +2306,8 @@ exports.generarPdfEdp = async (req, res) => {
       monto_sobretiempo_override: edp?.monto_sobretiempo_override ?? null,
       dias_arriendo_cobrados: edp?.dias_arriendo_cobrados ?? null,
       dias_liquidados: edp?.dias_liquidados ?? null,
-      horas_facturables_totales: tieneHorasOvrPdf
-        ? Number(edp.horas_facturables_override)
-        : (tieneEdicionManual && horasManualesPdf !== null ? horasManualesPdf : totalHorasFact),
+      horas_facturables_totales: resumenOperativoEdp.horas_totales_cobradas,
+      horas_sobretiempo_totales: resumenOperativoEdp.horas_st_cobradas,
       monto_subtotal_base: subtotalBase,
       monto_acumulado_obra_neto: conciliacion.monto_acumulado_obra_neto || subtotalBase,
       monto_descuento_edp_anteriores: montoDescuentoEdpAnteriores,
@@ -1592,18 +2351,20 @@ exports.generarPdfEdp = async (req, res) => {
         }
       : null;
 
-    const excluirAnexos = req.query.excluir_anexos !== undefined
-      ? (String(req.query.excluir_anexos).toLowerCase() !== 'false' && String(req.query.excluir_anexos) !== '0')
+    const excluirAnexos = excluirAnexosQuery !== undefined
+      ? (String(excluirAnexosQuery).toLowerCase() !== 'false' && String(excluirAnexosQuery) !== '0')
       : (edp?.incluir_anexos_dossier === false);
 
     // 6. Compilar datos para el PDF con wkhtmltopdf
     const edpData = {
       edp: edpConsolidado,
-      es_rental: Boolean(conciliacion.es_rental),
+      es_rental: Boolean(esRentalProyPdf),
+      modalidad: conciliacion.modalidad,
+      resumen_operativo_edp: resumenOperativoEdp,
       periodo_rental: conciliacion.periodo_rental || null,
       cuadro_acumulativo: conciliacion.cuadro_acumulativo,
       excluirAnexos,
-      db,
+      db: dbConn,
       proyecto: {
         id_proyecto: proyecto.id_proyecto,
         codi_proyecto: proyecto.codi_proyecto,
@@ -1622,14 +2383,7 @@ exports.generarPdfEdp = async (req, res) => {
         empresa_giro: proyecto.empresa_giro,
         empresa_direccion: proyecto.empresa_direccion,
         empresa_logo: proyecto.empresa_logo,
-        horas_mes_minimas: Number(
-          crmV1.horas_mes_minimas ||
-          (Array.isArray(crmV1.lineas_servicio)
-            ? (crmV1.lineas_servicio.find(l => String(l?.unidad || l?.unidad_cobro || l?.unidad_medida || '').toLowerCase().includes('mes'))?.pisoMinimo ||
-               crmV1.lineas_servicio.find(l => String(l?.unidad || l?.unidad_cobro || l?.unidad_medida || '').toLowerCase().includes('mes'))?.cantidad_horas)
-            : 0) ||
-          0
-        )
+        horas_mes_minimas: horasMesMinimasPdf
       },
       reports,
       detalles_adicionales,
@@ -1641,27 +2395,34 @@ exports.generarPdfEdp = async (req, res) => {
       factura_dte: facturaDtePdf
     };
 
-    // 7. Generar buffer PDF con wkhtmltopdf (0% Puppeteer)
-    const pdfBuffer = await edpPdfService.generarPdfEdpBuffer(edpData);
-
-    // 8. Transmitir archivo PDF
-    const filename = `EDP_${edpConsolidado.numero_edp}_${proyecto.codi_proyecto || 'GSP'}.pdf`;
-    res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', `inline; filename="${filename}"`);
-    res.setHeader('Content-Length', pdfBuffer.length);
-    return res.end(pdfBuffer);
-
-  } catch (error) {
-    console.error("[EDP_PDF] Error generando PDF de estado de pago:", error);
-    res.status(500).json({ success: false, message: "Error al generar PDF del Estado de Pago", error: error.message });
-  }
-};
+    return {
+      notFound: false,
+      proyecto,
+      edpData,
+      totalNetoFinal,
+      subtotalBase,
+      totalIvaFinal,
+      totalBrutoFinal
+    };
+}
 
 // Actualizar estado del EDP (Aprobado HES, Facturado, etc.) — 100% Relacional sin mutar json_field
 exports.actualizarEstadoEdp = async (req, res) => {
   try {
     const { id_edp } = req.params;
     const { estado_edp, hes_oc_numero, factura_numero, fecha_facturacion, observaciones } = req.body;
+
+    const curEstRes = await db.query('SELECT id_edp, estado_edp, id_user_firma_1 FROM tedp_estado_pago WHERE id_edp = $1;', [id_edp]);
+    if (curEstRes.rows.length === 0) {
+      return res.status(404).json({ success: false, message: "EDP no encontrado" });
+    }
+    if (esEdpSelladoFes(curEstRes.rows[0])) {
+      return res.status(409).json({
+        success: false,
+        code: 'EDP_FIRMADO_INMUTABLE',
+        message: 'No se puede editar manualmente un EDP firmado con FES Hito 1. Use el flujo de firma/devolución o reversa.'
+      });
+    }
 
     const sql = `
       UPDATE tedp_estado_pago
@@ -1718,19 +2479,18 @@ exports.actualizarConfigDossierEdp = async (req, res) => {
       : !parseBoolStrict(excluir_anexos, true);
 
     const checkRes = await db.query(
-      'SELECT id_edp, estado_edp, id_user_firma_2, codigo_fes_2 FROM tedp_estado_pago WHERE id_edp = $1;',
+      'SELECT id_edp, estado_edp, id_user_firma_1, id_user_firma_2, codigo_fes_2 FROM tedp_estado_pago WHERE id_edp = $1;',
       [idEdp]
     );
     if (checkRes.rows.length === 0) {
       return res.status(404).json({ success: false, message: 'Estado de Pago no encontrado.' });
     }
     const edpRow = checkRes.rows[0];
-    const cerradoContablemente = String(edpRow.estado_edp || '').toUpperCase() === 'FACTURADO_CONFORME' &&
-      Boolean(edpRow.id_user_firma_2 || edpRow.codigo_fes_2);
-    if (cerradoContablemente) {
+    if (esEdpSelladoFes(edpRow)) {
       return res.status(409).json({
         success: false,
-        message: 'No se puede modificar la configuración del dossier: el EDP ya se encuentra cerrado contablemente en FACTURADO_CONFORME con Firma 2.'
+        code: 'EDP_FIRMADO_INMUTABLE',
+        message: 'No se puede modificar la configuración del dossier: el EDP ya cuenta con Firma Hito 1 FES y es inmutable.'
       });
     }
 
@@ -1760,12 +2520,23 @@ exports.actualizarObservacionesEdp = async (req, res) => {
   try {
     const { id_edp } = req.params;
     const { observaciones } = req.body;
+    const curObsRes = await db.query('SELECT id_edp, estado_edp, id_user_firma_1 FROM tedp_estado_pago WHERE id_edp = $1;', [id_edp]);
+    if (curObsRes.rows.length === 0) {
+      return res.status(404).json({ success: false, message: 'EDP no encontrado' });
+    }
+    if (esEdpSelladoFes(curObsRes.rows[0])) {
+      return res.status(409).json({
+        success: false,
+        code: 'EDP_FIRMADO_INMUTABLE',
+        message: 'No se pueden modificar observaciones de un EDP firmado con FES Hito 1.'
+      });
+    }
     const obsLimpia = (observaciones !== undefined && observaciones !== null) ? String(observaciones).trim() : null;
     const r = await db.query(`
       UPDATE tedp_estado_pago
       SET observaciones = $1,
           id_doc_pdf_edp = NULL
-      WHERE id_edp = $2 AND COALESCE(estado_edp, '') != 'FACTURADO_CONFORME'
+      WHERE id_edp = $2
       RETURNING id_edp, numero_edp, observaciones, estado_edp;
     `, [obsLimpia, id_edp]);
 
@@ -1869,7 +2640,7 @@ exports.actualizarFechasEdp = async (req, res) => {
     }
 
     const curRes = await db.query(
-      `SELECT id_edp, estado_edp,
+      `SELECT id_edp, estado_edp, id_user_firma_1,
               TO_CHAR(fecha_emision, 'YYYY-MM-DD') AS fecha_emision_iso,
               TO_CHAR(fecha_corte_inicio, 'YYYY-MM-DD') AS fecha_corte_inicio_iso,
               TO_CHAR(fecha_corte_fin, 'YYYY-MM-DD') AS fecha_corte_fin_iso
@@ -1881,10 +2652,11 @@ exports.actualizarFechasEdp = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Estado de Pago no encontrado.' });
     }
     const edpCur = curRes.rows[0];
-    if (String(edpCur.estado_edp || '').toUpperCase() === 'FACTURADO_CONFORME') {
+    if (esEdpSelladoFes(edpCur)) {
       return res.status(409).json({
         success: false,
-        message: 'No se pueden modificar fechas de un Estado de Pago cerrado en FACTURADO_CONFORME.'
+        code: 'EDP_FIRMADO_INMUTABLE',
+        message: 'No se pueden modificar fechas ni overrides de un Estado de Pago firmado con FES Hito 1.'
       });
     }
 
@@ -2023,9 +2795,9 @@ async function asegurarEdpBorradorRelacional(dbOrClient, idProyecto, params = {}
     : (liq.lineas_conciliadas || []);
   let ord = 1;
   for (const it of lineasDet) {
-    const cantN = Number(it.cantidad_numerica ?? parseFloat(String(it.cantidad ?? 1).replace(',', '.'))) || 1;
-    const valU = Number(it.precio_unitario ?? it.valorUnitario ?? 0) || 0;
-    const subN = Math.round(Number(it.monto_subtotal ?? (cantN * valU)) || 0);
+    const cantN = extraerCantidadLineaDetalle(it);
+    const valU = parseNumStrict(it.precio_unitario ?? it.valorUnitario) ?? 0;
+    const subN = Math.round(parseNumStrict(it.monto_subtotal) ?? (cantN * valU));
     await dbOrClient.query(
       `INSERT INTO tedp_estado_pago_detalle (
          id_edp, orden_linea, concepto, subtitulo, unidad_cobro, cantidad, precio_unitario, monto_subtotal, tipo_item
@@ -2035,7 +2807,7 @@ async function asegurarEdpBorradorRelacional(dbOrClient, idProyecto, params = {}
         ord++,
         String(it.concepto || it.descripcion || 'Servicio Operativo').slice(0, 255),
         it.subtitulo ? String(it.subtitulo) : null,
-        String(it.unidad_cobro || it.unidad || 'Horas').slice(0, 20),
+        normalizarUnidadCobroDb20(it.unidad_cobro || it.unidad || 'Horas'),
         cantN,
         valU,
         subN,
@@ -2149,7 +2921,7 @@ exports.guardarAjustesTesoreria = async (req, res) => {
 
     const targetEdpRes = id_edp
       ? await client.query(
-          `SELECT id_edp, id_proyecto, numero_edp, monto_subtotal_base, monto_neto, descuento_tesoreria, estado_edp,
+          `SELECT id_edp, id_proyecto, numero_edp, monto_subtotal_base, monto_neto, descuento_tesoreria, estado_edp, id_user_firma_1,
                   COALESCE(edicion_manual_lineas, false) AS edicion_manual_lineas,
                   TO_CHAR(fecha_corte_inicio, 'YYYY-MM-DD') AS fecha_corte_inicio_iso,
                   TO_CHAR(fecha_corte_fin, 'YYYY-MM-DD') AS fecha_corte_fin_iso
@@ -2158,7 +2930,7 @@ exports.guardarAjustesTesoreria = async (req, res) => {
           [Number(id_edp), Number(id_proyecto)]
         )
       : await client.query(
-          `SELECT id_edp, id_proyecto, numero_edp, monto_subtotal_base, monto_neto, descuento_tesoreria, estado_edp,
+          `SELECT id_edp, id_proyecto, numero_edp, monto_subtotal_base, monto_neto, descuento_tesoreria, estado_edp, id_user_firma_1,
                   COALESCE(edicion_manual_lineas, false) AS edicion_manual_lineas,
                   TO_CHAR(fecha_corte_inicio, 'YYYY-MM-DD') AS fecha_corte_inicio_iso,
                   TO_CHAR(fecha_corte_fin, 'YYYY-MM-DD') AS fecha_corte_fin_iso
@@ -2179,11 +2951,12 @@ exports.guardarAjustesTesoreria = async (req, res) => {
       });
     }
 
-    if (String(edpRow.estado_edp || '').toUpperCase() === 'FACTURADO_CONFORME') {
+    if (esEdpSelladoFes(edpRow)) {
       await client.query('ROLLBACK');
       return res.status(409).json({
         success: false,
-        message: 'No se puede modificar un Estado de Pago cerrado en FACTURADO_CONFORME.'
+        code: 'EDP_FIRMADO_INMUTABLE',
+        message: 'No se puede modificar un Estado de Pago firmado con FES Hito 1. Debe ser devuelto por Contabilidad o reversado.'
       });
     }
 
@@ -2209,20 +2982,7 @@ exports.guardarAjustesTesoreria = async (req, res) => {
         const cant = Number.isNaN(rawCant) ? 1 : Math.max(0, rawCant);
         const valU = Number(l.valorUnitario ?? l.valor_unitario ?? l.precio_unitario ?? 0) || 0;
         const rawUnidad = String(l.unidad || l.unidad_cobro || l.unidad_medida || 'GL').trim();
-        const normalizarUnidadDb20 = (uRaw) => {
-          const s = String(uRaw || 'GL').trim();
-          if (s.length <= 20) return s;
-          const uUp = s.toUpperCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
-          if (uUp.includes('HORAS DIARIAS MIN')) return 'Hrs Diarias Min.';
-          if (uUp.includes('HORAS MES MIN')) return 'Hrs Mes Min.';
-          if (uUp.includes('TRASLADO IDA/VUELTA') || uUp.includes('IDA Y VUELTA')) return 'Traslado Ida/Vuelta';
-          if (uUp.includes('TRASLADO RETORNO')) return 'Traslado Retorno';
-          if (uUp.includes('TRASLADO IDA')) return 'Traslado Ida';
-          if (uUp.includes('VALOR FIJO MENSUAL')) return 'Valor Fijo Mensual';
-          if (uUp.includes('VALOR FIJO DIARIO')) return 'Valor Fijo Diario';
-          return s.slice(0, 20).trim();
-        };
-        const unidadStr = normalizarUnidadDb20(rawUnidad);
+        const unidadStr = normalizarUnidadCobroDb20(rawUnidad);
         // SPEC-038 INV-EDP-26: En edición manual de líneas, si subtotal_manual es true se respeta el monto_subtotal digitado;
         // en caso contrario es siempre Math.round(cant * valU), sin exclusiones por nombre de unidad.
         const esSubManual = Boolean(l.subtotal_manual || l._subtotalManual);
@@ -2420,9 +3180,9 @@ exports.actualizarJornadasBorradorEdp = async (req, res) => {
       const lineasDet = Array.isArray(liq.detalles_pdf) && liq.detalles_pdf.length > 0 ? liq.detalles_pdf : (liq.lineas_conciliadas || []);
       let ord = 1;
       for (const it of lineasDet) {
-        const cantN = Number(it.cantidad_numerica ?? parseFloat(String(it.cantidad ?? 1).replace(',', '.'))) || 1;
-        const valU = Number(it.precio_unitario ?? it.valorUnitario ?? 0) || 0;
-        const subN = Math.round(Number(it.monto_subtotal ?? (cantN * valU)) || 0);
+        const cantN = extraerCantidadLineaDetalle(it);
+        const valU = parseNumStrict(it.precio_unitario ?? it.valorUnitario) ?? 0;
+        const subN = Math.round(parseNumStrict(it.monto_subtotal) ?? (cantN * valU));
         await client.query(
           `INSERT INTO tedp_estado_pago_detalle (
              id_edp, orden_linea, concepto, subtitulo, unidad_cobro, cantidad, precio_unitario, monto_subtotal, tipo_item
@@ -2431,7 +3191,7 @@ exports.actualizarJornadasBorradorEdp = async (req, res) => {
             idEdp, ord++,
             String(it.concepto || it.descripcion || 'Servicio Operativo').slice(0, 255),
             it.subtitulo ? String(it.subtitulo) : null,
-            String(it.unidad_cobro || it.unidad || 'Horas').slice(0, 20),
+            normalizarUnidadCobroDb20(it.unidad_cobro || it.unidad || 'Horas'),
             cantN, valU, subN,
             String(it.tipo || it.tipo_item || 'EQUIPO').slice(0, 50)
           ]
@@ -2498,9 +3258,13 @@ exports.restaurarLineasCotizacionEdp = async (req, res) => {
       return res.status(404).json({ success: false, message: 'Estado de Pago no encontrado.' });
     }
     const edp = edpRes.rows[0];
-    if (String(edp.estado_edp || '').toUpperCase() === 'FACTURADO_CONFORME') {
+    if (esEdpSelladoFes(edp)) {
       await client.query('ROLLBACK');
-      return res.status(409).json({ success: false, message: 'No se puede restaurar un EDP cerrado en FACTURADO_CONFORME.' });
+      return res.status(409).json({
+        success: false,
+        code: 'EDP_FIRMADO_INMUTABLE',
+        message: 'No se puede restaurar un EDP firmado con FES Hito 1.'
+      });
     }
 
     await client.query(
@@ -2528,9 +3292,9 @@ exports.restaurarLineasCotizacionEdp = async (req, res) => {
     await db.query(`DELETE FROM tedp_estado_pago_detalle WHERE id_edp = $1`, [idEdp]);
     let ord = 1;
     for (const it of lineasDet) {
-      const cantN = Number(it.cantidad_numerica ?? parseFloat(String(it.cantidad ?? 1).replace(',', '.'))) || 1;
-      const valU = Number(it.precio_unitario ?? it.valorUnitario ?? 0) || 0;
-      const subN = Math.round(Number(it.monto_subtotal ?? (cantN * valU)) || 0);
+      const cantN = extraerCantidadLineaDetalle(it);
+      const valU = parseNumStrict(it.precio_unitario ?? it.valorUnitario) ?? 0;
+      const subN = Math.round(parseNumStrict(it.monto_subtotal) ?? (cantN * valU));
       await db.query(
         `INSERT INTO tedp_estado_pago_detalle (
            id_edp, orden_linea, concepto, subtitulo, unidad_cobro, cantidad, precio_unitario, monto_subtotal, tipo_item
@@ -2539,7 +3303,7 @@ exports.restaurarLineasCotizacionEdp = async (req, res) => {
           idEdp, ord++,
           String(it.concepto || it.descripcion || 'Servicio Operativo').slice(0, 255),
           it.subtitulo ? String(it.subtitulo) : null,
-          String(it.unidad_cobro || it.unidad || 'Horas').slice(0, 20),
+          normalizarUnidadCobroDb20(it.unidad_cobro || it.unidad || 'Horas'),
           cantN, valU, subN,
           String(it.tipo || it.tipo_item || 'EQUIPO').slice(0, 50)
         ]
@@ -3250,6 +4014,31 @@ exports.firmarPasoEdp = async (req, res) => {
             [targetEdp.id_edp, repIds]
           );
         }
+
+        const autoLineas = Array.isArray(autoLiq.detalles_pdf) && autoLiq.detalles_pdf.length > 0
+          ? autoLiq.detalles_pdf
+          : (autoLiq.lineas_conciliadas || []);
+        let ordAuto = 1;
+        for (const it of autoLineas) {
+          await db.query(
+            `INSERT INTO tedp_estado_pago_detalle (
+              id_edp, orden_linea, tipo_item, id_equipo, concepto, subtitulo, unidad_cobro, cantidad, precio_unitario, monto_subtotal, subtotal_manual
+            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11);`,
+            [
+              targetEdp.id_edp,
+              ordAuto++,
+              String(it.tipo_item || it.tipo || 'EQUIPO').slice(0, 40),
+              it.id_equipo ? Number(it.id_equipo) : null,
+              String(it.concepto || it.descripcion || 'Servicio de Izaje').slice(0, 255),
+              it.subtitulo ? String(it.subtitulo) : null,
+              normalizarUnidadCobroDb20(it.unidad_cobro || it.unidad || 'Horas'),
+              extraerCantidadLineaDetalle(it),
+              parseNumStrict(it.precio_unitario ?? it.valorUnitario) ?? 0,
+              Math.round(Number(it.monto_subtotal || 0)),
+              Boolean(it.subtotal_manual)
+            ]
+          );
+        }
       }
     }
 
@@ -3330,6 +4119,7 @@ exports.firmarPasoEdp = async (req, res) => {
              obs_firma_2 = NULL,
              firma_2_contabilidad = NULL,
              id_doc_pdf_edp = NULL,
+             snapshot_conciliacion_json = NULL,
              flujo_fes_json = NULL
          WHERE id_edp = $3`,
         [usuario.id_user, motivoLimpio, targetEdp.id_edp]
@@ -3371,6 +4161,14 @@ exports.firmarPasoEdp = async (req, res) => {
 
     // CASO FIRMA FES PASO 1 (Control de Gestión)
     if (pasoNum === 1) {
+      if (esEdpSelladoFes(targetEdp)) {
+        return res.status(409).json({
+          success: false,
+          code: 'EDP_FIRMADO_INMUTABLE',
+          message: `El EDP ${targetEdp.numero_edp} ya cuenta con Firma FES Hito 1 y es inmutable. Para modificarlo debe ser devuelto por Contabilidad o reversado.`
+        });
+      }
+
       const obsPaso1 = observaciones
         ? String(observaciones).trim()
         : (esInformativo
@@ -3381,7 +4179,19 @@ exports.firmarPasoEdp = async (req, res) => {
       const emailCliDestino = String(email_cliente_copia || proyecto.cliente_email || '').trim().toLowerCase();
       const copiaClienteValida = enviarCopiaCli && Boolean(emailCliDestino && emailCliDestino.includes('@'));
 
-      const montoNetoMostrar = Number(monto_edp_neto !== undefined ? monto_edp_neto : targetEdp.monto_neto) || 0;
+      const selloHito1 = await congelarYSellarHito1({
+        targetEdp,
+        id_proyecto,
+        usuario,
+        codigoFes,
+        obsPaso1,
+        esInformativo,
+        requiereOc,
+        tieneOc,
+        dbConn: db
+      });
+
+      const montoNetoMostrar = Number(monto_edp_neto !== undefined ? monto_edp_neto : (selloHito1.totalNetoFinal || targetEdp.monto_neto)) || 0;
       const montoEdpFmt = montoNetoMostrar > 0
         ? `$${Math.round(montoNetoMostrar).toLocaleString('es-CL')} + IVA`
         : 'Según liquidación en PDF adjunto';
@@ -3404,7 +4214,13 @@ exports.firmarPasoEdp = async (req, res) => {
                fecha_devolucion = NULL,
                motivo_devolucion = NULL,
                firma_1_analista = NULL,
-               flujo_fes_json = NULL
+               flujo_fes_json = NULL,
+               snapshot_conciliacion_json = $7::jsonb,
+               id_doc_pdf_edp = $8,
+               monto_subtotal_base = CASE WHEN COALESCE(monto_neto, 0) = 0 THEN $9 ELSE monto_subtotal_base END,
+               monto_neto = CASE WHEN COALESCE(monto_neto, 0) = 0 THEN $10 ELSE monto_neto END,
+               monto_iva = CASE WHEN COALESCE(monto_neto, 0) = 0 THEN $11 ELSE monto_iva END,
+               monto_total = CASE WHEN COALESCE(monto_neto, 0) = 0 THEN $12 ELSE monto_total END
            WHERE id_edp = $6`,
           [
             usuario.id_user,
@@ -3412,7 +4228,13 @@ exports.firmarPasoEdp = async (req, res) => {
             obsPaso1,
             copiaClienteValida,
             copiaClienteValida ? emailCliDestino : null,
-            targetEdp.id_edp
+            targetEdp.id_edp,
+            JSON.stringify(selloHito1.snapshotJson),
+            selloHito1.idDocPdf,
+            selloHito1.subtotalBase,
+            selloHito1.totalNetoFinal,
+            selloHito1.totalIvaFinal,
+            selloHito1.totalBrutoFinal
           ]
         );
 
@@ -3467,7 +4289,13 @@ exports.firmarPasoEdp = async (req, res) => {
              fecha_devolucion = NULL,
              motivo_devolucion = NULL,
              firma_1_analista = NULL,
-             flujo_fes_json = NULL
+             flujo_fes_json = NULL,
+             snapshot_conciliacion_json = $7::jsonb,
+             id_doc_pdf_edp = $8,
+             monto_subtotal_base = CASE WHEN COALESCE(monto_neto, 0) = 0 THEN $9 ELSE monto_subtotal_base END,
+             monto_neto = CASE WHEN COALESCE(monto_neto, 0) = 0 THEN $10 ELSE monto_neto END,
+             monto_iva = CASE WHEN COALESCE(monto_neto, 0) = 0 THEN $11 ELSE monto_iva END,
+             monto_total = CASE WHEN COALESCE(monto_neto, 0) = 0 THEN $12 ELSE monto_total END
          WHERE id_edp = $6`,
         [
           usuario.id_user,
@@ -3475,7 +4303,13 @@ exports.firmarPasoEdp = async (req, res) => {
           obsPaso1,
           copiaClienteValida,
           copiaClienteValida ? emailCliDestino : null,
-          targetEdp.id_edp
+          targetEdp.id_edp,
+          JSON.stringify(selloHito1.snapshotJson),
+          selloHito1.idDocPdf,
+          selloHito1.subtotalBase,
+          selloHito1.totalNetoFinal,
+          selloHito1.totalIvaFinal,
+          selloHito1.totalBrutoFinal
         ]
       );
 
@@ -3602,7 +4436,6 @@ exports.firmarPasoEdp = async (req, res) => {
              codigo_fes_2 = $5,
              obs_firma_2 = $6,
              firma_2_contabilidad = NULL,
-             id_doc_pdf_edp = NULL,
              flujo_fes_json = NULL
          WHERE id_edp = $7`,
         [
@@ -3616,6 +4449,12 @@ exports.firmarPasoEdp = async (req, res) => {
           facturasEdp.length
         ]
       );
+
+      try {
+        await regenerarPdfSelladoDesdeCongelado(targetEdp.id_edp, usuario.id_user, db);
+      } catch (errPdfHito2) {
+        console.warn('[EDP_HITO2_PDF_REGEN] Advertencia regenerando PDF sellado:', errPdfHito2.message);
+      }
 
       // Si aún no hay DTE cargado, avisar a Facturación (Catalina Rain) para emitir y cargar factura en Laudus
       if (facturasEdp.length === 0) {
@@ -4541,8 +5380,7 @@ exports.guardarSoporteDocumentalEDP = async (req, res) => {
             folio_factura_erp = $3,
             fecha_facturacion_erp = $4,
             archivo_factura_pdf_path = COALESCE($5, archivo_factura_pdf_path),
-            facturas_dte = NULL,
-            id_doc_pdf_edp = NULL
+            facturas_dte = NULL
         WHERE id_edp = $6
         RETURNING *;
       `, [
@@ -4554,6 +5392,15 @@ exports.guardarSoporteDocumentalEDP = async (req, res) => {
         targetEdp.id_edp
       ]);
       targetEdpFinal = updEdpRes.rows[0] || targetEdp;
+
+      // Q1=B: Si ya tenía Firma Hito 2 FES, regenerar nuevo PDF inmutable estampando el folio DTE sobre el snapshot congelado
+      if (Boolean(targetEdpFinal.id_user_firma_2) && esEdpSelladoFes(targetEdpFinal)) {
+        try {
+          await regenerarPdfSelladoDesdeCongelado(targetEdpFinal.id_edp, req.user?.id_user || 1, db);
+        } catch (errDtePdf) {
+          console.warn('[EDP_DTE_PDF_STAMP] Advertencia estampando DTE sobre snapshot:', errDtePdf.message);
+        }
+      }
 
       // REQ-1206 / REQ-1209: Cerrar OT (estado 7) SOLO si FACTURADO_CONFORME (con firma FES de Contabilidad),
       // la OT ya cerró operativamente (>= 6) o es cierre explícito/CIERRE_TOTAL/TERMINO_ANTICIPADO,
@@ -4968,11 +5815,18 @@ exports.eliminarFacturaDteEdp = async (req, res) => {
            archivo_factura_pdf_path = $3,
            estado_edp = $4,
            paso_actual = $5,
-           facturas_dte = NULL,
-           id_doc_pdf_edp = NULL
+           facturas_dte = NULL
        WHERE id_edp = $6`,
       [nuevoFolio, nuevaFechaFact, nuevoArchPdf, nuevoEstadoEdp, nuevoPaso, idEdp]
     );
+
+    if (Boolean(edp.id_user_firma_2)) {
+      try {
+        await regenerarPdfSelladoDesdeCongelado(idEdp, req.user?.id_user || 1, db);
+      } catch (errDelDtePdf) {
+        console.warn('[EDP_DEL_DTE_PDF_STAMP] Advertencia actualizando PDF sellado tras eliminar DTE:', errDelDtePdf.message);
+      }
+    }
 
     if (nuevoEstadoEdp !== 'FACTURADO_CONFORME') {
       await db.query(
@@ -5832,7 +6686,7 @@ exports.getPerspectivaContabilidad = async (req, res) => {
       let tieneLineaHoraria = false;
       for (const l of lineas) {
         if (l.is_linea_base === false) continue;
-        const uNorm = normalizarUnidad(l.unidad || l.unidad_cobro);
+        const uNorm = normalizarUnidad(l.unidad || l.unidad_cobro, l);
         if (['Hora Efectiva', 'Horas Diarias Minimas', 'Horas Mes Minimas'].includes(uNorm)) {
           tieneLineaHoraria = true;
         }
@@ -5878,9 +6732,14 @@ exports.getPerspectivaContabilidad = async (req, res) => {
       let horasFacturablesPry = 0;
       let horasSobretiempoPry = 0;
       for (const r of repsProyecto) {
-        horasOperadasPry += Number(r.horas_operadas || 0);
-        horasFacturablesPry += Number(r.horas_facturables || r.horas_operadas || 0);
-        horasSobretiempoPry += Number(r.horas_sobretiempo || 0);
+        const codRepBi = normalizarUnidadCanon(r.unidad_cobro || '');
+        const esRepNoHorBi = UNIDADES_NO_HORARIAS_CANON.includes(codRepBi);
+        const hfBi = parseNumStrict(r.horas_facturables);
+        const hoBi = Math.max(0, parseNumStrict(r.horas_operadas) ?? 0);
+        const hstBi = Math.max(0, parseNumStrict(r.horas_sobretiempo) ?? 0);
+        horasOperadasPry += hoBi;
+        horasFacturablesPry += esRepNoHorBi ? 0 : (hfBi !== null ? Math.max(0, hfBi) : hoBi);
+        horasSobretiempoPry += esRepNoHorBi ? 0 : hstBi;
       }
 
       const jornadasItsPryRaw = p.id_its ? (jornadasPorItsMap.get(p.id_its) || []) : [];
@@ -6345,18 +7204,24 @@ exports.getPerspectivaContabilidad = async (req, res) => {
         horas_facturables: Number(horasFacturablesPry.toFixed(1)),
         horas_sobretiempo: Number(horasSobretiempoPry.toFixed(1)),
         monto_devengado_reports: montoDevengadoReports,
-        reports_lista: repsProyecto.map(r => ({
-          id_reporte_avance: r.id_reporte_avance,
-          fecha: r.fecha_reporte_fmt,
-          operador: r.operador_nombre,
-          rigger: r.rigger_nombre,
-          equipo_patente: r.equipo_patente,
-          equipo_modelo: r.equipo_modelo || r.equipo_nombre,
-          horas_operadas: Number(r.horas_operadas || 0),
-          horas_facturables: Number(r.horas_facturables || r.horas_operadas || 0),
-          horas_sobretiempo: Number(r.horas_sobretiempo || 0),
-          estado_reporte: r.estado_reporte
-        })),
+        reports_lista: repsProyecto.map(r => {
+          const codRepList = normalizarUnidadCanon(r.unidad_cobro || '');
+          const esNoHorList = UNIDADES_NO_HORARIAS_CANON.includes(codRepList);
+          const hfList = parseNumStrict(r.horas_facturables);
+          const hoList = Math.max(0, parseNumStrict(r.horas_operadas) ?? 0);
+          return {
+            id_reporte_avance: r.id_reporte_avance,
+            fecha: r.fecha_reporte_fmt,
+            operador: r.operador_nombre,
+            rigger: r.rigger_nombre,
+            equipo_patente: r.equipo_patente,
+            equipo_modelo: r.equipo_modelo || r.equipo_nombre,
+            horas_operadas: hoList,
+            horas_facturables: esNoHorList ? 0 : (hfList !== null ? Math.max(0, hfList) : hoList),
+            horas_sobretiempo: esNoHorList ? 0 : Math.max(0, parseNumStrict(r.horas_sobretiempo) ?? 0),
+            estado_reporte: r.estado_reporte
+          };
+        }),
         // 3. ITS (Gestión Interna — oculta costos salariales a roles comerciales)
         id_its: p.id_its || null,
         folio_its: p.folio_its || null,
@@ -6427,23 +7292,26 @@ exports.getPerspectivaContabilidad = async (req, res) => {
       const viaticoPryTotal = viaticosPorProyecto.get(p.id_proyecto) || 0;
       const viaticoPorReport = totalReports > 0 ? Math.round(viaticoPryTotal / totalReports) : 0;
 
-      // Resolver Valor Hora Servicio Comercial de la OT
-      let valorHoraServicioOt = 0;
-      for (const l of lineas) {
+      // Resolver referencia comercial de la OT sin división arbitraria / 9
+      const clsContabilidadOt = resolverPrincipalYModalidadOT(jf, null, eqRelLista);
+      const lineaEqPrincipalCont = clsContabilidadOt?.lineaPrincipal || lineas.find(l => {
         const tipoUpper = String(l.tipo || '').toUpperCase();
-        if (['GRUAS TELESCOPICAS', 'GRUA HORQUILLA', 'MANIPULADOR TELESCOPICO', 'CAMION PLUMA', 'ALZAHOMBRES / PLATAFORMAS'].includes(tipoUpper)) {
-          const valUnit = Number(l.valorUnitario || l.precio_unitario || l.tarifa || 0);
-          if (valUnit > 0) {
-            if (String(l.unidad || '').toLowerCase() === 'diario') {
-              valorHoraServicioOt = Math.round(valUnit / 9);
-            } else {
-              valorHoraServicioOt = Math.round(valUnit);
-            }
-            break;
-          }
-        }
+        return ['GRUAS TELESCOPICAS', 'GRUA HORQUILLA', 'MANIPULADOR TELESCOPICO', 'CAMION PLUMA', 'ALZAHOMBRES / PLATAFORMAS'].includes(tipoUpper);
+      }) || null;
+      const unidadCanonOtCont = lineaEqPrincipalCont
+        ? normalizarUnidadCanon(lineaEqPrincipalCont.unidad || lineaEqPrincipalCont.unidad_cobro || '', lineaEqPrincipalCont)
+        : (clsContabilidadOt?.unidadCanon || UNIDADES_CANON.OTRO);
+      const valUnitPrincipalCont = parseNumStrict(
+        lineaEqPrincipalCont?.valorUnitario ?? lineaEqPrincipalCont?.precio_unitario ?? lineaEqPrincipalCont?.valor_unitario ?? lineaEqPrincipalCont?.tarifa
+      ) ?? 0;
+
+      let valorHoraServicioOt = 0;
+      if ([UNIDADES_CANON.HORA_EFECTIVA, UNIDADES_CANON.HRS_DIA_MIN, UNIDADES_CANON.HRS_MES_MIN].includes(unidadCanonOtCont) && valUnitPrincipalCont > 0) {
+        valorHoraServicioOt = Math.round(valUnitPrincipalCont);
+      } else if (unidadCanonOtCont === UNIDADES_CANON.VALOR_FIJO_DIARIO && valUnitPrincipalCont > 0) {
+        valorHoraServicioOt = Math.round(valUnitPrincipalCont);
       }
-      if (valorHoraServicioOt === 0 && horasFacturablesPry > 0 && montoDevengadoReports > 0) {
+      if (valorHoraServicioOt === 0 && horasFacturablesPry > 0 && montoDevengadoReports > 0 && !UNIDADES_NO_HORARIAS_CANON.includes(unidadCanonOtCont)) {
         valorHoraServicioOt = Math.round(montoDevengadoReports / horasFacturablesPry);
       }
 
@@ -6532,6 +7400,10 @@ exports.getPerspectivaContabilidad = async (req, res) => {
         }
       }
 
+      const diasAsistidosContSet = new Set(repsFiltradosPry.map(r => r.fecha_reporte_fmt).filter(Boolean));
+      const diasAsistidosContPry = Math.max(1, diasAsistidosContSet.size || repsFiltradosPry.length);
+      const fechasEqValorFijoDiarioVistas = new Set();
+
       for (const rep of repsFiltradosPry) {
         const liqRep = rep.ajustes_analista?.liquidacion_personal_dia || null;
         const reportValidadoFlag = Boolean(rep.estado_reporte === 'VALIDADO_ANALISTA' || liqRep?.validado_rrhh);
@@ -6539,6 +7411,7 @@ exports.getPerspectivaContabilidad = async (req, res) => {
         const viajeDia = buscarViajeParaReport(rep);
 
         const hrsMaqReales = Number(rep.horas_operadas || 0);
+        // Cálculo salarial RRHH intacto: exclusivamente ventana horaria / horas_operadas
         const hrsMaqPagar = (liqRep?.horas_faena_pagar !== undefined && liqRep?.horas_faena_pagar !== null)
           ? Number(liqRep.horas_faena_pagar)
           : Number(rep.horas_operadas || 0);
@@ -6556,7 +7429,42 @@ exports.getPerspectivaContabilidad = async (req, res) => {
           ? Number(liqRep.precio_unitario)
           : resolverValorHoraOperadorDesdeLineas(lineas, rep.equipo_modelo || rep.equipo_nombre, rep.equipo_tipo);
 
-        const totalServicioMaqDia = Math.round(hrsMaqPagar * valorHoraServicioOt);
+        // Referencia comercial del día según unidadCanon (sin dividir / 9 ni multiplicar canon mensual/diario por horas)
+        const clsRepCont = rep.id_equipo ? resolverPrincipalYModalidadOT(jf, rep.id_equipo, eqRelLista) : clsContabilidadOt;
+        const lineaRepCont = clsRepCont?.lineaPrincipal || lineaEqPrincipalCont;
+        const unidadCanonRepCont = (rep.unidad_cobro && String(rep.unidad_cobro).trim())
+          ? normalizarUnidadCanon(rep.unidad_cobro, lineaRepCont || {})
+          : (clsRepCont?.unidadCanon || unidadCanonOtCont);
+        const valUnitRepCont = parseNumStrict(
+          lineaRepCont?.valorUnitario ?? lineaRepCont?.precio_unitario ?? lineaRepCont?.valor_unitario ?? lineaRepCont?.tarifa
+        ) ?? valUnitPrincipalCont;
+
+        let valorHoraServicioDia = valorHoraServicioOt;
+        let totalServicioMaqDia = 0;
+
+        if (unidadCanonRepCont === UNIDADES_CANON.VALOR_FIJO_DIARIO) {
+          const keyDiaEq = `${rep.id_equipo || rep.equipo_patente || 'EQ'}::${rep.fecha_reporte_fmt || rep.id_reporte_avance}`;
+          valorHoraServicioDia = Math.round(valUnitRepCont);
+          if (!fechasEqValorFijoDiarioVistas.has(keyDiaEq)) {
+            fechasEqValorFijoDiarioVistas.add(keyDiaEq);
+            totalServicioMaqDia = Math.round(valUnitRepCont);
+          } else {
+            totalServicioMaqDia = 0;
+          }
+        } else if (unidadCanonRepCont === UNIDADES_CANON.VALOR_FIJO || unidadCanonRepCont === UNIDADES_CANON.VALOR_FIJO_MENSUAL) {
+          const cantCanon = Math.max(1, parseNumStrict(lineaRepCont?.periodos_mensuales ?? lineaRepCont?.cantidad_meses ?? lineaRepCont?.cantidad) ?? 1);
+          const canonProrrateadoDia = Math.round((valUnitRepCont * cantCanon) / diasAsistidosContPry);
+          valorHoraServicioDia = canonProrrateadoDia;
+          totalServicioMaqDia = canonProrrateadoDia;
+        } else if ([UNIDADES_CANON.HORA_EFECTIVA, UNIDADES_CANON.HRS_DIA_MIN, UNIDADES_CANON.HRS_MES_MIN].includes(unidadCanonRepCont)) {
+          const hfRepRaw = parseNumStrict(rep.horas_facturables);
+          const hrsFacturablesDia = hfRepRaw !== null ? Math.max(0, hfRepRaw) : Math.max(0, parseNumStrict(rep.horas_operadas) ?? 0);
+          valorHoraServicioDia = Math.round(valUnitRepCont > 0 ? valUnitRepCont : valorHoraServicioOt);
+          totalServicioMaqDia = Math.round(hrsFacturablesDia * valorHoraServicioDia);
+        } else {
+          valorHoraServicioDia = valorHoraServicioOt;
+          totalServicioMaqDia = Math.round(hrsMaqPagar * valorHoraServicioOt);
+        }
         const montoFleteDiaCliente = (rep.id_reporte_avance === reportIdFleteComercial && montoFleteCotizado > 0)
           ? Math.round(montoFleteCotizado)
           : 0;
@@ -6772,7 +7680,7 @@ exports.getPerspectivaContabilidad = async (req, res) => {
             vendedor_nombre: vendedorNombre,
             report_nro: reportFolio,
             folio_fisico: rep.folio_fisico || null,
-            valor_hora_servicio: valorHoraServicioOt,
+            valor_hora_servicio: valorHoraServicioDia,
             horas: hrsMaqPagar,
             horas_maq: hrsMaqPagar,
             horas_maq_reales: hrsMaqReales,
@@ -6823,10 +7731,10 @@ exports.getPerspectivaContabilidad = async (req, res) => {
             valorLinea: totalServicioMaqDia,
             valorViaticoSabana: viaticoOpDia > 0 ? viaticoOpDia : 'N/A',
             horasLinea: hrsMaqPagar,
-            valorHoraLinea: valorHoraServicioOt,
+            valorHoraLinea: valorHoraServicioDia,
             valorTraslLinea: 0,
             valorHoraOpLinea: valorHoraOpDia,
-            valorHoraExtraLinea: valorHoraServicioOt,
+            valorHoraExtraLinea: valorHoraServicioDia,
             horasExtraLinea: hrsSt
           }));
 
@@ -6975,7 +7883,7 @@ exports.getPerspectivaContabilidad = async (req, res) => {
             vendedor_nombre: vendedorNombre,
             report_nro: reportFolio,
             folio_fisico: rep.folio_fisico || null,
-            valor_hora_servicio: valorHoraServicioOt,
+            valor_hora_servicio: valorHoraServicioDia,
             horas: hrsRiggerDia,
             horas_maq: 0,
             horas_maq_reales: 0,
@@ -7310,7 +8218,7 @@ exports.getPerspectivaContabilidad = async (req, res) => {
         const hrsFin = Number(rep.horometro_termino || 0);
         const totalHrsHoro = hrsFin > hrsIni
           ? Number((hrsFin - hrsIni).toFixed(1))
-          : Number(rep.horas_operadas || rep.horas_facturables || 0);
+          : (parseNumStrict(rep.horas_operadas) ?? parseNumStrict(rep.horas_facturables) ?? 0);
         const tieneSuperRep = rep.horometro_superestructura_ini !== null && rep.horometro_superestructura_ini !== undefined &&
                               rep.horometro_superestructura_fin !== null && rep.horometro_superestructura_fin !== undefined;
         const hrsGIni = tieneSuperRep ? Number(rep.horometro_superestructura_ini) : Number(rep.equipo_horo_grua || 0);
@@ -7425,9 +8333,13 @@ exports.getPerspectivaContabilidad = async (req, res) => {
           });
         }
         const ep = equiposParticipantes.get(eqKey);
+        const codRepEqBi = normalizarUnidadCanon(rep.unidad_cobro || '');
+        const esRepEqNoHorBi = UNIDADES_NO_HORARIAS_CANON.includes(codRepEqBi);
+        const hfEqBi = parseNumStrict(rep.horas_facturables);
+        const hoEqBi = Math.max(0, parseNumStrict(rep.horas_operadas) ?? 0);
         ep.dias_reports += 1;
-        ep.horas_operadas += Number(rep.horas_operadas || 0);
-        ep.horas_facturables += Number(rep.horas_facturables || rep.horas_operadas || 0);
+        ep.horas_operadas += hoEqBi;
+        ep.horas_facturables += esRepEqNoHorBi ? 0 : (hfEqBi !== null ? Math.max(0, hfEqBi) : hoEqBi);
       }
 
       // [REQ-1205] Incorporar todos los equipos asignados en tpry_rel_equipo aunque ya existan equipos con reports
@@ -7955,7 +8867,6 @@ exports.descargarPdfCotizacionProyecto = async (req, res) => {
 // ============================================================================
 const os = require('os');
 const { exec } = require('child_process');
-const ArchivoModel = require('../models/archivoModel');
 
 const EMPRESAS_HERMANAS_ANEXO = {
   9: {
@@ -9066,6 +9977,7 @@ exports.reversarEdp = async (req, res) => {
              fecha_facturacion_erp = NULL,
              archivo_factura_pdf_path = NULL,
              id_doc_pdf_edp = NULL,
+             snapshot_conciliacion_json = NULL,
              flujo_fes_json = NULL
          WHERE id_edp = $3`,
         [authUser.id_user, `[REVERSA ADMIN] ${motivoLimpio}`, idEdp]
@@ -9145,6 +10057,14 @@ exports.reversarEdp = async (req, res) => {
 
     await client.query('COMMIT');
     txStarted = false;
+
+    if (modoReversa === 'QUITAR_APROBACION_CONTA') {
+      try {
+        await regenerarPdfSelladoDesdeCongelado(idEdp, authUser.id_user, db);
+      } catch (errRevPdf) {
+        console.warn('[EDP_REVERSA_PDF] Advertencia regenerando PDF Hito 1 tras quitar aprobación contable:', errRevPdf.message);
+      }
+    }
 
     // Notificación exclusiva SOLO CORREO (PROHIBIDO WhatsApp)
     try {

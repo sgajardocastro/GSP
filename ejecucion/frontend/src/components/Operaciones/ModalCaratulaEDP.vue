@@ -258,7 +258,7 @@
                       type="checkbox"
                       v-model="excluirAnexosDossier"
                       @change="toggleConfigDossierAnexos"
-                      :disabled="guardandoConfigDossier || (esFacturado && Boolean(flujoEdp?.firma_2_contabilidad))"
+                      :disabled="guardandoConfigDossier || edpVisadoHito1 || (esFacturado && Boolean(flujoEdp?.firma_2_contabilidad))"
                       class="mt-0.5 w-4 h-4 rounded border-slate-700 text-emerald-600 focus:ring-emerald-500 bg-slate-950 cursor-pointer disabled:opacity-50"
                     />
                     <span>Excluir respaldos escaneados y adjuntos secundarios (Dossier Ejecutivo para Cliente)</span>
@@ -270,15 +270,22 @@
               </div>
               <div v-if="!soloLectura" class="flex flex-wrap items-center gap-2">
                 <button
+                  v-if="!edpVisadoHito1"
                   type="button"
                   @click="abrirModalPinFes(1)"
                   :class="esInformativo ? 'bg-sky-500 hover:bg-sky-400 text-slate-950' : 'bg-amber-500 hover:bg-amber-400 text-slate-950'"
                   class="flex-1 py-2 px-3 rounded-lg font-black text-[11px] uppercase tracking-wider cursor-pointer transition-colors"
                 >
                   {{ esInformativo
-                    ? (flujoEdp?.firma_1_analista ? '🔄 Re-Visar / Enviar Copia Cliente' : '🔏 Visar y Emitir EDP Informativo')
-                    : (flujoEdp?.firma_1_analista ? '🔄 Re-Firmar Hito 1 (Control de Gestión)' : '🔏 Validar Reports y Emitir EDP (Yiara)') }}
+                    ? '🔏 Visar y Emitir EDP Informativo'
+                    : '🔏 Validar Reports y Emitir EDP (Yiara)' }}
                 </button>
+                <div
+                  v-else
+                  class="flex-1 py-2 px-3 rounded-lg bg-emerald-950/50 border border-emerald-500/40 text-emerald-300 font-mono text-[11px] font-bold text-center"
+                >
+                  🔒 Firmado con FES Hito 1 (PDF y Detalle Inmutables)
+                </div>
                 <button
                   v-if="esInformativo && puedeAnularBorrador"
                   type="button"
@@ -452,7 +459,7 @@
             Solo Lectura
           </span>
         </div>
-        <div v-else-if="esHabilitadoEdicion" class="bg-amber-500/10 border border-amber-500/30 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs shadow-sm">
+        <div v-else-if="esHabilitadoEdicion && !edpVisadoHito1" class="bg-amber-500/10 border border-amber-500/30 rounded-xl p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs shadow-sm">
           <div class="flex items-center gap-2.5">
             <span class="text-xl">⭐</span>
             <div>
@@ -666,7 +673,7 @@
 
         <!-- CONTROL DE FECHAS OFICIALES DEL EDP (SPEC-038 INV-EDP-15 / INV-EDP-19) -->
         <div
-          v-if="esHabilitadoEdicion && !esFacturado && !soloLectura"
+          v-if="esHabilitadoEdicion && !edpVisadoHito1 && !esFacturado && !soloLectura"
           class="bg-[#080d1a] border border-amber-500/35 rounded-xl p-3.5 flex flex-wrap items-end justify-between gap-3 text-xs shadow-sm"
         >
           <div class="flex flex-wrap items-end gap-3">
@@ -713,7 +720,7 @@
                 class="w-24 bg-[#050810] border border-amber-500/40 rounded-lg px-2.5 py-1.5 text-xs font-mono text-white focus:border-amber-400 outline-none"
               />
             </div>
-            <div v-if="!esValorFijo">
+            <div v-if="!esModalidadNoHorariaEdp">
               <label class="text-[10px] font-mono font-bold uppercase text-amber-300 block mb-1" title="Vacío = suma automática de horas de las líneas cobradas en este EDP">
                 ⏱️ Horas Facturables
               </label>
@@ -726,7 +733,7 @@
                 class="w-24 bg-[#050810] border border-amber-500/40 rounded-lg px-2.5 py-1.5 text-xs font-mono text-white focus:border-amber-400 outline-none"
               />
             </div>
-            <div v-if="!esValorFijo">
+            <div v-if="!esModalidadNoHorariaEdp">
               <label class="text-[10px] font-mono font-bold uppercase text-amber-300 block mb-1" title="Vacío = 0 en edición manual, o automático desde reports">
                 ⚡ Hrs Sobretiempo
               </label>
@@ -765,27 +772,27 @@
 
           <div class="bg-[#050810] border border-white/15 rounded-xl p-4 space-y-1">
             <span class="text-xs text-slate-400 font-bold uppercase font-mono block">Horas Facturables</span>
-            <template v-if="esValorFijo">
+            <template v-if="esModalidadNoHorariaEdp">
               <div class="text-xs sm:text-sm font-black font-mono text-amber-300 py-1 leading-tight">
                 No aplica tarificación por hora
               </div>
-              <span class="text-xs text-slate-400 block font-mono">Tarifa Plana / Suma Alzada</span>
+              <span class="text-xs text-slate-400 block font-mono">{{ resumenOperativoEdp.etiqueta_modalidad }}</span>
             </template>
             <template v-else>
               <div class="text-2xl font-black font-mono text-white">
                 {{ horasFacturablesDisplay }} <span class="text-xs text-slate-400 font-normal">HRS</span>
               </div>
-              <span class="text-xs text-slate-400 block">Netas a cobrar</span>
+              <span class="text-xs text-slate-400 block">Netas a cobrar ({{ resumenOperativoEdp.etiqueta_modalidad }})</span>
             </template>
           </div>
 
           <div class="bg-[#050810] border border-white/15 rounded-xl p-4 space-y-1">
             <span class="text-xs text-slate-400 font-bold uppercase font-mono block">Sobretiempo Extra</span>
-            <template v-if="esValorFijo">
+            <template v-if="esModalidadNoHorariaEdp">
               <div class="text-xs sm:text-sm font-black font-mono text-slate-400 py-1 leading-tight">
                 No aplica
               </div>
-              <span class="text-xs text-slate-400 block font-mono">Servicio a Valor Fijo</span>
+              <span class="text-xs text-slate-400 block font-mono">{{ resumenOperativoEdp.modo_kpi === 'RENTAL' ? 'Arriendo Rental' : 'Modalidad No Horaria' }}</span>
             </template>
             <template v-else>
               <div class="text-2xl font-black font-mono text-yellow-400">
@@ -824,7 +831,7 @@
             </h5>
             <div class="flex items-center gap-2 flex-wrap">
               <button
-                v-if="esHabilitadoEdicion && !props.soloLectura && !esFacturado && idEdpActivo && (edpData?.edicion_manual_lineas || edpData?.edp_activo?.edicion_manual_lineas)"
+                v-if="esHabilitadoEdicion && !edpVisadoHito1 && !props.soloLectura && !esFacturado && idEdpActivo && (edpData?.edicion_manual_lineas || edpData?.edp_activo?.edicion_manual_lineas)"
                 type="button"
                 @click="restaurarLineasDesdeCotizacion"
                 :disabled="restaurandoCotizacion"
@@ -834,7 +841,7 @@
                 {{ restaurandoCotizacion ? '⏳ Restaurando...' : '🔄 Restaurar desde Cotización' }}
               </button>
               <button
-                v-if="esHabilitadoEdicion && !props.soloLectura"
+                v-if="esHabilitadoEdicion && !edpVisadoHito1 && !props.soloLectura"
                 type="button"
                 @click="sincronizarCobroDesdeIts"
                 :disabled="sincronizandoIts"
@@ -844,7 +851,7 @@
                 {{ sincronizandoIts ? '⏳ Sincronizando...' : '📥 Sincronizar desde ITS' }}
               </button>
               <button
-                v-if="esHabilitadoEdicion && !props.soloLectura"
+                v-if="esHabilitadoEdicion && !edpVisadoHito1 && !props.soloLectura"
                 type="button"
                 @click="toggleModoAjusteTesoreria"
                 class="px-2.5 py-1 rounded border text-[11px] font-mono font-bold cursor-pointer transition-colors"
@@ -917,7 +924,7 @@
                         class="w-28 bg-[#080d1a] border border-white/20 rounded px-1.5 py-1 text-slate-300 text-xs text-center outline-none"
                       />
                     </template>
-                    <span v-else>{{ (l.tipo === 'TRASLADOS' || String(l.unidad || '').startsWith('TRASLADO')) ? (l.unidad || 'TRASLADO IDA/VUELTA') : (String(l.unidad || '').toUpperCase().includes('FIJO') ? 'Valor Fijo' : l.unidad) }}</span>
+                    <span v-else>{{ formatearUnidadLineaEdp(l) }}</span>
                   </td>
                   <td class="py-2.5 px-3 text-center font-mono font-bold text-white">
                     <input 
@@ -929,7 +936,7 @@
                       step="0.1"
                       class="w-20 bg-[#080d1a] border border-amber-500/40 rounded px-1.5 py-1 text-center text-white font-mono outline-none"
                     />
-                    <span v-else>{{ esLineaTrasladoOFijo(l) ? (Number(l.cantidad) > 0 && Number(l.cantidad) !== 0.5 && !String(l.unidad || '').toUpperCase().includes('FIJO') ? l.cantidad : 1) : (l.cantidad ?? 1) }}</span>
+                    <span v-else>{{ formatearCantidadLineaEdp(l) }}</span>
                   </td>
                   <td class="py-2.5 px-3.5 text-right font-mono text-slate-300">
                     <input 
@@ -1070,11 +1077,16 @@
               </tfoot>
             </table>
             <datalist id="edp-unidades-estandar">
-              <option value="Horas" />
-              <option value="Horas Diarias Minimas" />
+              <option value="Hora Efectiva" />
+              <option value="Horas Dia Minimas" />
               <option value="Horas Mes Minimas" />
+              <option value="Horas" />
               <option value="Valor Fijo" />
-              <option value="TRASLADO IDA/VUELTA" />
+              <option value="Valor Fijo Diario" />
+              <option value="Valor Fijo Mensual" />
+              <option value="Traslado Ida" />
+              <option value="Traslado Vuelta" />
+              <option value="Traslado Ida/Vuelta" />
               <option value="GL" />
             </datalist>
           </div>
@@ -1087,7 +1099,7 @@
               <span>💬 Observaciones del Estado de Pago</span>
             </h5>
             <button
-              v-if="!soloLectura && !esFacturado"
+              v-if="!soloLectura && !edpVisadoHito1 && !esFacturado"
               type="button"
               @click="guardarObservacionesEdp"
               :disabled="guardandoObservaciones"
@@ -1097,7 +1109,7 @@
               <span>{{ guardandoObservaciones ? 'Guardando...' : 'Guardar Observación' }}</span>
             </button>
           </div>
-          <div v-if="!soloLectura && !esFacturado">
+          <div v-if="!soloLectura && !edpVisadoHito1 && !esFacturado">
             <textarea
               v-model="observacionesEdpLocal"
               rows="2"
@@ -1175,7 +1187,8 @@
                 />
                 <span class="font-mono text-amber-300 font-bold">{{ formatearFecha(cand.fecha_reporte) }}</span>
                 <span class="font-mono text-slate-300">{{ cand.equipo_patente }}</span>
-                <span class="ml-auto font-mono text-emerald-400 font-bold">{{ Number(cand.horas_facturables || 0).toFixed(1) }}h</span>
+                <span v-if="esReportNoHorarioLocal(cand)" class="ml-auto font-mono text-sky-300 font-bold">{{ Number(cand.horas_operadas ?? cand.horas_facturables ?? 0).toFixed(1) }}h Faena</span>
+                <span v-else class="ml-auto font-mono text-emerald-400 font-bold">{{ Number(cand.horas_facturables ?? 0).toFixed(1) }}h</span>
                 <span class="text-[9px] font-mono text-slate-400">{{ cand.estado_reporte === 'VALIDADO_ANALISTA' ? 'VAL' : 'DEF' }}</span>
               </label>
             </div>
@@ -1188,8 +1201,8 @@
             >
               <div class="flex justify-between items-center text-xs">
                 <span class="font-bold text-amber-400 font-mono">Día {{ rep.dia_correlativo }} • {{ formatearFecha(rep.fecha_reporte) }}</span>
-                <span v-if="esValorFijo" class="text-slate-400 font-mono text-[11px]">Respaldo de Ejecución</span>
-                <span v-else class="text-emerald-400 font-mono font-bold">{{ rep.horas_facturables }} hrs</span>
+                <span v-if="esReportNoHorarioLocal(rep)" class="text-sky-300 font-mono text-[11px] font-bold">{{ Number(rep.horas_operadas ?? 0).toFixed(1) }} hrs (Faena)</span>
+                <span v-else class="text-emerald-400 font-mono font-bold">{{ Number(rep.horas_facturables ?? 0).toFixed(1) }} hrs</span>
               </div>
               <div class="text-[11px] text-slate-400">
                 Grúa: <strong class="text-slate-200 font-mono">{{ rep.equipo_patente }}</strong> ({{ rep.equipo_modelo }})
@@ -1971,13 +1984,13 @@
               <div v-if="(!esFacturado || forzarFirmaEnPreview) && !(pasoFirmaSeleccionado === 2 && !esInformativo && !esAprobadorContabilidad)" class="space-y-4">
 
                 <!-- REQ-1198: Switch Configuración Dossier Ejecutivo antes de firmar -->
-                <div v-if="esAutorizadoBorradorEdp" class="bg-slate-900/80 border border-emerald-500/30 rounded-xl p-3 space-y-1.5">
+                <div v-if="esAutorizadoBorradorEdp && !edpVisadoHito1" class="bg-slate-900/80 border border-emerald-500/30 rounded-xl p-3 space-y-1.5">
                   <label class="flex items-start gap-2 cursor-pointer select-none text-[11px] font-mono text-emerald-300 font-bold">
                     <input
                       type="checkbox"
                       v-model="excluirAnexosDossier"
                       @change="toggleConfigDossierAnexos"
-                      :disabled="guardandoConfigDossier || (esFacturado && Boolean(flujoEdp?.firma_2_contabilidad))"
+                      :disabled="guardandoConfigDossier || edpVisadoHito1 || (esFacturado && Boolean(flujoEdp?.firma_2_contabilidad))"
                       class="mt-0.5 w-4 h-4 rounded border-slate-700 text-emerald-600 focus:ring-emerald-500 bg-slate-950 cursor-pointer disabled:opacity-50"
                     />
                     <span>Excluir respaldos escaneados y adjuntos secundarios (Dossier Ejecutivo para Cliente)</span>
@@ -2710,9 +2723,10 @@ const esAutorizadoBorradorEdp = computed(() => {
 })
 
 const edpVisadoHito1 = computed(() => {
+  const est = String(estadoEdpActual.value || 'BORRADOR').toUpperCase()
   return Boolean(
     (props.edpData?.edp_activo?.id_user_firma_1 || props.edpData?.id_user_firma_1 || flujoEdp.value?.firma_1_analista?.id_user) &&
-    estadoEdpActual.value !== 'BORRADOR'
+    !['BORRADOR', 'OBSERVADO_CONTABILIDAD', 'ANULADO'].includes(est)
   )
 })
 
@@ -2892,24 +2906,175 @@ const tituloPasoFirmaActual = computed(() => {
   return 'Hito 2: Contabilidad (Maritza Seguel) — Aprobar Formalmente el EDP con PIN FES'
 })
 
-const esValorFijo = computed(() => {
-  const lineas = props.edpData?.lineas_cotizadas || []
-  if (lineas.length === 0) return false
-  return lineas.some(l => {
-    const u = String(l.unidad || '').toUpperCase()
-    const t = String(l.tipo || l.categoria || '').toUpperCase()
-    return u.includes('FIJO') || u.includes('ALZADA') || t.includes('FIJO')
-  })
-})
+// Helpers Canónicos de Unidad y Modalidad SSOT (SPEC-038 §18 / REQ-1258)
+const normalizarUnidadCanonLocal = (rawUnidad, linea = {}) => {
+  const exactRaw = String(rawUnidad || '').trim().toUpperCase();
+  if (exactRaw === 'HORA_EFECTIVA') return 'HORA_EFECTIVA';
+  if (exactRaw === 'HRS_DIA_MIN' || exactRaw === 'HRS_DIA') return 'HRS_DIA_MIN';
+  if (exactRaw === 'HRS_MES_MIN' || exactRaw === 'HRS_MES') return 'HRS_MES_MIN';
+  if (exactRaw === 'VALOR_FIJO') return 'VALOR_FIJO';
+  if (exactRaw === 'VALOR_FIJO_DIARIO') return 'VALOR_FIJO_DIARIO';
+  if (exactRaw === 'VALOR_FIJO_MENSUAL') return 'VALOR_FIJO_MENSUAL';
+  if (exactRaw === 'TRASLADO_IDA') return 'TRASLADO_IDA';
+  if (exactRaw === 'TRASLADO_VUELTA' || exactRaw === 'TRASLADO_RETORNO') return 'TRASLADO_VUELTA';
+  if (exactRaw === 'TRASLADO_IDA_VUELTA' || exactRaw === 'SOLO_TRASLADO') return 'TRASLADO_IDA_VUELTA';
+
+  const raw = String(rawUnidad || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase()
+    .replace(/_/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  const pisoCtx = linea?.pisoMinimo ?? linea?.piso_minimo ?? linea?.horas_minimas;
+  const pisoNum = (pisoCtx !== undefined && pisoCtx !== null && String(pisoCtx).trim() !== '') ? Number(pisoCtx) : null;
+
+  if (!raw) return (pisoNum !== null && pisoNum > 0) ? 'HRS_DIA_MIN' : 'OTRO';
+
+  const tieneIda = /\bIDA\b/.test(raw);
+  const tieneVuelta = raw.includes('VUELTA') || raw.includes('RETORNO');
+  if (raw.includes('IDA/VUELTA') || raw.includes('IDA Y VUELTA') || raw.includes('REDONDO') || (tieneIda && tieneVuelta)) return 'TRASLADO_IDA_VUELTA';
+  if (tieneVuelta && !tieneIda) return 'TRASLADO_VUELTA';
+  if (tieneIda && !tieneVuelta) return 'TRASLADO_IDA';
+  if (raw.startsWith('TRASLADO') || raw.startsWith('FLETE') || raw === 'VIAJE') return 'TRASLADO_IDA_VUELTA';
+
+  const tieneHora = raw.includes('HORA') || /\bHRS?\b/.test(raw);
+  const tieneMes = raw.includes('MENSUAL') || /\bMES(ES)?\b/.test(raw);
+  const tieneDiario = raw.includes('DIARI') || /\bDIA(S)?\b/.test(raw) || raw.includes('JORNADA') || raw.includes('TURNO');
+  const tieneMin = raw.includes('MINIMA') || raw.includes('MINIMO') || /\bMIN\b/.test(raw) || raw.includes('PISO');
+
+  if (raw === 'HORAS MES MINIMAS' || raw.includes('BOLSA') || (tieneHora && tieneMes)) return 'HRS_MES_MIN';
+  if (raw === 'HORA EFECTIVA' || raw === 'HORAS EFECTIVAS' || (tieneHora && (raw.includes('EFECTIVA') || raw.includes('REAL')))) return 'HORA_EFECTIVA';
+  if (raw === 'HORAS DIA MINIMAS' || raw === 'HORAS DIARIAS MINIMAS' || (tieneMin && (tieneHora || tieneDiario)) || (tieneHora && tieneDiario)) return 'HRS_DIA_MIN';
+  if (raw === 'HORA' || raw === 'HORAS' || raw === 'HR' || raw === 'HRS' || raw === 'POR HORA' || tieneHora) {
+    return (pisoNum !== null && pisoNum > 0) ? 'HRS_DIA_MIN' : 'HORA_EFECTIVA';
+  }
+  if (tieneDiario) return 'VALOR_FIJO_DIARIO';
+  if (tieneMes || raw.includes('CANON')) return 'VALOR_FIJO_MENSUAL';
+  if (raw.includes('VALOR FIJO') || raw === 'FIJO' || raw.includes('ALZADA') || raw === 'GLOBAL' || raw === 'GL' || raw === 'SERVICIO') return 'VALOR_FIJO';
+  return 'OTRO';
+};
+
+const esUnidadHorariaLocal = (rawUnidad, linea = {}) => {
+  const uUp = String(rawUnidad || '').toUpperCase().trim();
+  if (!uUp || uUp === 'GL' || uUp.includes('FIJO') || uUp.includes('ALZADA') || uUp.includes('TRASLADO') || uUp.includes('FLETE')) {
+    return false;
+  }
+  const cod = normalizarUnidadCanonLocal(rawUnidad, linea);
+  return cod === 'HORA_EFECTIVA' || cod === 'HRS_DIA_MIN' || cod === 'HRS_MES_MIN';
+};
+
+const esLineaCobroUnicoLocal = (linea) => {
+  if (!linea) return false;
+  const uRaw = linea.unidad || linea.unidad_cobro || '';
+  const cod = normalizarUnidadCanonLocal(uRaw, linea);
+  if (['VALOR_FIJO', 'TRASLADO_IDA', 'TRASLADO_VUELTA', 'TRASLADO_IDA_VUELTA'].includes(cod)) return true;
+  const tipo = String(linea.tipo || linea.categoria || '').toUpperCase();
+  const desc = String(linea.descripcion || linea.concepto || '').toUpperCase();
+  if (['VALOR_FIJO_DIARIO', 'VALOR_FIJO_MENSUAL', 'HORA_EFECTIVA', 'HRS_DIA_MIN', 'HRS_MES_MIN'].includes(cod)) return false;
+  return tipo === 'TRASLADOS' || tipo.includes('TRASLADO') || tipo.includes('FLETE') || desc.includes('TRASLADO');
+};
+
+const formatearUnidadLineaEdp = (linea) => {
+  if (!linea) return 'GL';
+  const raw = String(linea.unidad || linea.unidad_cobro || '').trim();
+  if (raw) {
+    const cod = normalizarUnidadCanonLocal(raw, linea);
+    if (raw.length <= 20 && !['VALOR_FIJO', 'VALOR_FIJO_DIARIO', 'VALOR_FIJO_MENSUAL', 'HORA_EFECTIVA', 'HRS_DIA_MIN', 'HRS_MES_MIN', 'TRASLADO_IDA', 'TRASLADO_VUELTA', 'TRASLADO_IDA_VUELTA'].includes(raw.toUpperCase())) {
+      return raw;
+    }
+    const mapLabels = {
+      HORA_EFECTIVA: 'Hora Efectiva',
+      HRS_DIA_MIN: 'Horas Dia Minimas',
+      HRS_MES_MIN: 'Horas Mes Minimas',
+      VALOR_FIJO: 'Valor Fijo',
+      VALOR_FIJO_DIARIO: 'Valor Fijo Diario',
+      VALOR_FIJO_MENSUAL: 'Valor Fijo Mensual',
+      TRASLADO_IDA: 'Traslado Ida',
+      TRASLADO_VUELTA: 'Traslado Vuelta',
+      TRASLADO_IDA_VUELTA: 'Traslado Ida/Vuelta'
+    };
+    return mapLabels[cod] || raw;
+  }
+  const t = String(linea.tipo || '').toUpperCase();
+  if (t.includes('TRASLADO')) return 'Traslado Ida/Vuelta';
+  return 'Valor Fijo';
+};
+
+const formatearCantidadLineaEdp = (linea) => {
+  if (!linea) return 1;
+  if (!modoAjusteTesoreria.value && !esEdicionManualActiva.value && linea.cantidad_mostrar !== undefined && linea.cantidad_mostrar !== null && String(linea.cantidad_mostrar).trim() !== '') {
+    return linea.cantidad_mostrar;
+  }
+  if (esLineaCobroUnicoLocal(linea)) {
+    const cNum = (linea.cantidad !== undefined && linea.cantidad !== null && String(linea.cantidad).trim() !== '') ? Number(linea.cantidad) : 1;
+    return (!Number.isNaN(cNum) && cNum !== 0.5) ? cNum : 1;
+  }
+  return (linea.cantidad !== undefined && linea.cantidad !== null) ? linea.cantidad : 1;
+};
 
 const esRentalSinReports = computed(() => {
   const reps = props.edpData?.reports_validados || []
   if (reps.length > 0) return false
+  if (props.edpData?.resumen_operativo_edp?.modo_kpi === 'RENTAL') return true
   const fIni = formFechasEdp.value.fecha_corte_inicio || props.edpData?.fecha_corte_inicio || props.edpData?.edp_activo?.fecha_corte_inicio
   const fFin = formFechasEdp.value.fecha_corte_fin || props.edpData?.fecha_corte_fin || props.edpData?.edp_activo?.fecha_corte_fin
   const flagRental = Boolean(props.edpData?.es_rental || props.edpData?.edp_activo?.es_rental || props.edpData?.proyecto?.es_rental)
   return flagRental || Boolean(fIni && fFin)
 })
+
+const resumenOperativoEdp = computed(() => {
+  const srv = props.edpData?.resumen_operativo_edp
+  if (srv && srv.modo_kpi) {
+    if (modoAjusteTesoreria.value || esEdicionManualActiva.value) {
+      const lineas = lineasEditables.value || []
+      const tieneHorariaLive = lineas.some(l => esUnidadHorariaLocal(l.unidad || l.unidad_cobro, l))
+      const modoLive = esRentalSinReports.value ? 'RENTAL' : (tieneHorariaLive ? 'HORARIO' : 'NO_HORARIO')
+      return {
+        ...srv,
+        modo_kpi: modoLive,
+        es_mixto_con_horas: !esRentalSinReports.value && tieneHorariaLive
+      }
+    }
+    return srv
+  }
+  const lineas = (lineasEditables.value && lineasEditables.value.length > 0) ? lineasEditables.value : (props.edpData?.lineas_cotizadas || [])
+  const tieneHoraria = lineas.some(l => esUnidadHorariaLocal(l.unidad || l.unidad_cobro, l))
+  const modo = esRentalSinReports.value ? 'RENTAL' : (tieneHoraria ? 'HORARIO' : 'NO_HORARIO')
+  let etiqueta = 'TARIFA HORARIA'
+  if (modo === 'RENTAL') {
+    etiqueta = 'ARRIENDO RENTAL'
+  } else if (modo === 'NO_HORARIO') {
+    const tieneDiario = lineas.some(l => normalizarUnidadCanonLocal(l.unidad || l.unidad_cobro, l) === 'VALOR_FIJO_DIARIO')
+    const tieneMensual = lineas.some(l => normalizarUnidadCanonLocal(l.unidad || l.unidad_cobro, l) === 'VALOR_FIJO_MENSUAL')
+    etiqueta = tieneDiario ? 'VALOR FIJO DIARIO' : (tieneMensual ? 'VALOR FIJO MENSUAL' : 'VALOR FIJO / SUMA ALZADA')
+  } else {
+    const tieneBolsa = lineas.some(l => normalizarUnidadCanonLocal(l.unidad || l.unidad_cobro, l) === 'HRS_MES_MIN')
+    const modUp = String(props.edpData?.modalidad || '').toUpperCase()
+    if (tieneBolsa || modUp === 'HRS_MES') etiqueta = 'BOLSA MENSUAL'
+    else if (modUp === 'HORA_EFECTIVA') etiqueta = 'HORA EFECTIVA'
+  }
+  return {
+    modo_kpi: modo,
+    etiqueta_modalidad: etiqueta,
+    es_mixto_con_horas: !esRentalSinReports.value && tieneHoraria,
+    horas_operadas_terreno: Number(props.edpData?.resumen_financiero?.total_horas_operadas ?? 0),
+    horas_base_cobradas: Number(props.edpData?.resumen_financiero?.horas_facturables_totales ?? 0) - Number(props.edpData?.resumen_financiero?.horas_sobretiempo_totales ?? 0),
+    horas_st_cobradas: Number(props.edpData?.resumen_financiero?.horas_sobretiempo_totales ?? 0),
+    horas_totales_cobradas: Number(props.edpData?.resumen_financiero?.horas_facturables_totales ?? 0)
+  }
+})
+
+const esModalidadNoHorariaEdp = computed(() => resumenOperativoEdp.value.modo_kpi !== 'HORARIO')
+const esValorFijo = esModalidadNoHorariaEdp
+
+const esReportNoHorarioLocal = (rep) => {
+  if (esModalidadNoHorariaEdp.value) return true
+  if (!rep || !rep.unidad_cobro) return false
+  const cod = normalizarUnidadCanonLocal(rep.unidad_cobro)
+  return ['VALOR_FIJO', 'VALOR_FIJO_DIARIO', 'VALOR_FIJO_MENSUAL', 'TRASLADO_IDA', 'TRASLADO_VUELTA', 'TRASLADO_IDA_VUELTA'].includes(cod)
+}
 
 const rentalPeriodoInfo = computed(() => {
   const fIni = formFechasEdp.value.fecha_corte_inicio || props.edpData?.fecha_corte_inicio || props.edpData?.edp_activo?.fecha_corte_inicio || props.edpData?.periodo_rental?.fecha_inicio
@@ -2955,25 +3120,7 @@ const periodoArriendoTexto = computed(() => {
   return fIni ? (formatearFecha(fIni) === formatearFecha(fFin) ? formatearFecha(fIni) : `${formatearFecha(fIni)} al ${formatearFecha(fFin)}`) : '---'
 })
 
-const esLineaTrasladoOFijo = (linea) => {
-  if (!linea) return false
-  const unidad = String(linea.unidad || '').toUpperCase()
-  const tipo = String(linea.tipo || '').toUpperCase()
-  const desc = String(linea.descripcion || linea.concepto || '').toUpperCase()
-  const subcat = String(linea.subcategoria || '').toUpperCase()
-  return (
-    unidad.includes('FIJO') ||
-    unidad.includes('ALZADA') ||
-    tipo.includes('FIJO') ||
-    tipo === 'TRASLADOS' ||
-    unidad.startsWith('TRASLADO') ||
-    tipo.includes('TRASLADO') ||
-    tipo.includes('FLETE') ||
-    desc.includes('FLETE') ||
-    desc.includes('TRASLADO') ||
-    subcat.includes('FLETE')
-  )
-}
+const esLineaTrasladoOFijo = (linea) => esLineaCobroUnicoLocal(linea)
 
 const calcularSubtotalLinea = (linea) => {
   if (!linea) return 0
@@ -2984,13 +3131,13 @@ const calcularSubtotalLinea = (linea) => {
   }
 
   const valUnit = Number(linea.valorUnitario ?? linea.valor_unitario ?? linea.valor_unitario_aplicado ?? linea.precio_unitario ?? linea.tarifa ?? 0)
-  const esTrasladoOFijo = esLineaTrasladoOFijo(linea)
+  const esCobroUnico = esLineaCobroUnicoLocal(linea)
 
   // Priorizar subtotal_calculado del motor único (/edp-conciliacion) cuando no se está editando ni fue editada manualmente,
   // evitando conservar un 50% heredado en líneas de traslado/flete (REQ-1199)
   if (!modoAjusteTesoreria.value && !linea._tarifaEditada && linea.subtotal_calculado !== undefined && linea.subtotal_calculado !== null) {
     const subCalc = Number(linea.subtotal_calculado)
-    if (!(esTrasladoOFijo && valUnit > 0 && (Number(linea.cantidad) === 0.5 || Math.abs(subCalc - Math.round(valUnit * 0.5)) <= 1))) {
+    if (!(esCobroUnico && valUnit > 0 && (Number(linea.cantidad) === 0.5 || Math.abs(subCalc - Math.round(valUnit * 0.5)) <= 1))) {
       return subCalc
     }
   }
@@ -3009,39 +3156,32 @@ const calcularSubtotalLinea = (linea) => {
     return Math.round(valUnit * cant)
   }
 
-  const unidad = String(linea.unidad || '').toUpperCase()
-  const tipo = String(linea.tipo || '').toUpperCase()
+  const codUnidad = normalizarUnidadCanonLocal(linea.unidad || linea.unidad_cobro || '', linea)
 
-  // Cobro único (Valor Fijo / TRASLADOS / Fletes) -> 100% pactado (sin factor 0.5)
-  if (esTrasladoOFijo) {
-    const cantEfectiva = (cant > 0 && cant !== 0.5 && !unidad.includes('FIJO') && !unidad.includes('ALZADA')) ? cant : 1
+  // Cobro único indivisible (Valor Fijo / TRASLADOS / Fletes) -> 100% pactado (sin factor 0.5)
+  if (esCobroUnico) {
+    const cantEfectiva = (cant !== 0.5 && codUnidad !== 'VALOR_FIJO') ? cant : (cant === 0 ? 0 : 1)
     return Math.round(valUnit * cantEfectiva)
   }
 
-  if (unidad.includes('MES') || unidad.includes('MENSUAL')) {
-    return Math.round(valUnit * cant)
-  } else if (unidad.includes('DIARIO') || unidad.includes('DIA') || unidad.includes('JORNADA')) {
-    const diasFaena = Number(linea.dias_aplicados ?? linea.dias_faena) || Math.max(1, props.edpData?.reports_validados?.length || 1)
-    return Math.round(valUnit * diasFaena * cant)
-  } else if (unidad.includes('HORA') && !unidad.includes('MINIMA') && !unidad.includes('MÍNIMA') && !unidad.includes('DIARIA') && !unidad.includes('MES')) {
-    // SPEC-038 INV-EDP-22: Unidad de hora directa ('Horas' / 'Hora Efectiva') -> cantidad ya representa horas de la línea
-    return Math.round(valUnit * cant)
-  } else if (unidad.includes('HORA') || tipo.includes('GRUA') || tipo.includes('CAMION') || tipo.includes('PLUMA')) {
-    let hrs = Number(linea.horas_aplicadas) || 0
-    if (hrs <= 0 && (linea.id_equipo || linea.patente) && Array.isArray(props.edpData?.reports_validados)) {
-      const repsEq = props.edpData.reports_validados.filter(r =>
-        (linea.id_equipo && Number(r.id_equipo) === Number(linea.id_equipo)) ||
-        (linea.patente && String(r.patente || r.equipo_patente || '').toUpperCase() === String(linea.patente).toUpperCase())
-      )
-      if (repsEq.length > 0) {
-        hrs = repsEq.reduce((acc, r) => acc + (Number(r.horas_facturables) || Number(r.horas_efectivas) || 0), 0)
-      }
-    }
-    if (hrs <= 0) {
-      hrs = Number(props.edpData?.resumen_financiero?.horas_facturables_totales) || (cant * 8)
-    }
-    return Math.round(valUnit * hrs)
+  if (codUnidad === 'VALOR_FIJO_DIARIO') {
+    const dias = (linea.dias_aplicados !== undefined && linea.dias_aplicados !== null && !Number.isNaN(Number(linea.dias_aplicados)))
+      ? Math.max(0, Number(linea.dias_aplicados))
+      : cant
+    return Math.round(valUnit * dias)
   }
+
+  if (codUnidad === 'VALOR_FIJO_MENSUAL') {
+    return Math.round(valUnit * cant)
+  }
+
+  if (esUnidadHorariaLocal(linea.unidad || linea.unidad_cobro, linea)) {
+    if (linea.horas_aplicadas !== undefined && linea.horas_aplicadas !== null && !Number.isNaN(Number(linea.horas_aplicadas))) {
+      return Math.round(valUnit * Math.max(0, Number(linea.horas_aplicadas)))
+    }
+    return Math.round(valUnit * cant)
+  }
+
   return Math.round(valUnit * cant)
 }
 
@@ -3089,15 +3229,17 @@ const horasFacturablesDisplay = computed(() => {
   }
   if (modoAjusteTesoreria.value || esEdicionManualActiva.value) {
     const sumaHrs = (lineasEditables.value || []).reduce((acc, l) => {
-      const u = String(l?.unidad || l?.unidad_cobro || '').toUpperCase()
-      const esHr = (u.includes('HORA') || u.includes('HRS')) && !['TRASLADO', 'FLETE', 'FIJO', 'ALZADA'].some(k => u.includes(k))
-      if (!esHr) return acc
+      if (!esUnidadHorariaLocal(l?.unidad || l?.unidad_cobro, l)) return acc
       const c = Number(l?.cantidad ?? 0)
-      return acc + (Number.isNaN(c) ? 0 : c)
+      return acc + (Number.isNaN(c) ? 0 : Math.max(0, c))
     }, 0)
     return Number(sumaHrs.toFixed(2))
   }
-  return Number(props.edpData?.resumen_financiero?.horas_facturables_totales || 0)
+  return Number(
+    props.edpData?.resumen_operativo_edp?.horas_totales_cobradas ??
+    props.edpData?.resumen_financiero?.horas_facturables_totales ??
+    0
+  )
 })
 
 const horasSobretiempoDisplay = computed(() => {
@@ -3106,7 +3248,11 @@ const horasSobretiempoDisplay = computed(() => {
     return Math.max(0, Number(Number(ovr).toFixed(2)))
   }
   if (modoAjusteTesoreria.value || esEdicionManualActiva.value) return 0
-  return Number(props.edpData?.resumen_financiero?.horas_sobretiempo_totales || 0)
+  return Number(
+    props.edpData?.resumen_operativo_edp?.horas_st_cobradas ??
+    props.edpData?.resumen_financiero?.horas_sobretiempo_totales ??
+    0
+  )
 })
 
 const montoSobretiempoDisplay = computed(() => {
@@ -3605,7 +3751,7 @@ const sincronizarCobroDesdeIts = async () => {
         const eqId = Number(j?.id_equipo || 0)
         const pat = String(j?.patente || '').trim().toUpperCase()
         const tarifa = Number(j?.tarifa_hora || 0)
-        const noTraslados = lineasComerciales.filter(l => !esLineaTrasladoOFijo(l))
+        const noTraslados = lineasComerciales.filter(l => !esLineaCobroUnicoLocal(l))
         if (eqId > 0) {
           const byId = noTraslados.find(l => Number(l.id_equipo || l.equipo_asignado_id || 0) === eqId)
           if (byId) return byId
@@ -3635,20 +3781,25 @@ const sincronizarCobroDesdeIts = async () => {
 
       if (its.es_valor_fijo && vFijoPrincipal > 0) {
         const lcFijoPrincipal = lineasComerciales.find(l => {
-          const u = String(l.unidad || '').toUpperCase()
+          const cod = normalizarUnidadCanonLocal(l.unidad || l.unidad_cobro, l)
           const t = String(l.tipo || '').toUpperCase()
           const rol = String(l.rol_nodo || '').toUpperCase()
           const esSec = Boolean(l.id_linea_servicio_padre) || ['PERSONAL', 'ACCESORIO', 'OTROS', 'HIJO_COMERCIAL', 'TRASLADO'].includes(rol) || t.includes('PERSONAL') || t.includes('ACCESORIO') || t.includes('TRASLADO')
-          return !esSec && (u.includes('FIJO') || u.includes('ALZADA') || t.includes('FIJO'))
+          return !esSec && (['VALOR_FIJO', 'VALOR_FIJO_DIARIO', 'VALOR_FIJO_MENSUAL'].includes(cod) || t.includes('FIJO'))
         }) || lineasComerciales.find(l => Number(l.valorUnitario ?? l.valor_unitario ?? 0) === vFijoPrincipal && !String(l.tipo || '').toUpperCase().includes('TRASLADO'))
         const txtFijo = construirTextosComerciales(lcFijoPrincipal, 'Servicio Valor Fijo / Suma Alzada')
+        const codPrincipal = normalizarUnidadCanonLocal(lcFijoPrincipal?.unidad || lcFijoPrincipal?.unidad_cobro || 'Valor Fijo', lcFijoPrincipal)
+        const tarifaPrincipalUnit = Number(lcFijoPrincipal?.valorUnitario ?? lcFijoPrincipal?.valor_unitario ?? 0) || vFijoPrincipal
+        const cantPrincipal = (codPrincipal === 'VALOR_FIJO_DIARIO' && tarifaPrincipalUnit > 0)
+          ? Math.max(1, Math.round(vFijoPrincipal / tarifaPrincipalUnit))
+          : 1
         nuevasLineas.push({
           descripcion: txtFijo.descripcion,
           subtitulo: txtFijo.subtitulo,
           tipo: lcFijoPrincipal?.tipo || 'EQUIPO',
-          unidad: lcFijoPrincipal?.unidad || 'Valor Fijo',
-          cantidad: 1,
-          valorUnitario: vFijoPrincipal,
+          unidad: lcFijoPrincipal ? formatearUnidadLineaEdp(lcFijoPrincipal) : 'Valor Fijo',
+          cantidad: cantPrincipal,
+          valorUnitario: cantPrincipal > 1 ? tarifaPrincipalUnit : vFijoPrincipal,
           monto_subtotal: vFijoPrincipal,
           subtotal_calculado: vFijoPrincipal,
           _tarifaEditada: true
@@ -3705,7 +3856,7 @@ const sincronizarCobroDesdeIts = async () => {
         const tarifaLc = Number(lc?.valorUnitario ?? lc?.valor_unitario ?? lc?.precio_unitario ?? lc?.tarifa ?? 0)
         const tarifaEfectiva = tarifaJ > 0 ? tarifaJ : tarifaLc
         if (sub > 0 || (hrs > 0 && tarifaEfectiva > 0)) {
-          const esPorHora = hrs > 0 && tarifaEfectiva > 0
+          const esPorHora = lc ? esUnidadHorariaLocal(lc.unidad || lc.unidad_cobro, lc) : (hrs > 0 && tarifaEfectiva > 0)
           const fallbackDesc = j.glosa_fila || `${j.tipo_servicio || 'Servicio'} ${j.patente ? `(${j.patente})` : ''}`.trim()
           const txt = construirTextosComerciales(lc, fallbackDesc, j.glosa_fila || '')
           const subCalculado = esPorHora ? Math.round(hrs * tarifaEfectiva) : sub
@@ -3715,9 +3866,9 @@ const sincronizarCobroDesdeIts = async () => {
             tipo: lc?.tipo || 'EQUIPO',
             id_equipo: j.id_equipo || lc?.id_equipo || null,
             patente: j.patente || lc?.patente || '',
-            unidad: esPorHora ? 'Horas' : (lc?.unidad || 'Valor Fijo'),
-            cantidad: esPorHora ? hrs : 1,
-            valorUnitario: esPorHora ? tarifaEfectiva : subCalculado,
+            unidad: lc ? formatearUnidadLineaEdp(lc) : (esPorHora ? 'Horas' : 'Valor Fijo'),
+            cantidad: esPorHora ? hrs : (tarifaEfectiva > 0 ? Math.max(1, Math.round(subCalculado / tarifaEfectiva)) : 1),
+            valorUnitario: esPorHora ? tarifaEfectiva : (tarifaEfectiva > 0 ? tarifaEfectiva : subCalculado),
             horas_aplicadas: esPorHora ? hrs : undefined,
             monto_subtotal: subCalculado,
             subtotal_calculado: subCalculado,

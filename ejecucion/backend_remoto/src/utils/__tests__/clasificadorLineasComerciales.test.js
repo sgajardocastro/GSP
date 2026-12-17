@@ -2,12 +2,21 @@
 
 const assert = require('assert');
 const {
+  UNIDADES_CANON,
+  UNIDADES_CANON_LIST,
+  normalizarUnidadCanon,
   clasificarLineaComercial,
+  clasificarLineasProyecto,
   resolverPrincipalYModalidadOT,
-  resumirParametrosComercialesOT
+  resumirParametrosComercialesOT,
+  validarReglaMatrizSpec129
 } = require('../../services/clasificadorLineasComercialesService');
 const {
   conciliarEdpProyectoCanonica,
+  calcularSubtotalNodo,
+  resolverReglaComercialProyecto,
+  calcularHorasJornada,
+  valorizarProyecto,
   esLineaEquipoEdp,
   esLineaTrasladoEdp
 } = require('../../services/motorValorizacionService');
@@ -230,6 +239,272 @@ function run() {
   assert.strictEqual(concP1ConReports.detalle_jornadas.length, 1);
   assert.strictEqual(concP1ConReports.detalle_jornadas[0].horas_minimas, 0);
   assert.strictEqual(concP1ConReports.detalle_jornadas[0].horas_sobretiempo, 0);
+
+  // =========================================================================
+  // REQ-1258 (WP-1): Normalización Canónica (10 códigos <= 20 chars)
+  // =========================================================================
+  assert.strictEqual(UNIDADES_CANON_LIST.length, 10);
+  for (const cod of UNIDADES_CANON_LIST) {
+    assert.ok(cod.length <= 20, `Código ${cod} excede VARCHAR(20)`);
+  }
+
+  assert.strictEqual(normalizarUnidadCanon('Valor Fijo Diario'), UNIDADES_CANON.VALOR_FIJO_DIARIO);
+  assert.strictEqual(normalizarUnidadCanon('Fijo Diario'), UNIDADES_CANON.VALOR_FIJO_DIARIO);
+  assert.strictEqual(normalizarUnidadCanon('Tarifa Diaria'), UNIDADES_CANON.VALOR_FIJO_DIARIO);
+  assert.strictEqual(normalizarUnidadCanon('Diario'), UNIDADES_CANON.VALOR_FIJO_DIARIO);
+  assert.strictEqual(normalizarUnidadCanon('Por Día'), UNIDADES_CANON.VALOR_FIJO_DIARIO);
+  assert.strictEqual(normalizarUnidadCanon('Jornada'), UNIDADES_CANON.VALOR_FIJO_DIARIO);
+  assert.strictEqual(normalizarUnidadCanon('Turno'), UNIDADES_CANON.VALOR_FIJO_DIARIO);
+
+  assert.strictEqual(normalizarUnidadCanon('Valor Fijo Mensual'), UNIDADES_CANON.VALOR_FIJO_MENSUAL);
+  assert.strictEqual(normalizarUnidadCanon('Fijo Mensual'), UNIDADES_CANON.VALOR_FIJO_MENSUAL);
+  assert.strictEqual(normalizarUnidadCanon('Tarifa Mensual'), UNIDADES_CANON.VALOR_FIJO_MENSUAL);
+  assert.strictEqual(normalizarUnidadCanon('Canon Mensual'), UNIDADES_CANON.VALOR_FIJO_MENSUAL);
+  assert.strictEqual(normalizarUnidadCanon('Arriendo Mensual'), UNIDADES_CANON.VALOR_FIJO_MENSUAL);
+  assert.strictEqual(normalizarUnidadCanon('Mensual'), UNIDADES_CANON.VALOR_FIJO_MENSUAL);
+
+  assert.strictEqual(normalizarUnidadCanon('Horas Mes Minimas'), UNIDADES_CANON.HRS_MES_MIN);
+  assert.strictEqual(normalizarUnidadCanon('HRS_MES'), UNIDADES_CANON.HRS_MES_MIN);
+  assert.strictEqual(normalizarUnidadCanon('HRS_MES_MIN'), UNIDADES_CANON.HRS_MES_MIN);
+  assert.strictEqual(normalizarUnidadCanon('Horas por Mes'), UNIDADES_CANON.HRS_MES_MIN);
+
+  assert.strictEqual(normalizarUnidadCanon('Hora Efectiva'), UNIDADES_CANON.HORA_EFECTIVA);
+  assert.strictEqual(normalizarUnidadCanon('Horas Efectivas'), UNIDADES_CANON.HORA_EFECTIVA);
+  assert.strictEqual(normalizarUnidadCanon('HORA_EFECTIVA'), UNIDADES_CANON.HORA_EFECTIVA);
+
+  assert.strictEqual(normalizarUnidadCanon('Horas Dia Minimas'), UNIDADES_CANON.HRS_DIA_MIN);
+  assert.strictEqual(normalizarUnidadCanon('HRS_DIA'), UNIDADES_CANON.HRS_DIA_MIN);
+  assert.strictEqual(normalizarUnidadCanon('HRS_DIA_MIN'), UNIDADES_CANON.HRS_DIA_MIN);
+  assert.strictEqual(normalizarUnidadCanon('Minimo Hora Dia'), UNIDADES_CANON.HRS_DIA_MIN);
+
+  // Texto legacy ambiguo 'Horas' desambiguado por pisoMinimo sin inventar 8.0
+  assert.strictEqual(normalizarUnidadCanon('Horas', { pisoMinimo: 9 }), UNIDADES_CANON.HRS_DIA_MIN);
+  assert.strictEqual(normalizarUnidadCanon('Hora', { horas_minimas: 8 }), UNIDADES_CANON.HRS_DIA_MIN);
+  assert.strictEqual(normalizarUnidadCanon('Horas', { pisoMinimo: 0 }), UNIDADES_CANON.HORA_EFECTIVA);
+  assert.strictEqual(normalizarUnidadCanon('Por Hora', {}), UNIDADES_CANON.HORA_EFECTIVA);
+  assert.strictEqual(normalizarUnidadCanon('HRS'), UNIDADES_CANON.HORA_EFECTIVA);
+
+  assert.strictEqual(normalizarUnidadCanon('Traslado Ida y Vuelta'), UNIDADES_CANON.TRASLADO_IDA_VUELTA);
+  assert.strictEqual(normalizarUnidadCanon('Traslado Ida'), UNIDADES_CANON.TRASLADO_IDA);
+  assert.strictEqual(normalizarUnidadCanon('Traslado Vuelta'), UNIDADES_CANON.TRASLADO_VUELTA);
+  assert.strictEqual(normalizarUnidadCanon('Retorno'), UNIDADES_CANON.TRASLADO_VUELTA);
+
+  assert.strictEqual(normalizarUnidadCanon('Valor Fijo'), UNIDADES_CANON.VALOR_FIJO);
+  assert.strictEqual(normalizarUnidadCanon('Suma Alzada'), UNIDADES_CANON.VALOR_FIJO);
+  assert.strictEqual(normalizarUnidadCanon('Global'), UNIDADES_CANON.VALOR_FIJO);
+  assert.strictEqual(normalizarUnidadCanon('Servicio'), UNIDADES_CANON.VALOR_FIJO);
+  assert.strictEqual(normalizarUnidadCanon('Otro'), UNIDADES_CANON.OTRO);
+
+  // =========================================================================
+  // REQ-1258 (WP-1): 19 Combinaciones Válidas + Rechazos Matriz SPEC-129
+  // =========================================================================
+  const combinacionesValidas19 = [
+    { lineaNegocio: 'IZAJE', rol_nodo: 'RAIZ', unidadCanon: 'HRS_DIA_MIN' },
+    { lineaNegocio: 'IZAJE', rol_nodo: 'RAIZ', unidadCanon: 'HORA_EFECTIVA' },
+    { lineaNegocio: 'IZAJE', rol_nodo: 'RAIZ', unidadCanon: 'VALOR_FIJO_DIARIO' },
+    { lineaNegocio: 'IZAJE', rol_nodo: 'RAIZ', unidadCanon: 'HRS_MES_MIN' },
+    { lineaNegocio: 'IZAJE', rol_nodo: 'RAIZ', unidadCanon: 'VALOR_FIJO' },
+    { lineaNegocio: 'IZAJE', rol_nodo: 'TRASLADO', unidadCanon: 'TRASLADO_IDA_VUELTA' },
+    { lineaNegocio: 'IZAJE', rol_nodo: 'TRASLADO', unidadCanon: 'TRASLADO_IDA' },
+    { lineaNegocio: 'IZAJE', rol_nodo: 'TRASLADO', unidadCanon: 'TRASLADO_VUELTA' },
+    { lineaNegocio: 'IZAJE', rol_nodo: 'PERSONAL', unidadCanon: 'VALOR_FIJO' },
+    { lineaNegocio: 'IZAJE', rol_nodo: 'PERSONAL', unidadCanon: 'VALOR_FIJO_DIARIO' },
+    { lineaNegocio: 'IZAJE', rol_nodo: 'ACCESORIO', unidadCanon: 'VALOR_FIJO' },
+    { lineaNegocio: 'IZAJE', rol_nodo: 'ACCESORIO', unidadCanon: 'VALOR_FIJO_DIARIO' },
+    { lineaNegocio: 'RENTAL', rol_nodo: 'RAIZ', unidadCanon: 'VALOR_FIJO_DIARIO' },
+    { lineaNegocio: 'RENTAL', rol_nodo: 'RAIZ', unidadCanon: 'VALOR_FIJO_MENSUAL' },
+    { lineaNegocio: 'RENTAL', rol_nodo: 'RAIZ', unidadCanon: 'VALOR_FIJO' },
+    { lineaNegocio: 'TRANSPORTE', rol_nodo: 'RAIZ', unidadCanon: 'TRASLADO_IDA_VUELTA' },
+    { lineaNegocio: 'PROFESIONAL', rol_nodo: 'RAIZ', unidadCanon: 'HORA_EFECTIVA' },
+    { lineaNegocio: 'PROFESIONAL', rol_nodo: 'RAIZ', unidadCanon: 'VALOR_FIJO_DIARIO' },
+    { lineaNegocio: 'INTERNAS', rol_nodo: 'RAIZ', unidadCanon: 'VALOR_FIJO' }
+  ];
+  assert.strictEqual(combinacionesValidas19.length, 19);
+  for (const combo of combinacionesValidas19) {
+    const resVal = validarReglaMatrizSpec129(combo);
+    assert.strictEqual(resVal.valido, true, `Combinación válida rechazada: ${JSON.stringify(combo)} -> ${resVal.mensaje}`);
+  }
+
+  // Rechazos obligatorios SPEC-129
+  assert.strictEqual(validarReglaMatrizSpec129({ lineaNegocio: 'RENTAL', unidadCanon: 'HORA_EFECTIVA' }).valido, false);
+  assert.strictEqual(validarReglaMatrizSpec129({ lineaNegocio: 'RENTAL', unidadCanon: 'HRS_DIA_MIN' }).valido, false);
+  assert.strictEqual(validarReglaMatrizSpec129({ lineaNegocio: 'RENTAL', unidadCanon: 'HRS_MES_MIN' }).valido, false);
+  assert.strictEqual(validarReglaMatrizSpec129({ lineaNegocio: 'SOLO_TRASLADO', modalidadCobro: 'SOLO_TRASLADO', unidadCanon: 'HORA_EFECTIVA' }).valido, false);
+  assert.strictEqual(validarReglaMatrizSpec129({ lineaNegocio: 'SOLO_TRASLADO', modalidadCobro: 'SOLO_TRASLADO', unidadCanon: 'HRS_DIA_MIN' }).valido, false);
+  assert.strictEqual(validarReglaMatrizSpec129({ lineaNegocio: 'SOLO_TRASLADO', modalidadCobro: 'SOLO_TRASLADO', unidadCanon: 'VALOR_FIJO_MENSUAL' }).valido, false);
+  assert.strictEqual(validarReglaMatrizSpec129({ lineaNegocio: 'IZAJE', rol_nodo: 'RAIZ', unidadCanon: 'VALOR_FIJO_MENSUAL' }).valido, false);
+  assert.strictEqual(validarReglaMatrizSpec129({ lineaNegocio: 'PROFESIONAL', rol_nodo: 'RAIZ', unidadCanon: 'HRS_DIA_MIN' }).valido, false);
+  assert.strictEqual(validarReglaMatrizSpec129({ lineaNegocio: 'IZAJE', unidadCanon: 'Valor Fijo Semanal' }).valido, false);
+  assert.strictEqual(validarReglaMatrizSpec129({ lineaNegocio: 'TRANSPORTE', unidadCanon: 'Tarifa por Km' }).valido, false);
+
+  // =========================================================================
+  // REQ-1258 (WP-1): Preservación de 0 y Hora Efectiva (sin piso 8.0)
+  // =========================================================================
+  const jHoraEfectiva = calcularHorasJornada({ unidadCobro: 'HORA_EFECTIVA', totalComputable: 3.5 });
+  assert.strictEqual(jHoraEfectiva.horasOperadas, 3.5);
+  assert.strictEqual(jHoraEfectiva.horasFacturables, 3.5);
+  assert.strictEqual(jHoraEfectiva.horasSobretiempo, 0);
+  assert.strictEqual(jHoraEfectiva.pisoAplicado, 0);
+
+  const jOverrideCero = calcularHorasJornada({ unidadCobro: 'HRS_DIA_MIN', pisoHorasDia: 9, totalComputable: 8, horasFacturablesOverride: 0 });
+  assert.strictEqual(jOverrideCero.horasOperadas, 8);
+  assert.strictEqual(jOverrideCero.horasFacturables, 0);
+  assert.strictEqual(jOverrideCero.horasSobretiempo, 0);
+
+  const jEfectivaCero = calcularHorasJornada({ unidadCobro: 'HORA_EFECTIVA', totalComputable: 4, horasFacturablesOverride: 0 });
+  assert.strictEqual(jEfectivaCero.horasFacturables, 0);
+
+  const jDiarioNoHorario = calcularHorasJornada({ unidadCobro: 'VALOR_FIJO_DIARIO', totalComputable: 9 });
+  assert.strictEqual(jDiarioNoHorario.horasOperadas, 9);
+  assert.strictEqual(jDiarioNoHorario.horasFacturables, 0);
+  assert.strictEqual(jDiarioNoHorario.horasSobretiempo, 0);
+  assert.strictEqual(jDiarioNoHorario.pisoAplicado, 0);
+
+  assert.strictEqual(calcularSubtotalNodo({ unidad: 'Hora Efectiva', cantidad_horas: 0, valorUnitario: 50000 }), 0);
+
+  const otHoraEfectiva = {
+    crm_v1: {
+      lineas_operativas_vigentes: [
+        { _uid: 'lin-he', tipo: 'GRUAS TELESCOPICAS', subcategoria: 'GRUA 50 TON', unidad: 'Hora Efectiva', pisoMinimo: 0, cantidad_horas: 3.5, valorUnitario: 100000 }
+      ]
+    }
+  };
+  const reglaHE = resolverReglaComercialProyecto(otHoraEfectiva);
+  assert.strictEqual(reglaHE.unidadCobro, 'HORA_EFECTIVA');
+  assert.strictEqual(reglaHE.modalidadPrincipal, 'HORA_EFECTIVA');
+  assert.strictEqual(reglaHE.cobraPorHora, true);
+  assert.strictEqual(reglaHE.tieneLineaHoraria, true);
+  assert.strictEqual(reglaHE.pisoHorasDia, 0);
+  assert.strictEqual(reglaHE.horasMesMinimas, 0);
+
+  const valHE = valorizarProyecto({
+    jsonField: otHoraEfectiva,
+    reports: [
+      { id_reporte_avance: 501, id_equipo: 10, fecha_reporte: '2026-12-01', unidad_cobro: 'HORA_EFECTIVA', horas_operadas: 3.5, horas_facturables: 3.5, horas_sobretiempo: 0, estado_reporte: 'VALIDADO_ANALISTA' },
+      { id_reporte_avance: 502, id_equipo: 10, fecha_reporte: '2026-12-02', unidad_cobro: 'HORA_EFECTIVA', horas_operadas: 4.0, horas_facturables: 0, horas_sobretiempo: 0, estado_reporte: 'VALIDADO_ANALISTA' }
+    ]
+  });
+  assert.strictEqual(valHE.totalHorasOperadas, 7.5);
+  assert.strictEqual(valHE.totalHorasFacturables, 3.5);
+  assert.strictEqual(valHE.totalNeto, 350000);
+
+  // =========================================================================
+  // REQ-1258 (WP-1): Regresión Soporte 3-Dic (Valor Fijo Diario x 3 días)
+  // =========================================================================
+  const otSoporte3Dic = {
+    crm_v1: {
+      lineas_operativas_vigentes: [
+        { _uid: 'lin-vfd', tipo: 'GRUAS TELESCOPICAS', subcategoria: 'GRUA 70 TON', descripcion: 'Grúa 70T Diario', unidad: 'Valor Fijo Diario', cantidad_dias: 3, cantidad: 3, valorUnitario: 650000 }
+      ]
+    }
+  };
+  const clsVfd = clasificarLineasProyecto(otSoporte3Dic);
+  assert.strictEqual(clsVfd.modalidadPrincipal, 'VALOR_FIJO_DIARIO');
+  assert.strictEqual(clsVfd.unidadCanon, 'VALOR_FIJO_DIARIO');
+  assert.strictEqual(clsVfd.tieneLineaHoraria, false);
+  assert.strictEqual(clsVfd.cobraPorHoraPrincipal, false);
+  assert.strictEqual(clsVfd.pisoHorasDia, 0);
+  assert.strictEqual(clsVfd.horasMesMinimas, 0);
+
+  const modVfd = resolverPrincipalYModalidadOT(otSoporte3Dic);
+  assert.strictEqual(modVfd.modalidadCobro, 'VALOR_FIJO_DIARIO');
+  assert.strictEqual(modVfd.horasMinimas, 0);
+  assert.strictEqual(modVfd.esNoHoraria, true);
+
+  const resVfd = resumirParametrosComercialesOT(otSoporte3Dic);
+  assert.strictEqual(resVfd.horasMinimasPrincipal, 0);
+  assert.strictEqual(resVfd.valorHoraPrincipal, 0);
+  assert.strictEqual(resVfd.esValorFijoDiarioPrincipal, true);
+
+  const valVfd3Dias = valorizarProyecto({
+    jsonField: otSoporte3Dic,
+    reports: [
+      { id_reporte_avance: 601, id_equipo: 20, fecha_reporte: '2026-12-01', unidad_cobro: 'VALOR_FIJO_DIARIO', horas_operadas: 9, horas_facturables: 0, estado_reporte: 'VALIDADO_ANALISTA' },
+      { id_reporte_avance: 602, id_equipo: 20, fecha_reporte: '2026-12-02', unidad_cobro: 'VALOR_FIJO_DIARIO', horas_operadas: 9, horas_facturables: 0, estado_reporte: 'VALIDADO_ANALISTA' },
+      { id_reporte_avance: 603, id_equipo: 20, fecha_reporte: '2026-12-03', unidad_cobro: 'VALOR_FIJO_DIARIO', horas_operadas: 9, horas_facturables: 0, estado_reporte: 'VALIDADO_ANALISTA' },
+      // Reporte adicional mismo día (debe contar 3 días únicos, no 4)
+      { id_reporte_avance: 604, id_equipo: 20, fecha_reporte: '2026-12-03', unidad_cobro: 'VALOR_FIJO_DIARIO', horas_operadas: 2, horas_facturables: 0, estado_reporte: 'VALIDADO_ANALISTA' }
+    ]
+  });
+  assert.strictEqual(valVfd3Dias.modalidad, 'VALOR_FIJO_DIARIO');
+  assert.strictEqual(valVfd3Dias.subtotalEquipos, 1950000); // 3 * 650.000 (NUNCA 1 * 650.000 ni 27 * 650.000)
+  assert.strictEqual(valVfd3Dias.totalNeto, 1950000);
+  assert.strictEqual(valVfd3Dias.totalHorasFacturables, 0);
+  assert.strictEqual(valVfd3Dias.totalHorasOperadas, 29);
+
+  // =========================================================================
+  // REQ-1258 (WP-1): VALOR_FIJO_MENSUAL (Con Operador y Rental Prorrateado) + SOLO_TRASLADO 100%
+  // =========================================================================
+  const otMensualOperador = {
+    crm_v1: {
+      lineas_operativas_vigentes: [
+        { _uid: 'lin-vfm', tipo: 'PERSONAL CERTIFICADO', subcategoria: 'SUPERVISOR', descripcion: 'Supervisor Mensual', unidad: 'Valor Fijo Mensual', cantidad_meses: 1, valorUnitario: 2400000 }
+      ]
+    }
+  };
+  const reglaMensOp = resolverReglaComercialProyecto(otMensualOperador);
+  assert.strictEqual(reglaMensOp.modalidadPrincipal, 'SOLO_RIGGER');
+  assert.strictEqual(reglaMensOp.horasMesMinimas, 0);
+  assert.strictEqual(reglaMensOp.pisoHorasDia, 0);
+
+  const otGruaVfm = {
+    crm_v1: {
+      lineas_operativas_vigentes: [
+        { _uid: 'lin-gvfm', tipo: 'GRUAS TELESCOPICAS', subcategoria: 'GRUA 50 TON', unidad: 'Valor Fijo Mensual', cantidad_meses: 1, valorUnitario: 5000000 }
+      ]
+    }
+  };
+  const reglaGvfm = resolverReglaComercialProyecto(otGruaVfm);
+  assert.strictEqual(reglaGvfm.modalidadPrincipal, 'VALOR_FIJO_MENSUAL');
+  assert.strictEqual(reglaGvfm.horasMesMinimas, 0);
+  assert.strictEqual(reglaGvfm.cobraPorHora, false);
+  const valGvfm = valorizarProyecto({
+    jsonField: otGruaVfm,
+    reports: [
+      { id_reporte_avance: 701, id_equipo: 30, fecha_reporte: '2026-12-01', horas_operadas: 8, horas_facturables: 8, estado_reporte: 'VALIDADO_ANALISTA' },
+      { id_reporte_avance: 702, id_equipo: 30, fecha_reporte: '2026-12-02', horas_operadas: 8, horas_facturables: 8, estado_reporte: 'VALIDADO_ANALISTA' }
+    ]
+  });
+  assert.strictEqual(valGvfm.subtotalEquipos, 5000000); // 1 * 5.000.000 (NUNCA 180 * 5.000.000)
+  assert.strictEqual(valGvfm.totalHorasFacturables, 0);
+  assert.strictEqual(valGvfm.totalHorasOperadas, 16);
+
+  const otRentalMensual = {
+    crm_v1: {
+      linea_negocio: 'RENTAL',
+      sin_operador: true,
+      lineas_operativas_vigentes: [
+        { _uid: 'lin-r-vfm', tipo: 'RENTAL', subcategoria: 'PLATAFORMA TIJERA', unidad: 'Valor Fijo Mensual', cantidad_meses: 1, valorUnitario: 1200000 }
+      ]
+    }
+  };
+  const reglaRental = resolverReglaComercialProyecto(otRentalMensual);
+  assert.strictEqual(reglaRental.esRental, true);
+  assert.strictEqual(reglaRental.modalidadPrincipal, 'RENTAL_MENSUAL');
+  assert.strictEqual(reglaRental.horasMesMinimas, 0);
+  const valRentalProrrateo = valorizarProyecto({
+    jsonField: otRentalMensual,
+    esRental: true,
+    prorrateo_30: true,
+    fechaCorteInicio: '2026-12-01',
+    fechaCorteFin: '2026-12-15'
+  });
+  assert.strictEqual(valRentalProrrateo.subtotalEquipos, 600000); // 15/30 * 1.200.000
+
+  const otSoloTraslado = {
+    crm_v1: {
+      lineas_operativas_vigentes: [
+        { _uid: 'lin-st', tipo: 'TRASLADOS', subcategoria: 'CAMA BAJA', descripcion: 'Traslado único Ida/Vuelta', unidad: 'Traslado Ida y Vuelta', cantidad: 1, valorUnitario: 480000 }
+      ]
+    }
+  };
+  const reglaST = resolverReglaComercialProyecto(otSoloTraslado);
+  assert.strictEqual(reglaST.esSoloTraslado, true);
+  assert.strictEqual(reglaST.modalidadPrincipal, 'SOLO_TRASLADO');
+  assert.strictEqual(reglaST.cobraPorHora, false);
+  const valST = valorizarProyecto({ jsonField: otSoloTraslado });
+  assert.strictEqual(valST.subtotalFletes, 480000); // 100% sin / 2
+  assert.strictEqual(valST.totalNeto, 480000);
 
   console.log('✅ clasificadorLineasComerciales.test.js: ALL ASSERTIONS PASSED');
 }

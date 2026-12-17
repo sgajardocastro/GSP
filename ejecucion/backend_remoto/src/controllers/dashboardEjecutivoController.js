@@ -1,5 +1,6 @@
 const pool = require('../config/postgresPool');
 const { calcularSubtotalLinea } = require('../utils/lineaCobroUnico');
+const { UNIDADES_CANON, parseNumStrict, normalizarUnidadCanon } = require('../services/motorValorizacionService');
 const { generarWorkbookDataWarehouseBI } = require('../services/biDataWarehouseService');
 
 const normPat = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -58,23 +59,43 @@ const calcularDevengadoLineaEquipo = (eq, lineas, infoRep, montoComprometidoPry)
 
   let dev = 0;
   if (lineaEquipo) {
-    const valUnit = Number(lineaEquipo.valorUnitario || lineaEquipo.precio_unitario || lineaEquipo.valor_unitario || lineaEquipo.tarifa || 0);
-    const unidadLower = String(lineaEquipo.unidad || '').trim().toLowerCase();
-    if (['valor fijo', 'fijo', 'global', 'servicio', 'maniobra'].some((k) => unidadLower.includes(k))) {
-      dev = valUnit;
-    } else if (['diario', 'dia', 'día', 'jornada', 'turno'].includes(unidadLower)) {
-      dev = valUnit * infoRep.count;
-    } else if (['hora', 'horas', 'hr', 'hrs'].includes(unidadLower) && valUnit > 0) {
-      dev = valUnit * infoRep.horas;
+    const valUnit = parseNumStrict(
+      lineaEquipo.valorUnitario ?? lineaEquipo.precio_unitario ?? lineaEquipo.valor_unitario ?? lineaEquipo.tarifa
+    ) ?? 0;
+    const cantCotizada = Math.max(1, parseNumStrict(lineaEquipo.cantidad) ?? 1);
+    const horasRep = Math.max(0, parseNumStrict(infoRep?.horas) ?? 0);
+    const countRep = Math.max(0, parseNumStrict(infoRep?.count) ?? 0);
+    const unidadCanon = normalizarUnidadCanon(lineaEquipo.unidad || lineaEquipo.unidad_cobro || '', lineaEquipo);
+
+    if (unidadCanon === UNIDADES_CANON.VALOR_FIJO) {
+      dev = valUnit * cantCotizada;
+    } else if (unidadCanon === UNIDADES_CANON.VALOR_FIJO_DIARIO) {
+      dev = valUnit * countRep;
+    } else if (unidadCanon === UNIDADES_CANON.VALOR_FIJO_MENSUAL) {
+      const cantMeses = Math.max(1, parseNumStrict(lineaEquipo.periodos_mensuales ?? lineaEquipo.cantidad_meses ?? lineaEquipo.cantidad) ?? 1);
+      dev = valUnit * cantMeses;
+    } else if (unidadCanon === UNIDADES_CANON.HORA_EFECTIVA || unidadCanon === UNIDADES_CANON.HRS_DIA_MIN) {
+      dev = valUnit * horasRep;
+    } else if (unidadCanon === UNIDADES_CANON.HRS_MES_MIN) {
+      const bolsaRaw = parseNumStrict(
+        lineaEquipo.pisoMinimo ?? lineaEquipo.piso_minimo ?? lineaEquipo.horas_minimas ?? lineaEquipo.cantidad_horas
+      );
+      const horasBase = Math.max(1, (bolsaRaw !== null && bolsaRaw > 0) ? bolsaRaw : 180);
+      dev = valUnit > 500000 ? ((valUnit / horasBase) * horasRep) : (valUnit * horasRep);
+    } else if (
+      unidadCanon === UNIDADES_CANON.TRASLADO_IDA ||
+      unidadCanon === UNIDADES_CANON.TRASLADO_VUELTA ||
+      unidadCanon === UNIDADES_CANON.TRASLADO_IDA_VUELTA
+    ) {
+      dev = valUnit * cantCotizada;
     } else if (valUnit > 0 && valUnit <= 350000) {
-      dev = valUnit * infoRep.horas;
-    } else if (valUnit > 350000 && valUnit <= 3000000 && infoRep.count > 0) {
-      dev = valUnit * infoRep.count;
+      dev = valUnit * horasRep;
+    } else if (valUnit > 350000 && valUnit <= 3000000 && countRep > 0) {
+      dev = valUnit * countRep;
     } else {
-      const cantLin = Number(lineaEquipo.cantidad || 1);
-      const montoBase = valUnit * (cantLin > 0 ? cantLin : 1);
-      const horasBase = Math.max(cantLin > 1 ? cantLin * 8 : 180, 1);
-      dev = (montoBase / horasBase) * infoRep.horas;
+      const montoBase = valUnit * cantCotizada;
+      const horasBase = Math.max(cantCotizada > 1 ? cantCotizada * 8 : 180, 1);
+      dev = (montoBase / horasBase) * horasRep;
     }
   }
   if (montoComprometidoPry > 0 && dev > montoComprometidoPry) dev = montoComprometidoPry;

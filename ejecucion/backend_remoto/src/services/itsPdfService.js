@@ -12,8 +12,8 @@ const fs = require('fs');
 const os = require('os');
 const { exec } = require('child_process');
 const { v4: uuidv4 } = require('uuid');
-const { esCompatibleFamiliaEquipo } = require('./motorValorizacionService');
-const { getModoClasificador, resumirParametrosComercialesOT } = require('./clasificadorLineasComercialesService');
+const { UNIDADES_CANON, parseNumStrict, normalizarUnidadCanon, esCompatibleFamiliaEquipo } = require('./motorValorizacionService');
+const { getModoClasificador, resumirParametrosComercialesOT, clasificarLineasProyecto } = require('./clasificadorLineasComercialesService');
 
 const LOGO_GSP_BASE64 = 'data:image/png;base64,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';
 
@@ -129,8 +129,17 @@ function buildItsHtml(data) {
   const crmV1 = jfProy?.crm_v1 || {};
   const lineasCrmRaw = crmV1.lineas_operativas_vigentes || crmV1.lineas_servicio || [];
   const lineasCrm = (lineasCrmRaw || []).filter(l => !esLineaRiggerFantasma(l));
-  const lineaMensual = lineasCrm.find(l => String(l?.unidad || '').toUpperCase().includes('MES'));
-  const esModalidadMensual = Boolean(lineaMensual) || its?.tipo_contexto === 'MENSUAL';
+  const ssotItsPdf = resumirParametrosComercialesOT(jfProy);
+  const clsPryPdf = clasificarLineasProyecto(proyecto || jfProy);
+  const unidadCanonPdf = its?.unidad_canon_principal || clsPryPdf.unidadCanon;
+  const lineaMensual = lineasCrm.find(l => normalizarUnidadCanon(l?.unidad || l?.unidad_cobro || '', l) === UNIDADES_CANON.HRS_MES_MIN || normalizarUnidadCanon(l?.unidad || l?.unidad_cobro || '', l) === UNIDADES_CANON.VALOR_FIJO_MENSUAL);
+  const esBolsaMensualPdf = unidadCanonPdf === UNIDADES_CANON.HRS_MES_MIN;
+  const esValorFijoMensualPdf = unidadCanonPdf === UNIDADES_CANON.VALOR_FIJO_MENSUAL || (jornadas || []).some(j => String(j.tipo_servicio_ui || j.tipo_servicio || '').toUpperCase() === 'VALOR FIJO MENSUAL');
+  const esValorFijoDiarioPdf = unidadCanonPdf === UNIDADES_CANON.VALOR_FIJO_DIARIO || (jornadas || []).some(j => String(j.tipo_servicio_ui || j.tipo_servicio || '').toUpperCase() === 'VALOR FIJO DIARIO');
+  const esHoraEfectivaPdf = unidadCanonPdf === UNIDADES_CANON.HORA_EFECTIVA || (jornadas || []).some(j => String(j.tipo_servicio_ui || j.tipo_servicio || '').toUpperCase() === 'HORA EFECTIVA');
+  const esSoloRiggerPdf = Boolean(clsPryPdf.esSoloRigger);
+  const esSoloTrasladoPdf = Boolean(ssotItsPdf.esSoloTraslado || clsPryPdf.esSoloTraslado);
+  const esModalidadMensual = Boolean(esBolsaMensualPdf || esValorFijoMensualPdf) || its?.tipo_contexto === 'MENSUAL';
 
   const cliente = proyecto?.cliente_nombre || 'CLIENTE MANDANTE';
   const rut = proyecto?.cliente_rut || '—';
@@ -154,7 +163,7 @@ function buildItsHtml(data) {
   const fFin = formatDateCL(its?.fecha_termino || proyecto?.fecha_termino || (jornadas && jornadas[jornadas.length - 1]?.fecha));
   const fechas = `${fIni} AL ${fFin}`;
 
-  const esValorFijo = Boolean(its?.es_valor_fijo);
+  const esValorFijo = Boolean(its?.es_valor_fijo) && !esValorFijoDiarioPdf && !esValorFijoMensualPdf;
   const fijosAdicionalesCrm = lineasCrm
     .filter(l => {
       const t = String(l.tipo || l.categoria || '').toUpperCase();
@@ -182,13 +191,25 @@ function buildItsHtml(data) {
       return t.includes('TRASLADO') || t.includes('FLETE') || u.includes('FLETE') || u.includes('TRASLADO') || d.includes('FLETE') || d.includes('TRASLADO');
     })
     .reduce((acc, l) => acc + Number(l.subtotal || l.valorUnitario || l.valor_unitario || l.precio_unitario || 0), 0);
-  const valorFlete = Number(its?.valor_flete_pactado || its?.total_ingresos_fletes || crmV1?.valor_flete || crmV1?.flete || valorFleteCrm || 0);
-  const valorHora = esValorFijo ? 0 : Number(its?.valor_hora_pactado || 0);
+  const valorFlete = parseNumStrict(its?.valor_flete_pactado) ?? parseNumStrict(its?.total_ingresos_fletes) ?? parseNumStrict(crmV1?.valor_flete) ?? parseNumStrict(crmV1?.flete) ?? valorFleteCrm ?? 0;
+  const valorHora = (esValorFijo || esValorFijoDiarioPdf || esValorFijoMensualPdf || esSoloTrasladoPdf)
+    ? 0
+    : (parseNumStrict(its?.valor_hora_pactado) ?? ssotItsPdf.valorHoraPrincipal ?? 0);
 
   const regimen = its?.tipo_contexto === 'RURAL' ? 'RÉGIMEN RURAL' : (esModalidadMensual ? 'MODALIDAD MENSUAL' : 'RÉGIMEN URBANO');
   const tipoServicio = esValorFijo
     ? 'SERVICIO VALOR FIJO (SUMA ALZADA)'
-    : (proyecto?.tipo_servicio || (esModalidadMensual ? 'Arriendo Mensual de Grúa' : 'Servicio por Hora / Jornada'));
+    : (esValorFijoDiarioPdf
+        ? 'SERVICIO VALOR FIJO DIARIO'
+        : (esValorFijoMensualPdf
+            ? 'SERVICIO VALOR FIJO MENSUAL'
+            : (esHoraEfectivaPdf
+                ? 'SERVICIO POR HORA EFECTIVA (SIN PISO MÍNIMO)'
+                : (esSoloRiggerPdf
+                    ? 'SERVICIO PERSONAL ESPECIALIZADO (RIGGER)'
+                    : (esSoloTrasladoPdf
+                        ? 'SERVICIO DE TRASLADO / FLETE'
+                        : (proyecto?.tipo_servicio || (esModalidadMensual ? 'Arriendo Mensual de Grúa' : 'Servicio por Hora / Jornada')))))));
 
   // Tripulación deduplicada con nombres reales y cargos
   const tripMap = new Map();
@@ -258,40 +279,49 @@ function buildItsHtml(data) {
   };
 
   const formatearHrsMinEquipo = (eqObj, lMatch) => {
-    const unid = String(lMatch?.unidad || lMatch?.unidad_cobro || lineaMensual?.unidad || '').toUpperCase();
-    const esHorasMes = unid.includes('MES') && (unid.includes('HORA') || unid.includes('MINIMA') || unid.includes('MÍNIMA') || unid.includes('BOLSA'));
-    if (esHorasMes) {
-      const hrsMes = Number(
-        lMatch?.pisoMinimo || lMatch?.piso_minimo || lMatch?.horas_minimas || lMatch?.cantidad_horas ||
-        lineaMensual?.pisoMinimo || lineaMensual?.cantidad_horas ||
-        crmV1?.horas_mes_minimas ||
-        (Number(its?.horas_minimas_pactadas) > 12 ? its.horas_minimas_pactadas : 180)
-      ) || 180;
+    const lineRef = lMatch || lineaMensual || (esSoloRiggerPdf ? clsPryPdf.lineaPrincipal : null);
+    const codUnid = lineRef
+      ? normalizarUnidadCanon(lineRef.unidad || lineRef.unidad_cobro || '', lineRef)
+      : unidadCanonPdf;
+    if (codUnid === UNIDADES_CANON.HRS_MES_MIN) {
+      const hrsMes = parseNumStrict(
+        lMatch?.pisoMinimo ?? lMatch?.piso_minimo ?? lMatch?.horas_minimas ?? lMatch?.cantidad_horas ??
+        lineaMensual?.pisoMinimo ?? lineaMensual?.cantidad_horas ?? crmV1?.horas_mes_minimas
+      ) ?? (Number(its?.horas_minimas_pactadas) > 12 ? Number(its.horas_minimas_pactadas) : 180);
       return `${hrsMes} HORAS MENSUALES`;
     }
     if (eqObj?.horas_minimas && eqObj.horas_minimas !== 'MODALIDAD MENSUAL') return eqObj.horas_minimas;
-    if (esValorFijo) return 'NO APLICA (VALOR FIJO)';
-    if (unid.includes('MES') || esModalidadMensual) return 'MODALIDAD MENSUAL (BASE 30D)';
-    if (!unid.includes('HORA') && (unid.includes('DIARI') || unid === 'DIA' || unid === 'DÍA')) return 'MODALIDAD RENTAL DIARIO';
-    if (unid.includes('FIJO') || unid.includes('SUMA ALZADA')) return 'NO APLICA (VALOR FIJO)';
-    const hrs = Number(lMatch?.pisoMinimo || lMatch?.piso_minimo || lMatch?.horas_minimas || lMatch?.cantidad_horas || (Number(its?.horas_minimas_pactadas) > 0 ? its.horas_minimas_pactadas : 8));
+    if (codUnid === UNIDADES_CANON.VALOR_FIJO || esValorFijo) return 'NO APLICA (VALOR FIJO)';
+    if (codUnid === UNIDADES_CANON.VALOR_FIJO_MENSUAL) return clsPryPdf.esRental ? 'MODALIDAD MENSUAL (BASE 30D)' : 'VALOR FIJO MENSUAL';
+    if (codUnid === UNIDADES_CANON.VALOR_FIJO_DIARIO) return clsPryPdf.esRental ? 'MODALIDAD RENTAL DIARIO' : 'VALOR FIJO DIARIO';
+    if (codUnid === UNIDADES_CANON.HORA_EFECTIVA) return 'HORA EFECTIVA (SIN PISO)';
+    const hrs = parseNumStrict(lMatch?.pisoMinimo ?? lMatch?.piso_minimo ?? lMatch?.horas_minimas ?? lMatch?.cantidad_horas)
+      ?? parseNumStrict(its?.horas_minimas_pactadas)
+      ?? 8;
     return `${hrs} HORAS DIARIAS`;
   };
 
   const formatearValorHoraEquipo = (eqObj, lMatch, jMatch) => {
-    if (esValorFijo) return '— (VALOR FIJO)';
-    const unid = String(lMatch?.unidad || lMatch?.unidad_cobro || lineaMensual?.unidad || '').toUpperCase();
-    if ((unid.includes('FIJO') || unid.includes('SUMA ALZADA')) && !unid.includes('DIARI') && !unid.includes('MES')) return '— (VALOR FIJO)';
+    const lineRef = lMatch || lineaMensual || (esSoloRiggerPdf ? clsPryPdf.lineaPrincipal : null);
+    const codUnid = lineRef
+      ? normalizarUnidadCanon(lineRef.unidad || lineRef.unidad_cobro || '', lineRef)
+      : unidadCanonPdf;
+    if (codUnid === UNIDADES_CANON.VALOR_FIJO || esValorFijo) return '— (VALOR FIJO)';
     const lCompatible = lMatch && esCompatibleFamiliaEquipo(lMatch, eqObj);
-    const val = Number(
+    const val = parseNumStrict(
       (eqObj?.valor_hora !== undefined && eqObj?.valor_hora !== null && Number(eqObj.valor_hora) > 0)
         ? eqObj.valor_hora
-        : ((lCompatible ? (lMatch.valorUnitario || lMatch.precio_unitario || lMatch.valor_unitario) : 0) || jMatch?.tarifa_hora || (lMatch?.valorUnitario || lMatch?.precio_unitario || lMatch?.valor_unitario) || valorHora || 0)
-    );
-    const esHorasMes = unid.includes('MES') && (unid.includes('HORA') || unid.includes('MINIMA') || unid.includes('MÍNIMA') || unid.includes('BOLSA'));
-    if (esHorasMes) return `$${formatCLP(val)} / HR`;
-    if (unid.includes('MES') || esModalidadMensual) return `$${formatCLP(val)} / MES`;
-    if (!unid.includes('HORA') && (unid.includes('DIARI') || unid === 'DIA' || unid === 'DÍA')) return `$${formatCLP(val)} / DÍA`;
+        : ((lCompatible ? (lMatch.valorUnitario ?? lMatch.precio_unitario ?? lMatch.valor_unitario) : null)
+            ?? (lineRef ? (lineRef.valorUnitario ?? lineRef.precio_unitario ?? lineRef.valor_unitario ?? lineRef.tarifa) : null)
+            ?? jMatch?.tarifa_hora
+            ?? (codUnid === UNIDADES_CANON.VALOR_FIJO_DIARIO ? (its?.tarifa_diaria_pactada ?? ssotItsPdf.tarifaDiariaPrincipal) : null)
+            ?? (codUnid === UNIDADES_CANON.VALOR_FIJO_MENSUAL ? (its?.tarifa_mensual_pactada ?? ssotItsPdf.tarifaMensualPrincipal) : null)
+            ?? valorHora)
+    ) ?? 0;
+    if (codUnid === UNIDADES_CANON.HRS_MES_MIN) return `$${formatCLP(val)} / HR`;
+    if (codUnid === UNIDADES_CANON.VALOR_FIJO_MENSUAL) return `$${formatCLP(val)} / MES`;
+    if (codUnid === UNIDADES_CANON.VALOR_FIJO_DIARIO) return `$${formatCLP(val)} / DÍA`;
+    if (codUnid === UNIDADES_CANON.HORA_EFECTIVA) return `$${formatCLP(val)} / HR EF.`;
     return `$${formatCLP(val)} / HR`;
   };
 
@@ -460,12 +490,13 @@ function buildItsHtml(data) {
           : '';
         eqPrincipal.personal_tripulacion = [baseTrip, ...huerfanos].filter(Boolean).join(', ');
       } else {
+        const lineRigPdf = esSoloRiggerPdf ? clsPryPdf.lineaPrincipal : null;
         equipos.push({
           patente: 'PERSONAL',
-          subcategoria: 'DOTACIÓN GENERAL DE FAENA',
-          glosa_comercial: proyecto?.glosa_servicio || proyecto?.nombre_proyecto || '',
-          horas_minimas: esValorFijo ? 'NO APLICA (VALOR FIJO)' : 'NO APLICA',
-          valor_hora_display: '—',
+          subcategoria: esSoloRiggerPdf ? (lineRigPdf?.subcategoria || 'SERVICIO RIGGER CERTIFICADO') : 'DOTACIÓN GENERAL DE FAENA',
+          glosa_comercial: lineRigPdf?.descripcion || proyecto?.glosa_servicio || proyecto?.nombre_proyecto || '',
+          horas_minimas: lineRigPdf ? formatearHrsMinEquipo(null, lineRigPdf) : (esValorFijo ? 'NO APLICA (VALOR FIJO)' : 'NO APLICA'),
+          valor_hora_display: lineRigPdf ? formatearValorHoraEquipo(null, lineRigPdf, jornadas?.[0]) : '—',
           ots_asociadas: codigoOt,
           personal_tripulacion: huerfanos.join(', ')
         });
@@ -548,9 +579,12 @@ function buildItsHtml(data) {
       edicionLibreMeta?.glosas_filas?.[String(j.orden)] ||
       edicionLibreMeta?.glosas_filas?.[String(idx + 1)] || '';
     const glosaExtra = glosaTexto ? `<br/><span style="font-size: 7.5px; color: #0284c7; font-weight: 700;">${glosaTexto}</span>` : '';
+    const tipoUiFila = String(j.tipo_servicio_ui || j.tipo_servicio || 'Hora').trim();
+    const tipoUiUp = tipoUiFila.toUpperCase();
+    const esFilaNoHorariaPdf = tipoUiUp.includes('FIJO') || tipoUiUp.includes('RENTAL') || tipoUiUp.includes('FLETE') || tipoUiUp.includes('TRASLADO');
     const tipoServicioLabel = esViajeJornada
       ? `Registro de Viaje${j.tipo_viaje ? `<br/><span style="font-size: 7.5px; color: #475569; font-weight: bold;">(${String(j.tipo_viaje).replace(/_/g, ' ')})</span>` : ''}${j.comentario_viaje ? `<br/><span style="font-size: 7px; color: #64748b; font-style: italic;">${j.comentario_viaje}</span>` : ''}${glosaExtra}`
-      : `${((esValorFijo || (String(j.tipo_servicio || '').includes('Fijo') && !String(j.tipo_servicio || '').toUpperCase().includes('DIARI') && !String(j.tipo_servicio || '').toUpperCase().includes('MES'))) ? 'Valor Fijo' : (j.tipo_servicio || 'Hora'))}${glosaExtra}`;
+      : `${((esValorFijo && !tipoUiUp.includes('FIJO') && !tipoUiUp.includes('FLETE') && !tipoUiUp.includes('TRASLADO')) ? 'Valor Fijo' : tipoUiFila)}${glosaExtra}`;
 
     const condTexto = j.conductor_nombre ||
       edicionLibreMeta?.conductores?.[j.id_jornada] ||
@@ -582,7 +616,7 @@ function buildItsHtml(data) {
         <td style="padding: 3.5px 4px; text-align: center; border-right: 1px solid #e2e8f0;">${colStr}</td>
         <td style="padding: 3.5px 4px; text-align: center; font-weight: 800; color: #1d4ed8; border-right: 1px solid #e2e8f0; font-family: monospace;">${minServ > 0 ? formatMinutesToHHMM(minServ) : '00:00'}</td>
         <td style="padding: 3.5px 4px; text-align: center; font-weight: 800; color: #0284c7; border-right: 1px solid #e2e8f0; font-family: monospace;">${minViat > 0 ? formatMinutesToHHMM(minViat) : '00:00'}</td>
-        <td style="padding: 3.5px 4px; text-align: center; font-weight: 800; color: #047857; border-right: 1px solid #e2e8f0; font-family: monospace;">${hrsRep > 0 ? formatMinutesToHHMM(Math.round(hrsRep * 60)) : '—'}</td>
+        <td style="padding: 3.5px 4px; text-align: center; font-weight: 800; color: #047857; border-right: 1px solid #e2e8f0; font-family: monospace;">${hrsRep > 0 ? formatMinutesToHHMM(Math.round(hrsRep * 60)) : (esFilaNoHorariaPdf ? '—' : '00:00')}</td>
         <td style="padding: 3.5px 4px; text-align: center; font-weight: 700; white-space: nowrap;">${numReportFinal}</td>
       </tr>
     `;
@@ -1048,11 +1082,15 @@ function buildItsHtml(data) {
     `;
   }
 
-  // Cálculos financieros y resultado del servicio (Paridad Matemática 1:1 con itsController)
-  const totalHoras = Number(its?.total_horas_report) || totalHorasReportNum;
+  // Cálculos financieros y resultado del servicio (Paridad Matemática 1:1 con itsController y ModalITS.vue)
+  const totalHoras = parseNumStrict(its?.total_horas_report) ?? totalHorasReportNum;
   const totalIngresosHorasDirect = (jornadas || [])
     .filter(j => !j.es_oculta && j.tipo_servicio !== 'Registro de Viaje' && !String(j.tipo_servicio || '').toLowerCase().includes('flete') && !String(j.tipo_servicio || '').toLowerCase().includes('traslado') && String(j.numero_report || '').toUpperCase() !== 'TRASLADO')
-    .reduce((acc, j) => acc + (Number(j.subtotal) || (Number(j.horas_report || 0) * Number(j.tarifa_hora || valorHora || 0))), 0);
+    .reduce((acc, j) => {
+      const subJ = parseNumStrict(j.subtotal);
+      if (subJ !== null) return acc + subJ;
+      return acc + ((parseNumStrict(j.horas_report) ?? 0) * (parseNumStrict(j.tarifa_hora) ?? valorHora ?? 0));
+    }, 0);
 
   let totalVenta = 0;
   let ingresoHoras = 0;
@@ -1060,12 +1098,12 @@ function buildItsHtml(data) {
   let ingresoFletes = 0;
 
   if (edicionLibreMeta && edicionLibreMeta.total_ingresos_facturables !== undefined) {
-    ingresoHoras = Number(edicionLibreMeta.total_ingresos_horas) || 0;
-    ingresoFijo = Number(edicionLibreMeta.total_ingresos_fijo) || 0;
-    ingresoFletes = Number(edicionLibreMeta.total_ingresos_fletes) || 0;
+    ingresoHoras = parseNumStrict(edicionLibreMeta.total_ingresos_horas) ?? 0;
+    ingresoFijo = parseNumStrict(edicionLibreMeta.total_ingresos_fijo) ?? 0;
+    ingresoFletes = parseNumStrict(edicionLibreMeta.total_ingresos_fletes) ?? 0;
     const sumaBuckets = ingresoHoras + ingresoFijo + ingresoFletes;
-    const totMeta = Number(edicionLibreMeta.total_ingresos_facturables) || 0;
-    totalVenta = (totMeta > 0 || sumaBuckets === 0) ? totMeta : sumaBuckets;
+    const totMeta = parseNumStrict(edicionLibreMeta.total_ingresos_facturables);
+    totalVenta = totMeta !== null ? totMeta : sumaBuckets;
   } else if (esValorFijo) {
     const fijoPrincipalPdf = (its?.valor_fijo_principal !== undefined && its?.valor_fijo_principal !== null)
       ? Number(its.valor_fijo_principal)
@@ -1074,28 +1112,22 @@ function buildItsHtml(data) {
     ingresoHoras = 0;
     ingresoFijo = (fijoPrincipalPdf + adicFijosPdf) > 0
       ? (fijoPrincipalPdf + adicFijosPdf)
-      : Number(its?.valor_fijo_pactado ?? valorFijo ?? 0);
-    ingresoFletes = (its?.total_ingresos_fletes !== undefined && its?.total_ingresos_fletes !== null)
-      ? Number(its.total_ingresos_fletes)
-      : valorFlete;
-    totalVenta = (its?.total_ingresos_facturables !== undefined && its?.total_ingresos_facturables !== null && Number(its.total_ingresos_facturables) > 0)
-      ? Number(its.total_ingresos_facturables)
-      : (ingresoFijo + ingresoFletes);
+      : (parseNumStrict(its?.valor_fijo_pactado) ?? valorFijo ?? 0);
+    ingresoFletes = parseNumStrict(its?.total_ingresos_fletes) ?? valorFlete;
+    const totFactIts = parseNumStrict(its?.total_ingresos_facturables);
+    totalVenta = totFactIts !== null ? totFactIts : (ingresoFijo + ingresoFletes);
   } else {
-    ingresoFletes = (its?.total_ingresos_fletes !== undefined && its?.total_ingresos_fletes !== null)
-      ? Number(its.total_ingresos_fletes)
-      : valorFlete;
-    ingresoFijo = (its?.valor_adicionales_fijos !== undefined && its?.valor_adicionales_fijos !== null)
-      ? Number(its.valor_adicionales_fijos)
-      : ((its?.valor_fijo_pactado !== undefined && its?.valor_fijo_pactado !== null && (Number(its?.valor_adicionales_fijos || 0) > 0 || getModoClasificador() === 'ACTIVE'))
+    ingresoFletes = parseNumStrict(its?.total_ingresos_fletes) ?? valorFlete;
+    ingresoFijo = parseNumStrict(its?.valor_adicionales_fijos)
+      ?? ((its?.valor_fijo_pactado !== undefined && its?.valor_fijo_pactado !== null && (Number(its?.valor_adicionales_fijos || 0) > 0 || getModoClasificador() === 'ACTIVE'))
           ? Number(its.valor_fijo_pactado)
           : valorFijo);
-    totalVenta = (its?.total_ingresos_facturables !== undefined && its?.total_ingresos_facturables !== null && Number(its.total_ingresos_facturables) > 0)
-      ? Number(its.total_ingresos_facturables)
-      : ((totalIngresosHorasDirect > 0 ? totalIngresosHorasDirect : (totalHoras * valorHora)) + ingresoFijo + ingresoFletes);
-    ingresoHoras = (its?.total_ingresos_horas !== undefined && its?.total_ingresos_horas !== null)
-      ? Number(its.total_ingresos_horas)
-      : Math.max(0, totalVenta - ingresoFijo - ingresoFletes);
+    const totFactIts = parseNumStrict(its?.total_ingresos_facturables);
+    const ingHorasIts = parseNumStrict(its?.total_ingresos_horas);
+    ingresoHoras = ingHorasIts !== null
+      ? ingHorasIts
+      : (totalIngresosHorasDirect > 0 || (jornadas || []).length > 0 ? totalIngresosHorasDirect : (totalHoras * valorHora));
+    totalVenta = totFactIts !== null ? totFactIts : (ingresoHoras + ingresoFijo + ingresoFletes);
   }
   const esRentalIts = Boolean(its?.es_rental) || (jornadas || []).some(
     j => j.es_arriendo_rental || String(j.tipo_servicio || '').toUpperCase().includes('RENTAL')
@@ -1503,7 +1535,7 @@ function buildItsHtml(data) {
                             </div>
                             <table style="width: 100%; border-collapse: collapse; font-size: 9.5px;">
                                 <tbody>
-                                ${(esValorFijo && (!edicionLibreMeta || Number(edicionLibreMeta.total_ingresos_horas || 0) === 0)) ? `
+                                ${(esValorFijo && !esValorFijoDiarioPdf && !esValorFijoMensualPdf && (!edicionLibreMeta || Number(edicionLibreMeta.total_ingresos_horas || 0) === 0)) ? `
                                     <tr style="border-bottom: 1px solid #f1f5f9;">
                                         <td style="padding: 3px 5px; font-weight: bold;">1. Servicio Valor Fijo / Suma Alzada</td>
                                         <td style="padding: 3px 5px; text-align: right; font-weight: 800;">$${formatCLP(ingresoFijo || valorFijo)} (${getPct(ingresoFijo || valorFijo)}%)</td>
@@ -1516,9 +1548,26 @@ function buildItsHtml(data) {
                                         <td style="padding: 3px 5px; font-weight: bold;">3. Ingreso por Fletes / Traslados</td>
                                         <td style="padding: 3px 5px; text-align: right; font-weight: 800;">$${formatCLP(ingresoFletes)} (${getPct(ingresoFletes)}%)</td>
                                     </tr>
-                                ` : `
+                                ` : (() => {
+                                  const diasDiarioPdf = (jornadas || []).filter(j => !j.es_oculta && String(j.tipo_servicio_ui || j.tipo_servicio || '').toUpperCase().includes('DIARIO') && Number(j.subtotal || 0) > 0).length;
+                                  const tarDiariaPdf = parseNumStrict(its?.tarifa_diaria_pactada) ?? ssotItsPdf.tarifaDiariaPrincipal ?? (diasDiarioPdf > 0 ? Math.round(ingresoHoras / diasDiarioPdf) : 0);
+                                  const tarMensualPdf = parseNumStrict(its?.tarifa_mensual_pactada) ?? ssotItsPdf.tarifaMensualPrincipal ?? ingresoHoras;
+                                  const labelLinea1 = (esRentalIts && !tieneJornadasOperador)
+                                    ? `1. Arriendo Corrido RENTAL (${diasRentalPdf} días)`
+                                    : (esValorFijoDiarioPdf
+                                        ? `1. Servicio Valor Fijo Diario (${diasDiarioPdf > 0 ? `${diasDiarioPdf} día(s)` : 'Jornada'}${tarDiariaPdf > 0 ? ` × $${formatCLP(tarDiariaPdf)}/día` : ''})`
+                                        : (esValorFijoMensualPdf
+                                            ? `1. Servicio Valor Fijo Mensual${tarMensualPdf > 0 ? ` (Canon $${formatCLP(tarMensualPdf)}/mes)` : ''}`
+                                            : (esSoloTrasladoPdf
+                                                ? '1. Servicio Operativo en Faena (Solo Traslado)'
+                                                : (esSoloRiggerPdf
+                                                    ? `1. Servicio Personal Rigger (${esHoraEfectivaPdf ? 'Hora Efectiva' : (esModalidadMensual ? 'Mensual' : 'Tarifa Pactada')} · ${Number(totalHoras).toFixed(1)} hrs)`
+                                                    : (esHoraEfectivaPdf
+                                                        ? `1. Ingresos Hora Efectiva (${Number(totalHoras).toFixed(1)} hrs${valorHora > 0 ? ` × $${formatCLP(valorHora)}/hr` : ''})`
+                                                        : '1. Ingresos Horas Trabajadas')))));
+                                  return `
                                     <tr style="border-bottom: 1px solid #f1f5f9;">
-                                        <td style="padding: 3px 5px; font-weight: bold;">${(esRentalIts && !tieneJornadasOperador) ? `1. Arriendo Corrido RENTAL (${diasRentalPdf} días)` : '1. Ingresos Horas Trabajadas'}</td>
+                                        <td style="padding: 3px 5px; font-weight: bold;">${labelLinea1}</td>
                                         <td style="padding: 3px 5px; text-align: right; font-weight: 800;">$${formatCLP(ingresoHoras)} (${getPct(ingresoHoras)}%)</td>
                                     </tr>
                                     <tr style="border-bottom: 1px solid #f1f5f9;">
@@ -1526,10 +1575,11 @@ function buildItsHtml(data) {
                                         <td style="padding: 3px 5px; text-align: right; font-weight: 800;">$${formatCLP(ingresoFijo)} (${getPct(ingresoFijo)}%)</td>
                                     </tr>
                                     <tr style="border-bottom: 1px solid #f1f5f9;">
-                                        <td style="padding: 3px 5px; font-weight: bold;">3. Ingreso por Fletes / Traslados</td>
+                                        <td style="padding: 3px 5px; font-weight: bold;">3. Ingreso por Fletes / Traslados${esSoloTrasladoPdf ? ' (100%)' : ''}</td>
                                         <td style="padding: 3px 5px; text-align: right; font-weight: 800;">$${formatCLP(ingresoFletes)} (${getPct(ingresoFletes)}%)</td>
                                     </tr>
-                                `}
+                                  `;
+                                })()}
                                     <tr style="background-color: #d1fae5; font-weight: bold;">
                                         <td style="padding: 4px 5px; color: #064e3b;">TOTAL INGRESOS FACTURABLES:</td>
                                         <td style="padding: 4px 5px; text-align: right; font-weight: 900; color: #064e3b; font-size: 10.5px;">$${formatCLP(totalVenta)} (100%)</td>

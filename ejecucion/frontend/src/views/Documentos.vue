@@ -2016,14 +2016,15 @@ const allTreeRoots = computed(() => {
         // ==========================================
         if (Array.isArray(expData.edps)) {
           expData.edps.forEach(e => {
-            const edpVisado = Boolean(e.id_user_firma_1) && String(e.estado_edp || 'BORRADOR').toUpperCase() !== 'BORRADOR'
+            const estEdpU = String(e.estado_edp || 'BORRADOR').toUpperCase()
+            const edpVisado = Boolean(e.id_user_firma_1) && !['BORRADOR', 'OBSERVADO_CONTABILIDAD', 'ANULADO'].includes(estEdpU)
             if (edpVisado) {
               // Carátula de EDP visada con Firma 1 FES
               filesProy.push({
                 etapa_num: 5,
                 etapa_nombre: '5. Cierre Técnico, Liquidación & Facturación',
                 etapa_icon: '💰',
-                id_doc: e.id_doc_pdf || null,
+                id_doc: e.id_doc_pdf_edp || e.id_doc_pdf || null,
                 url: `/api/operaciones/edp/${e.id_edp}/pdf`,
                 name: `EDP-${e.numero_edp || e.id_edp}-${cod}.pdf`,
                 tipo: `Carátula Estado de Pago (EDP #${e.numero_edp || e.id_edp})`,

@@ -13,6 +13,13 @@ const { exec } = require('child_process');
 const { v4: uuidv4 } = require('uuid');
 const { PDFDocument } = require('pdf-lib');
 const { generarPdfReportDiario, resolverFotoComoDataUri } = require('./reportDiarioPdfService');
+const {
+  UNIDADES_CANON,
+  UNIDADES_NO_HORARIAS_CANON,
+  parseNumStrict,
+  normalizarUnidadCanon,
+  resolverReglaComercialProyecto
+} = require('./motorValorizacionService');
 
 function sanitizeHtml(str) {
   if (!str) return '';
@@ -213,19 +220,141 @@ function buildEdpHtml(data) {
     `;
   }
 
-  // Cálculos de horas desde los reports incluidos
+  // Cálculos de horas desde los reports incluidos y contrato canónico resumen_operativo_edp
+  const esLineaDetalleHorariaPdf = (it) => {
+    if (!it || typeof it !== 'object') return false;
+    const rawU = String(it.unidad_cobro || it.unidad || it.unidad_mostrar || '').trim();
+    const uUp = rawU.toUpperCase();
+    if (!rawU || uUp === 'GL' || uUp.includes('FIJO') || uUp.includes('ALZADA') || uUp.includes('TRASLADO') || uUp.includes('FLETE')) {
+      return false;
+    }
+    const cod = normalizarUnidadCanon(rawU, it);
+    return cod === UNIDADES_CANON.HORA_EFECTIVA || cod === UNIDADES_CANON.HRS_DIA_MIN || cod === UNIDADES_CANON.HRS_MES_MIN;
+  };
+
   let totalHorasEfectivas = 0;
   let totalHorasFacturables = 0;
   let totalSobretiempo = 0;
 
-  const rowsJornadasHtml = reportsComerciales.map((rep, idx) => {
-    const efectivas = Number(rep.horas_operadas || 0);
-    const facturables = Number(rep.horas_facturables || 0);
-    const st = Number(rep.horas_sobretiempo || 0);
-
+  for (const rep of reportsComerciales) {
+    const efectivas = Math.max(0, parseNumStrict(rep.horas_operadas) ?? 0);
+    const codRep = normalizarUnidadCanon(rep.unidad_cobro || '');
+    const esRepNoHor = UNIDADES_NO_HORARIAS_CANON.includes(codRep);
+    const facturables = esRepNoHor ? 0 : Math.max(0, parseNumStrict(rep.horas_facturables) ?? 0);
+    const st = esRepNoHor ? 0 : Math.max(0, parseNumStrict(rep.horas_sobretiempo) ?? 0);
     totalHorasEfectivas += efectivas;
     totalHorasFacturables += facturables;
     totalSobretiempo += st;
+  }
+
+  // SPEC-038 §18.2: Consumir data.resumen_operativo_edp como fuente primaria (con fallback limpio para snapshots históricos)
+  const resumenOpRaw = data?.resumen_operativo_edp || null;
+  let resumenOp;
+  if (resumenOpRaw && resumenOpRaw.modo_kpi) {
+    resumenOp = {
+      modo_kpi: resumenOpRaw.modo_kpi,
+      etiqueta_modalidad: resumenOpRaw.etiqueta_modalidad || 'TARIFA HORARIA',
+      es_mixto_con_horas: Boolean(resumenOpRaw.es_mixto_con_horas),
+      horas_operadas_terreno: parseNumStrict(resumenOpRaw.horas_operadas_terreno) ?? Number(totalHorasEfectivas.toFixed(1)),
+      horas_base_cobradas: parseNumStrict(resumenOpRaw.horas_base_cobradas) ?? 0,
+      horas_st_cobradas: parseNumStrict(resumenOpRaw.horas_st_cobradas) ?? 0,
+      horas_totales_cobradas: parseNumStrict(resumenOpRaw.horas_totales_cobradas) ?? 0
+    };
+  } else {
+    const tieneOverrideHorasPdf = parseNumStrict(edp?.horas_facturables_override) !== null;
+    const tieneOverrideStPdf = parseNumStrict(edp?.horas_sobretiempo_override) !== null;
+    const esEdicionManualPdf = Boolean(edp?.edicion_manual_lineas === true);
+    const detPdfArr = Array.isArray(detalles_adicionales) ? detalles_adicionales : [];
+    const detHorarias = detPdfArr.filter(esLineaDetalleHorariaPdf);
+    const esRentalFallback = (Boolean(data?.es_rental) || Number(edp?.dias_arriendo_cobrados || 0) > 0) && reportsComerciales.length === 0;
+    const reglaFallback = proyecto?.json_field ? resolverReglaComercialProyecto(proyecto.json_field) : null;
+    const esMixtoConHorasFallback = !esRentalFallback && (
+      detPdfArr.length > 0
+        ? detHorarias.length > 0
+        : (totalHorasFacturables > 0 || Boolean(reglaFallback?.tieneLineaHoraria))
+    );
+    const modoFallback = esRentalFallback ? 'RENTAL' : (esMixtoConHorasFallback ? 'HORARIO' : 'NO_HORARIO');
+
+    let etiquetaFallback = 'VALOR FIJO / SUMA ALZADA';
+    if (modoFallback === 'RENTAL') {
+      etiquetaFallback = 'ARRIENDO RENTAL';
+    } else if (modoFallback === 'NO_HORARIO') {
+      const modUp = String(data?.modalidad || '').toUpperCase();
+      const tieneDiario = modUp === 'VALOR_FIJO_DIARIO' || detPdfArr.some(d => normalizarUnidadCanon(d?.unidad_cobro || d?.unidad, d) === UNIDADES_CANON.VALOR_FIJO_DIARIO);
+      const tieneMensual = modUp === 'VALOR_FIJO_MENSUAL' || detPdfArr.some(d => normalizarUnidadCanon(d?.unidad_cobro || d?.unidad, d) === UNIDADES_CANON.VALOR_FIJO_MENSUAL);
+      etiquetaFallback = tieneDiario ? 'VALOR FIJO DIARIO' : (tieneMensual ? 'VALOR FIJO MENSUAL' : 'VALOR FIJO / SUMA ALZADA');
+    } else {
+      const lineasCrm = Array.isArray(proyecto?.json_field?.crm_v1?.lineas_servicio) ? proyecto.json_field.crm_v1.lineas_servicio : [];
+      const lineaMensualCrm = lineasCrm.find(l => normalizarUnidadCanon(l?.unidad || l?.unidad_cobro || l?.unidad_medida, l) === UNIDADES_CANON.HRS_MES_MIN);
+      const horasMesMin = Number(
+        parseNumStrict(proyecto?.horas_mes_minimas ?? proyecto?.json_field?.crm_v1?.horas_mes_minimas ?? edp?.horas_mes_minimas) ??
+        (lineaMensualCrm ? (parseNumStrict(lineaMensualCrm.pisoMinimo ?? lineaMensualCrm.cantidad_horas) ?? 0) : 0)
+      );
+      if (horasMesMin > 0 || detHorarias.some(d => normalizarUnidadCanon(d?.unidad_cobro || d?.unidad, d) === UNIDADES_CANON.HRS_MES_MIN)) {
+        etiquetaFallback = 'BOLSA MENSUAL';
+      } else if (String(data?.modalidad || '').toUpperCase() === 'HORA_EFECTIVA' || reglaFallback?.unidadCobro === UNIDADES_CANON.HORA_EFECTIVA) {
+        etiquetaFallback = 'HORA EFECTIVA';
+      } else {
+        etiquetaFallback = 'TARIFA HORARIA';
+      }
+    }
+
+    let totCob = 0;
+    let stCob = 0;
+    if (modoFallback === 'HORARIO') {
+      if (tieneOverrideHorasPdf) {
+        totCob = Math.max(0, Number(edp.horas_facturables_override));
+      } else if (detHorarias.length > 0) {
+        totCob = Number(detHorarias.reduce((acc, it) => {
+          if (typeof it?.cantidad === 'string' && /^\s*\d+(?:[.,]\d+)?\s*hrs?\s*$/i.test(it.cantidad)) {
+            const m = it.cantidad.trim().match(/^-?\d+(?:[.,]\d+)?/);
+            return acc + Math.max(0, m ? parseFloat(m[0].replace(',', '.')) : 0);
+          }
+          const rawC = parseNumStrict(it?.cantidad_numerica) ?? parseNumStrict(it?.cantidad) ?? 0;
+          return acc + Math.max(0, rawC);
+        }, 0).toFixed(2));
+      } else if (totalHorasFacturables > 0) {
+        totCob = Number(totalHorasFacturables.toFixed(2));
+      } else {
+        totCob = Math.max(0, parseNumStrict(edp?.horas_facturables_totales) ?? 0);
+      }
+
+      if (tieneOverrideStPdf) {
+        stCob = Math.max(0, Number(edp.horas_sobretiempo_override));
+      } else if (tieneOverrideHorasPdf || esEdicionManualPdf) {
+        stCob = 0;
+      } else if (etiquetaFallback === 'BOLSA MENSUAL') {
+        const horasMesMin = Number(parseNumStrict(proyecto?.horas_mes_minimas ?? proyecto?.json_field?.crm_v1?.horas_mes_minimas ?? edp?.horas_mes_minimas) ?? 0);
+        stCob = (horasMesMin > 0 && totCob > horasMesMin) ? Number((totCob - horasMesMin).toFixed(2)) : 0;
+      } else if (etiquetaFallback === 'HORA EFECTIVA') {
+        stCob = 0;
+      } else {
+        stCob = Math.min(totCob, Number(totalSobretiempo.toFixed(2)));
+      }
+    }
+    const baseCob = Math.max(0, Number((totCob - stCob).toFixed(2)));
+
+    resumenOp = {
+      modo_kpi: modoFallback,
+      etiqueta_modalidad: etiquetaFallback,
+      es_mixto_con_horas: esMixtoConHorasFallback,
+      horas_operadas_terreno: Number(totalHorasEfectivas.toFixed(1)),
+      horas_base_cobradas: baseCob,
+      horas_st_cobradas: stCob,
+      horas_totales_cobradas: totCob
+    };
+  }
+
+  totalHorasFacturables = resumenOp.horas_totales_cobradas;
+  totalSobretiempo = resumenOp.horas_st_cobradas;
+  const totalHorasBase = resumenOp.horas_base_cobradas;
+
+  const rowsJornadasHtml = reportsComerciales.map((rep, idx) => {
+    const efectivas = Math.max(0, parseNumStrict(rep.horas_operadas) ?? 0);
+    const codRepJor = normalizarUnidadCanon(rep.unidad_cobro || '');
+    const esRepNoHorarioJor = resumenOp.modo_kpi === 'NO_HORARIO' || UNIDADES_NO_HORARIAS_CANON.includes(codRepJor);
+    const facturables = esRepNoHorarioJor ? 0 : Math.max(0, parseNumStrict(rep.horas_facturables) ?? 0);
+    const st = esRepNoHorarioJor ? 0 : Math.max(0, parseNumStrict(rep.horas_sobretiempo) ?? 0);
 
     const aj = rep.ajustes_analista?.valores_ajustados || rep.ajustes_analista?.valores_originales || {};
     const horaIni = formatTimeCL(rep.hora_inicio || aj.hora_inicio, rep.fecha_inicio_servicio, '08:00');
@@ -235,6 +364,7 @@ function buildEdpHtml(data) {
     const operador = rep.operador_nombre || 'Operador Asignado';
     const rigger = rep.rigger_nombre && rep.rigger_nombre !== 'Rigger' ? ` / ${rep.rigger_nombre}` : '';
     const receptor = rep.cliente_nombre ? `${rep.cliente_nombre} (${rep.cliente_cargo || 'ITO'})` : 'Supervisor Mandante';
+    const hrsCellTexto = esRepNoHorarioJor ? `${efectivas.toFixed(1)} hrs (Faena)` : `${facturables.toFixed(1)} hrs`;
 
     return `
       <tr class="${idx % 2 === 0 ? 'row-even' : 'row-odd'}">
@@ -243,63 +373,12 @@ function buildEdpHtml(data) {
         <td class="font-bold">${equipoDesc}</td>
         <td>${operador}${rigger}</td>
         <td class="text-center font-mono">${horaIni} - ${horaFin}</td>
-        <td class="text-center font-mono font-bold">${facturables.toFixed(1)} hrs</td>
-        <td class="text-center font-mono font-bold text-amber">${st > 0 ? `+${st.toFixed(1)} hrs` : '-'}</td>
+        <td class="text-center font-mono font-bold">${hrsCellTexto}</td>
+        <td class="text-center font-mono font-bold text-amber">${(!esRepNoHorarioJor && st > 0) ? `+${st.toFixed(1)} hrs` : '-'}</td>
         <td>${receptor}</td>
       </tr>
     `;
   }).join('');
-
-  // SPEC-038 INV-EDP-26: Si existe override explícito o edición manual de líneas, los KPIs de horas del PDF
-  // reflejan las horas cobradas en este EDP (o el override) sin arrastrar sobretiempo rígido de reports.
-  const tieneOverrideHorasPdf = edp?.horas_facturables_override !== null &&
-    edp?.horas_facturables_override !== undefined &&
-    String(edp.horas_facturables_override).trim() !== '' &&
-    !Number.isNaN(Number(edp.horas_facturables_override));
-  const tieneOverrideStPdf = edp?.horas_sobretiempo_override !== null &&
-    edp?.horas_sobretiempo_override !== undefined &&
-    String(edp.horas_sobretiempo_override).trim() !== '' &&
-    !Number.isNaN(Number(edp.horas_sobretiempo_override));
-  const esEdicionManualPdf = Boolean(edp?.edicion_manual_lineas === true);
-
-  if (tieneOverrideHorasPdf) {
-    totalHorasFacturables = Math.max(0, Number(edp.horas_facturables_override));
-  } else if (esEdicionManualPdf && Array.isArray(detalles_adicionales) && detalles_adicionales.length > 0) {
-    const sumHrsDet = detalles_adicionales.reduce((acc, it) => {
-      const u = String(it?.unidad_cobro || it?.unidad || '').toUpperCase();
-      const esHr = (u.includes('HORA') || u.includes('HRS')) && !['TRASLADO', 'FLETE', 'FIJO', 'ALZADA'].some(k => u.includes(k));
-      if (!esHr) return acc;
-      const rawC = it?.cantidad_numerica !== undefined && it?.cantidad_numerica !== null
-        ? Number(it.cantidad_numerica)
-        : parseFloat(String(it?.cantidad ?? 0).replace(',', '.'));
-      return acc + (Number.isNaN(rawC) ? 0 : rawC);
-    }, 0);
-    totalHorasFacturables = Number(sumHrsDet.toFixed(2));
-  } else if (totalHorasFacturables === 0 && Number(edp?.horas_facturables_totales) > 0) {
-    totalHorasFacturables = Number(edp.horas_facturables_totales);
-  }
-
-  if (tieneOverrideStPdf) {
-    totalSobretiempo = Math.max(0, Number(edp.horas_sobretiempo_override));
-  } else if (esEdicionManualPdf) {
-    totalSobretiempo = 0;
-  }
-
-  const lineasCrm = Array.isArray(proyecto?.json_field?.crm_v1?.lineas_servicio) ? proyecto.json_field.crm_v1.lineas_servicio : [];
-  const lineaMensualCrm = lineasCrm.find(l => String(l?.unidad || l?.unidad_cobro || l?.unidad_medida || '').toLowerCase().includes('mes'));
-  const horasMesMinimas = Number(
-    proyecto?.horas_mes_minimas ||
-    proyecto?.json_field?.crm_v1?.horas_mes_minimas ||
-    edp?.horas_mes_minimas ||
-    lineaMensualCrm?.pisoMinimo ||
-    lineaMensualCrm?.cantidad_horas ||
-    0
-  );
-  let totalHorasBase = Math.max(0, Number((totalHorasFacturables - totalSobretiempo).toFixed(1)));
-  if (!esEdicionManualPdf && !tieneOverrideHorasPdf && !tieneOverrideStPdf && horasMesMinimas > 0 && totalHorasFacturables > 0) {
-    totalHorasBase = Number(Math.min(totalHorasFacturables, horasMesMinimas).toFixed(1));
-    totalSobretiempo = Math.max(0, Number((totalHorasFacturables - totalHorasBase).toFixed(1)));
-  }
 
   const extraerIsoDiaReporte = (rep) => {
     const raw = rep?.fecha_reporte_iso || rep?.fecha_reporte;
@@ -413,6 +492,11 @@ function buildEdpHtml(data) {
 
     const pat = rep.patente || rep.equipo_patente || 'S/P';
     const mod = rep.modelo || rep.equipo_modelo || 'Grúa';
+    const efectivasRep = Math.max(0, parseNumStrict(rep.horas_operadas) ?? 0);
+    const codRepAnexo = normalizarUnidadCanon(rep.unidad_cobro || '');
+    const esRepNoHorarioAnexo = resumenOp.modo_kpi === 'NO_HORARIO' || UNIDADES_NO_HORARIAS_CANON.includes(codRepAnexo);
+    const factAnexo = Math.max(0, parseNumStrict(rep.horas_facturables) ?? 0);
+    const stAnexo = Math.max(0, parseNumStrict(rep.horas_sobretiempo) ?? 0);
 
     return `
       <div class="report-card break-inside-avoid">
@@ -438,10 +522,17 @@ function buildEdpHtml(data) {
               <div class="lbl-mini">Horario Faena &amp; Colación</div>
               <div class="font-mono text-dark">Faena: <strong>${horaIni} a ${horaFin}</strong> (${colacionTexto})</div>
             </td>
+            ${esRepNoHorarioAnexo ? `
+            <td style="width: 33%;">
+              <div class="lbl-mini">Horas Firmadas Faena</div>
+              <div class="font-mono font-bold text-dark">${efectivasRep.toFixed(1)} hrs (Faena)</div>
+            </td>
+            ` : `
             <td style="width: 33%;">
               <div class="lbl-mini">Horas Facturables / ST</div>
-              <div class="font-mono font-bold text-dark">${Number(rep.horas_facturables || 0).toFixed(1)} hrs ${Number(rep.horas_sobretiempo || 0) > 0 ? `<span class="text-amber">(+${Number(rep.horas_sobretiempo).toFixed(1)} ST)</span>` : ''}</div>
+              <div class="font-mono font-bold text-dark">${factAnexo.toFixed(1)} hrs ${stAnexo > 0 ? `<span class="text-amber">(+${stAnexo.toFixed(1)} ST)</span>` : ''}</div>
             </td>
+            `}
           </tr>
         </table>
 
@@ -724,8 +815,8 @@ function buildEdpHtml(data) {
     </tr>
   </table>
 
-  <!-- Resumen Operativo de Jornadas / Período Rental -->
-  ${((Boolean(data?.es_rental) || Number(edp?.dias_arriendo_cobrados || 0) > 0) && reportsComerciales.length === 0) ? `
+  <!-- Resumen Operativo de Jornadas / Período Rental (Contrato resumen_operativo_edp) -->
+  ${resumenOp.modo_kpi === 'RENTAL' ? `
   <div class="info-box" style="margin-bottom: 10px; border-left: 4px solid #0284c7; background: #f0f9ff;">
     <span class="section-tag" style="color: #0369a1;">RESUMEN DE PERÍODO DE ARRIENDO CORRIDO (MODALIDAD RENTAL — SIN OPERADOR)</span>
     <table class="w-full" style="margin-top: 6px;">
@@ -752,7 +843,7 @@ function buildEdpHtml(data) {
       </tr>
     </table>
   </div>
-  ` : ((totalHorasFacturables === 0 && !detallesLista.some(it => String(it.unidad_cobro || it.unidad || '').toUpperCase().includes('HORA'))) ? `
+  ` : (resumenOp.modo_kpi === 'NO_HORARIO' ? `
   <table class="w-full" style="margin-bottom: 10px;">
     <tr>
       <td class="kpi-card" style="width: 28%;">
@@ -762,7 +853,7 @@ function buildEdpHtml(data) {
       <td style="width: 2%;"></td>
       <td class="kpi-card" style="width: 38%;">
         <div class="lbl-mini">Modalidad Contractual</div>
-        <div class="font-black font-mono text-dark" style="font-size: 13px;">VALOR FIJO / SUMA ALZADA</div>
+        <div class="font-black font-mono text-dark" style="font-size: 13px;">${sanitizeHtml(resumenOp.etiqueta_modalidad)}</div>
       </td>
       <td style="width: 2%;"></td>
       <td class="kpi-card-amber" style="width: 30%;">
@@ -965,9 +1056,9 @@ async function generarPdfEdpBuffer(data) {
       const pRes = await data.db.query(`SELECT json_field->'crm_v1' AS crm FROM tpry_proyecto WHERE id_proyecto = $1`, [data.proyecto.id_proyecto]);
       const crm = pRes.rows?.[0]?.crm || {};
       const linMes = Array.isArray(crm.lineas_servicio)
-        ? crm.lineas_servicio.find(l => String(l?.unidad || l?.unidad_cobro || l?.unidad_medida || '').toLowerCase().includes('mes'))
+        ? crm.lineas_servicio.find(l => normalizarUnidadCanon(l?.unidad || l?.unidad_cobro || l?.unidad_medida, l) === UNIDADES_CANON.HRS_MES_MIN)
         : null;
-      const hMes = Number(crm.horas_mes_minimas || linMes?.pisoMinimo || linMes?.cantidad_horas || 0);
+      const hMes = Number(parseNumStrict(crm.horas_mes_minimas ?? linMes?.pisoMinimo ?? linMes?.cantidad_horas) ?? 0);
       if (hMes > 0) data.proyecto.horas_mes_minimas = hMes;
     } catch (_) {}
   }

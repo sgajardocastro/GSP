@@ -10,6 +10,15 @@ const {
   resolverPrincipalYModalidadOT,
   registrarShadowDiff
 } = require("../services/clasificadorLineasComercialesService");
+const {
+  UNIDADES_CANON,
+  UNIDADES_NO_HORARIAS_CANON,
+  parseNumStrict,
+  normalizarUnidadCanon,
+  normalizarUnidad,
+  resolverReglaComercialProyecto,
+  calcularSubtotalNodo
+} = require("../services/motorValorizacionService");
 const { obtenerMatrizManiobraProyecto } = require("../services/visitaManiobraService");
 const { registrarHitoProceso, mapearHitoPorTransicionEstado } = require("../services/biDataWarehouseService");
 
@@ -623,6 +632,7 @@ class ProyectoModel {
 
     let json_field_processed = json_field;
     let nuevoPisoMinimoParaReports = null;
+    let nuevaUnidadCobroParaReports = null;
     let cotizacionFueEnviadaEnEsteUpdate = false;
     if (json_field_processed) {
       let isStr = typeof json_field_processed === 'string';
@@ -837,16 +847,18 @@ class ProyectoModel {
                 registrarShadowDiff('proyectoModel.promoverCotizacion', id_proyecto, { legacyPiso, legacyFijo }, { piso: ssotRes.horasMinimas, esValorFijo: ssotRes.esValorFijo });
               }
               if (modoCls === 'ACTIVE') {
-                if (ssotRes.esValorFijo) {
+                nuevaUnidadCobroParaReports = ssotRes.modalidadCobro;
+                if (ssotRes.esNoHoraria || ssotRes.esValorFijo) {
                   nuevoPisoMinimoParaReports = 0;
                   parsed.crm_v1.pisoMinimo = 0;
-                  parsed.crm_v1.es_valor_fijo = true;
+                  parsed.crm_v1.es_valor_fijo = Boolean(ssotRes.esValorFijo);
                 } else {
                   parsed.crm_v1.es_valor_fijo = false;
-                  if (ssotRes.horasMinimas > 0 && ssotRes.horasMinimas <= 24) {
-                    nuevoPisoMinimoParaReports = ssotRes.horasMinimas;
-                    parsed.crm_v1.pisoMinimo = ssotRes.horasMinimas;
-                  }
+                  const pmProm = ssotRes.unidadCanon === UNIDADES_CANON.HRS_DIA_MIN
+                    ? Math.max(0, parseNumStrict(ssotRes.horasMinimas) ?? 0)
+                    : 0;
+                  nuevoPisoMinimoParaReports = pmProm;
+                  parsed.crm_v1.pisoMinimo = pmProm;
                 }
               } else {
                 if (legacyFijo) {
@@ -926,16 +938,18 @@ class ProyectoModel {
               registrarShadowDiff('proyectoModel.validacionTransversal', id_proyecto, { legacyFijo }, { esValorFijo: ssotFinal.esValorFijo, horasMinimas: ssotFinal.horasMinimas });
             }
             if (modoCls === 'ACTIVE') {
-              if (ssotFinal.esValorFijo) {
+              nuevaUnidadCobroParaReports = ssotFinal.modalidadCobro;
+              if (ssotFinal.esNoHoraria || ssotFinal.esValorFijo) {
                 parsed.crm_v1.pisoMinimo = 0;
-                parsed.crm_v1.es_valor_fijo = true;
+                parsed.crm_v1.es_valor_fijo = Boolean(ssotFinal.esValorFijo);
                 nuevoPisoMinimoParaReports = 0;
               } else {
                 parsed.crm_v1.es_valor_fijo = false;
-                if (ssotFinal.horasMinimas >= 0) {
-                  parsed.crm_v1.pisoMinimo = ssotFinal.horasMinimas;
-                  if (ssotFinal.horasMinimas > 0) nuevoPisoMinimoParaReports = ssotFinal.horasMinimas;
-                }
+                const pmFinal = ssotFinal.unidadCanon === UNIDADES_CANON.HRS_DIA_MIN
+                  ? Math.max(0, parseNumStrict(ssotFinal.horasMinimas) ?? 0)
+                  : 0;
+                parsed.crm_v1.pisoMinimo = pmFinal;
+                nuevoPisoMinimoParaReports = pmFinal;
               }
             } else if (legacyFijo) {
               parsed.crm_v1.pisoMinimo = 0;
@@ -1132,15 +1146,40 @@ class ProyectoModel {
           id_user: id_user_modificacion
         });
       }
-      if (nuevoPisoMinimoParaReports && nuevoPisoMinimoParaReports > 0) {
+      if (nuevoPisoMinimoParaReports !== null && nuevoPisoMinimoParaReports >= 0) {
+        const unidadRepProp = nuevaUnidadCobroParaReports || (nuevoPisoMinimoParaReports === 0 ? 'HORA_EFECTIVA' : 'HRS_DIA');
+        const codCanonProp = normalizarUnidadCanon(unidadRepProp, { pisoMinimo: nuevoPisoMinimoParaReports });
+        const esNoHorariaProp = UNIDADES_NO_HORARIAS_CANON.includes(codCanonProp) || String(unidadRepProp).toUpperCase() === 'SOLO_TRASLADO';
         try {
           await this.pool.query(
             `UPDATE tedp_reporte_avance
-             SET horas_minimas = $2,
-                 horas_facturables = GREATEST(COALESCE(horas_operadas, 0), $2)
+             SET unidad_cobro = $2,
+                 horas_minimas = $3,
+                 horas_facturables = CASE
+                   WHEN $4::boolean THEN 0
+                   WHEN $3::numeric > 0 THEN GREATEST(COALESCE(horas_operadas, 0), $3::numeric)
+                   ELSE COALESCE(horas_operadas, 0)
+                 END,
+                 horas_sobretiempo = CASE
+                   WHEN $4::boolean OR $3::numeric <= 0 THEN 0
+                   ELSE GREATEST(0, COALESCE(horas_operadas, 0) - $3::numeric)
+                 END
              WHERE id_proyecto = $1
-               AND COALESCE(validado_cliente, false) = false`,
-            [id_proyecto, nuevoPisoMinimoParaReports]
+               AND id_edp IS NULL
+               AND COALESCE(estado_reporte, '') != 'ANULADO'
+               AND NOT EXISTS (
+                 SELECT 1
+                 FROM tedp_estado_pago_reporte epr
+                 JOIN tedp_estado_pago e ON epr.id_edp = e.id_edp
+                 WHERE epr.id_reporte_avance = tedp_reporte_avance.id_reporte_avance
+                   AND COALESCE(e.estado_edp, '') != 'ANULADO'
+               )
+               AND (
+                 COALESCE(unidad_cobro, '') IS DISTINCT FROM $2
+                 OR COALESCE(horas_minimas, -1) IS DISTINCT FROM $3::numeric
+                 OR ($4::boolean AND COALESCE(horas_facturables, 0) <> 0)
+               )`,
+            [id_proyecto, unidadRepProp, nuevoPisoMinimoParaReports, esNoHorariaProp]
           );
         } catch (eRep) {
           console.warn('[REQ-1100] Advertencia sincronizando horas_minimas en tedp_reporte_avance:', eRep.message);
@@ -1411,25 +1450,31 @@ class ProyectoModel {
       let lineasHtml = '';
       lineas.forEach((line, index) => {
         const unidad = line.unidad || 'Horas Diarias Minimas';
+        const codUnidCot = normalizarUnidadCanon(unidad, line);
         const price = Number(line.valor_unitario !== undefined ? line.valor_unitario : (line.valorUnitario || 0));
         let cantBaseTexto = '';
         let totalLine = 0;
         let tarifaTexto = '';
         
-        if (unidad === 'Horas Diarias Minimas') {
-          const dias = Number((line.cantidad_dias !== undefined && line.cantidad_dias !== null) ? line.cantidad_dias : line.cantidad) || 1;
-          const horas = Number((line.cantidad_horas !== undefined && line.cantidad_horas !== null) ? line.cantidad_horas : line.pisoMinimo) || 8;
+        if (codUnidCot === UNIDADES_CANON.HRS_DIA_MIN) {
+          const dias = Math.max(0, parseNumStrict(line.cantidad_dias ?? line.cantidad) ?? 1);
+          const horas = Math.max(0, parseNumStrict(line.cantidad_horas ?? line.pisoMinimo ?? line.horas_minimas) ?? 8);
           cantBaseTexto = `${dias} ${dias === 1 ? 'Día' : 'Días'} × ${horas} hrs/día`;
           tarifaTexto = `${formatCLP(price)} / hr`;
           totalLine = dias * horas * price;
-        } else if (unidad === 'Horas Mes Minimas' || unidad === 'Horas Mensuales Minimas') {
-          const meses = Number((line.cantidad_meses !== undefined && line.cantidad_meses !== null) ? line.cantidad_meses : line.cantidad) || 1;
-          const horas = Number((line.cantidad_horas !== undefined && line.cantidad_horas !== null) ? line.cantidad_horas : line.pisoMinimo) || 180;
+        } else if (codUnidCot === UNIDADES_CANON.HORA_EFECTIVA) {
+          const horas = Math.max(0, parseNumStrict(line.cantidad_horas ?? line.cantidad) ?? 1);
+          cantBaseTexto = `${horas} ${horas === 1 ? 'Hora' : 'Horas'} efectivas`;
+          tarifaTexto = `${formatCLP(price)} / hr`;
+          totalLine = horas * price;
+        } else if (codUnidCot === UNIDADES_CANON.HRS_MES_MIN) {
+          const meses = Math.max(0, parseNumStrict(line.cantidad_meses ?? line.cantidad) ?? 1);
+          const horas = Math.max(0, parseNumStrict(line.cantidad_horas ?? line.pisoMinimo ?? line.horas_minimas) ?? 180);
           cantBaseTexto = `${meses} ${meses === 1 ? 'Mes' : 'Meses'} × ${horas} hrs/mes`;
           tarifaTexto = `${formatCLP(price)} / hr`;
           totalLine = meses * horas * price;
-        } else if (unidad === 'Valor Fijo Diario') {
-          let dias = Number((line.cantidad_dias !== undefined && line.cantidad_dias !== null) ? line.cantidad_dias : line.cantidad) || 0;
+        } else if (codUnidCot === UNIDADES_CANON.VALOR_FIJO_DIARIO) {
+          let dias = parseNumStrict(line.cantidad_dias ?? line.cantidad) ?? 0;
           if (dias <= 0 && line.fecha_plan_ini && line.fecha_plan_fin) {
             const dIni = new Date(`${String(line.fecha_plan_ini).slice(0, 10)}T00:00:00Z`);
             const dFin = new Date(`${String(line.fecha_plan_fin).slice(0, 10)}T00:00:00Z`);
@@ -1441,8 +1486,8 @@ class ProyectoModel {
           cantBaseTexto = `${dias} ${dias === 1 ? 'Día' : 'Días'} corridos`;
           tarifaTexto = `${formatCLP(price)} / día`;
           totalLine = dias * price;
-        } else if (unidad === 'Valor Fijo Mensual') {
-          const meses = Number((line.cantidad_meses !== undefined && line.cantidad_meses !== null) ? line.cantidad_meses : line.cantidad) || 1;
+        } else if (codUnidCot === UNIDADES_CANON.VALOR_FIJO_MENSUAL) {
+          const meses = Math.max(0, parseNumStrict(line.cantidad_meses ?? line.cantidad) ?? 1);
           cantBaseTexto = `${meses} ${meses === 1 ? 'Mes' : 'Meses'} (Base 30 días)`;
           tarifaTexto = `${formatCLP(price)} / mes`;
           totalLine = meses * price;
@@ -1451,7 +1496,7 @@ class ProyectoModel {
           cantBaseTexto = `${cant} ${cant === 1 ? 'Viaje' : 'Viajes'}`;
           tarifaTexto = formatCLP(price);
           totalLine = cant * price;
-        } else if (isLineaCobroUnico(line)) {
+        } else if (isLineaCobroUnico(line) || codUnidCot === UNIDADES_CANON.VALOR_FIJO || [UNIDADES_CANON.TRASLADO_IDA, UNIDADES_CANON.TRASLADO_VUELTA, UNIDADES_CANON.TRASLADO_IDA_VUELTA].includes(codUnidCot)) {
           // SPEC-128: Cobro único (Valor Fijo o TRASLADOS) -> indivisible, 1 servicio plano
           cantBaseTexto = `1 Servicio`;
           tarifaTexto = formatCLP(price);
@@ -2152,34 +2197,40 @@ class ProyectoModel {
 
       const formatearPoliticaCobroLinea = (l) => {
         if (!l) return '8 hrs diarias mínimas';
-        const hrs = Number(l.pisoMinimo || l.horas_minimas || l.cantidad_horas || 8.0);
-        const u = String(l.unidad || '').toUpperCase().trim();
+        const cod = normalizarUnidadCanon(l.unidad || l.unidad_cobro, l);
         const esLinRental = l.sin_operador === true || String(l.linea_servicio || '').toUpperCase() === 'RENTAL' || String(l.tipo || '').toUpperCase().includes('RENTAL');
         const sufijoRental = esLinRental ? ' — RENTAL (Sin Operador)' : '';
-        if (u.includes('VALOR FIJO') && u.includes('DIAR')) {
-          const dias = Number(l.cantidad_dias || l.cantidad || 1);
+        if (cod === UNIDADES_CANON.VALOR_FIJO_DIARIO) {
+          const dias = Math.max(0, parseNumStrict(l.cantidad_dias ?? l.cantidad) ?? 1);
           return `Valor Fijo Diario (${dias} ${dias === 1 ? 'Día' : 'Días'})${sufijoRental}`;
         }
-        if (u.includes('VALOR FIJO') && u.includes('MES')) {
-          const meses = Number(l.cantidad_meses || l.cantidad || 1);
+        if (cod === UNIDADES_CANON.VALOR_FIJO_MENSUAL) {
+          const meses = Math.max(0, parseNumStrict(l.cantidad_meses ?? l.cantidad) ?? 1);
           return `Valor Fijo Mensual Base 30 días (${meses} ${meses === 1 ? 'Mes' : 'Meses'})${sufijoRental}`;
         }
-        if (u.includes('MES')) {
-          const meses = Number(l.cantidad_meses || l.cantidad || 1);
-          return `${hrs} hrs mensuales mínimas (${meses} ${meses === 1 ? 'Mes' : 'Meses'})${sufijoRental}`;
+        if (cod === UNIDADES_CANON.HORA_EFECTIVA) {
+          return `Hora Efectiva (Sin piso mínimo diario)${sufijoRental}`;
         }
-        if (u.includes('DIA') || u.includes('DÍA') || u.includes('JORNADA') || u === 'HORAS') {
-          const dias = Number(l.cantidad_dias || l.cantidad || 1);
-          return `${hrs} hrs diarias mínimas (${dias} ${dias === 1 ? 'Día' : 'Días'})${sufijoRental}`;
+        if (cod === UNIDADES_CANON.HRS_MES_MIN) {
+          const hrsMes = Math.max(0, parseNumStrict(l.pisoMinimo ?? l.horas_minimas ?? l.cantidad_horas) ?? 180);
+          const meses = Math.max(0, parseNumStrict(l.cantidad_meses ?? l.cantidad) ?? 1);
+          return `${hrsMes} hrs mensuales mínimas (${meses} ${meses === 1 ? 'Mes' : 'Meses'})${sufijoRental}`;
         }
-        if (u.includes('FIJO') || u.includes('SERVICIO') || u.includes('MANIOBRA')) {
+        if (cod === UNIDADES_CANON.HRS_DIA_MIN) {
+          const hrsDia = Math.max(0, parseNumStrict(l.pisoMinimo ?? l.horas_minimas ?? l.cantidad_horas) ?? 8.0);
+          if (hrsDia <= 0) return `Hora Efectiva (Sin piso mínimo diario)${sufijoRental}`;
+          const dias = Math.max(0, parseNumStrict(l.cantidad_dias ?? l.cantidad) ?? 1);
+          return `${hrsDia} hrs diarias mínimas (${dias} ${dias === 1 ? 'Día' : 'Días'})${sufijoRental}`;
+        }
+        if (cod === UNIDADES_CANON.VALOR_FIJO) {
           return `Servicio a Valor Fijo Convenido${sufijoRental}`;
         }
-        if (u.includes('TRASLADO') || u.includes('FLETE') || u.includes('VIAJE')) {
-          const cant = Number(l.cantidad || 1);
-          return `${l.unidad || 'Traslado'} (${cant} ${cant === 1 ? 'Viaje' : 'Viajes'})`;
+        if ([UNIDADES_CANON.TRASLADO_IDA, UNIDADES_CANON.TRASLADO_VUELTA, UNIDADES_CANON.TRASLADO_IDA_VUELTA].includes(cod)) {
+          const cant = Math.max(1, parseNumStrict(l.cantidad) ?? 1);
+          return `${normalizarUnidad(l.unidad || cod, l)} (${cant} ${cant === 1 ? 'Viaje' : 'Viajes'})`;
         }
-        return `${hrs} hrs diarias mínimas${sufijoRental}`;
+        const hrs = Math.max(0, parseNumStrict(l.pisoMinimo ?? l.horas_minimas ?? l.cantidad_horas) ?? 8.0);
+        return hrs > 0 ? `${hrs} hrs diarias mínimas${sufijoRental}` : `Hora Efectiva (Sin piso mínimo diario)${sufijoRental}`;
       };
 
       // Filtrar exclusivamente líneas de Equipos Principales (excluyendo Personal Certificado y Traslados)
@@ -2235,30 +2286,39 @@ class ProyectoModel {
         });
       }
 
-      let horasMinimas = 8.0;
-      let pisoMinimoTexto = '8 hrs diarias mínimas';
+      const reglaOtPdf = resolverReglaComercialProyecto({ json_field: jsonField });
+      let horasMinimas = reglaOtPdf.pisoHorasDia;
+      let pisoMinimoTexto = '';
       if (lineasEquiposOT.length > 0) {
         const lFirst = lineasEquiposOT[0];
-        horasMinimas = Number(lFirst.pisoMinimo || lFirst.horas_minimas || lFirst.cantidad_horas || 8.0);
+        const codFirst = normalizarUnidadCanon(lFirst.unidad || lFirst.unidad_cobro, lFirst);
+        horasMinimas = codFirst === UNIDADES_CANON.HRS_DIA_MIN
+          ? (parseNumStrict(lFirst.pisoMinimo ?? lFirst.horas_minimas ?? lFirst.cantidad_horas) ?? 8.0)
+          : 0;
         const politicasPorPatente = lineasEquiposOT.map((l, idx) => {
           const pat = l._resolved_patente || '';
           const labelEq = pat ? `[${pat}]` : (l.subcategoria || l.tipo || `Equipo #${idx + 1}`);
           return `<strong>${labelEq}:</strong> ${formatearPoliticaCobroLinea(l)}`;
         });
         pisoMinimoTexto = politicasPorPatente.join('<br>');
-      } else if (ejec.horas_minimas || crm.horas_minimas) {
-        horasMinimas = Number(ejec.horas_minimas || crm.horas_minimas || 8.0);
-        pisoMinimoTexto = `${horasMinimas} hrs diarias mínimas`;
+      } else if (reglaOtPdf.esNoHoraria || reglaOtPdf.unidadCobro === UNIDADES_CANON.HORA_EFECTIVA || reglaOtPdf.unidadCobro === UNIDADES_CANON.HRS_MES_MIN) {
+        horasMinimas = 0;
+        pisoMinimoTexto = formatearPoliticaCobroLinea(
+          reglaOtPdf.lineaPrincipal || {
+            unidad: normalizarUnidad(reglaOtPdf.unidadCobro),
+            pisoMinimo: reglaOtPdf.unidadCobro === UNIDADES_CANON.HRS_MES_MIN ? reglaOtPdf.horasMesMinimas : 0,
+            sin_operador: reglaOtPdf.esRental
+          }
+        );
+      } else {
+        const ejecPiso = parseNumStrict(ejec.horas_minimas) ?? parseNumStrict(crm.horas_minimas);
+        if (ejecPiso !== null) horasMinimas = ejecPiso;
+        pisoMinimoTexto = horasMinimas > 0
+          ? `${horasMinimas} hrs diarias mínimas`
+          : 'Hora Efectiva (Sin piso mínimo diario)';
       }
+      const ocultarPisoMinimo8h = horasMinimas <= 0 || reglaOtPdf.esNoHoraria || reglaOtPdf.unidadCobro === UNIDADES_CANON.HORA_EFECTIVA;
       // Fin cálculo Piso Mínimo Contractual
-      if (lineasServicio && lineasServicio.length > 0) {
-        const lPiso = null;
-        if (lPiso) {
-          horasMinimas = Number(lPiso.pisoMinimo || lPiso.horas_minimas || lPiso.cantidad_horas || 8.0);
-        }
-      } else if (ejec.horas_minimas || crm.horas_minimas) {
-        horasMinimas = Number(ejec.horas_minimas || crm.horas_minimas || 8.0);
-      }
       
       // Helper para identificar líneas que NO son de izaje principal (traslados, fletes, personal)
       const isTrasladoOrLogistica = (l) => {
@@ -2770,7 +2830,7 @@ class ProyectoModel {
             <td class="info-val"><strong style="color: #0284c7;">${fechaSalida} a las ${horaInicioServicio} hrs</strong></td>
           </tr>
           <tr>
-            <td class="info-lbl">Piso Mínimo Contractual:</td>
+            <td class="info-lbl">${ocultarPisoMinimo8h ? 'Modalidad Contractual:' : 'Piso Mínimo Contractual:'}</td>
             <td class="info-val"><strong style="color: #0f172a;">${pisoMinimoTexto}</strong></td>
             <td class="info-lbl">Término y Retorno:</td>
             <td class="info-val"><strong style="color: #b91c1c;">${fechaFin} a las ${horaFin} hrs</strong></td>
@@ -3902,17 +3962,7 @@ ProyectoModel.prototype.solicitarVbGerencia = async function(id_proyecto, data =
 
     let montoCalculado = Number(data.monto_neto !== undefined ? data.monto_neto : (crm.total_neto !== undefined ? crm.total_neto : (crm.monto_neto !== undefined ? crm.monto_neto : 0)));
     if (!montoCalculado && lineas.length > 0 && !esInterno) {
-      montoCalculado = lineas.reduce((acc, l) => {
-        const price = Number(l.valor_unitario !== undefined ? l.valor_unitario : (l.valorUnitario !== undefined ? l.valorUnitario : 0));
-        const u = String(l.unidad || '');
-        if (u === 'Horas Diarias Minimas') {
-          return acc + (Number(l.cantidad_dias !== undefined ? l.cantidad_dias : (l.cantidad !== undefined ? l.cantidad : 1)) * Number(l.cantidad_horas !== undefined ? l.cantidad_horas : (l.pisoMinimo !== undefined ? l.pisoMinimo : 8)) * price);
-        }
-        if (u.includes('Mes')) {
-          return acc + (Number(l.cantidad_meses !== undefined ? l.cantidad_meses : (l.cantidad !== undefined ? l.cantidad : 1)) * Number(l.cantidad_horas !== undefined ? l.cantidad_horas : (l.pisoMinimo !== undefined ? l.pisoMinimo : 180)) * price);
-        }
-        return acc + (Number(l.cantidad !== undefined ? l.cantidad : 1) * price);
-      }, 0);
+      montoCalculado = lineas.reduce((acc, l) => acc + calcularSubtotalNodo(l), 0);
     }
 
     const es_monetario = data.es_monetario !== undefined
@@ -3921,7 +3971,17 @@ ProyectoModel.prototype.solicitarVbGerencia = async function(id_proyecto, data =
 
     const solicitante = data.nombre_solicita || data.solicitante_nombre || crm.vendedor_nombre || 'Operaciones GSP';
     const valorHora = Number(data.valor_hora !== undefined ? data.valor_hora : (lineaPrincipal.valor_unitario !== undefined ? lineaPrincipal.valor_unitario : (lineaPrincipal.valorUnitario !== undefined ? lineaPrincipal.valorUnitario : (crm.tarifa_hora || 0))));
-    const pisoMinimo = data.piso_minimo || (lineaPrincipal.cantidad_horas || lineaPrincipal.pisoMinimo ? `${lineaPrincipal.cantidad_horas || lineaPrincipal.pisoMinimo} hrs mín. (${lineaPrincipal.unidad || 'Diario'})` : '8 hrs mín.');
+    const codLinPrinc = normalizarUnidadCanon(lineaPrincipal.unidad || lineaPrincipal.unidad_cobro, lineaPrincipal);
+    const pisoLinPrinc = parseNumStrict(lineaPrincipal.cantidad_horas ?? lineaPrincipal.pisoMinimo ?? lineaPrincipal.horas_minimas);
+    const pisoMinimo = data.piso_minimo || (
+      codLinPrinc === UNIDADES_CANON.HORA_EFECTIVA
+        ? 'Hora Efectiva (Sin piso mínimo)'
+        : (UNIDADES_NO_HORARIAS_CANON.includes(codLinPrinc)
+            ? normalizarUnidad(lineaPrincipal.unidad || codLinPrinc, lineaPrincipal)
+            : (codLinPrinc === UNIDADES_CANON.HRS_MES_MIN
+                ? `${pisoLinPrinc ?? 180} hrs mín. (Mensual)`
+                : `${pisoLinPrinc ?? 8} hrs mín. (${lineaPrincipal.unidad || 'Diario'})`))
+    );
     const costoFlete = Number(data.costo_flete !== undefined ? data.costo_flete : (lineaFlete ? (Number(lineaFlete.cantidad || 1) * Number(lineaFlete.valor_unitario || lineaFlete.valorUnitario || 0)) : (crm.costo_flete || 0)));
     const distanciaKm = Number(data.distancia_km !== undefined ? data.distancia_km : (crm.distancia_km !== undefined ? crm.distancia_km : 0));
 

@@ -702,19 +702,23 @@
                           ]" 
                         >
                           <template v-if="line.tipo === 'TRASLADOS'">
-                            <option value="TRASLADO IDA" class="bg-[#0a0f1e] text-white">TRASLADO IDA</option>
-                            <option value="TRASLADO RETORNO" class="bg-[#0a0f1e] text-white">TRASLADO RETORNO</option>
-                            <option value="TRASLADO IDA/VUELTA" class="bg-[#0a0f1e] text-white">TRASLADO IDA/VUELTA</option>
+                            <option value="TRASLADO IDA" class="bg-[#0a0f1e] text-white">Traslado Ida</option>
+                            <option value="TRASLADO RETORNO" class="bg-[#0a0f1e] text-white">Traslado Vuelta</option>
+                            <option value="TRASLADO IDA/VUELTA" class="bg-[#0a0f1e] text-white">Traslado Ida y Vuelta</option>
+                            <option value="Valor Fijo" class="bg-[#0a0f1e] text-white">Valor Fijo</option>
                             <option v-if="line.unidad === 'Traslado'" value="Traslado" class="bg-[#0a0f1e] text-white">Traslado (Estándar)</option>
                           </template>
                           <template v-else>
-                            <option value="Horas Diarias Minimas" class="bg-[#0a0f1e] text-white">Horas Diarias Minimas</option>
+                            <option value="Hora Efectiva" class="bg-[#0a0f1e] text-white">Hora Efectiva (Sin Piso)</option>
+                            <option value="Horas Diarias Minimas" class="bg-[#0a0f1e] text-white">Horas Dia Minimas</option>
                             <option value="Horas Mes Minimas" class="bg-[#0a0f1e] text-white">Horas Mes Minimas</option>
-                            <option value="Valor Fijo Diario" class="bg-[#0a0f1e] text-white">Valor Fijo Diario (Días Corridos)</option>
-                            <option value="Valor Fijo Mensual" class="bg-[#0a0f1e] text-white">Valor Fijo Mensual (Base 30 Días)</option>
-                            <option value="Traslado" class="bg-[#0a0f1e] text-white">Traslado</option>
+                            <option value="Valor Fijo Diario" class="bg-[#0a0f1e] text-white">Valor Fijo Diario</option>
+                            <option value="Valor Fijo Mensual" class="bg-[#0a0f1e] text-white">Valor Fijo Mensual</option>
                             <option value="Valor Fijo" class="bg-[#0a0f1e] text-white">Valor Fijo</option>
-                            <option value="Diario" class="bg-[#0a0f1e] text-white">Diario</option>
+                            <option value="TRASLADO IDA" class="bg-[#0a0f1e] text-white">Traslado Ida</option>
+                            <option value="TRASLADO RETORNO" class="bg-[#0a0f1e] text-white">Traslado Vuelta</option>
+                            <option value="TRASLADO IDA/VUELTA" class="bg-[#0a0f1e] text-white">Traslado Ida y Vuelta</option>
+                            <option v-if="line.unidad === 'Traslado'" value="Traslado" class="bg-[#0a0f1e] text-white">Traslado</option>
                           </template>
                         </select>
                         <div v-if="hasDiff('equipo_unidad', idx)" class="text-[9px] text-red-400 font-mono mt-0.5 line-through">
@@ -811,6 +815,21 @@
                             class="w-14 bg-[#0a0f1e] border rounded px-1 py-1 text-center text-xs text-white font-mono"
                             :class="line.cantidad_meses < 1 ? 'border-red-500 text-red-300' : 'border-purple-500/40'"
                             title="Meses de Arriendo (Base 30 días)"
+                          />
+                        </div>
+                      </template>
+                      <!-- Hora Efectiva (Sin piso mínimo) -->
+                      <template v-else-if="line.unidad === 'Hora Efectiva'">
+                        <div class="flex items-center justify-center gap-1.5 bg-cyan-950/30 p-1 rounded border border-cyan-500/30">
+                          <span class="text-[10px] text-cyan-300 font-mono">Hrs Est.:</span>
+                          <input
+                            type="number"
+                            v-model.number="line.cantidad_horas"
+                            @input="line.cantidad = line.cantidad_horas; line.pisoMinimo = 0"
+                            min="0.5"
+                            step="0.5"
+                            class="w-14 bg-[#0a0f1e] border border-cyan-500/40 rounded px-1 py-1 text-center text-xs text-cyan-200 font-mono"
+                            title="Horas Efectivas Estimadas (Sin piso mínimo)"
                           />
                         </div>
                       </template>
@@ -3161,7 +3180,7 @@
               <span class="text-sm font-normal" :class="esOtValorFijoReports ? 'text-emerald-300' : 'text-amber-300'">HRS</span>
             </div>
             <span class="text-xs font-mono block" :class="esOtValorFijoReports ? 'text-emerald-500/80' : 'text-amber-500/80'">
-              {{ esOtValorFijoReports ? 'Σ Operadas Faena (Suma Alzada OT)' : 'Σ Facturables Acum.' }}
+              {{ esOtValorFijoReports ? 'Σ Operadas Faena (Modalidad Fija)' : 'Σ Facturables Acum.' }}
             </span>
           </div>
 
@@ -3600,11 +3619,32 @@
                   <!-- Horas Facturables -->
                   <td class="py-3.5 px-3.5 text-right font-mono">
                     <span
-                      v-if="String(rep.unidad_cobro || '').toUpperCase().includes('FIJO')"
+                      v-if="['VALOR_FIJO_DIARIO', 'VALOR FIJO DIARIO'].includes(String(rep.unidad_cobro || '').toUpperCase().trim())"
+                      class="inline-block text-xs font-bold px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 whitespace-nowrap"
+                    >
+                      Fijo Diario
+                    </span>
+                    <span
+                      v-else-if="['VALOR_FIJO_MENSUAL', 'VALOR FIJO MENSUAL'].includes(String(rep.unidad_cobro || '').toUpperCase().trim())"
+                      class="inline-block text-xs font-bold px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 whitespace-nowrap"
+                    >
+                      Fijo Mensual
+                    </span>
+                    <span
+                      v-else-if="['VALOR_FIJO', 'VALOR FIJO'].includes(String(rep.unidad_cobro || '').toUpperCase().trim()) || String(rep.unidad_cobro || '').toUpperCase().includes('FIJO')"
                       class="inline-block text-xs font-bold px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 whitespace-nowrap"
                     >
                       Valor Fijo
                     </span>
+                    <div
+                      v-else-if="['HORA_EFECTIVA', 'HORA EFECTIVA'].includes(String(rep.unidad_cobro || '').toUpperCase().trim())"
+                      class="flex flex-col items-end gap-0.5"
+                    >
+                      <span class="text-cyan-300 font-black text-base">{{ rep.horas_facturables }}h</span>
+                      <span class="inline-block text-[10px] font-bold px-1.5 py-0.5 rounded bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 whitespace-nowrap">
+                        Hora Efectiva
+                      </span>
+                    </div>
                     <span v-else class="text-amber-400 font-black text-base">
                       {{ rep.horas_facturables }}h
                     </span>
@@ -5453,18 +5493,23 @@
                         class="bg-[#0a0f1e] border border-white/10 rounded px-2 py-1 text-xs text-white outline-none w-full transition-colors"
                       >
                         <template v-if="line.tipo === 'TRASLADOS'">
-                          <option value="TRASLADO IDA" class="bg-[#0a0f1e] text-white">TRASLADO IDA</option>
-                          <option value="TRASLADO RETORNO" class="bg-[#0a0f1e] text-white">TRASLADO RETORNO</option>
-                          <option value="TRASLADO IDA/VUELTA" class="bg-[#0a0f1e] text-white">TRASLADO IDA/VUELTA</option>
+                          <option value="TRASLADO IDA" class="bg-[#0a0f1e] text-white">Traslado Ida</option>
+                          <option value="TRASLADO RETORNO" class="bg-[#0a0f1e] text-white">Traslado Vuelta</option>
+                          <option value="TRASLADO IDA/VUELTA" class="bg-[#0a0f1e] text-white">Traslado Ida y Vuelta</option>
+                          <option value="Valor Fijo" class="bg-[#0a0f1e] text-white">Valor Fijo</option>
                           <option v-if="line.unidad === 'Traslado'" value="Traslado" class="bg-[#0a0f1e] text-white">Traslado (Estándar)</option>
                         </template>
                         <template v-else>
-                          <option value="Horas Diarias Minimas" class="bg-[#0a0f1e] text-white">Horas Diarias Minimas</option>
+                          <option value="Hora Efectiva" class="bg-[#0a0f1e] text-white">Hora Efectiva (Sin Piso)</option>
+                          <option value="Horas Diarias Minimas" class="bg-[#0a0f1e] text-white">Horas Dia Minimas</option>
                           <option value="Horas Mes Minimas" class="bg-[#0a0f1e] text-white">Horas Mes Minimas</option>
-                          <option value="Valor Fijo Diario" class="bg-[#0a0f1e] text-white">Valor Fijo Diario (Días Corridos)</option>
-                          <option value="Valor Fijo Mensual" class="bg-[#0a0f1e] text-white">Valor Fijo Mensual (Base 30 Días)</option>
-                          <option value="Traslado" class="bg-[#0a0f1e] text-white">Traslado</option>
+                          <option value="Valor Fijo Diario" class="bg-[#0a0f1e] text-white">Valor Fijo Diario</option>
+                          <option value="Valor Fijo Mensual" class="bg-[#0a0f1e] text-white">Valor Fijo Mensual</option>
                           <option value="Valor Fijo" class="bg-[#0a0f1e] text-white">Valor Fijo</option>
+                          <option value="TRASLADO IDA" class="bg-[#0a0f1e] text-white">Traslado Ida</option>
+                          <option value="TRASLADO RETORNO" class="bg-[#0a0f1e] text-white">Traslado Vuelta</option>
+                          <option value="TRASLADO IDA/VUELTA" class="bg-[#0a0f1e] text-white">Traslado Ida y Vuelta</option>
+                          <option v-if="line.unidad === 'Traslado'" value="Traslado" class="bg-[#0a0f1e] text-white">Traslado</option>
                         </template>
                       </select>
                     </td>
@@ -5558,6 +5603,21 @@
                             class="w-14 bg-[#0a0f1e] border rounded px-1 py-1 text-center text-xs text-white font-mono"
                             :class="line.cantidad_meses < 1 ? 'border-red-500 text-red-300' : 'border-purple-500/40'"
                             title="Meses de Arriendo (Base 30 días)"
+                          />
+                        </div>
+                      </template>
+                      <!-- Hora Efectiva (Sin piso mínimo) -->
+                      <template v-else-if="line.unidad === 'Hora Efectiva'">
+                        <div class="flex items-center justify-center gap-1.5 bg-cyan-950/30 p-1 rounded border border-cyan-500/30">
+                          <span class="text-[10px] text-cyan-300 font-mono">Hrs Est.:</span>
+                          <input
+                            type="number"
+                            v-model.number="line.cantidad_horas"
+                            @input="line.cantidad = line.cantidad_horas; line.pisoMinimo = 0"
+                            min="0.5"
+                            step="0.5"
+                            class="w-14 bg-[#0a0f1e] border border-cyan-500/40 rounded px-1 py-1 text-center text-xs text-cyan-200 font-mono"
+                            title="Horas Efectivas Estimadas (Sin piso mínimo)"
                           />
                         </div>
                       </template>
@@ -12073,7 +12133,10 @@ const agregarEquipoPrincipal = () => {
     tipo: '',
     subcategoria: '',
     descripcion: '',
-    unidad: 'Diario',
+    unidad: 'Valor Fijo Diario',
+    cantidad_dias: 1,
+    cantidad_horas: null,
+    pisoMinimo: 0,
     cantidad: 1,
     valorUnitario: 0,
     equipo_asignado_id: '',
@@ -12105,12 +12168,14 @@ const formatResumenCantidadLinea = (line) => {
   }
   if (u.includes('MES')) {
     const meses = Number(line.cantidad_meses ?? line.cantidad ?? 1) || 1;
-    const hrs = Number(line.cantidad_horas ?? line.pisoMinimo ?? 180) || 180;
+    const hRaw = line.cantidad_horas ?? line.pisoMinimo;
+    const hrs = (hRaw !== undefined && hRaw !== null && String(hRaw).trim() !== '' && Number.isFinite(Number(hRaw))) ? Number(hRaw) : 180;
     return `${meses} ${meses === 1 ? 'Mes' : 'Meses'} × ${hrs} hrs/mes (${line.unidad})`;
   }
   if (u.includes('DIA') || u.includes('DÍA') || u.includes('JORNADA')) {
     const dias = Number(line.cantidad_dias ?? line.cantidad ?? 1) || 1;
-    const hrs = Number(line.cantidad_horas ?? line.pisoMinimo ?? 8) || 8;
+    const hRaw = line.cantidad_horas ?? line.pisoMinimo;
+    const hrs = (hRaw !== undefined && hRaw !== null && String(hRaw).trim() !== '' && Number.isFinite(Number(hRaw))) ? Number(hRaw) : 8;
     return `${dias} ${dias === 1 ? 'Día' : 'Días'} × ${hrs} hrs/día (${line.unidad})`;
   }
   return `${line.cantidad || 1} ${line.unidad || ''}`.trim();
@@ -12471,6 +12536,86 @@ const cerrarDetalleAcreditacion = () => {
   modalAcreditacionDetalle.value.visible = false
 }
 
+const validarLineasMatrizSpec129 = (lineasList = []) => {
+  const arr = Array.isArray(lineasList) ? lineasList : [];
+  if (arr.length === 0) return { valido: true };
+
+  const activas = arr.filter(l => l && (l.tipo || l.unidad));
+  const esSoloTrasladoProyecto = activas.length > 0 && activas.every(l => {
+    const t = String(l.tipo || '').toUpperCase().trim();
+    const u = String(l.unidad || '').toUpperCase().trim();
+    return t === 'TRASLADOS' || t.includes('TRASLADO') || t.includes('FLETE') || u.startsWith('TRASLADO');
+  });
+
+  for (let i = 0; i < arr.length; i++) {
+    const l = arr[i];
+    if (!l || (!l.tipo && !l.unidad)) continue;
+    const tipoNorm = String(l.tipo || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().trim();
+    const uRaw = String(l.unidad || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/_/g, ' ').trim();
+    const nombreLinea = l.descripcion || l.subcategoria || l.tipo || `Línea #${i + 1}`;
+
+    const esUnidadHoraria = (
+      uRaw === 'HORA EFECTIVA' ||
+      uRaw === 'HORAS EFECTIVAS' ||
+      uRaw === 'HORAS DIARIAS MINIMAS' ||
+      uRaw === 'HORAS DIA MINIMAS' ||
+      uRaw === 'HRS DIA MIN' ||
+      uRaw === 'HRS DIA' ||
+      uRaw === 'HORAS MES MINIMAS' ||
+      uRaw === 'HORAS MENSUALES MINIMAS' ||
+      uRaw === 'HRS MES MIN' ||
+      uRaw === 'HRS MES' ||
+      uRaw === 'HORA' ||
+      uRaw === 'HORAS'
+    );
+    const esUnidadMensualFija = uRaw === 'VALOR FIJO MENSUAL' || uRaw === 'FIJO MENSUAL' || uRaw === 'MENSUAL';
+
+    if (uRaw.includes('SEMAN')) {
+      return {
+        valido: false,
+        fila: i + 1,
+        mensaje: `⚠️ Fila #${i + 1} (${nombreLinea}): La modalidad "Valor Fijo Semanal" está descartada por la matriz SPEC-129.`
+      };
+    }
+    if (uRaw.includes('POR KM') || uRaw === 'TARIFA KM' || uRaw === 'KM') {
+      return {
+        valido: false,
+        fila: i + 1,
+        mensaje: `⚠️ Fila #${i + 1} (${nombreLinea}): La modalidad "Tarifa por Km" está descartada por la matriz SPEC-129.`
+      };
+    }
+
+    if (esLineaRental(l) && esUnidadHoraria) {
+      return {
+        valido: false,
+        fila: i + 1,
+        mensaje: `⚠️ Bloqueo SPEC-129 — Fila #${i + 1} (${nombreLinea}): En modalidad RENTAL (Sin Operador) está prohibido cobrar con tarifa por hora ("${l.unidad}"). Utilice "Valor Fijo Diario", "Valor Fijo Mensual" o "Valor Fijo".`
+      };
+    }
+
+    const esLineaTraslado = tipoNorm === 'TRASLADOS' || tipoNorm.includes('TRASLADO') || tipoNorm.includes('FLETE') || esSoloTrasladoProyecto;
+    if (esLineaTraslado && (esUnidadHoraria || esUnidadMensualFija)) {
+      return {
+        valido: false,
+        fila: i + 1,
+        mensaje: `⚠️ Bloqueo SPEC-129 — Fila #${i + 1} (${nombreLinea}): En modalidad Solo Traslado / Flete está prohibido cobrar por hora o mensual ("${l.unidad}"). Utilice "Traslado Ida", "Traslado Vuelta", "Traslado Ida y Vuelta" o "Valor Fijo".`
+      };
+    }
+
+    const esPersonal = isPersonalLine(l);
+    const esAccesorioOtros = tipoNorm === 'ACCESORIOS' || tipoNorm === 'OTROS' || Boolean(l.id_linea_servicio_padre);
+    const esRaizIzaje = !esLineaRental(l) && !esLineaTraslado && !esPersonal && !esAccesorioOtros;
+    if (esRaizIzaje && esUnidadMensualFija) {
+      return {
+        valido: false,
+        fila: i + 1,
+        mensaje: `⚠️ Bloqueo SPEC-129 — Fila #${i + 1} (${nombreLinea}): En servicio raíz de Izaje con operador, "Valor Fijo Mensual" está descartado (SPEC-129 1.6). Utilice "Horas Mes Minimas".`
+      };
+    }
+  }
+  return { valido: true };
+};
+
 const validarDatosPreventaParaCotizar = () => {
   // 1. Cliente Mandante
   if (!opportunity.value.rut_cliente) {
@@ -12568,6 +12713,13 @@ const validarDatosPreventaParaCotizar = () => {
       activeTab.value = 'servicios'
       return false
     }
+  }
+
+  const checkSpec129 = validarLineasMatrizSpec129(lines.value)
+  if (!checkSpec129.valido) {
+    alert(checkSpec129.mensaje)
+    activeTab.value = 'servicios'
+    return false
   }
 
   // 8. REQ-1103: Condición del Servicio y Responsabilidad de Pensiones obligatorias (Sin Prellenado ni "No Aplica")
@@ -14891,73 +15043,85 @@ const infoEmisorContrato = computed(() => {
 
 const calcularSubtotalLinea = (line) => {
   if (!line) return 0
-  const val = Number(line.valor_unitario !== undefined ? line.valor_unitario : line.valorUnitario) || 0
+  const valRaw = line.valor_unitario !== undefined ? line.valor_unitario : line.valorUnitario
+  const val = Number(valRaw ?? 0) || 0
   const unidad = String(line.unidad || '').toUpperCase().trim()
   const tipo = String(line.tipo || '').toUpperCase().trim()
   if (unidad === 'VALOR FIJO DIARIO' || unidad === 'DIARIO') {
-    const dias = Number(line.cantidad_dias !== undefined && line.cantidad_dias !== null ? line.cantidad_dias : line.cantidad) || 1
+    const diasRaw = line.cantidad_dias ?? line.cantidad
+    const dias = (diasRaw !== undefined && diasRaw !== null && String(diasRaw).trim() !== '') ? Number(diasRaw) : 1
     return dias * val
   }
   if (unidad === 'VALOR FIJO MENSUAL' || unidad === 'MENSUAL') {
-    const meses = Number(line.cantidad_meses !== undefined && line.cantidad_meses !== null ? line.cantidad_meses : line.cantidad) || 1
+    const mesesRaw = line.cantidad_meses ?? line.cantidad
+    const meses = (mesesRaw !== undefined && mesesRaw !== null && String(mesesRaw).trim() !== '') ? Number(mesesRaw) : 1
     return meses * val
   }
   if (unidad === 'VALOR FIJO' || unidad.includes('ALZADA') || tipo.includes('FIJO') || tipo === 'TRASLADOS' || unidad.startsWith('TRASLADO')) {
     return val
   }
-  if (line.unidad === 'Horas Diarias Minimas') {
-    const dias = Number(line.cantidad_dias !== undefined ? line.cantidad_dias : line.cantidad) || 1
-    const horas = Number(line.cantidad_horas !== undefined ? line.cantidad_horas : line.pisoMinimo) || 8
+  if (line.unidad === 'Horas Diarias Minimas' || line.unidad === 'Horas Dia Minimas') {
+    const diasRaw = line.cantidad_dias ?? line.cantidad
+    const dias = (diasRaw !== undefined && diasRaw !== null && String(diasRaw).trim() !== '') ? Number(diasRaw) : 1
+    const hrsRaw = line.cantidad_horas ?? line.pisoMinimo
+    const horas = (hrsRaw !== undefined && hrsRaw !== null && String(hrsRaw).trim() !== '') ? Number(hrsRaw) : 8
     return dias * horas * val
   }
   if (line.unidad === 'Horas Mes Minimas' || line.unidad === 'Horas Mensuales Minimas') {
-    const meses = Number(line.cantidad_meses !== undefined ? line.cantidad_meses : line.cantidad) || 1
-    const horas = Number(line.cantidad_horas !== undefined ? line.cantidad_horas : line.pisoMinimo) || 180
+    const mesesRaw = line.cantidad_meses ?? line.cantidad
+    const meses = (mesesRaw !== undefined && mesesRaw !== null && String(mesesRaw).trim() !== '') ? Number(mesesRaw) : 1
+    const hrsRaw = line.cantidad_horas ?? line.pisoMinimo
+    const horas = (hrsRaw !== undefined && hrsRaw !== null && String(hrsRaw).trim() !== '') ? Number(hrsRaw) : 180
     return meses * horas * val
   }
   if (unidad === 'HORA EFECTIVA' || unidad === 'HORAS EFECTIVAS') {
-    const horas = Number(line.cantidad_horas !== undefined && line.cantidad_horas !== null ? line.cantidad_horas : line.cantidad) || 1
+    const hrsRaw = line.cantidad_horas ?? line.cantidad
+    const horas = (hrsRaw !== undefined && hrsRaw !== null && String(hrsRaw).trim() !== '') ? Number(hrsRaw) : 1
     return horas * val
   }
-  const cant = Number(line.cantidad) || 1
+  const cant = (line.cantidad !== undefined && line.cantidad !== null && String(line.cantidad).trim() !== '') ? Number(line.cantidad) : 1
   return cant * val
 }
 
 const onUnidadChange = (line) => {
   if (!line) return
+  const uUp = String(line.unidad || '').toUpperCase().trim()
   if (line.unidad === 'Valor Fijo Diario' || line.unidad === 'Diario') {
+    line.unidad = 'Valor Fijo Diario'
     if (!line.cantidad_dias || line.cantidad_dias < 1) line.cantidad_dias = Number(line.cantidad) || 1
     line.cantidad = line.cantidad_dias
     line.cantidad_meses = null
     line.cantidad_horas = null
     line.pisoMinimo = 0
   } else if (line.unidad === 'Valor Fijo Mensual' || line.unidad === 'Mensual') {
+    line.unidad = 'Valor Fijo Mensual'
     if (!line.cantidad_meses || line.cantidad_meses < 1) line.cantidad_meses = Number(line.cantidad) || 1
     line.cantidad = line.cantidad_meses
     line.cantidad_dias = null
     line.cantidad_horas = null
     line.pisoMinimo = 0
-  } else if (line.unidad === 'Valor Fijo' || line.tipo === 'TRASLADOS' || String(line.unidad || '').startsWith('TRASLADO')) {
+  } else if (line.unidad === 'Valor Fijo' || line.tipo === 'TRASLADOS' || uUp.startsWith('TRASLADO')) {
     line.cantidad = 1
     line.cantidad_dias = null
     line.cantidad_meses = null
     line.cantidad_horas = null
     line.pisoMinimo = 0
   } else if (line.unidad === 'Hora Efectiva') {
-    if (!line.cantidad_horas || line.cantidad_horas < 1) line.cantidad_horas = Number(line.cantidad) || 1
+    if (!line.cantidad_horas || line.cantidad_horas <= 0) line.cantidad_horas = Number(line.cantidad) || 1
     line.cantidad = line.cantidad_horas
     line.cantidad_dias = null
     line.cantidad_meses = null
     line.pisoMinimo = 0
-  } else if (line.unidad === 'Horas Diarias Minimas') {
+  } else if (line.unidad === 'Horas Diarias Minimas' || line.unidad === 'Horas Dia Minimas') {
+    line.unidad = 'Horas Diarias Minimas'
     if (!line.cantidad_dias || line.cantidad_dias < 1) line.cantidad_dias = 1
-    if (!line.cantidad_horas || line.cantidad_horas < 1) line.cantidad_horas = 8
+    if (line.cantidad_horas === undefined || line.cantidad_horas === null || line.cantidad_horas < 1) line.cantidad_horas = 8
     line.cantidad = line.cantidad_dias
     line.pisoMinimo = line.cantidad_horas
   } else if (line.unidad === 'Horas Mes Minimas' || line.unidad === 'Horas Mensuales Minimas') {
     line.unidad = 'Horas Mes Minimas'
     if (!line.cantidad_meses || line.cantidad_meses < 1) line.cantidad_meses = 1
-    if (!line.cantidad_horas || line.cantidad_horas < 2) line.cantidad_horas = 180
+    if (line.cantidad_horas === undefined || line.cantidad_horas === null || line.cantidad_horas < 2) line.cantidad_horas = 180
     line.cantidad = line.cantidad_meses
     line.pisoMinimo = line.cantidad_horas
   } else {
@@ -15418,7 +15582,7 @@ watch(() => opportunity.value.requiere_prevencionista, (newVal) => {
       lines.value.push({ 
         _uid: generarUidLineaComercial(),
         tipo: 'PERSONAL CERTIFICADO', subcategoria: 'PREVENCIONISTA', descripcion: 'Servicio de Prevencionista Certificado', 
-        cantidad: 1, unidad: 'Diario', valorUnitario: 0 
+        cantidad: 1, cantidad_dias: 1, unidad: 'Valor Fijo Diario', pisoMinimo: 0, valorUnitario: 0 
       })
     }
   } else {
@@ -15708,7 +15872,12 @@ const cargarDatosCotizacion = async () => {
                 valor_unitario: valUnitNorm
               }
 
-              if (uNorm === 'VALOR FIJO DIARIO' || uNorm.includes('FIJO DIARIO') || uNorm.includes('DIAS CORRIDOS')) {
+              const pisoRawHyd = cleanL.cantidad_horas ?? cleanL.pisoMinimo ?? cleanL.piso_minimo ?? cleanL.horas_minimas
+              const pisoNumHyd = (pisoRawHyd !== undefined && pisoRawHyd !== null && String(pisoRawHyd).trim() !== '' && Number.isFinite(Number(pisoRawHyd)))
+                ? Number(pisoRawHyd)
+                : null
+
+              if (uNorm === 'VALOR FIJO DIARIO' || uNorm === 'VALOR_FIJO_DIARIO' || uNorm.includes('FIJO DIARIO') || uNorm.includes('DIAS CORRIDOS') || uNorm === 'DIARIO' || uNorm === 'POR DIA' || uNorm === 'JORNADA' || uNorm === 'TURNO') {
                 const dias = Math.max(1, Number(cleanL.cantidad_dias ?? cleanL.cantidad) || 1)
                 return {
                   ...baseFields,
@@ -15719,7 +15888,7 @@ const cargarDatosCotizacion = async () => {
                   cantidad: dias,
                   pisoMinimo: 0
                 }
-              } else if (uNorm === 'VALOR FIJO MENSUAL' || uNorm.includes('FIJO MENSUAL') || uNorm.includes('BASE 30')) {
+              } else if (uNorm === 'VALOR FIJO MENSUAL' || uNorm === 'VALOR_FIJO_MENSUAL' || uNorm.includes('FIJO MENSUAL') || uNorm.includes('BASE 30') || uNorm === 'MENSUAL') {
                 const meses = Math.max(1, Number(cleanL.cantidad_meses ?? cleanL.cantidad) || 1)
                 return {
                   ...baseFields,
@@ -15730,8 +15899,8 @@ const cargarDatosCotizacion = async () => {
                   cantidad: meses,
                   pisoMinimo: 0
                 }
-              } else if (uNorm === 'HORA EFECTIVA' || uNorm === 'HORAS EFECTIVAS') {
-                const horas = Math.max(1, Number(cleanL.cantidad_horas ?? cleanL.cantidad) || 1)
+              } else if (uNorm === 'HORA EFECTIVA' || uNorm === 'HORAS EFECTIVAS' || uNorm === 'HORA_EFECTIVA' || ((uNorm === 'HORA' || uNorm === 'HORAS' || uNorm === 'HR' || uNorm === 'HRS') && pisoNumHyd === 0)) {
+                const horas = Math.max(0.5, Number(cleanL.cantidad_horas ?? cleanL.cantidad) || 1)
                 return {
                   ...baseFields,
                   unidad: 'Hora Efectiva',
@@ -15741,9 +15910,9 @@ const cargarDatosCotizacion = async () => {
                   cantidad: horas,
                   pisoMinimo: 0
                 }
-              } else if (mappedUnidad === 'Horas' || mappedUnidad === 'Diario' || mappedUnidad === 'Jornada' || mappedUnidad === 'Horas Diarias Minimas' || uNorm === 'HORAS DIARIAS MINIMAS') {
-                const dias = Number(cleanL.cantidad_dias || cleanL.cantidad) || 1
-                const horas = Number(cleanL.cantidad_horas || cleanL.pisoMinimo) || 8
+              } else if (mappedUnidad === 'Horas' || mappedUnidad === 'Hora' || mappedUnidad === 'Hrs' || mappedUnidad === 'Horas Diarias Minimas' || mappedUnidad === 'Horas Dia Minimas' || uNorm === 'HORAS DIARIAS MINIMAS' || uNorm === 'HORAS DIA MINIMAS' || uNorm === 'HRS_DIA_MIN' || uNorm === 'HRS_DIA') {
+                const dias = Number(cleanL.cantidad_dias ?? cleanL.cantidad) || 1
+                const horas = (pisoNumHyd !== null && pisoNumHyd >= 0) ? pisoNumHyd : 8
                 return {
                   ...baseFields,
                   unidad: 'Horas Diarias Minimas',
@@ -15752,9 +15921,9 @@ const cargarDatosCotizacion = async () => {
                   cantidad: dias,
                   pisoMinimo: horas
                 }
-              } else if (mappedUnidad === 'Mensual' || mappedUnidad === 'Horas Mensuales Minimas' || mappedUnidad === 'Horas Mes Minimas' || uNorm === 'HORAS MES MINIMAS') {
-                const meses = Number(cleanL.cantidad_meses || cleanL.cantidad) || 1
-                const horas = Number(cleanL.cantidad_horas || cleanL.pisoMinimo) || 180
+              } else if (mappedUnidad === 'Horas Mensuales Minimas' || mappedUnidad === 'Horas Mes Minimas' || uNorm === 'HORAS MES MINIMAS' || uNorm === 'HRS_MES_MIN' || uNorm === 'HRS_MES') {
+                const meses = Number(cleanL.cantidad_meses ?? cleanL.cantidad) || 1
+                const horas = (pisoNumHyd !== null && pisoNumHyd >= 0) ? pisoNumHyd : 180
                 return {
                   ...baseFields,
                   unidad: 'Horas Mes Minimas',
@@ -16311,7 +16480,8 @@ const cargarDatosCotizacion = async () => {
                     tipo: eqRel.tipo_equipo || 'GRUAS TELESCOPICAS',
                     subcategoria: eqRel.modelo || 'Grúa Principal',
                     descripcion: eqRel.rol_equipo || `${eqRel.tipo_equipo || 'Grúa'} ${eqRel.modelo || ''}`.trim(),
-                    unidad: 'Diario',
+                    unidad: 'Valor Fijo Diario',
+                    pisoMinimo: 0,
                     cantidad: 1,
                     valorUnitario: 0,
                     equipo_asignado_id: idEq,
@@ -16856,6 +17026,14 @@ const guardarEnPreventa = async () => {
     }
   }
 
+  // SPEC-129 / REQ-1258: Bloquear guardado si alguna línea viola la matriz de modalidades
+  const checkSpec129Save = validarLineasMatrizSpec129(lines.value)
+  if (!checkSpec129Save.valido) {
+    alert(checkSpec129Save.mensaje)
+    activeTab.value = 'servicios'
+    return
+  }
+
   if (opportunity.value.contacto_nombre && !opportunity.value.contacto_obj) {
     try {
       await autoGuardarContactoManual()
@@ -16964,6 +17142,11 @@ const generarRequerimiento = async () => {
 }
 
 const aprobarYGenerarOT = async () => {
+  const checkSpec129Op = validarLineasMatrizSpec129(lines.value)
+  if (!checkSpec129Op.valido) {
+    alert(checkSpec129Op.mensaje)
+    return
+  }
   if (!['URBANO', 'RURAL'].includes(operacionesAssignment.value.regimen_operacional)) {
     alert('⚠️ Respuesta Obligatoria de Operaciones: Debe seleccionar explícitamente la Política Operacional (🏙️ Política Urbana o 🌲 Política Rural) antes de autorizar el requerimiento.')
     return
@@ -18058,7 +18241,12 @@ const resumenCorteSeleccionado = computed(() => {
   const ids = reportesSeleccionadosParaEdp.value
   const list = (reportsProyecto.value || []).filter(r => ids.includes(r.id_reporte_avance))
   const cantidadDias = list.length
-  const totalHoras = list.reduce((sum, r) => sum + (Number(r.horas_facturables) || Number(r.horas_operadas) || 0), 0)
+  const totalHoras = list.reduce((sum, r) => {
+    const hrsFact = (r.horas_facturables !== null && r.horas_facturables !== undefined && String(r.horas_facturables).trim() !== '' && Number.isFinite(Number(r.horas_facturables)))
+      ? Number(r.horas_facturables)
+      : Number(r.horas_operadas ?? 0)
+    return sum + hrsFact
+  }, 0)
   
   let fechaInicio = '---'
   let fechaFin = '---'

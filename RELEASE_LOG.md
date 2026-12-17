@@ -2,6 +2,26 @@
 
 Este archivo contiene el historial detallado de versiones y mejoras liberadas en los ambientes del Ecosistema GSP (Web, PWA y Backend).
 
+## [Portal Web GSP y Backend API] - Versión 2.0.50 (Frontend) / `2.0.52` (Backend) (DEV) - Inmutabilidad Atómica de PDFs y Detalle de Estados de Pago (EDP) Firmados con FES (`SPEC-038 §19 INV-EDP-28`)
+- **Ambiente:** `dev` (SOLO DEV — rama `dev`)
+- **Fecha:** 2026-12-17
+- **Ruta de Despliegue:** `/var/www/html/lg-gsp-dev`, `/home/nodeadmin/proyectos/lean-services-gsp` (PM2 ID 10) y esquema PostgreSQL `sch_leangsp`
+- **Requerimiento Backlog:** `REQ-1259` — Congelamiento atómico de líneas (`tedp_estado_pago_detalle`), snapshot (`snapshot_conciliacion_json` sin Base64) y PDF oficial sellado en `LG-Storage` (`id_doc_pdf_edp`) al firmar Hito 1 FES; lectura inmutable post-firma; regeneración sellada en Hito 2 FES / DTE / reversa contable; y bloqueo estricto de mutaciones post-Hito 1.
+- **Especificación Técnica:**
+  - **[Spec Maestra (`.agents/specs/38_liquidacion_edp_y_facturacion_spec.md` `v3.11.0`, `§19 / INV-EDP-28`)]**: Alineación de `INV-EDP-02.2`, `§2.2`, `§5` y contrato E2E de 5 eslabones.
+  - **[Backend (`estadoPagoController.js`, `motorValorizacionService.js`, `itsController.js`)]**: `congelarYSellarHito1` + `guardarPdfEdpEnStorage` (`LG-Storage` `modulo = 'reportes'`, `tfmg_file` `EDP_OFICIAL`); `servirPdfInmutableDesdeStorage` y `reconstruirEdpDataDesdeCongelado` en `generarPdfEdp` (con lazy seal histórico sin invocar `crm_v1`); bloqueo `409 EDP_FIRMADO_INMUTABLE` en mutadores y re-firma Hito 1; regeneración sellada en Hito 2, DTE post-Hito 2 y `QUITAR_APROBACION_CONTA`; limpieza de `snapshot_conciliacion_json` en `DEVOLVER` / `A_BORRADOR` / `reversarITS`; y lectura congelada en `calcularLiquidacionProyecto`.
+  - **[Frontend (`ModalCaratulaEDP.vue`, `Documentos.vue`)]**: Bloqueo visual de edición de líneas, fechas, observaciones, `config-dossier`, `excluirAnexosDossier` y re-firma Hito 1 cuando `edpVisadoHito1 === true`, y vinculación de `id_doc_pdf_edp` en Biblioteca Documental.
+
+## [Portal Web GSP, PWA y Backend API] - Versión `2.0.49` (Frontend) / `2.0.16` (PWA) / `2.0.51` (Backend) (DEV) - Remediación Arquitectónica SSOT E2E de Modalidades de Cobro, Fallbacks `||` sobre `0`, Clasificador Comercial y Cuadratura ITS/EDP/BI (`SPEC-016`, `SPEC-038`, `SPEC-046`, `SPEC-088`, `SPEC-105`)
+- **Ambiente:** `dev` (SOLO DEV — rama `dev`)
+- **Fecha:** 2026-12-17
+- **Ruta de Despliegue:** `/var/www/html/lg-gsp-dev`, `/home/nodeadmin/proyectos/lean-services-gsp` (PM2 ID 10) y esquema PostgreSQL `sch_leangsp`
+- **Requerimiento Backlog:** `REQ-1258` — Remediación SSOT E2E de clasificación comercial (`VALOR_FIJO`, `VALOR_FIJO_DIARIO`, `VALOR_FIJO_MENSUAL`, `HORA_EFECTIVA`, `HRS_DIA_MIN`, `HRS_MES_MIN`, `TRASLADO_*`), erradicación de fallbacks `||` sobre `0`, eliminación de `/ 2` en `Solo Traslado` y `/ 9` en Contabilidad, contrato canónico `resumen_operativo_edp` y cuadratura Web = BD = PDF.
+- **Especificación Técnica:**
+  - **[Specs Maestras (`.agents/specs/16`, `38`, `46`, `88`, `105`)]**: Consolidación de taxonomía cerrada de 10 códigos `unidadCanon` (`<= 20` chars), contrato `resumen_operativo_edp`, regla Hoja 2 de horas firmadas en modalidades no horarias y resguardo `CHECK` en `tits_jornada_detalle`.
+  - **[Backend (`lineaCobroUnico.js`, `clasificadorLineasComercialesService.js`, `motorValorizacionService.js`, `reportDiarioController.js`, `reportDiarioPdfService.js`, `proyectoModel.js`, `controlVivoController.js`, `estadoPagoController.js`, `edpPdfService.js`, `itsController.js`, `itsPdfService.js`, `dashboardEjecutivoController.js`)]**: Clasificación SSOT sin colapsar `Valor Fijo Diario` / `Mensual` / `Hora Efectiva`; preservación de `0` con `parseNumStrict`/`??`; `_despacharCopiaMandante` actualizado; `getResumenEDP` y `generarPdfEdp` emitiendo `resumen_operativo_edp`; `itsController` con resguardo `CHECK` vía `jornadas_meta` y `100%` en `Solo Traslado`; Contabilidad sin `valUnit / 9` manteniendo intacto RRHH (`horas_faena_pagar ?? horas_operadas`); y Dashboard BI alineado.
+  - **[Frontend & PWA (`ModalVisorReport.vue`, `ReportDiarioIzaje.vue`, `viajeOfflineSync.js`, `ModalCaratulaEDP.vue`, `ModalITS.vue`, `GestorOportunidades.vue`, `Torre.vue`)]**: Habilitación de `Hora Efectiva`, retiro de `'Diario'` ambiguo, candado preventivo `SPEC-129`, simetría borrador vs guardado en ITS, consumo de `resumen_operativo_edp` en Carátula Web y preservación de `0` en sincronización offline y validación PMO.
+
 ## [Portal Web GSP y Backend API] - Versión 2.0.48 (Frontend) / `2.0.50` (Backend) (DEV) - Fix Pre-Producción: Sesión JWT/Blob en Dashboard BI, Nombres de Operadores en Regularización Manual y Selector de Flota en Visor Report (`SPEC-138 §5`, `SPEC-088 §6.14`)
 - **Ambiente:** `dev` (SOLO DEV — rama `dev`)
 - **Fecha:** 2026-12-14

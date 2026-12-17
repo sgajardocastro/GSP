@@ -10,6 +10,14 @@ const {
   resolverPrincipalYModalidadOT,
   registrarShadowDiff
 } = require('../services/clasificadorLineasComercialesService');
+const {
+  UNIDADES_CANON,
+  UNIDADES_NO_HORARIAS_CANON,
+  parseNumStrict,
+  normalizarUnidadCanon,
+  resolverReglaComercialProyecto,
+  calcularHorasJornada
+} = require('../services/motorValorizacionService');
 
 // --- UTILIDADES DE TIEMPO (Zona Horaria America/Santiago UTC-3) ---
 function getChileTime() {
@@ -2466,13 +2474,29 @@ const controlVivoController = {
           [id_proyecto]
         ).catch(() => ({ rows: [] }));
         const equiposRelCv = eqRelCvRes.rows || [];
-        // REQ-1100: Resolver piso mínimo contractual desde la cotización enviada vigente o estructura operativa vigente
-        const resolverPisoMinimoContractual = (targetEqId) => {
+        // REQ-1100 / REQ-1258: Resolver regla comercial y piso mínimo contractual desde motor SSOT
+        const resolverReglaCobroCV = (targetEqId) => {
           const modoCls = getModoClasificador();
-          const ssotRes = resolverPrincipalYModalidadOT(jsonField, targetEqId, equiposRelCv);
+          const regla = resolverReglaComercialProyecto({ json_field: jsonField }, targetEqId, equiposRelCv);
           if (modoCls === 'ACTIVE') {
-            return ssotRes.horasMinimas;
+            const cod = regla.unidadCobro;
+            let unidadReport = 'HRS_DIA';
+            if (regla.esSoloTraslado || [UNIDADES_CANON.TRASLADO_IDA, UNIDADES_CANON.TRASLADO_VUELTA, UNIDADES_CANON.TRASLADO_IDA_VUELTA].includes(cod)) {
+              unidadReport = 'SOLO_TRASLADO';
+            } else if (cod === UNIDADES_CANON.HRS_MES_MIN) {
+              unidadReport = 'HRS_MES';
+            } else if (cod === UNIDADES_CANON.HORA_EFECTIVA) {
+              unidadReport = 'HORA_EFECTIVA';
+            } else if (cod === UNIDADES_CANON.VALOR_FIJO || cod === UNIDADES_CANON.VALOR_FIJO_DIARIO || cod === UNIDADES_CANON.VALOR_FIJO_MENSUAL) {
+              unidadReport = cod;
+            }
+            return {
+              pisoMinimo: unidadReport === 'HRS_DIA' ? Math.max(0, parseNumStrict(regla.pisoHorasDia) ?? 0) : 0,
+              unidadCobro: unidadReport,
+              esNoHoraria: Boolean(regla.esNoHoraria)
+            };
           }
+
           const crmObj = jsonField.crm_v1 || {};
           const cots = Array.isArray(crmObj.cotizaciones_historicas) ? crmObj.cotizaciones_historicas : [];
           const enviadas = cots
@@ -2487,30 +2511,28 @@ const controlVivoController = {
 
           const eqNum = Number(targetEqId || 0);
           let match = eqNum > 0
-            ? lineasVigentes.find(l => (Number(l?.equipo_asignado_id || 0) === eqNum || Number(l?.id_equipo || 0) === eqNum) && (Number(l?.pisoMinimo || l?.cantidad_horas || 0) > 0 || String(l?.unidad || '').toUpperCase().includes('MES')))
+            ? lineasVigentes.find(l => (Number(l?.equipo_asignado_id || 0) === eqNum || Number(l?.id_equipo || 0) === eqNum))
             : null;
           if (!match) {
             match = lineasVigentes.find(l => {
               const t = String(l?.tipo || '').toUpperCase();
-              return (t.includes('GRUA') || t.includes('GRÚA') || t.includes('CAMION') || t.includes('CAMIÓN') || t.includes('MAQUINARIA')) &&
-                     (Number(l?.pisoMinimo || l?.cantidad_horas || 0) > 0 || String(l?.unidad || '').toUpperCase().includes('MES'));
+              return (t.includes('GRUA') || t.includes('GRÚA') || t.includes('CAMION') || t.includes('CAMIÓN') || t.includes('MAQUINARIA'));
             });
           }
-          if (!match) {
-            match = lineasVigentes.find(l => Number(l?.pisoMinimo || l?.cantidad_horas || 0) > 0 || String(l?.unidad || '').toUpperCase().includes('MES'));
+          if (!match) match = lineasVigentes[0] || null;
+
+          const codMatch = match ? normalizarUnidadCanon(match.unidad || match.unidad_cobro || '', match) : UNIDADES_CANON.HRS_DIA_MIN;
+          if (UNIDADES_NO_HORARIAS_CANON.includes(codMatch)) {
+            return { pisoMinimo: 0.0, unidadCobro: codMatch, esNoHoraria: true };
           }
-
-          const esUnidadMensual = match
-            ? String(match?.unidad || '').toUpperCase().includes('MES')
-            : lineasVigentes.some(l => String(l?.unidad || '').toUpperCase().includes('MES'));
-
-          // REQ-1125 / SPEC-115: Servicios mensuales no aplican piso mínimo diario de horas (acumulan horas reales al mes)
-          if (esUnidadMensual) {
-            return 0.0;
+          if (codMatch === UNIDADES_CANON.HRS_MES_MIN) {
+            return { pisoMinimo: 0.0, unidadCobro: 'HRS_MES', esNoHoraria: false };
           }
-
-          const val = Number(match?.pisoMinimo || match?.cantidad_horas || 0);
-          return (val > 0 && val <= 24) ? val : 8.0;
+          if (codMatch === UNIDADES_CANON.HORA_EFECTIVA) {
+            return { pisoMinimo: 0.0, unidadCobro: 'HORA_EFECTIVA', esNoHoraria: false };
+          }
+          const val = parseNumStrict(match?.pisoMinimo ?? match?.horas_minimas ?? match?.cantidad_horas);
+          return { pisoMinimo: (val !== null && val >= 0 && val <= 24) ? val : 8.0, unidadCobro: 'HRS_DIA', esNoHoraria: false };
         };
 
         // UPSERT determinista en tedp_reporte_avance estrictamente por fecha_reporte = fechaOperativa
@@ -2528,7 +2550,8 @@ const controlVivoController = {
         if (rExist.rows.length > 0) {
           const row = rExist.rows[0];
           const finalOpId = await resolverOperadorAsignado(row.id_equipo || eqIdNum);
-          const pisoMinimo = resolverPisoMinimoContractual(row.id_equipo || eqIdNum);
+          const reglaCv = resolverReglaCobroCV(row.id_equipo || eqIdNum);
+          const pisoMinimo = reglaCv.pisoMinimo;
           let newInicio = clave_actividad === 'REPORT_INICIO'
             ? tsHito
             : (row.fecha_inicio_servicio ? `${fechaOperativa} ${getHoraStrFromDate(row.fecha_inicio_servicio) || '08:00'}:00` : `${fechaOperativa} 08:00:00`);
@@ -2542,7 +2565,7 @@ const controlVivoController = {
           }
 
           let horasOperadas = 0;
-          let horasFacturables = pisoMinimo;
+          let horasFacturables = reglaCv.esNoHoraria ? 0 : pisoMinimo;
           let horasSobretiempo = 0;
           let estadoJornada = newTermino ? 'CONCLUIDO' : 'JORNADA_EN_CURSO';
           let estadoReporte = row.estado_reporte || 'JORNADA_EN_CURSO';
@@ -2550,12 +2573,16 @@ const controlVivoController = {
           if (newInicio && newTermino) {
             const diffMin = Math.max(0, (new Date(newTermino) - new Date(newInicio)) / (1000 * 60));
             // RESOLUCIÓN DE FONDO (CERO PARCHES): Respetar estrictamente 0 colación si fue definido así
-            const colacMin = (row.horas_colacion !== null && row.horas_colacion !== undefined && !isNaN(parseFloat(row.horas_colacion)))
-              ? Math.max(0, parseFloat(row.horas_colacion) * 60)
-              : 0;
+            const colacParsed = parseNumStrict(row.horas_colacion);
+            const colacMin = colacParsed !== null ? Math.max(0, colacParsed * 60) : 0;
             horasOperadas = Math.max(0, parseFloat(((diffMin - colacMin) / 60).toFixed(2)));
-            horasFacturables = pisoMinimo > 0 ? Math.max(horasOperadas, pisoMinimo) : horasOperadas;
-            horasSobretiempo = pisoMinimo > 0 ? Math.max(0, parseFloat((horasOperadas - pisoMinimo).toFixed(2))) : 0;
+            const calcCv = calcularHorasJornada({
+              totalComputable: horasOperadas,
+              pisoHorasDia: pisoMinimo,
+              unidadCobro: reglaCv.unidadCobro
+            });
+            horasFacturables = calcCv.horasFacturables;
+            horasSobretiempo = calcCv.horasSobretiempo;
             estadoJornada = 'CONCLUIDO';
             if (estadoReporte === 'JORNADA_EN_CURSO') {
               estadoReporte = 'REGULARIZADO_MANUAL';
@@ -2595,7 +2622,8 @@ const controlVivoController = {
                estado_jornada = $8,
                estado_reporte = $9,
                ajustes_analista = $10,
-               horas_minimas = $11
+               horas_minimas = $11,
+               unidad_cobro = $13
              WHERE id_reporte_avance = $12`,
             [
               diaCorr,
@@ -2609,7 +2637,8 @@ const controlVivoController = {
               estadoReporte,
               JSON.stringify(nuevosAjustes),
               pisoMinimo,
-              row.id_reporte_avance
+              row.id_reporte_avance,
+              reglaCv.unidadCobro
             ]
           ).catch(errUp => console.warn('[Override Hito] Error actualizando reporte existente:', errUp.message));
         } else {
@@ -2621,7 +2650,8 @@ const controlVivoController = {
           }
 
           const finalOpId = await resolverOperadorAsignado(finalEqId);
-          const pisoMinimo = resolverPisoMinimoContractual(finalEqId);
+          const reglaCv = resolverReglaCobroCV(finalEqId);
+          const pisoMinimo = reglaCv.pisoMinimo;
 
           const ovrIniPrevio = jsonField.control_vivo_overrides?.[fechaOperativa]?.[eqIdKey]?.['REPORT_INICIO']?.hora_real;
           let newInicio = clave_actividad === 'REPORT_INICIO'
@@ -2630,7 +2660,7 @@ const controlVivoController = {
           let newTermino = clave_actividad === 'REPORT_TERMINO' ? tsHito : null;
 
           let horasOperadas = 0;
-          let horasFacturables = pisoMinimo;
+          let horasFacturables = reglaCv.esNoHoraria ? 0 : pisoMinimo;
           let horasSobretiempo = 0;
           // REQ-1099: Si solo se ingresó REPORT_INICIO, mantener la jornada EN CURSO (nunca cerrarla automáticamente)
           let estadoJornada = newTermino ? 'CONCLUIDO' : 'JORNADA_EN_CURSO';
@@ -2640,8 +2670,13 @@ const controlVivoController = {
             const diffMin = Math.max(0, (new Date(newTermino) - new Date(newInicio)) / (1000 * 60));
             // RESOLUCIÓN DE FONDO (CERO PARCHES): No restar 60 min arbitrarios en regularización manual
             horasOperadas = Math.max(0, parseFloat((diffMin / 60).toFixed(2)));
-            horasFacturables = pisoMinimo > 0 ? Math.max(horasOperadas, pisoMinimo) : horasOperadas;
-            horasSobretiempo = pisoMinimo > 0 ? Math.max(0, parseFloat((horasOperadas - pisoMinimo).toFixed(2))) : 0;
+            const calcCv = calcularHorasJornada({
+              totalComputable: horasOperadas,
+              pisoHorasDia: pisoMinimo,
+              unidadCobro: reglaCv.unidadCobro
+            });
+            horasFacturables = calcCv.horasFacturables;
+            horasSobretiempo = calcCv.horasSobretiempo;
           }
 
           const docsFecha = Array.isArray(jsonField.documentos_por_dia?.[fechaOperativa]) ? jsonField.documentos_por_dia[fechaOperativa] : [];
@@ -2690,7 +2725,7 @@ const controlVivoController = {
               finalOpId,
               diaCorr,
               fechaOperativa,
-              pisoMinimo === 0 ? 'HRS_MES' : 'HRS_DIA',
+              reglaCv.unidadCobro,
               newInicio,
               newTermino,
               horasOperadas,

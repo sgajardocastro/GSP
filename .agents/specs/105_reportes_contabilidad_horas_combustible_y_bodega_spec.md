@@ -374,3 +374,25 @@ Al solicitar la eliminación de un anexo de contrato:
    - **Tabla `2. Horas Operadores`:** Muestra el **Ejecutivo Comercial** (`d.vendedor_nombre`) en el detalle de cada jornada/tramo para trazabilidad rápida entre operación y gestión comercial (ej. seguimiento de OC pendiente).
 4. **Eslabón 5 — Salida Excel (`.xlsx`):**
    - `GSP_Contabilidad_Procesos_*.xlsx` incluye la columna **`Ejecutivo Comercial`** (`p.vendedor_nombre || 'Sin Asignar'`) respetando el filtro de ejecutivo y rango temporal activo.
+
+---
+
+## 11. Remediación SSOT de Modalidades No Horarias, Eliminación de División `/ 9` en `Valor Hora Servicio` y Ratificación de Horas RRHH (`REQ-1258` — Solo DEV)
+
+1. **Principio de Separación Estricta: Referencia Comercial vs. Liquidación Salarial RRHH:**
+   - **Sueldos y Viáticos de Operadores, Riggers y Choferes (`horas_maq` / `hrsMaqPagar`):** Permanecen **100% intactos** leyendo exclusivamente `liqRep.horas_faena_pagar ?? rep.horas_operadas` (y `horas_traslado` para choferes de transporte según `REQ-1231`), con absoluta independencia de si la OT comercial cobra por `VALOR_FIJO`, `VALOR_FIJO_DIARIO`, `VALOR_FIJO_MENSUAL`, `HORA_EFECTIVA` (incluido override `A FACTURAR = 0`), `HRS_DIA_MIN` o `HRS_MES_MIN`.
+   - **Prohibición Absoluta de División Arbitraria `/ 9` y Fallbacks `||`:** Queda terminantemente prohibido dividir el valor unitario por `9` (`valUnit / 9`) para calcular `Valor Hora Servicio` en `estadoPagoController.getPerspectivaContabilidad`, así como usar expresiones `||` que sobreescriban valores legítimos de `0` en horas facturables o colación.
+
+2. **Matriz de Referencia Comercial por `unidadCanon` (`normalizarUnidadCanon` — `SPEC-016 §36.1`):**
+   - **`HORA_EFECTIVA` / `HRS_DIA_MIN`:** `total_servicio_dia = horas_facturables * valUnit` (preservando `horas_facturables = 0` mediante `??`); `valor_hora_servicio = valUnit`.
+   - **`HRS_MES_MIN` (Bolsa Mensual):** Valorización y devengado alineados con `motorValorizacionService` (`SPEC-130`), sin multiplicar por `9` ni por `cantidad_dias`.
+   - **`VALOR_FIJO_DIARIO`:** El valor comercial referencial del día asistido es exactamente `valUnit` (`1` vez por fecha/equipo, nunca `valUnit / 9` y nunca multiplicado por `horas_operadas`); `horas_facturables` permanece en `0` mientras `horas_operadas` conserva las horas reales de faena para RRHH.
+   - **`VALOR_FIJO` / `VALOR_FIJO_MENSUAL`:** Se prorratea referencialmente el monto contratado del servicio/mes entre los días asistidos (`valUnit * cantidad / diasAsistidos`), prohibiéndose multiplicar el canon mensual por las horas diarias operadas o dividir por `9`.
+   - **`TRASLADO_IDA` / `TRASLADO_VUELTA` / `TRASLADO_IDA_VUELTA` (`SOLO_TRASLADO`):** Línea única se valora al $100\%$ de `cantidad * valUnit` (prohibido dividir `/ 2`).
+
+3. **Los 5 Eslabones E2E (`REQ-1258` — Perspectiva Contabilidad y RRHH):**
+   - **Eslabón 1 — Captura y Filtros en UI (`PerspectivaContabilidad.vue`):** Opera sobre el rango temporal validado (`fechaDesdeGlobal` – `fechaHastaGlobal`), filtro `Solo Validados Firma Yiara` y selector de ejecutivo sin alterar los botones oficiales (`Excel Revisión Omar / RRHH`, `Planilla SERVICIOS`, `Exportar Excel`).
+   - **Eslabón 2 — Contrato API (`GET /api/operaciones/edp/perspectiva-contabilidad` en `estadoPagoController.js`):** Invoca `normalizarUnidadCanon` y el motor SSOT para exponer `detalleJornadasPersonal`, `hojaServicios` y `procesos` sin `valUnit / 9` y sin fallbacks `||` sobre `0`, manteniendo `horas_maq = liqRep.horas_faena_pagar ?? rep.horas_operadas` y `horas_maq_reales = rep.horas_operadas`.
+   - **Eslabón 3 — Persistencia Relacional PostgreSQL (`tedp_reporte_avance`, `tpry_proyecto`, `tpry_rel_persona`, `tpry_rel_equipo`, sin prefijos de esquema):** Consulta `unidad_cobro`, `horas_operadas`, `horas_facturables`, `horas_minimas` y `ajustes_analista.liquidacion_personal_dia` bajo el `search_path` activo del ambiente (`sch_leangsp` en `DEV`).
+   - **Eslabón 4 — Visualización Interna en Consola Web (`PerspectivaContabilidad.vue`):** En Submenú `1. Procesos` (`Devengado`) y Submenú `2. Horas Operadores`, las jornadas bajo `VALOR_FIJO_DIARIO`, `VALOR_FIJO_MENSUAL`, `VALOR_FIJO` o `HORA_EFECTIVA` muestran sus horas reales trabajadas intactas (`horas_maq`) y la referencia comercial sin distorsión `/ 9`.
+   - **Eslabón 5 — Salidas Excel (`.xlsx`) (`Horas_Operadores_Revision_Omar_{rango}.xlsx` y `Planilla SERVICIOS`):** En la planilla de Don Omar, las columnas `Valor Hora Servicio` (`H`) y `Total Servicio` (`K`) reflejan la referencia comercial correcta según `unidadCanon` (eliminando `/ 9`), mientras `Horas` (`I`), `Horas Maq` (`J`) y la fórmula interactiva `Total Operador` (`L`: `=I{row}*E{row}`) liquidan exactamente `horas_faena_pagar ?? horas_operadas` para Operadores, Riggers y Choferes.

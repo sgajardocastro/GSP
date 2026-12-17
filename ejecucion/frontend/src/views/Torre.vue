@@ -3708,6 +3708,109 @@ const resolverUltimoMantenimientoEquipo = (eq) => {
   }
 }
 
+const normalizarUnidadCanonTorre = (rawUnidad, linea = {}) => {
+  const exactRaw = String(rawUnidad || '').trim().toUpperCase()
+  if (exactRaw === 'HORA_EFECTIVA') return 'HORA_EFECTIVA'
+  if (exactRaw === 'HRS_DIA_MIN' || exactRaw === 'HRS_DIA') return 'HRS_DIA_MIN'
+  if (exactRaw === 'HRS_MES_MIN' || exactRaw === 'HRS_MES') return 'HRS_MES_MIN'
+  if (exactRaw === 'VALOR_FIJO') return 'VALOR_FIJO'
+  if (exactRaw === 'VALOR_FIJO_DIARIO') return 'VALOR_FIJO_DIARIO'
+  if (exactRaw === 'VALOR_FIJO_MENSUAL') return 'VALOR_FIJO_MENSUAL'
+  if (exactRaw === 'TRASLADO_IDA') return 'TRASLADO_IDA'
+  if (exactRaw === 'TRASLADO_VUELTA' || exactRaw === 'TRASLADO_RETORNO') return 'TRASLADO_VUELTA'
+  if (exactRaw === 'TRASLADO_IDA_VUELTA') return 'TRASLADO_IDA_VUELTA'
+
+  const raw = String(rawUnidad || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toUpperCase()
+    .replace(/_/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+
+  const pisoRaw = linea?.cantidad_horas ?? linea?.pisoMinimo ?? linea?.piso_minimo ?? linea?.horas_minimas
+  const pisoNum = (pisoRaw !== undefined && pisoRaw !== null && String(pisoRaw).trim() !== '' && Number.isFinite(Number(pisoRaw)))
+    ? Number(pisoRaw)
+    : null
+
+  if (!raw) return (pisoNum !== null && pisoNum > 0) ? 'HRS_DIA_MIN' : 'OTRO'
+  if (raw.includes('TRASLADO') || raw.includes('FLETE') || raw === 'VIAJE') return 'TRASLADO_IDA_VUELTA'
+
+  const tieneHora = raw.includes('HORA') || /\bHRS?\b/.test(raw)
+  const tieneMes = raw.includes('MENSUAL') || /\bMES(ES)?\b/.test(raw)
+  const tieneDiario = raw.includes('DIARI') || /\bDIA(S)?\b/.test(raw) || raw.includes('JORNADA') || raw.includes('TURNO')
+  const tieneMin = raw.includes('MINIMA') || raw.includes('MINIMO') || /\bMIN\b/.test(raw) || raw.includes('PISO')
+
+  if (raw === 'HORAS MES MINIMAS' || raw.includes('BOLSA') || (tieneHora && tieneMes)) return 'HRS_MES_MIN'
+  if (raw === 'HORA EFECTIVA' || raw === 'HORAS EFECTIVAS' || (tieneHora && (raw.includes('EFECTIVA') || raw.includes('REAL')))) return 'HORA_EFECTIVA'
+  if (raw === 'HORAS DIA MINIMAS' || raw === 'HORAS DIARIAS MINIMAS' || (tieneMin && (tieneHora || tieneDiario)) || (tieneHora && tieneDiario)) return 'HRS_DIA_MIN'
+  if (raw === 'HORA' || raw === 'HORAS' || raw === 'HR' || raw === 'HRS' || raw === 'POR HORA' || tieneHora) {
+    return (pisoNum !== null && pisoNum > 0) ? 'HRS_DIA_MIN' : 'HORA_EFECTIVA'
+  }
+  if (tieneDiario) return 'VALOR_FIJO_DIARIO'
+  if (tieneMes || raw.includes('CANON')) return 'VALOR_FIJO_MENSUAL'
+  if (raw.includes('VALOR FIJO') || raw === 'FIJO' || raw.includes('ALZADA') || raw === 'GLOBAL' || raw === 'GL' || raw === 'SERVICIO') return 'VALOR_FIJO'
+  return 'OTRO'
+}
+
+const extraerHorasFacturablesReport = (r) => {
+  if (!r) return 0
+  if (r.horas_facturables !== null && r.horas_facturables !== undefined && String(r.horas_facturables).trim() !== '' && Number.isFinite(Number(r.horas_facturables))) {
+    return Number(r.horas_facturables)
+  }
+  return Number(r.horas_operadas ?? 0) || 0
+}
+
+const calcularDevengadoProyectoEquipo = (lineaEquipo, eq, infoRep, montoComprometidoPry) => {
+  let devPry = 0
+  if (lineaEquipo) {
+    const valUnit = Number(lineaEquipo.valorUnitario ?? lineaEquipo.precio_unitario ?? lineaEquipo.valor_unitario ?? lineaEquipo.tarifa ?? 0) || 0
+    const cod = normalizarUnidadCanonTorre(lineaEquipo.unidad || lineaEquipo.unidad_cobro, lineaEquipo)
+    const diasCount = (infoRep.diasUnicos && infoRep.diasUnicos > 0) ? infoRep.diasUnicos : infoRep.count
+
+    if (cod === 'VALOR_FIJO') {
+      const cant = Math.max(1, Number(lineaEquipo.cantidad ?? 1) || 1)
+      devPry = valUnit * cant
+    } else if (cod === 'VALOR_FIJO_DIARIO') {
+      devPry = valUnit * diasCount
+    } else if (cod === 'VALOR_FIJO_MENSUAL') {
+      const cantM = Number(lineaEquipo.cantidad_meses ?? lineaEquipo.cantidad ?? 1) || 1
+      devPry = valUnit * cantM
+    } else if (cod === 'TRASLADO_IDA' || cod === 'TRASLADO_VUELTA' || cod === 'TRASLADO_IDA_VUELTA') {
+      const cantTr = Math.max(1, Number(lineaEquipo.cantidad ?? 1) || 1)
+      devPry = valUnit * cantTr
+    } else if (cod === 'HORA_EFECTIVA' || cod === 'HRS_DIA_MIN') {
+      devPry = valUnit * infoRep.horas
+    } else if (cod === 'HRS_MES_MIN') {
+      if (valUnit > 500000) {
+        const cantLin = Number(lineaEquipo.cantidad_meses ?? lineaEquipo.cantidad ?? 1) || 1
+        const hRaw = lineaEquipo.cantidad_horas ?? lineaEquipo.pisoMinimo
+        const hrsBase = (hRaw !== undefined && hRaw !== null && String(hRaw).trim() !== '' && Number(hRaw) > 0) ? Number(hRaw) : 180
+        devPry = ((valUnit * cantLin) / hrsBase) * infoRep.horas
+      } else {
+        devPry = valUnit * infoRep.horas
+      }
+    } else if (valUnit > 0 && valUnit <= 350000) {
+      devPry = valUnit * infoRep.horas
+    } else if (valUnit > 350000 && valUnit <= 3000000 && diasCount > 0) {
+      devPry = valUnit * diasCount
+    } else {
+      const cantLin = Number(lineaEquipo.cantidad || 1)
+      const montoBase = valUnit * (cantLin > 0 ? cantLin : 1)
+      const horasBaseContrato = Math.max(cantLin > 1 ? cantLin * 8 : 180, 1)
+      devPry = (montoBase / horasBaseContrato) * infoRep.horas
+    }
+  } else {
+    const tarifaEq = Number(eq.tarifa_hora || eq.valor_hora || 0)
+    devPry = tarifaEq > 0 ? tarifaEq * infoRep.horas : 0
+  }
+
+  if (montoComprometidoPry > 0 && devPry > montoComprometidoPry) {
+    devPry = montoComprometidoPry
+  }
+  return Math.round(devPry)
+}
+
 // Cálculo de Devengado ($) basado estrictamente en el registro de los Reports Diarios del equipo en el rango
 const calcularDevengadoReportsEquipo = (eq, diasVentana) => {
   const idEq = Number(eq.id_equipo)
@@ -3734,15 +3837,18 @@ const calcularDevengadoReportsEquipo = (eq, diasVentana) => {
   let horasTotales = 0
   const repsPorProyecto = new Map()
   for (const r of repsEquipo) {
-    const hrs = Number(r.horas_facturables || r.horas_operadas || 0)
+    const hrs = extraerHorasFacturablesReport(r)
     horasTotales += hrs
     const idP = Number(r.id_proyecto)
     if (!repsPorProyecto.has(idP)) {
-      repsPorProyecto.set(idP, { count: 0, horas: 0 })
+      repsPorProyecto.set(idP, { count: 0, horas: 0, fechasSet: new Set(), diasUnicos: 0 })
     }
     const item = repsPorProyecto.get(idP)
     item.count += 1
     item.horas += hrs
+    const fIso = String(r.fecha_reporte_fmt || r.fecha_reporte || '').slice(0, 10)
+    if (fIso) item.fechasSet.add(fIso)
+    item.diasUnicos = item.fechasSet.size || item.count
   }
 
   let totalDevengado = 0
@@ -3761,7 +3867,6 @@ const calcularDevengadoReportsEquipo = (eq, diasVentana) => {
       montoComprometidoPry = Number(crm.totales?.neto || proy.monto_neto || 0)
     }
 
-    let devPry = 0
     // 1. Buscar línea de cotización asignada a este equipo por patente o modelo
     let lineaEquipo = lineas.find(l => {
       const patL = String(l.patente || l.equipo || '').toUpperCase().replace(/[^A-Z0-9]/g, '')
@@ -3782,38 +3887,7 @@ const calcularDevengadoReportsEquipo = (eq, diasVentana) => {
       lineaEquipo = lineas[0]
     }
 
-    if (lineaEquipo) {
-      const valUnit = Number(lineaEquipo.valorUnitario || lineaEquipo.precio_unitario || lineaEquipo.valor_unitario || lineaEquipo.tarifa || 0)
-      const unidadLower = String(lineaEquipo.unidad || '').trim().toLowerCase()
-
-      if (['diario', 'dia', 'día', 'jornada', 'turno'].includes(unidadLower)) {
-        devPry = valUnit * infoRep.count
-      } else if (['hora', 'horas', 'hr', 'hrs'].includes(unidadLower) && valUnit > 0) {
-        devPry = valUnit * infoRep.horas
-      } else if (valUnit > 0 && valUnit <= 350000) {
-        // Rango típico de tarifa horaria industrial en Chile ($20.000 - $350.000/hr)
-        devPry = valUnit * infoRep.horas
-      } else if (valUnit > 350000 && valUnit <= 3000000 && infoRep.count > 0) {
-        // Rango de tarifa diaria/jornada
-        devPry = valUnit * infoRep.count
-      } else {
-        // En contratos globales/mensuales, estimar prorrateo por hora (base mes 180 hrs)
-        const cantLin = Number(lineaEquipo.cantidad || 1)
-        const montoBase = valUnit * (cantLin > 0 ? cantLin : 1)
-        const horasBaseContrato = Math.max(cantLin > 1 ? cantLin * 8 : 180, 1)
-        const tarifaHoraEstimada = montoBase / horasBaseContrato
-        devPry = tarifaHoraEstimada * infoRep.horas
-      }
-    } else {
-      // Si la cotización no tiene líneas aplicables al equipo, usar su tarifa por hora si existe
-      const tarifaEq = Number(eq.tarifa_hora || eq.valor_hora || 0)
-      devPry = tarifaEq > 0 ? tarifaEq * infoRep.horas : 0
-    }
-
-    if (montoComprometidoPry > 0 && devPry > montoComprometidoPry) {
-      devPry = montoComprometidoPry
-    }
-    totalDevengado += Math.round(devPry)
+    totalDevengado += calcularDevengadoProyectoEquipo(lineaEquipo, eq, infoRep, montoComprometidoPry)
   }
 
   return {
@@ -4157,13 +4231,16 @@ const flotaEnriquecidaGantt = computed(() => {
     if (reportsCount > 0) {
       const repsPorProyecto = new Map()
       for (const r of repSet.values()) {
-        const hrs = Number(r.horas_facturables || r.horas_operadas || 0)
+        const hrs = extraerHorasFacturablesReport(r)
         horasTotales += hrs
         const idP = Number(r.id_proyecto)
         let item = repsPorProyecto.get(idP)
-        if (!item) { item = { count: 0, horas: 0 }; repsPorProyecto.set(idP, item) }
+        if (!item) { item = { count: 0, horas: 0, fechasSet: new Set(), diasUnicos: 0 }; repsPorProyecto.set(idP, item) }
         item.count += 1
         item.horas += hrs
+        const fIso = String(r.fecha_reporte_fmt || r.fecha_reporte || '').slice(0, 10)
+        if (fIso) item.fechasSet.add(fIso)
+        item.diasUnicos = item.fechasSet.size || item.count
       }
       for (const [idP, infoRep] of repsPorProyecto.entries()) {
         const proy = proyectosPorId.get(idP)
@@ -4188,26 +4265,7 @@ const flotaEnriquecidaGantt = computed(() => {
         }
         if (!lineaEquipo && lineas.length === 1) lineaEquipo = lineas[0]
 
-        let devPry = 0
-        if (lineaEquipo) {
-          const valUnit = Number(lineaEquipo.valorUnitario || lineaEquipo.precio_unitario || lineaEquipo.valor_unitario || lineaEquipo.tarifa || 0)
-          const unidadLower = String(lineaEquipo.unidad || '').trim().toLowerCase()
-          if (['diario', 'dia', 'día', 'jornada', 'turno'].includes(unidadLower)) devPry = valUnit * infoRep.count
-          else if (['hora', 'horas', 'hr', 'hrs'].includes(unidadLower) && valUnit > 0) devPry = valUnit * infoRep.horas
-          else if (valUnit > 0 && valUnit <= 350000) devPry = valUnit * infoRep.horas
-          else if (valUnit > 350000 && valUnit <= 3000000 && infoRep.count > 0) devPry = valUnit * infoRep.count
-          else {
-            const cantLin = Number(lineaEquipo.cantidad || 1)
-            const montoBase = valUnit * (cantLin > 0 ? cantLin : 1)
-            const horasBaseContrato = Math.max(cantLin > 1 ? cantLin * 8 : 180, 1)
-            devPry = (montoBase / horasBaseContrato) * infoRep.horas
-          }
-        } else {
-          const tarifaEq = Number(e.tarifa_hora || e.valor_hora || 0)
-          devPry = tarifaEq > 0 ? tarifaEq * infoRep.horas : 0
-        }
-        if (montoComprometidoPry > 0 && devPry > montoComprometidoPry) devPry = montoComprometidoPry
-        totalDevengado += Math.round(devPry)
+        totalDevengado += calcularDevengadoProyectoEquipo(lineaEquipo, e, infoRep, montoComprometidoPry)
       }
     }
 
@@ -4594,33 +4652,41 @@ const calcularSubtotalLinea = (l) => {
   if (!l || l.incluido_en_tarifa === true || l.incluido === true) return 0
   if (l.es_apoyo_operativo === true && !l.valor_unitario && !l.valorUnitario) return 0
   const vu = Number(l.valor_unitario !== undefined ? l.valor_unitario : (l.valorUnitario !== undefined ? l.valorUnitario : (l.precio_unitario || l.tarifa || 0))) || 0
-  const unid = String(l.unidad || l.unidad_cobro || '').trim().toUpperCase()
+  const cod = normalizarUnidadCanonTorre(l.unidad || l.unidad_cobro, l)
   const tipo = String(l.tipo || l.categoria || '').trim().toUpperCase()
-  if (tipo === 'TRASLADOS' || tipo.includes('TRASLADO') || tipo.includes('FLETE') || unid.includes('TRASLADO') || unid.includes('FLETE') || unid === 'VALOR FIJO' || unid.includes('ALZADA')) {
-    return Math.round(vu)
+  if (tipo === 'TRASLADOS' || tipo.includes('TRASLADO') || tipo.includes('FLETE') || cod === 'TRASLADO_IDA' || cod === 'TRASLADO_VUELTA' || cod === 'TRASLADO_IDA_VUELTA' || cod === 'VALOR_FIJO') {
+    const cant = Math.max(1, Number(l.cantidad ?? 1) || 1)
+    return Math.round(cant * vu)
   }
-  if ((unid.includes('HORA') || unid.includes('HRS') || unid.includes('BOLSA')) && (unid.includes('MES') || unid.includes('MENSUAL') || unid.includes('BOLSA'))) {
-    const meses = Math.max(1, Number(l.cantidad_meses !== undefined && l.cantidad_meses !== null ? l.cantidad_meses : l.cantidad) || 1)
-    const horas = Math.max(1, Number(l.cantidad_horas !== undefined && l.cantidad_horas !== null ? l.cantidad_horas : (l.pisoMinimo || 180)) || 180)
+  if (cod === 'HRS_MES_MIN') {
+    const meses = Math.max(1, Number(l.cantidad_meses ?? l.cantidad ?? 1) || 1)
+    const hRaw = l.cantidad_horas ?? l.pisoMinimo
+    const horas = (hRaw !== undefined && hRaw !== null && String(hRaw).trim() !== '' && Number.isFinite(Number(hRaw))) ? Number(hRaw) : 180
     return Math.round(meses * horas * vu)
   }
-  if (unid.includes('HORA') && (unid.includes('DIARI') || unid.includes('DIA') || unid.includes('DÍA') || unid.includes('MINIMA') || unid.includes('MÍNIMA') || unid.includes('JORNADA'))) {
-    const dias = Math.max(1, Number(l.cantidad_dias !== undefined && l.cantidad_dias !== null ? l.cantidad_dias : l.cantidad) || 1)
-    const horas = Math.max(1, Number(l.cantidad_horas !== undefined && l.cantidad_horas !== null ? l.cantidad_horas : (l.pisoMinimo || 8)) || 8)
+  if (cod === 'HRS_DIA_MIN') {
+    const dias = Math.max(1, Number(l.cantidad_dias ?? l.cantidad ?? 1) || 1)
+    const hRaw = l.cantidad_horas ?? l.pisoMinimo
+    const horas = (hRaw !== undefined && hRaw !== null && String(hRaw).trim() !== '' && Number.isFinite(Number(hRaw))) ? Number(hRaw) : 8
     return Math.round(dias * horas * vu)
   }
-  if (unid.includes('MES') || unid.includes('MENSUAL')) {
-    const meses = Math.max(1, Number(l.cantidad_meses !== undefined && l.cantidad_meses !== null ? l.cantidad_meses : l.cantidad) || 1)
+  if (cod === 'HORA_EFECTIVA') {
+    const hRaw = l.cantidad_horas ?? l.cantidad
+    const horas = (hRaw !== undefined && hRaw !== null && String(hRaw).trim() !== '' && Number.isFinite(Number(hRaw))) ? Number(hRaw) : 1
+    return Math.round(horas * vu)
+  }
+  if (cod === 'VALOR_FIJO_MENSUAL') {
+    const meses = Math.max(1, Number(l.cantidad_meses ?? l.cantidad ?? 1) || 1)
     return Math.round(meses * vu)
   }
-  if (unid.includes('DIARI') || unid.includes('DIA') || unid.includes('DÍA') || unid.includes('JORNADA')) {
-    const dias = Math.max(1, Number(l.cantidad_dias !== undefined && l.cantidad_dias !== null ? l.cantidad_dias : l.cantidad) || 1)
+  if (cod === 'VALOR_FIJO_DIARIO') {
+    const dias = Math.max(1, Number(l.cantidad_dias ?? l.cantidad ?? 1) || 1)
     return Math.round(dias * vu)
   }
   if (l.subtotal !== undefined && l.subtotal !== null && Number(l.subtotal) > 0) {
     return Math.round(Number(l.subtotal))
   }
-  const cant = Math.max(1, Number(l.cantidad) || 1)
+  const cant = Math.max(1, Number(l.cantidad ?? 1) || 1)
   return Math.round(cant * vu)
 }
 

@@ -19,6 +19,12 @@ const {
   resolverPrincipalYModalidadOT,
   registrarShadowDiff
 } = require('./clasificadorLineasComercialesService');
+const {
+  UNIDADES_CANON,
+  UNIDADES_NO_HORARIAS_CANON,
+  parseNumStrict,
+  normalizarUnidadCanon
+} = require('./motorValorizacionService');
 
 function decodificarStringPdf(rawStr) {
   if (!rawStr) return '';
@@ -317,9 +323,11 @@ function buildReportDiarioHtml(data) {
   const fechaServicio = formatDateCL(report.fecha_reporte || new Date());
   const horaInicio = formatTime(report.fecha_inicio_servicio, '08:00');
   const horaTermino = formatTime(report.fecha_termino_servicio, '18:00');
-  const horasColacion = Number(report.horas_colacion !== undefined && report.horas_colacion !== null ? report.horas_colacion : 1.0).toFixed(1);
+  const colacionNum = parseNumStrict(report.horas_colacion);
+  const horasColacion = (colacionNum !== null ? colacionNum : 1.0).toFixed(1);
   const colacionTexto = Number(horasColacion) > 0 ? `${horasColacion} hrs` : '0 hrs';
-  const horasOperadas = Number(report.horas_operadas || 0).toFixed(1);
+  const horasOperadasNum = parseNumStrict(report.horas_operadas) ?? 0;
+  const horasOperadas = horasOperadasNum.toFixed(1);
   const jfProy = proyecto?.json_field ? (typeof proyecto.json_field === 'string' ? JSON.parse(proyecto.json_field) : proyecto.json_field) : {};
   const crmV1 = jfProy.crm_v1 || {};
   let lineasCrm = Array.isArray(crmV1.lineas_operativas_vigentes) && crmV1.lineas_operativas_vigentes.length > 0
@@ -358,28 +366,96 @@ function buildReportDiarioHtml(data) {
   if (modoClsPdf === 'SHADOW') {
     registrarShadowDiff('reportDiarioPdfService', report.id_proyecto, { legacyEsValorFijo, legacyEsContratoMensual }, { esValorFijo: ssotPdf.esValorFijo, esMensual: ssotPdf.esMensual });
   }
-  const esValorFijo = modoClsPdf === 'ACTIVE' ? ssotPdf.esValorFijo : legacyEsValorFijo;
-  const esContratoMensual = modoClsPdf === 'ACTIVE' ? ssotPdf.esMensual : legacyEsContratoMensual;
+  const tieneLineasJfPdf = lineasCrm.length > 0 || Boolean(jfProy?.crm_v1?.cotizacion?.unidad || jfProy?.crm_v1?.snapshot_comercial?.unidad || jfProy?.crm_v1?.es_valor_fijo);
+  const repUnidadUpper = String(report.unidad_cobro || '').trim().toUpperCase();
+  const codRepPdf = repUnidadUpper === 'SOLO_TRASLADO'
+    ? UNIDADES_CANON.TRASLADO_IDA_VUELTA
+    : (report.unidad_cobro ? normalizarUnidadCanon(report.unidad_cobro, { pisoMinimo: report.horas_minimas }) : null);
+  const codPdf = (tieneLineasJfPdf && modoClsPdf === 'ACTIVE' && ssotPdf?.unidadCanon)
+    ? ssotPdf.unidadCanon
+    : ((codRepPdf && codRepPdf !== UNIDADES_CANON.OTRO)
+        ? codRepPdf
+        : (modoClsPdf === 'ACTIVE' && ssotPdf?.unidadCanon
+            ? ssotPdf.unidadCanon
+            : (legacyEsValorFijo ? UNIDADES_CANON.VALOR_FIJO : (legacyEsContratoMensual ? UNIDADES_CANON.HRS_MES_MIN : UNIDADES_CANON.HRS_DIA_MIN))));
+
+  const esValorFijo = codPdf === UNIDADES_CANON.VALOR_FIJO;
+  const esValorFijoDiario = codPdf === UNIDADES_CANON.VALOR_FIJO_DIARIO;
+  const esValorFijoMensual = codPdf === UNIDADES_CANON.VALOR_FIJO_MENSUAL;
+  const esSoloTrasladoPdf = UNIDADES_NO_HORARIAS_CANON.includes(codPdf) && !esValorFijo && !esValorFijoDiario && !esValorFijoMensual;
+  const esNoHorariaPdf = esValorFijo || esValorFijoDiario || esValorFijoMensual || esSoloTrasladoPdf;
+  const esHoraEfectiva = codPdf === UNIDADES_CANON.HORA_EFECTIVA;
+  const esContratoMensual = codPdf === UNIDADES_CANON.HRS_MES_MIN;
   const horasMinimasMes = (modoClsPdf === 'ACTIVE' && ssotPdf.horasMinimasMes)
     ? ssotPdf.horasMinimasMes
-    : (lineaMensual ? Number(lineaMensual.cantidad_horas || lineaMensual.pisoMinimo || 180) : 180);
+    : (lineaMensual ? (parseNumStrict(lineaMensual.cantidad_horas ?? lineaMensual.pisoMinimo) ?? 180) : 180);
 
-  const horasMinimasRawInput = (report.horas_minimas !== undefined && report.horas_minimas !== null && String(report.horas_minimas).trim() !== '' && !Number.isNaN(Number(report.horas_minimas)))
-    ? report.horas_minimas
-    : report.horas_minimas_pactadas;
-  const rawMinimas = esValorFijo
+  const horasMinimasRawInput = parseNumStrict(report.horas_minimas) ?? parseNumStrict(report.horas_minimas_pactadas);
+  const rawMinimas = (esNoHorariaPdf || esHoraEfectiva || esContratoMensual)
     ? 0.0
-    : ((horasMinimasRawInput !== undefined && horasMinimasRawInput !== null && String(horasMinimasRawInput).trim() !== '' && !Number.isNaN(Number(horasMinimasRawInput)))
-        ? Number(horasMinimasRawInput)
-        : (esContratoMensual ? 0.0 : 8.0));
-  const esSinMinimoDiario = rawMinimas <= 0 || esContratoMensual || esValorFijo;
+    : (horasMinimasRawInput !== null ? horasMinimasRawInput : 8.0);
+  const esSinMinimoDiario = rawMinimas <= 0 || esContratoMensual || esHoraEfectiva || esNoHorariaPdf;
   const horasMinimas = rawMinimas.toFixed(1);
   const ajHFact = report.ajustes_analista?.valores_ajustados?.horas_facturables ?? report.horas_facturables;
-  const tieneFacturablesManual = ajHFact !== undefined && ajHFact !== null && String(ajHFact).trim() !== '' && !Number.isNaN(Number(ajHFact));
-  const horasFacturables = tieneFacturablesManual
-    ? Number(ajHFact).toFixed(1)
-    : (esSinMinimoDiario ? horasOperadas : Number(report.horas_facturables || horasOperadas).toFixed(1));
-  const horasSobretiempo = esSinMinimoDiario ? '0.0' : Number(report.horas_sobretiempo || 0).toFixed(1);
+  const ajHFactNum = parseNumStrict(ajHFact);
+  const repHFactNum = parseNumStrict(report.horas_facturables);
+  const horasFacturablesNum = esNoHorariaPdf
+    ? 0
+    : (ajHFactNum !== null ? ajHFactNum : (repHFactNum !== null ? repHFactNum : horasOperadasNum));
+  const horasFacturables = horasFacturablesNum.toFixed(1);
+  const horasSobretiempoNum = (esNoHorariaPdf || esHoraEfectiva || esContratoMensual || rawMinimas <= 0)
+    ? 0
+    : (parseNumStrict(report.horas_sobretiempo) ?? Math.max(0, horasFacturablesNum - rawMinimas));
+  const horasSobretiempo = horasSobretiempoNum.toFixed(1);
+
+  let glosaPisoHtml = '';
+  let celdaPisoHtml = '';
+  let tituloColumnaTotal = 'Total Facturable';
+  let valorColumnaTotal = `${horasFacturables} hrs`;
+  let subtituloColumnaTotal = 'Para Estado Pago';
+  let celdaSobretiempoHtml = '';
+
+  if (esValorFijo) {
+    glosaPisoHtml = `<strong style="color: #047857;">Sin mínimo diario (Modalidad: Valor Fijo — Suma alzada pactada en OT)</strong>`;
+    celdaPisoHtml = `<strong>Valor Fijo</strong><span class="metric-sub">Suma Alzada OT</span>`;
+    tituloColumnaTotal = 'Horas Operadas';
+    valorColumnaTotal = `${horasOperadas} hrs`;
+    subtituloColumnaTotal = 'Respaldo Técnico';
+    celdaSobretiempoHtml = `<strong>No aplica</strong><span class="metric-sub">Modalidad Valor Fijo</span>`;
+  } else if (esValorFijoDiario) {
+    glosaPisoHtml = `<strong style="color: #047857;">Sin mínimo horario (Modalidad: Valor Fijo Diario — Jornada pactada en OT)</strong>`;
+    celdaPisoHtml = `<strong>Valor Fijo Diario</strong><span class="metric-sub">Tarifa por Jornada</span>`;
+    tituloColumnaTotal = 'Horas Operadas';
+    valorColumnaTotal = `${horasOperadas} hrs`;
+    subtituloColumnaTotal = 'Respaldo Técnico';
+    celdaSobretiempoHtml = `<strong>No aplica</strong><span class="metric-sub">Modalidad Diaria</span>`;
+  } else if (esValorFijoMensual) {
+    glosaPisoHtml = `<strong style="color: #047857;">Sin mínimo horario (Modalidad: Valor Fijo Mensual — Canon mensual pactado en OT)</strong>`;
+    celdaPisoHtml = `<strong>Valor Fijo Mensual</strong><span class="metric-sub">Canon Mensual OT</span>`;
+    tituloColumnaTotal = 'Horas Operadas';
+    valorColumnaTotal = `${horasOperadas} hrs`;
+    subtituloColumnaTotal = 'Respaldo Técnico';
+    celdaSobretiempoHtml = `<strong>No aplica</strong><span class="metric-sub">Modalidad Mensual</span>`;
+  } else if (esSoloTrasladoPdf) {
+    glosaPisoHtml = `<strong style="color: #047857;">Sin mínimo horario (Modalidad: Traslado / Flete — Tarifa fija pactada en OT)</strong>`;
+    celdaPisoHtml = `<strong>Traslado / Flete</strong><span class="metric-sub">Tarifa Fija OT</span>`;
+    tituloColumnaTotal = 'Horas Operadas';
+    valorColumnaTotal = `${horasOperadas} hrs`;
+    subtituloColumnaTotal = 'Respaldo Técnico';
+    celdaSobretiempoHtml = `<strong>No aplica</strong><span class="metric-sub">Modalidad Traslado</span>`;
+  } else if (esHoraEfectiva) {
+    glosaPisoHtml = `<strong style="color: #047857;">Sin mínimo diario (Modalidad: Hora Efectiva — Cobro por hora real trabajada)</strong>`;
+    celdaPisoHtml = `<strong>Hora Efectiva</strong><span class="metric-sub">Sin piso mínimo</span>`;
+    celdaSobretiempoHtml = `<strong>No aplica</strong><span class="metric-sub">Hora Efectiva</span>`;
+  } else if (esContratoMensual || esSinMinimoDiario) {
+    glosaPisoHtml = `<strong style="color: #047857;">Sin mínimo diario (Modalidad Mensual ${esContratoMensual ? `— ${horasMinimasMes} hrs/mes pactadas en OT` : ''})</strong>`;
+    celdaPisoHtml = `<strong>Sin mín. diario</strong><span class="metric-sub">Acumula mensual</span>`;
+    celdaSobretiempoHtml = `${horasSobretiempoNum > 0 ? `<strong style="color:#b45309;">+${horasSobretiempo} hrs</strong>` : '0.0 hrs'}<span class="metric-sub">Excedente base</span>`;
+  } else {
+    glosaPisoHtml = `<strong style="color: #047857;">${horasMinimas} hrs base</strong> (según OT formal)`;
+    celdaPisoHtml = `${horasMinimas} hrs<span class="metric-sub">Base pactada</span>`;
+    celdaSobretiempoHtml = `${horasSobretiempoNum > 0 ? `<strong style="color:#b45309;">+${horasSobretiempo} hrs</strong>` : '0.0 hrs'}<span class="metric-sub">Excedente base</span>`;
+  }
 
   const horoIni = report.horometro_inicio !== null && report.horometro_inicio !== undefined && String(report.horometro_inicio) !== '' ? Number(report.horometro_inicio).toFixed(1) : '---';
   const horoFin = report.horometro_termino !== null && report.horometro_termino !== undefined && String(report.horometro_termino) !== '' ? Number(report.horometro_termino).toFixed(1) : '---';
@@ -798,11 +874,11 @@ function buildReportDiarioHtml(data) {
         ${riggerNombre ? `
         <td class="lbl">Rigger / Asistente:</td>
         <td class="val">${riggerNombre}</td>
-        <td class="lbl">Piso Mínimo Contractual:</td>
-        <td class="val">${esValorFijo ? `<strong style="color: #047857;">Sin mínimo diario (Modalidad: Valor Fijo — Suma alzada pactada en OT)</strong>` : (esSinMinimoDiario ? `<strong style="color: #047857;">Sin mínimo diario (Modalidad Mensual ${esContratoMensual ? `— ${horasMinimasMes} hrs/mes pactadas en OT` : ''})</strong>` : `<strong style="color: #047857;">${horasMinimas} hrs base</strong> (según OT formal)`)}</td>
+        <td class="lbl">${esNoHorariaPdf || esHoraEfectiva ? 'Modalidad Contractual:' : 'Piso Mínimo Contractual:'}</td>
+        <td class="val">${glosaPisoHtml}</td>
         ` : `
-        <td class="lbl">Piso Mínimo Contractual:</td>
-        <td class="val" colspan="3">${esValorFijo ? `<strong style="color: #047857;">Sin mínimo diario (Modalidad: Valor Fijo — Suma alzada pactada en OT)</strong>` : (esSinMinimoDiario ? `<strong style="color: #047857;">Sin mínimo diario (Modalidad Mensual ${esContratoMensual ? `— ${horasMinimasMes} hrs/mes pactadas en OT` : ''})</strong>` : `<strong style="color: #047857;">${horasMinimas} hrs base</strong> (según OT formal)`)}</td>
+        <td class="lbl">${esNoHorariaPdf || esHoraEfectiva ? 'Modalidad Contractual:' : 'Piso Mínimo Contractual:'}</td>
+        <td class="val" colspan="3">${glosaPisoHtml}</td>
         `}
       </tr>
     </table>
@@ -815,8 +891,8 @@ function buildReportDiarioHtml(data) {
           <th>Horario Inicio Faena</th>
           <th>Horario Término Faena</th>
           <th>Colación</th>
-          <th>Piso Mínimo OT</th>
-          <th style="background: #047857;">${esValorFijo ? 'Horas Operadas' : 'Total Facturable'}</th>
+          <th>${esNoHorariaPdf || esHoraEfectiva ? 'Modalidad OT' : 'Piso Mínimo OT'}</th>
+          <th style="background: #047857;">${tituloColumnaTotal}</th>
           <th>Sobretiempo</th>
         </tr>
       </thead>
@@ -825,9 +901,9 @@ function buildReportDiarioHtml(data) {
           <td><strong>${horaInicio}</strong></td>
           <td><strong>${horaTermino}</strong></td>
           <td><strong>${colacionTexto}</strong><span class="metric-sub">${Number(horasColacion) > 0 ? `${horasColacion} hrs colación` : 'Sin colación'}</span></td>
-          <td>${esValorFijo ? '<strong>Valor Fijo</strong><span class="metric-sub">Suma Alzada OT</span>' : (esSinMinimoDiario ? '<strong>Sin mín. diario</strong><span class="metric-sub">Acumula mensual</span>' : `${horasMinimas} hrs<span class="metric-sub">Base pactada</span>`)}</td>
-          <td style="background: #ecfdf5;"><span class="metric-highlight">${esValorFijo ? horasOperadas : horasFacturables} hrs</span><span class="metric-sub">${esValorFijo ? 'Respaldo Técnico' : 'Para Estado Pago'}</span></td>
-          <td>${esValorFijo ? '<strong>No aplica</strong><span class="metric-sub">Modalidad Valor Fijo</span>' : `${horasSobretiempo > 0 ? `<strong style="color:#b45309;">+${horasSobretiempo} hrs</strong>` : '0.0 hrs'}<span class="metric-sub">Excedente base</span>`}</td>
+          <td>${celdaPisoHtml}</td>
+          <td style="background: #ecfdf5;"><span class="metric-highlight">${valorColumnaTotal}</span><span class="metric-sub">${subtituloColumnaTotal}</span></td>
+          <td>${celdaSobretiempoHtml}</td>
         </tr>
       </tbody>
     </table>

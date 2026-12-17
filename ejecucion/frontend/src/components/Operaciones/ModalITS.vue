@@ -679,23 +679,23 @@
                   </td>
 
                   <td class="p-2">
-                    <select v-model="j.tipo_servicio" @change="calcularHorasReales(j)" class="bg-slate-950 border border-white/10 rounded px-1.5 py-1 text-xs text-white">
+                    <select v-model="j.tipo_servicio" @change="onTipoServicioChange(j)" class="bg-slate-950 border border-white/10 rounded px-1.5 py-1 text-xs text-white">
                       <option value="Hora">Hora</option>
+                      <option value="Hora Efectiva">Hora Efectiva</option>
                       <option value="Mensual">Mensual</option>
                       <option value="Valor Fijo">Valor Fijo</option>
                       <option value="Valor Fijo Diario">Valor Fijo Diario</option>
                       <option value="Valor Fijo Mensual">Valor Fijo Mensual</option>
-                      <option value="Arriendo Rental">Arriendo Rental</option>
-                      <option value="Servicio Fijo">Servicio Fijo</option>
-                      <option value="Fijo">Fijo</option>
-                      <option value="Camión / Apoyo">Camión / Apoyo</option>
-                      <option value="Registro de Viaje">Registro de Viaje</option>
-                      <option value="Traslado">Traslado</option>
                       <option value="Flete Ida y Retorno">Flete Ida y Retorno</option>
                       <option value="Flete Solo Ida">Flete Solo Ida</option>
                       <option value="Flete Solo Retorno">Flete Solo Retorno</option>
+                      <option value="Camión / Apoyo">Camión / Apoyo</option>
                       <option value="Visita Terreno">Visita Terreno</option>
                       <option value="Interno">Interno</option>
+                      <option v-if="j.tipo_servicio === 'Arriendo Corrido RENTAL'" value="Arriendo Corrido RENTAL">Arriendo Corrido RENTAL</option>
+                      <option v-if="j.tipo_servicio === 'Arriendo Rental'" value="Arriendo Rental">Arriendo Rental</option>
+                      <option v-if="j.tipo_servicio === 'Registro de Viaje'" value="Registro de Viaje">Registro de Viaje</option>
+                      <option v-if="j.tipo_servicio === 'Traslado'" value="Traslado">Traslado</option>
                     </select>
 
                     <input 
@@ -2390,22 +2390,53 @@ const normalizarFechaYYYYMMDD = (f) => {
   return '';
 };
 
-// Detección reactiva de Servicio Valor Fijo (REQ-1104) sin degradar grúas por hora ante fila secundaria Rigger a Valor Fijo
+const esTipoValorFijoPuro = (tipo) => {
+  const u = String(tipo || '').trim().toUpperCase();
+  return u === 'VALOR FIJO' || u === 'FIJO' || u === 'SERVICIO FIJO' || u === 'VALOR FIJO / JORNADA';
+};
+
+const normalizarTipoServicioUI = (rawTipo) => {
+  const raw = String(rawTipo || 'Hora').trim();
+  const u = raw.toUpperCase();
+  if (u === 'VALOR FIJO DIARIO') return 'Valor Fijo Diario';
+  if (u === 'VALOR FIJO MENSUAL') return 'Valor Fijo Mensual';
+  if (u === 'HORA EFECTIVA') return 'Hora Efectiva';
+  if (esTipoValorFijoPuro(u)) return 'Valor Fijo';
+  if (u === 'MENSUAL') return 'Mensual';
+  if (u === 'HORA') return 'Hora';
+  if (u === 'FLETE IDA Y RETORNO') return 'Flete Ida y Retorno';
+  if (u === 'FLETE SOLO IDA') return 'Flete Solo Ida';
+  if (u === 'FLETE SOLO RETORNO') return 'Flete Solo Retorno';
+  if (u === 'CAMIÓN / APOYO' || u === 'CAMION / APOYO') return 'Camión / Apoyo';
+  if (u === 'VISITA TERRENO') return 'Visita Terreno';
+  if (u === 'INTERNO') return 'Interno';
+  return raw;
+};
+
+// Detección reactiva de Servicio Valor Fijo global (REQ-1104 / REQ-1258):
+// Excluye Valor Fijo Diario, Valor Fijo Mensual y Hora Efectiva para no colapsar múltiples jornadas en un monto único.
 const esServicioValorFijo = computed(() => {
   const jList = jornadas.value || [];
-  const tieneJornadaHoraOMensual = jList.some(j => {
+  const tieneJornadaNoGlobal = jList.some(j => {
     const t = String(j.tipo_servicio || '').trim().toUpperCase();
-    return t === 'HORA' || t === 'MENSUAL';
+    return (
+      t === 'HORA' ||
+      t === 'HORA EFECTIVA' ||
+      t === 'MENSUAL' ||
+      t === 'VALOR FIJO DIARIO' ||
+      t === 'VALOR FIJO MENSUAL' ||
+      t.includes('RENTAL')
+    );
   });
-  if (tieneJornadaHoraOMensual) return false;
+  if (tieneJornadaNoGlobal) return false;
   if (its.value?.es_valor_fijo === false && (Number(its.value?.valor_hora_pactado || 0) > 0 || Number(its.value?.valor_adicionales_fijos || 0) > 0)) {
     return false;
   }
-  const tieneFijo = jList.some(j => String(j.tipo_servicio || '').trim().toUpperCase().includes('FIJO'));
-  const todasOperativasFijas = tieneFijo && jList.length > 0 && jList.every(j => {
+  const tieneFijoPuro = jList.some(j => esTipoValorFijoPuro(j.tipo_servicio));
+  const todasOperativasFijas = tieneFijoPuro && jList.length > 0 && jList.every(j => {
     const t = String(j.tipo_servicio || '').trim().toUpperCase();
-    const esViajeOFlete = t.includes('VIAJE') || t.includes('TRASLADO') || t.includes('FLETE');
-    return esViajeOFlete || t.includes('FIJO');
+    const esViajeOFlete = t.includes('VIAJE') || t.includes('TRASLADO') || t.includes('FLETE') || t === 'INTERNO';
+    return esViajeOFlete || esTipoValorFijoPuro(t);
   });
   const soloAdicionalesFijos = Number(its.value?.valor_adicionales_fijos || 0) > 0 && !its.value?.es_valor_fijo;
   return Boolean(
@@ -2865,26 +2896,43 @@ const cargarITS = async () => {
       its.value = { ...its.value, ...res.data.data.its };
       resumenFinancieroCanonica.value = res.data.data.resumen_financiero || null;
       const metaEdicionLibreLoad = res.data.data.its?.categorias_sin_costo?.edicion_libre_v1;
+      const jornadasMetaLoad = metaEdicionLibreLoad?.jornadas_meta || {};
       edicionManualIngresos.value = Boolean(metaEdicionLibreLoad && metaEdicionLibreLoad.total_ingresos_facturables !== undefined);
-      // REQ-1104: Normalización y detección de servicio Valor Fijo sin degradar grúas por hora ante fila secundaria Rigger
+      modoAjusteIngresos.value = Boolean(metaEdicionLibreLoad && metaEdicionLibreLoad.modo_ajuste_ingresos === true);
+      // REQ-1104 / REQ-1258: Normalización y detección de servicio Valor Fijo global sin degradar Valor Fijo Diario/Mensual ni Hora Efectiva
       const rawJornadas = res.data.data.jornadas || [];
-      const tieneJornadaHoraLoad = rawJornadas.some(j => {
-        const t = String(j.tipo_servicio || '').trim().toUpperCase();
-        return t === 'HORA' || t === 'MENSUAL';
+      const tieneJornadaNoGlobalLoad = rawJornadas.some((j, jIdx) => {
+        const metaKey = j.id_jornada || j.orden || (jIdx + 1);
+        const rawTs = j.tipo_servicio_ui || jornadasMetaLoad[metaKey]?.tipo_servicio_ui || j.tipo_servicio;
+        const t = String(rawTs || '').trim().toUpperCase();
+        return (
+          t === 'HORA' ||
+          t === 'HORA EFECTIVA' ||
+          t === 'MENSUAL' ||
+          t === 'VALOR FIJO DIARIO' ||
+          t === 'VALOR FIJO MENSUAL' ||
+          t.includes('RENTAL')
+        );
       });
-      const tieneFijoLoad = rawJornadas.some(j => String(j.tipo_servicio || '').trim().toUpperCase().includes('FIJO'));
-      const todasOperativasFijasLoad = tieneFijoLoad && rawJornadas.length > 0 && rawJornadas.every(j => {
-        const t = String(j.tipo_servicio || '').trim().toUpperCase();
-        const esViajeFlete = t.includes('VIAJE') || t.includes('TRASLADO') || t.includes('FLETE');
-        return esViajeFlete || t.includes('FIJO');
+      const tieneFijoPuroLoad = rawJornadas.some((j, jIdx) => {
+        const metaKey = j.id_jornada || j.orden || (jIdx + 1);
+        const rawTs = j.tipo_servicio_ui || jornadasMetaLoad[metaKey]?.tipo_servicio_ui || j.tipo_servicio;
+        return esTipoValorFijoPuro(rawTs);
+      });
+      const todasOperativasFijasLoad = tieneFijoPuroLoad && rawJornadas.length > 0 && rawJornadas.every((j, jIdx) => {
+        const metaKey = j.id_jornada || j.orden || (jIdx + 1);
+        const rawTs = j.tipo_servicio_ui || jornadasMetaLoad[metaKey]?.tipo_servicio_ui || j.tipo_servicio;
+        const t = String(rawTs || '').trim().toUpperCase();
+        const esViajeFlete = t.includes('VIAJE') || t.includes('TRASLADO') || t.includes('FLETE') || t === 'INTERNO';
+        return esViajeFlete || esTipoValorFijoPuro(t);
       });
       const soloAdicionalesLoad = Number(its.value.valor_adicionales_fijos || 0) > 0 && !its.value.es_valor_fijo;
-      const esFijoDetectado = !tieneJornadaHoraLoad && Boolean(
+      const esFijoDetectado = !tieneJornadaNoGlobalLoad && Boolean(
         its.value.es_valor_fijo ||
         (!soloAdicionalesLoad && Number(its.value.valor_hora_pactado || 0) === 0 && Number(its.value.valor_fijo_pactado || 0) > 0) ||
         todasOperativasFijasLoad
       );
-      if (tieneJornadaHoraLoad) {
+      if (tieneJornadaNoGlobalLoad) {
         its.value.es_valor_fijo = false;
       } else if (esFijoDetectado) {
         its.value.es_valor_fijo = true;
@@ -2899,16 +2947,25 @@ const cargarITS = async () => {
       categoriasSinCosto.value = res.data.data.its?.categorias_sin_costo || {};
       tarifaOperadorComercial.value = res.data.data.tarifa_operador_comercial || null;
       let valorFijoAsignadoLoad = false;
+      const fijosDiariosCargados = new Set();
+      const fijosMensualesCargados = new Set();
       jornadas.value = rawJornadas.map((j, idx) => {
         const f = normalizarFechaYYYYMMDD(j.fecha);
-        const tarifa = parseFloat(j.tarifa_hora !== undefined && j.tarifa_hora !== null ? j.tarifa_hora : (res.data.data.its?.valor_hora_pactado || 0));
-        const hrs = parseFloat(j.horas_report || 0);
+        const tarifa = parseFloat(j.tarifa_hora !== undefined && j.tarifa_hora !== null ? j.tarifa_hora : (res.data.data.its?.valor_hora_pactado ?? 0));
+        const hrsReportRaw = (j.horas_report !== undefined && j.horas_report !== null && String(j.horas_report).trim() !== '' && !isNaN(Number(j.horas_report)))
+          ? Number(j.horas_report)
+          : null;
+        const hrs = hrsReportRaw !== null ? hrsReportRaw : 0;
         const hSal = j.hora_salida ? String(j.hora_salida).slice(0, 5) : '';
         const hLle = j.hora_llegada ? String(j.hora_llegada).slice(0, 5) : '';
         const hTer = j.hora_termino ? String(j.hora_termino).slice(0, 5) : '';
         const hRet = j.hora_retorno ? String(j.hora_retorno).slice(0, 5) : '';
         const colMin = j.colacion_minutos !== null && j.colacion_minutos !== undefined ? Number(j.colacion_minutos) : 0;
-        const esFlete = j.tipo_servicio && String(j.tipo_servicio).toLowerCase().includes('flete');
+        const metaKey = j.id_jornada || j.orden || (idx + 1);
+        const metaFila = jornadasMetaLoad[metaKey] || null;
+        const tipoBruto = j.tipo_servicio_ui || metaFila?.tipo_servicio_ui || j.tipo_servicio;
+        let tipoServicioNorm = normalizarTipoServicioUI(tipoBruto);
+        const esFlete = tipoServicioNorm && String(tipoServicioNorm).toLowerCase().includes('flete');
         let hrsServ = parseFloat(j.horas_reales || 0);
         let hrsViat = parseFloat(j.horas_viaticos || 0);
         if (!esFlete) {
@@ -2925,16 +2982,13 @@ const cargarITS = async () => {
             hrsViat = parseFloat((minV / 60).toFixed(2));
           }
         }
-        let tipoServicioNorm = j.tipo_servicio;
-        const esViajeOTraslado = tipoServicioNorm === 'Registro de Viaje' || tipoServicioNorm === 'Traslado' || String(tipoServicioNorm || '').toUpperCase().includes('REGISTRO DE VIAJE');
-        if (!esViajeOTraslado) {
-          const tUp = String(j.tipo_servicio || '').trim().toUpperCase();
-          if (tUp.includes('FIJO')) {
-            tipoServicioNorm = 'Valor Fijo';
-          }
-        }
-        const esJornadaFijaGlobal = !esViajeOTraslado && !esFlete && esFijoDetectado;
-        const esFilaFijaSecundaria = !esViajeOTraslado && !esFlete && !esFijoDetectado && String(tipoServicioNorm || '').toUpperCase().includes('FIJO');
+        const esViajeOTraslado = tipoServicioNorm === 'Registro de Viaje' || tipoServicioNorm === 'Traslado' || String(tipoServicioNorm || '').toUpperCase().includes('REGISTRO DE VIAJE') || tipoServicioNorm === 'Interno';
+        const tUpNorm = String(tipoServicioNorm || '').trim().toUpperCase();
+        const esDiarioFijo = !esViajeOTraslado && !esFlete && tUpNorm === 'VALOR FIJO DIARIO';
+        const esMensualFijo = !esViajeOTraslado && !esFlete && tUpNorm === 'VALOR FIJO MENSUAL';
+        const esRentalFila = Boolean(j.es_arriendo_rental || metaFila?.es_arriendo_rental || tUpNorm.includes('RENTAL'));
+        const esJornadaFijaGlobal = !esViajeOTraslado && !esFlete && !esDiarioFijo && !esMensualFijo && !esRentalFila && esFijoDetectado;
+        const esFilaFijaSecundaria = !esViajeOTraslado && !esFlete && !esDiarioFijo && !esMensualFijo && !esRentalFila && !esFijoDetectado && esTipoValorFijoPuro(tipoServicioNorm);
         const vFijoPrincipal = Number(
           its.value.valor_fijo_principal !== undefined && its.value.valor_fijo_principal !== null
             ? its.value.valor_fijo_principal
@@ -2949,6 +3003,47 @@ const cargarITS = async () => {
         } else if (esFlete) {
           tarifaCalc = (j.tarifa_hora !== undefined && j.tarifa_hora !== null) ? parseFloat(j.tarifa_hora) : tarifa;
           subtotalCalc = (j.subtotal !== undefined && j.subtotal !== null) ? parseFloat(j.subtotal) : tarifaCalc;
+        } else if (esDiarioFijo) {
+          tarifaCalc = tarifa;
+          if (esRentalFila) {
+            const diasR = Number(j.cantidad_dias ?? j.dias_arriendo ?? hrsReportRaw ?? 1);
+            subtotalCalc = (j.subtotal !== undefined && j.subtotal !== null && !isNaN(Number(j.subtotal)))
+              ? Number(j.subtotal)
+              : Math.round((Number.isFinite(diasR) && diasR > 0 ? diasR : 1) * tarifaCalc);
+          } else {
+            const eqKey = String(j.id_equipo || j.patente || `IDX_${idx}`).trim().toUpperCase();
+            const dKey = `${f || idx}__${eqKey}`;
+            if (j.es_oculta) {
+              subtotalCalc = Math.round(1 * tarifaCalc);
+            } else if (!fijosDiariosCargados.has(dKey)) {
+              fijosDiariosCargados.add(dKey);
+              subtotalCalc = Math.round(1 * tarifaCalc);
+            } else {
+              subtotalCalc = 0;
+            }
+          }
+        } else if (esMensualFijo) {
+          tarifaCalc = tarifa;
+          if (esRentalFila) {
+            subtotalCalc = (j.subtotal !== undefined && j.subtotal !== null && !isNaN(Number(j.subtotal)))
+              ? Number(j.subtotal)
+              : Math.round(tarifaCalc);
+          } else {
+            const eqKey = String(j.id_equipo || j.patente || 'OT').trim().toUpperCase();
+            if (j.es_oculta) {
+              subtotalCalc = Math.round(1 * tarifaCalc);
+            } else if (!fijosMensualesCargados.has(eqKey)) {
+              fijosMensualesCargados.add(eqKey);
+              subtotalCalc = Math.round(1 * tarifaCalc);
+            } else {
+              subtotalCalc = 0;
+            }
+          }
+        } else if (esRentalFila) {
+          tarifaCalc = tarifa;
+          subtotalCalc = (j.subtotal !== undefined && j.subtotal !== null && !isNaN(Number(j.subtotal)))
+            ? Number(j.subtotal)
+            : Math.round(tarifaCalc);
         } else if (esJornadaFijaGlobal) {
           tarifaCalc = vFijoPrincipal > 0 ? vFijoPrincipal : tarifa;
           if (!valorFijoAsignadoLoad) {
@@ -2961,14 +3056,17 @@ const cargarITS = async () => {
           tarifaCalc = tarifa;
           subtotalCalc = (j.subtotal !== undefined && j.subtotal !== null) ? parseFloat(j.subtotal) : tarifaCalc;
         } else {
-          subtotalCalc = parseFloat(j.subtotal !== undefined && j.subtotal !== null ? j.subtotal : (hrs * tarifa));
+          subtotalCalc = (j.subtotal !== undefined && j.subtotal !== null && !isNaN(Number(j.subtotal)))
+            ? Number(j.subtotal)
+            : Math.round(hrs * tarifa);
         }
 
         return {
           ...j,
           numero_report: normalizarFolioReportIts(j, idx),
           tipo_servicio: tipoServicioNorm,
-          tipo_viaje: j.tipo_viaje || (esViajeOTraslado ? 'IDA Y VUELTA' : ''),
+          es_arriendo_rental: esRentalFila,
+          tipo_viaje: j.tipo_viaje || (esViajeOTraslado && tipoServicioNorm !== 'Interno' ? 'IDA Y VUELTA' : ''),
           comentario_viaje: j.comentario_viaje || '',
           fecha: f || '',
           hora_salida: hSal,
@@ -2978,7 +3076,7 @@ const cargarITS = async () => {
           colacion_minutos: colMin,
           horas_reales: hrsServ,
           horas_viaticos: hrsViat,
-          horas_report: esViajeOTraslado ? hrsServ : (parseFloat(j.horas_report || 0) || (hrsServ > 0 ? hrsServ : 0)),
+          horas_report: esViajeOTraslado ? hrsServ : (hrsReportRaw !== null ? hrsReportRaw : hrsServ),
           tarifa_hora: tarifaCalc,
           subtotal: subtotalCalc
         };
@@ -3097,7 +3195,7 @@ const onParametroComercialInput = () => {
   if (vHora > 0 && Array.isArray(jornadas.value)) {
     jornadas.value.forEach(j => {
       const t = String(j.tipo_servicio || '').trim().toLowerCase();
-      if ((t === 'hora' || t === 'mensual') && !j.es_oculta && !j.tarifa_manual_fijada) {
+      if ((t === 'hora' || t === 'hora efectiva' || t === 'mensual') && !j.es_oculta && !j.tarifa_manual_fijada) {
         j.tarifa_hora = vHora;
         j.subtotal = Math.round(parseFloat(j.horas_report || 0) * vHora);
       }
@@ -3109,11 +3207,27 @@ const onParametroComercialInput = () => {
 const onJornadaCeldaInput = (j) => {
   edicionManualIngresos.value = true;
   j.tarifa_manual_fijada = true;
-  const h = parseFloat(j.horas_report || 0);
-  const t = parseFloat(j.tarifa_hora || 0);
-  const esFlete = j.tipo_servicio && String(j.tipo_servicio).toLowerCase().includes('flete');
-  if (esFlete) {
-    j.subtotal = Math.round(t * (h > 0 ? h : 1));
+  j.subtotal_manual = false;
+  j.horas_report_manual = true;
+  const h = (j.horas_report !== undefined && j.horas_report !== null && String(j.horas_report).trim() !== '' && !isNaN(Number(j.horas_report)))
+    ? Number(j.horas_report)
+    : 0;
+  const t = (j.tarifa_hora !== undefined && j.tarifa_hora !== null && String(j.tarifa_hora).trim() !== '' && !isNaN(Number(j.tarifa_hora)))
+    ? Number(j.tarifa_hora)
+    : 0;
+  const tipoUp = String(j.tipo_servicio || '').trim().toUpperCase();
+  const esFlete = tipoUp.includes('FLETE');
+  if (tipoUp === 'INTERNO' || tipoUp === 'REGISTRO DE VIAJE' || tipoUp === 'TRASLADO') {
+    j.subtotal = 0;
+  } else if (esFlete) {
+    j.subtotal = Math.round(t);
+  } else if (tipoUp === 'VALOR FIJO DIARIO') {
+    const diasR = j.es_arriendo_rental ? Number(j.cantidad_dias ?? j.dias_arriendo ?? (h > 0 ? h : 1)) : 1;
+    j.subtotal = Math.round((Number.isFinite(diasR) && diasR > 0 ? diasR : 1) * t);
+  } else if (tipoUp === 'VALOR FIJO MENSUAL') {
+    j.subtotal = Math.round(t);
+  } else if (esTipoValorFijoPuro(tipoUp)) {
+    j.subtotal = Math.round(t);
   } else {
     j.subtotal = Math.round(h * t);
   }
@@ -3151,15 +3265,24 @@ const guardar = async (cerrarModal = false) => {
     }
     recalcularTotales();
     const payloadEdicionLibre = {
+      modo_ajuste_ingresos: Boolean(modoAjusteIngresos.value),
       total_ingresos_horas: its.value.total_ingresos_horas,
       total_ingresos_fijo: its.value.valor_fijo_pactado,
       total_ingresos_fletes: its.value.total_ingresos_fletes,
       total_ingresos_facturables: its.value.total_ingresos_facturables,
-      glosas_filas: {}
+      glosas_filas: {},
+      jornadas_meta: {}
     };
     (jornadas.value || []).forEach((j, idx) => {
+      const metaKey = j.id_jornada || j.orden || (idx + 1);
       if (j.glosa_fila) {
-        payloadEdicionLibre.glosas_filas[j.id_jornada || j.orden || (idx + 1)] = j.glosa_fila;
+        payloadEdicionLibre.glosas_filas[metaKey] = j.glosa_fila;
+      }
+      if (j.tipo_servicio) {
+        payloadEdicionLibre.jornadas_meta[metaKey] = {
+          tipo_servicio_ui: j.tipo_servicio,
+          es_arriendo_rental: Boolean(j.es_arriendo_rental)
+        };
       }
     });
     its.value.categorias_sin_costo = {
@@ -3521,48 +3644,95 @@ const recalcularTotales = () => {
   const esFijo = esServicioValorFijo.value;
   const vFijo = Number(its.value.valor_fijo_pactado || its.value.valor_hora_pactado || 0);
   let fijoAsignado = false;
+  const fijosDiariosVistos = new Set();
+  const fijosMensualesVistos = new Set();
 
-  jornadas.value.forEach(j => {
+  jornadas.value.forEach((j, idx) => {
     const tipo = j.tipo_servicio || '';
-    const esViajeOTraslado = tipo === 'Registro de Viaje' || tipo === 'Traslado' || String(tipo).toUpperCase().includes('REGISTRO DE VIAJE');
+    const tipoUp = String(tipo).trim().toUpperCase();
+    const esViajeOTraslado = tipoUp === 'REGISTRO DE VIAJE' || tipoUp === 'TRASLADO' || tipoUp.includes('REGISTRO DE VIAJE') || tipoUp === 'INTERNO';
 
     if (esViajeOTraslado) {
       j.tarifa_hora = 0;
       j.subtotal = 0;
-      const hrs = parseFloat(j.horas_report || j.horas_reales || 0);
+      const hrs = (j.horas_report !== undefined && j.horas_report !== null && String(j.horas_report).trim() !== '' && !isNaN(Number(j.horas_report)))
+        ? Number(j.horas_report)
+        : Number(j.horas_reales ?? 0);
       if (!j.es_oculta) {
         totalHrs += hrs;
       }
       return;
     }
 
-    const esFlete = tipo && tipo.toLowerCase().includes('flete');
-    const tipoUp = String(tipo).toUpperCase();
-    const esFilaRental = tipoUp.includes('RENTAL') || tipoUp === 'VALOR FIJO DIARIO' || tipoUp === 'VALOR FIJO MENSUAL';
-    const esFilaFija = tipoUp.includes('FIJO') || esFilaRental;
+    const esFlete = tipoUp.includes('FLETE');
+    const esValorFijoDiario = tipoUp === 'VALOR FIJO DIARIO';
+    const esValorFijoMensual = tipoUp === 'VALOR FIJO MENSUAL';
+    const esFilaRental = Boolean(j.es_arriendo_rental) || tipoUp.includes('RENTAL');
+    const esFilaFijaPura = esTipoValorFijoPuro(tipoUp);
 
     if (j.tarifa_hora === undefined || j.tarifa_hora === null || isNaN(j.tarifa_hora)) {
       if (esFlete) {
-        j.tarifa_hora = Math.round(parseFloat(its.value.valor_flete_pactado || 400000) / 2);
+        const uFleteUp = String(its.value.unidad_flete_pactado || '').toUpperCase();
+        const fleteBase = Number(its.value.valor_flete_pactado ?? 0);
+        j.tarifa_hora = (tipo === 'Flete Ida y Retorno' || !(uFleteUp.includes('IDA Y VUELTA') || uFleteUp.includes('IDA/VUELTA')))
+          ? Math.round(fleteBase)
+          : Math.round(fleteBase / 2);
       } else if (esFijo && vFijo > 0) {
         j.tarifa_hora = vFijo;
-      } else if (!esFilaFija) {
+      } else if (!esFilaFijaPura && !esValorFijoDiario && !esValorFijoMensual && !esFilaRental) {
         j.tarifa_hora = vHoraDefault;
       } else {
         j.tarifa_hora = 0;
       }
     }
-    const hrs = parseFloat(j.horas_report || 0);
-    const tarifa = parseFloat(j.tarifa_hora || 0);
+    const hrsRaw = j.horas_report;
+    const hrs = (hrsRaw !== undefined && hrsRaw !== null && String(hrsRaw).trim() !== '' && !isNaN(Number(hrsRaw)))
+      ? Number(hrsRaw)
+      : 0;
+    const tarifa = (j.tarifa_hora !== undefined && j.tarifa_hora !== null && String(j.tarifa_hora).trim() !== '' && !isNaN(Number(j.tarifa_hora)))
+      ? Number(j.tarifa_hora)
+      : 0;
 
     if (j.subtotal_manual && j.subtotal !== undefined && j.subtotal !== null && !isNaN(Number(j.subtotal))) {
       j.subtotal = Number(j.subtotal);
     } else if (esFlete) {
-      j.subtotal = (j.subtotal !== undefined && j.subtotal !== null && !isNaN(Number(j.subtotal)) && Number(j.subtotal) > 0)
+      j.subtotal = (j.subtotal !== undefined && j.subtotal !== null && !isNaN(Number(j.subtotal)) && Number(j.subtotal) > 0 && !j._recalculadoPorTipo)
         ? Number(j.subtotal)
-        : ((Number(j.tarifa_hora) || 0) * (hrs > 0 ? hrs : 1));
+        : Math.round(tarifa);
+    } else if (esValorFijoDiario) {
+      if (esFilaRental) {
+        const diasRental = Number(j.cantidad_dias ?? j.dias_arriendo ?? hrs ?? 1);
+        j.subtotal = Math.round((Number.isFinite(diasRental) && diasRental > 0 ? diasRental : 1) * tarifa);
+      } else {
+        const fechaKey = normalizarFechaYYYYMMDD(j.fecha) || `F_${idx}`;
+        const eqKey = String(j.id_equipo || j.patente || `EQ_${idx}`).trim().toUpperCase();
+        const keyDiaEq = `${fechaKey}__${eqKey}`;
+        if (j.es_oculta) {
+          j.subtotal = Math.round(1 * tarifa);
+        } else if (!fijosDiariosVistos.has(keyDiaEq)) {
+          fijosDiariosVistos.add(keyDiaEq);
+          j.subtotal = Math.round(1 * tarifa);
+        } else {
+          j.subtotal = 0;
+        }
+      }
+    } else if (esValorFijoMensual) {
+      if (esFilaRental) {
+        const subPrevio = Number(j.subtotal);
+        j.subtotal = (!j._recalculadoPorTipo && !isNaN(subPrevio) && subPrevio >= 0) ? subPrevio : Math.round(tarifa);
+      } else {
+        const eqKey = String(j.id_equipo || j.patente || 'OT').trim().toUpperCase();
+        if (j.es_oculta) {
+          j.subtotal = Math.round(1 * tarifa);
+        } else if (!fijosMensualesVistos.has(eqKey)) {
+          fijosMensualesVistos.add(eqKey);
+          j.subtotal = Math.round(1 * tarifa);
+        } else {
+          j.subtotal = 0;
+        }
+      }
     } else if (esFilaRental) {
-      // REQ-1209: Arriendo Rental / Valor Fijo Diario / Valor Fijo Mensual no se aplasta a $0 cuando horas_report === 0
+      // REQ-1209: Arriendo Rental consolidado no se aplasta a $0 cuando horas_report === 0
       const subPrevio = parseFloat(j.subtotal);
       j.subtotal = (!isNaN(subPrevio) && subPrevio > 0) ? subPrevio : (tarifa > 0 ? tarifa : 0);
     } else if (esFijo) {
@@ -3573,11 +3743,12 @@ const recalcularTotales = () => {
       } else {
         j.subtotal = 0;
       }
-    } else if (esFilaFija) {
+    } else if (esFilaFijaPura) {
       // Fila secundaria a Valor Fijo (ej. Rigger) cuando la grúa principal opera por Hora: no degrada ni suma 0 a las grúas
       j.subtotal = tarifa > 0 ? tarifa : (parseFloat(j.subtotal) || 0);
     } else {
-      j.subtotal = hrs * tarifa;
+      // Modalidades horarias (Hora, Hora Efectiva, Mensual bolsa, Camión / Apoyo, Visita Terreno): 0 horas => $0
+      j.subtotal = Math.round(hrs * tarifa);
     }
 
     if (!j.es_oculta) {
@@ -3591,7 +3762,7 @@ const recalcularTotales = () => {
   });
 
   // SPEC-129 / SSOT: Si la API entregó resumen_financiero canónico y el ITS no ha sido persistido ni editado por el usuario, mantener paridad 1:1 con EDP
-  const esItsPersistidoOEditado = Boolean(its.value.id_its || edicionManualIngresos.value);
+  const esItsPersistidoOEditado = Boolean(its.value.id_its || edicionManualIngresos.value || modoAjusteIngresos.value);
   if (resumenFinancieroCanonica.value && !esItsPersistidoOEditado) {
     if (resumenFinancieroCanonica.value.total_horas_facturables !== undefined) {
       totalHrs = Number(resumenFinancieroCanonica.value.total_horas_facturables);
@@ -3613,10 +3784,10 @@ const recalcularTotales = () => {
     its.value.total_ingresos_horas = totalIngHoras;
     its.value.total_ingresos_fletes = totalIngFletes;
     const vAdicNew = Number(its.value.valor_adicionales_fijos !== undefined ? its.value.valor_adicionales_fijos : (!esFijo ? its.value.valor_fijo_pactado : 0)) || 0;
-    its.value.total_ingresos_facturables = Number(resumenFinancieroCanonica.value.total_neto || (totalIngHoras + vAdicNew + totalIngFletes));
+    its.value.total_ingresos_facturables = Number(resumenFinancieroCanonica.value.total_neto ?? (totalIngHoras + vAdicNew + totalIngFletes));
   } else {
     its.value.total_horas_report = totalHrs;
-    if (modoAjusteIngresos.value || edicionManualIngresos.value) {
+    if (modoAjusteIngresos.value) {
       its.value.total_ingresos_facturables = (Number(its.value.total_ingresos_horas) || 0) + (Number(its.value.valor_fijo_pactado) || 0) + (Number(its.value.total_ingresos_fletes) || 0);
     } else {
       // SPEC-128 / REQ-1220: En servicio de Valor Fijo, usar valor_fijo_principal para horas y sumar valor_adicionales_fijos ortogonalmente (Caso I8)
@@ -3672,13 +3843,14 @@ const calcularDiferenciaMinutos = (hInicio, hFin) => {
   return diff;
 };
 
-const calcularHorasReales = (j) => {
+const recalcularFilaJornada = (j) => {
   let minTotales = 0;
-  const tipo = j.tipo_servicio || 'Hora';
-  const esViajeOTraslado = tipo === 'Registro de Viaje' || tipo === 'Traslado' || String(tipo).toUpperCase().includes('REGISTRO DE VIAJE');
+  const tipo = String(j.tipo_servicio || 'Hora').trim();
+  const tipoUp = tipo.toUpperCase();
+  const esViajeOTraslado = tipoUp === 'REGISTRO DE VIAJE' || tipoUp === 'TRASLADO' || tipoUp.includes('REGISTRO DE VIAJE') || tipoUp === 'INTERNO';
 
   if (esViajeOTraslado) {
-    // REQ-1104: Registro de Viaje o Traslado (tracto/rampla)
+    // REQ-1104 / REQ-1258: Registro de Viaje, Traslado o Interno ($0 comercial)
     const horaInicioServicio = j.hora_salida || j.hora_llegada;
     minTotales = Math.max(0, calcularDiferenciaMinutos(horaInicioServicio, j.hora_termino) - (Number(j.colacion_minutos) || 0));
     if (!j.horas_reales_manual) {
@@ -3690,51 +3862,58 @@ const calcularHorasReales = (j) => {
       j.subtotal = 0;
     }
   } else if (tipo === 'Flete Solo Ida') {
-    // Tramo de carretera de ida: Salida de Patio a Llegada a Faena
     minTotales = calcularDiferenciaMinutos(j.hora_salida, j.hora_llegada);
     if (!j.horas_reales_manual) {
       j.horas_reales = parseFloat((minTotales / 60).toFixed(1)) || 1.0;
     }
-    if (!j.horas_report || j.horas_report === 0) {
+    if (j.horas_report === undefined || j.horas_report === null || j.horas_report === '') {
       j.horas_report = 1.0;
     }
-    if (!j.tarifa_hora || (!j.tarifa_manual_fijada && j.tarifa_hora === parseFloat(its.value.valor_hora_pactado || 0))) {
-      j.tarifa_hora = Math.round(parseFloat(its.value.valor_flete_pactado || 400000) / 2) || 200000;
+    const uFleteUp = String(its.value.unidad_flete_pactado || '').toUpperCase();
+    const fleteBase = Number(its.value.valor_flete_pactado ?? 0);
+    const montoSug = (uFleteUp.includes('IDA Y VUELTA') || uFleteUp.includes('IDA/VUELTA'))
+      ? Math.round(fleteBase / 2)
+      : Math.round(fleteBase);
+    if ((j.tarifa_hora === undefined || j.tarifa_hora === null || j.tarifa_hora === 0) || (!j.tarifa_manual_fijada && j.tarifa_hora === parseFloat(its.value.valor_hora_pactado || 0))) {
+      j.tarifa_hora = montoSug;
     }
     if (!j.numero_report || j.numero_report === 'FLE-RET') {
       j.numero_report = 'FLE-IDA';
     }
   } else if (tipo === 'Flete Solo Retorno') {
-    // Tramo de carretera de regreso: Término de Faena a Retorno a Patio
     minTotales = calcularDiferenciaMinutos(j.hora_termino, j.hora_retorno);
     if (!j.horas_reales_manual) {
       j.horas_reales = parseFloat((minTotales / 60).toFixed(1)) || 1.0;
     }
-    if (!j.horas_report || j.horas_report === 0) {
+    if (j.horas_report === undefined || j.horas_report === null || j.horas_report === '') {
       j.horas_report = 1.0;
     }
-    if (!j.tarifa_hora || (!j.tarifa_manual_fijada && j.tarifa_hora === parseFloat(its.value.valor_hora_pactado || 0))) {
-      j.tarifa_hora = Math.round(parseFloat(its.value.valor_flete_pactado || 400000) / 2) || 200000;
+    const uFleteUp = String(its.value.unidad_flete_pactado || '').toUpperCase();
+    const fleteBase = Number(its.value.valor_flete_pactado ?? 0);
+    const montoSug = (uFleteUp.includes('IDA Y VUELTA') || uFleteUp.includes('IDA/VUELTA'))
+      ? Math.round(fleteBase / 2)
+      : Math.round(fleteBase);
+    if ((j.tarifa_hora === undefined || j.tarifa_hora === null || j.tarifa_hora === 0) || (!j.tarifa_manual_fijada && j.tarifa_hora === parseFloat(its.value.valor_hora_pactado || 0))) {
+      j.tarifa_hora = montoSug;
     }
     if (!j.numero_report || j.numero_report === 'FLE-IDA') {
       j.numero_report = 'FLE-RET';
     }
   } else if (tipo === 'Flete Ida y Retorno') {
-    // Ambos tramos carreteros
     const minIda = calcularDiferenciaMinutos(j.hora_salida, j.hora_llegada);
     const minRetorno = calcularDiferenciaMinutos(j.hora_termino, j.hora_retorno);
     minTotales = minIda + minRetorno;
     if (!j.horas_reales_manual) {
       j.horas_reales = parseFloat((minTotales / 60).toFixed(1)) || 2.0;
     }
-    if (!j.horas_report || j.horas_report === 0) {
+    if (j.horas_report === undefined || j.horas_report === null || j.horas_report === '') {
       j.horas_report = 1.0;
     }
-    if (!j.tarifa_hora || (!j.tarifa_manual_fijada && j.tarifa_hora === parseFloat(its.value.valor_hora_pactado || 0))) {
-      j.tarifa_hora = parseFloat(its.value.valor_flete_pactado || 400000);
+    if ((j.tarifa_hora === undefined || j.tarifa_hora === null || j.tarifa_hora === 0) || (!j.tarifa_manual_fijada && j.tarifa_hora === parseFloat(its.value.valor_hora_pactado || 0))) {
+      j.tarifa_hora = Number(its.value.valor_flete_pactado ?? 0);
     }
   } else {
-    // Faena normal (Hora, Mensual, Fijo): HRS SERVICIO según régimen URBANO (Salida -> Término) o RURAL (Llegada -> Término) descontando colación
+    // Faena normal: HRS SERVICIO según régimen URBANO (Salida -> Término) o RURAL (Llegada -> Término) descontando colación
     const horaInicioServicio = (its.value.tipo_contexto === 'URBANO')
       ? (j.hora_salida || j.hora_llegada)
       : (j.hora_llegada || j.hora_salida);
@@ -3744,28 +3923,48 @@ const calcularHorasReales = (j) => {
     }
 
     const esFijoGlobal = esServicioValorFijo.value;
-    const tipoUp = String(j.tipo_servicio || '').toUpperCase();
-    const esFilaFija = tipoUp.includes('FIJO') || tipoUp.includes('RENTAL');
+    const esFilaPeriodicaFija = tipoUp === 'VALOR FIJO DIARIO' || tipoUp === 'VALOR FIJO MENSUAL' || tipoUp.includes('RENTAL');
+    const esFilaFija = esTipoValorFijoPuro(tipoUp) || esFilaPeriodicaFija;
+    const esHoraEfectivaFila = tipoUp === 'HORA EFECTIVA';
+
     if (esFijoGlobal || esFilaFija) {
-      // REQ-1104: En valor fijo, j.horas_report refleja las horas reales de terreno sin forzar piso mínimo
-      j.horas_report = j.horas_reales > 0 ? j.horas_reales : (parseFloat(j.horas_report || 0) || 0);
+      if (j.horas_report === undefined || j.horas_report === null || j.horas_report === '') {
+        j.horas_report = j.horas_reales;
+      }
       if (esFijoGlobal) {
-        const vFijo = Number(its.value.valor_fijo_pactado || its.value.valor_hora_pactado || 0);
-        if (!j.tarifa_hora || j.tarifa_hora === 0) {
+        const vFijo = Number(its.value.valor_fijo_pactado ?? its.value.valor_hora_pactado ?? 0);
+        if (j.tarifa_hora === undefined || j.tarifa_hora === null || j.tarifa_hora === 0) {
           j.tarifa_hora = vFijo;
         }
       }
-    } else {
-      const pisoMin = parseFloat(its.value.horas_minimas_pactadas || 4.0);
-      if (!j.id_reporte_avance) {
-        // Fila insertada manualmente: actualizar horas_report reactivamente con las horas reales
-        j.horas_report = j.horas_reales > 0 ? j.horas_reales : pisoMin;
-      } else if (!j.horas_report || j.horas_report === 0 || j.horas_reales > j.horas_report) {
-        // Fila de Report validado: nunca reducir por debajo del mínimo/horas validadas en el Report, solo subir si horas_reales lo supera
-        j.horas_report = Math.max(parseFloat(j.horas_report || 0), j.horas_reales, pisoMin);
+    } else if (esHoraEfectivaFila) {
+      // Hora Efectiva: sin piso mínimo diario; respeta horas === 0 explícito
+      if (!j.horas_report_manual) {
+        if (!j.id_reporte_avance) {
+          j.horas_report = j.horas_reales;
+        } else if (j.horas_report === undefined || j.horas_report === null || j.horas_report === '') {
+          j.horas_report = j.horas_reales;
+        }
       }
-      if (!j.tarifa_hora && !j.tarifa_manual_fijada) {
-        j.tarifa_hora = parseFloat(its.value.valor_hora_pactado || 85000);
+      if ((j.tarifa_hora === undefined || j.tarifa_hora === null) && !j.tarifa_manual_fijada) {
+        j.tarifa_hora = Number(its.value.valor_hora_pactado ?? 0);
+      }
+    } else {
+      const rawPiso = its.value.horas_minimas_pactadas;
+      const pisoMin = (rawPiso !== null && rawPiso !== undefined && String(rawPiso).trim() !== '' && !isNaN(Number(rawPiso)))
+        ? Number(rawPiso)
+        : 0;
+      if (!j.horas_report_manual) {
+        if (!j.id_reporte_avance) {
+          j.horas_report = j.horas_reales > 0 ? Math.max(j.horas_reales, pisoMin) : pisoMin;
+        } else if (j.horas_report === undefined || j.horas_report === null || j.horas_report === '') {
+          j.horas_report = Math.max(j.horas_reales, pisoMin);
+        } else if (Number(j.horas_report) > 0 && j.horas_reales > Number(j.horas_report)) {
+          j.horas_report = Math.max(Number(j.horas_report), j.horas_reales, pisoMin);
+        }
+      }
+      if ((j.tarifa_hora === undefined || j.tarifa_hora === null) && !j.tarifa_manual_fijada) {
+        j.tarifa_hora = Number(its.value.valor_hora_pactado ?? 0);
       }
     }
   }
@@ -3785,6 +3984,15 @@ const calcularHorasReales = (j) => {
   recalcularTotales();
 };
 
+const calcularHorasReales = recalcularFilaJornada;
+
+const onTipoServicioChange = (j) => {
+  edicionManualIngresos.value = true;
+  j.subtotal_manual = false;
+  j._recalculadoPorTipo = true;
+  recalcularFilaJornada(j);
+};
+
 const toggleOcultarFila = (j) => {
   j.es_oculta = !j.es_oculta;
   recalcularTotales();
@@ -3792,8 +4000,9 @@ const toggleOcultarFila = (j) => {
 
 const agregarJornada = () => {
   const hoy = fechaLocalYYYYMMDD();
-  const tarifa = parseFloat(its.value.valor_hora_pactado || 0);
-  const hrs = parseFloat(its.value.horas_minimas_pactadas || 8.0);
+  const tarifa = parseFloat(its.value.valor_hora_pactado ?? 0) || 0;
+  const rawPiso = its.value.horas_minimas_pactadas;
+  const hrs = (rawPiso !== null && rawPiso !== undefined && String(rawPiso).trim() !== '' && !isNaN(Number(rawPiso))) ? Number(rawPiso) : 0;
   jornadas.value.push({
     id_jornada: null,
     id_its: its.value.id_its,
@@ -3821,8 +4030,9 @@ const agregarJornada = () => {
 
 const agregarJornadaDocFisico = () => {
   const hoy = fechaLocalYYYYMMDD();
-  const tarifa = parseFloat(its.value.valor_hora_pactado || 0);
-  const hrs = parseFloat(its.value.horas_minimas_pactadas || 8.0);
+  const tarifa = parseFloat(its.value.valor_hora_pactado ?? 0) || 0;
+  const rawPiso = its.value.horas_minimas_pactadas;
+  const hrs = (rawPiso !== null && rawPiso !== undefined && String(rawPiso).trim() !== '' && !isNaN(Number(rawPiso))) ? Number(rawPiso) : 0;
   jornadas.value.push({
     id_jornada: null,
     id_its: its.value.id_its,

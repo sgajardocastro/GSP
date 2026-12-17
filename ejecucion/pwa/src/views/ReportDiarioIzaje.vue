@@ -1033,6 +1033,7 @@ const reportsPrevios = ref([])
 const diaCorrelativo = ref(1)
 const totalDiasContratados = ref(1)
 const horasMinimas = ref(8.0)
+const unidadCobro = ref('')
 const horometroMinimoInicio = ref(0)
 
 const contingenciaSinFirma = ref(false)
@@ -1243,7 +1244,7 @@ const normalizarHora = (campo) => {
 }
 
 const horasColacionFormateadas = computed(() => {
-  return (form.minutos_colacion / 60).toFixed(1)
+  return (Number(form.minutos_colacion ?? 60) / 60).toFixed(1)
 })
 
 const deltaHorometro = computed(() => {
@@ -1395,8 +1396,11 @@ const comprimirYAsignar = (event, callback) => {
 
 // Cálculo reactivo en vivo de horas
 const calculoHoras = computed(() => {
+  const uCobro = String(unidadCobro.value || '').toUpperCase()
+  const esNoHoraria = uCobro === 'VALOR_FIJO' || uCobro === 'VALOR_FIJO_DIARIO' || uCobro === 'VALOR_FIJO_MENSUAL' || uCobro.includes('FIJO')
+
   if (!form.hora_inicio || !form.hora_termino) {
-    return { efectivas: 0, facturables: horasMinimas.value, sobretiempo: 0, standbyCliente: 0, standbyGsp: 0, cruzaMedianoche: false }
+    return { efectivas: 0, facturables: esNoHoraria ? 0 : Number(horasMinimas.value ?? 8.0), sobretiempo: 0, standbyCliente: 0, standbyGsp: 0, cruzaMedianoche: false }
   }
 
   const [hIni, mIni] = form.hora_inicio.split(':').map(Number)
@@ -1408,10 +1412,11 @@ const calculoHoras = computed(() => {
   if (cruzaMedianoche) minFin += 24 * 60
   const minutosTotales = minFin - minIni
 
-  const stbyCliente = Number(form.horas_standby_cliente || 0)
-  const stbyGsp = Number(form.horas_standby_gsp || 0)
+  const stbyCliente = Number(form.horas_standby_cliente ?? 0)
+  const stbyGsp = Number(form.horas_standby_gsp ?? 0)
 
-  const minutosEfectivosBrutos = Math.max(0, minutosTotales - form.minutos_colacion)
+  const minColacion = Number(form.minutos_colacion ?? 60)
+  const minutosEfectivosBrutos = Math.max(0, minutosTotales - minColacion)
   const horasBrutas = minutosEfectivosBrutos / 60
 
   // Horas netas computables al mandante (Faena - Colación - Standby GSP)
@@ -1420,10 +1425,14 @@ const calculoHoras = computed(() => {
   // HORA REPORT: NO se rebajan las horas de STAND BY CLIENTE COBRABLE (solo se deduce colación y Standby San Pablo)
   const efectivas = totalComputable
 
-  // Facturables: base contractual o total computable (REQ-1109: si horasMinimas <= 0 en modalidad mensual, no aplica mínimo diario)
+  // Facturables: 0 en modalidades fijas no horarias; base contractual o total computable en horarias (preservando 0 en Hora Efectiva / Mensual)
   const minDia = Number(horasMinimas.value ?? 8.0)
-  const facturables = Number((minDia > 0 ? Math.max(totalComputable, minDia) : totalComputable).toFixed(1))
-  const sobretiempo = Number((minDia > 0 ? Math.max(0, totalComputable - minDia) : 0).toFixed(1))
+  const facturables = esNoHoraria
+    ? 0
+    : Number((minDia > 0 ? Math.max(totalComputable, minDia) : totalComputable).toFixed(1))
+  const sobretiempo = esNoHoraria
+    ? 0
+    : Number((minDia > 0 ? Math.max(0, totalComputable - minDia) : 0).toFixed(1))
 
   return {
     efectivas,
@@ -1554,8 +1563,12 @@ const cargarContexto = async (idEqParam = null) => {
       reportsPrevios.value = d.reports || []
       diaCorrelativo.value = d.dia_sugerido || 1
       totalDiasContratados.value = Number(d.total_dias || d.proyecto?.cantidad_dias || d.proyecto?.dias_contratados || diaCorrelativo.value || 1)
-      if (d.horas_minimas !== undefined && d.horas_minimas !== null) {
-        horasMinimas.value = Number(d.horas_minimas)
+      unidadCobro.value = String(d.unidad_cobro ?? d.proyecto?.unidad_cobro ?? '').trim().toUpperCase()
+      const rawHorasMinCtx = d.horas_minimas ?? d.proyecto?.horas_minimas
+      if (rawHorasMinCtx !== undefined && rawHorasMinCtx !== null && rawHorasMinCtx !== '') {
+        horasMinimas.value = Number(rawHorasMinCtx)
+      } else if (unidadCobro.value === 'HORA_EFECTIVA' || unidadCobro.value.includes('FIJO') || unidadCobro.value.includes('MES')) {
+        horasMinimas.value = 0
       }
 
       if (d.servicio_concluido) {
@@ -1595,7 +1608,10 @@ const cargarContexto = async (idEqParam = null) => {
         if (j.hora_inicio_str && j.hora_inicio_str !== '00:00') {
           form.hora_inicio = j.hora_inicio_str
         }
-        if (j.horas_minimas !== undefined && j.horas_minimas !== null) {
+        if (j.unidad_cobro) {
+          unidadCobro.value = String(j.unidad_cobro).trim().toUpperCase()
+        }
+        if (j.horas_minimas !== undefined && j.horas_minimas !== null && j.horas_minimas !== '') {
           horasMinimas.value = Number(j.horas_minimas)
         }
         form.horometro_inicio = j.horometro_inicio ? Number(j.horometro_inicio) : null
@@ -2026,13 +2042,13 @@ const sellarYTransmitirReport = async () => {
       fecha_reporte: form.fecha_reporte,
       hora_inicio: form.hora_inicio,
       hora_termino: form.hora_termino,
-      horas_colacion: Number(horasColacionFormateadas.value),
-      horas_operadas: calculoHoras.value.efectivas,
-      horas_minimas: horasMinimas.value,
-      horas_facturables: calculoHoras.value.facturables,
-      horas_sobretiempo: calculoHoras.value.sobretiempo,
-      horas_standby_cliente: Number(form.horas_standby_cliente || 0),
-      horas_standby_gsp: Number(form.horas_standby_gsp || 0),
+      horas_colacion: Number(horasColacionFormateadas.value ?? 0),
+      horas_operadas: Number(calculoHoras.value.efectivas ?? 0),
+      horas_minimas: Number(horasMinimas.value ?? 0),
+      horas_facturables: Number(calculoHoras.value.facturables ?? 0),
+      horas_sobretiempo: Number(calculoHoras.value.sobretiempo ?? 0),
+      horas_standby_cliente: Number(form.horas_standby_cliente ?? 0),
+      horas_standby_gsp: Number(form.horas_standby_gsp ?? 0),
       motivo_standby: form.motivo_standby || null,
       horometro_inicio: esLineaProfesional.value ? null : horoIniNorm,
       horometro_termino: esLineaProfesional.value ? null : horoTerNorm,

@@ -188,43 +188,65 @@ El estructurador de servicios opera en dos modalidades idénticas y sincronizada
 | Unidad de Cobro | Cantidad(es) | Valor Unitario | Subtotal |
 | :--- | :--- | :---: | :---: |
 
-#### 2. Catálogo de 4 Unidades Canónicas Oficiales y Reglas de Captura:
-1. **`Horas Diarias Minimas` (Operación Diaria por Jornada):**
+#### 2. Catálogo Cerrado de Unidades Canónicas en Estructurador (Vigente `REQ-1258`) y Reglas de Captura:
+> **Actualización SSOT (`REQ-1258`):** Se amplía y cierra el catálogo oficial de unidades de medida disponibles en el Estructurador (`unidadesMedidaDisponibles`), se incorpora **`Hora Efectiva`** (sin piso mínimo), se retira la etiqueta ambigua **`Diario`** para nuevas cotizaciones en favor de **`Valor Fijo Diario`** (manteniendo homologación automática retrocompatible al abrir OTs históricas), se desglosan las modalidades de traslado (`Traslado Ida`, `Traslado Vuelta`, `Traslado Ida y Vuelta`) y se formaliza el candado de combinaciones válidas **`SPEC-129`** (ver detalle E2E completo en **§36**).
+
+1. **`Hora Efectiva` (`HORA_EFECTIVA` — Cobro por Hora Real Sin Piso Mínimo):**
+   - **Campos Requeridos:**
+     * `Días` (`cantidad_dias`): Referencia de planificación $\ge 1$. Default: $1$.
+     * `Horas` (`cantidad_horas`): Estimación comercial horaria ($> 0$), con **`pisoMinimo = 0`** fijado y oculto (no garantiza piso mínimo diario de $8\text{ hrs}$).
+     * `Valor Unitario` (`valor_unitario`): Tarifa pactada por hora efectiva trabajada ($\$/\text{hora}$ neto).
+   - **Fórmula Matemática Determinística:**
+     $$\text{Subtotal} = \text{cantidad\_dias} \times \text{cantidad\_horas} \times \text{valor\_unitario}$$
+
+2. **`Horas Dia Minimas` / `Horas Diarias Minimas` (`HRS_DIA_MIN` — Operación Diaria con Piso Garantizado):**
    - **Campos Requeridos:**
      * `Días` (`cantidad_dias`): Número entero entre $1$ y $30$. Default: $1$.
      * `Horas` (`cantidad_horas` / `pisoMinimo`): Horas mínimas diarias garantizadas por jornada, entre $1$ y $24$. Default: $8$.
      * `Valor Unitario` (`valor_unitario`): Tarifa pactada en pesos chilenos por hora de servicio ($\$/\text{hora}$ neto).
    - **Fórmula Matemática Determinística:**
      $$\text{Subtotal} = \text{cantidad\_dias} \times \text{cantidad\_horas} \times \text{valor\_unitario}$$
-   - **Restricción de Etiquetas:** Queda estrictamente prohibido abreviar o inventar etiquetas de unidad ("Gl", "Serv"). Se mantiene literal: `Horas Diarias Minimas`.
 
-2. **`Horas Mes Minimas` (Arriendo Mensual de Largo Plazo):**
+3. **`Horas Mes Minimas` (`HRS_MES_MIN` — Arriendo/Servicio Mensual por Bolsa de Horas):**
    - **Campos Requeridos:**
      * `Meses` (`cantidad_meses`): Número entero $\ge 1$. Default: $1$.
      * `Horas` (`cantidad_horas` / `pisoMinimo`): Horas mínimas mensuales pactadas, $> 1$. Default: $180$.
      * `Valor Unitario` (`valor_unitario`): Tarifa pactada por hora de servicio ($\$/\text{hora}$ neto).
    - **Fórmula Matemática Determinística:**
      $$\text{Subtotal} = \text{cantidad\_meses} \times \text{cantidad\_horas} \times \text{valor\_unitario}$$
-   - **Restricción de Etiquetas:** Denominación canónica: `Horas Mes Minimas`.
 
-3. **`Traslado` (Transporte, Flete y Movilización):**
+4. **`Valor Fijo` (`VALOR_FIJO` — Servicio Global Cerrado / Suma Alzada):**
    - **Campos Requeridos:**
-     * `Cantidad` (`cantidad`): Número de viajes o traslados $\ge 1$. Default: $1$.
-     * `Valor Unitario` (`valor_unitario`): Tarifa pactada por viaje completo ($\$$ neto). Piso mínimo: $0$.
+     * `Cantidad` (`cantidad`): Unidades de servicio $\ge 1$. Default: $1$. **`pisoMinimo = 0`**.
+     * `Valor Unitario` (`valor_unitario`): Tarifa pactada por el servicio global ($\$$ neto).
    - **Fórmula Matemática Determinística:**
      $$\text{Subtotal} = \text{cantidad} \times \text{valor\_unitario}$$
 
-4. **`Valor Fijo` (Servicio Global Cerrado o Maniobra Específica):**
+5. **`Valor Fijo Diario` (`VALOR_FIJO_DIARIO` — Tarifa Plana por Jornada / Día):**
    - **Campos Requeridos:**
-     * `Cantidad` (`cantidad`): Unidades de servicio $\ge 1$. Default: $1$.
-     * `Valor Unitario` (`valor_unitario`): Tarifa pactada por el servicio global ($\$$ neto). Piso mínimo: $0$.
+     * `Días` (`cantidad_dias` / `cantidad`): Días pactados $\ge 1$. **`pisoMinimo = 0`** (sin multiplicar por $8\text{ hrs}$).
+     * `Valor Unitario` (`valor_unitario`): Tarifa plana diaria ($\$/\text{día}$ neto).
+   - **Fórmula Matemática Determinística:**
+     $$\text{Subtotal} = \text{cantidad\_dias} \times \text{valor\_unitario}$$
+
+6. **`Valor Fijo Mensual` (`VALOR_FIJO_MENSUAL` — Canon Mensual Plano):**
+   - **Campos Requeridos:**
+     * `Meses` (`cantidad_meses` / `cantidad`): Períodos mensuales $\ge 1$ (`1 mes = 30 días` en `RENTAL`). **`pisoMinimo = 0`** (sin multiplicar por $180\text{ hrs}$).
+     * `Valor Unitario` (`valor_unitario`): Canon mensual plano ($\$/\text{mes}$ neto).
+   - **Fórmula Matemática Determinística:**
+     $$\text{Subtotal} = \text{cantidad\_meses} \times \text{valor\_unitario}$$
+
+7. **`Traslado Ida`, `Traslado Vuelta` y `Traslado Ida y Vuelta` (`TRASLADO_IDA`, `TRASLADO_VUELTA`, `TRASLADO_IDA_VUELTA`):**
+   - **Campos Requeridos:**
+     * `Cantidad` (`cantidad`): Número de traslados $\ge 1$. Default: $1$. **`pisoMinimo = 0`**.
+     * `Valor Unitario` (`valor_unitario`): Tarifa pactada por el traslado ($\$$ neto). En líneas únicas de traslado se cobra al **$100\%$** (prohibido dividir `/ 2`).
    - **Fórmula Matemática Determinística:**
      $$\text{Subtotal} = \text{cantidad} \times \text{valor\_unitario}$$
 
-#### 4. Regla de Asociación Estricta por Categoría:
-- **Categoría TRASLADOS:** Si `line.tipo === 'TRASLADOS'`, la unidad de cobro se restringe de forma mandatoria a `Traslado`.
-- **Comportamiento Reactivo UI:** Al seleccionar `TRASLADOS`, el sistema fuerza automáticamente `line.unidad = 'Traslado'`, limpia variables de días/horas/meses y deshabilita (`disabled`) el selector de unidad tanto en Pestaña 1 como en Pestaña 2.
-- **Desbloqueo:** Si la categoría se cambia a cualquier otra distinta de `TRASLADOS`, el selector de unidad vuelve a habilitarse con las 4 opciones canónicas (inicializándose en `Horas Diarias Minimas`).
+#### 4. Regla de Asociación Estricta por Categoría y Matriz `SPEC-129`:
+- **Categoría `TRASLADOS` / `Solo Traslado`:** Si `line.tipo === 'TRASLADOS'` o `linea_negocio === 'SOLO_TRASLADO'`, solo se permiten unidades de traslado (`Traslado Ida`, `Traslado Vuelta`, `Traslado Ida y Vuelta`) o `Valor Fijo`; **se bloquean unidades horarias o mensuales** (`validarReglaMatrizSpec129`).
+- **Categoría `RENTAL`:** Solo admite `Valor Fijo Diario` o `Valor Fijo Mensual` (`REQ-1209`, `SPEC-129`); **se bloquean unidades horarias**.
+- **Desbloqueo:** En categorías de izaje con operador, el selector habilita las opciones válidas del catálogo cerrado e inicializa `pisoMinimo = 0` automáticamente cuando se elige una unidad no horaria o `Hora Efectiva`.
 
 #### 3. Estructura y Renderizado en el Documento Oficial PDF (`proyectoModel.js`):
 La tabla de servicios del PDF de cotización debe reflejar idéntica consistencia visual y matemática con la grilla del CRM:
@@ -233,15 +255,18 @@ La tabla de servicios del PDF de cotización debe reflejar idéntica consistenci
 - **Orden Canónico de Columnas (Espejo de la Web):**
   1. `Item`: Correlativo numérico (1, 2, 3...).
   2. `Descripción del Servicio`: Título destacado con `Categoría — Subcategoría` en negrita, seguido de la `Descripción` comercial limpia. Queda estrictamente prohibido imprimir variables de depuración interna o campos vacíos (`FECHA PLAN INI`, `OPERADOR ASIGNADO ID`, etc.).
-  3. `Unidad de Cobro`: Nombre formal de la modalidad pactada (`Horas Diarias Mínimas`, `Horas Mes Mínimas`, `Traslado`, `Valor Fijo`).
+  3. `Unidad de Cobro`: Nombre formal de la modalidad pactada (`Hora Efectiva`, `Horas Dia Minimas`, `Horas Mes Minimas`, `Valor Fijo`, `Valor Fijo Diario`, `Valor Fijo Mensual`, `Traslado Ida`, `Traslado Vuelta`, `Traslado Ida y Vuelta`).
   4. `Cantidad(es) / Base`:
-     * Para `Horas Diarias Minimas`: Imprime exactamente `${dias} ${dias === 1 ? 'Día' : 'Días'} × ${horas} hrs/día`.
+     * Para `Hora Efectiva`: Imprime horas estimadas sin glosa de piso mínimo (oculta `Piso Mínimo: 8 hrs` cuando `piso === 0`).
+     * Para `Horas Dia Minimas` / `Horas Diarias Minimas`: Imprime exactamente `${dias} ${dias === 1 ? 'Día' : 'Días'} × ${horas} hrs/día`.
      * Para `Horas Mes Minimas`: Imprime exactamente `${meses} ${meses === 1 ? 'Mes' : 'Meses'} × ${horas} hrs/mes`.
-     * Para `Traslado`: Imprime `${cant} ${cant === 1 ? 'Viaje' : 'Viajes'}`.
+     * Para `Valor Fijo Diario`: Imprime `${dias} ${dias === 1 ? 'Día' : 'Días'}`.
+     * Para `Valor Fijo Mensual`: Imprime `${meses} ${meses === 1 ? 'Mes' : 'Meses'}` (indicando base 30 días en `RENTAL`).
+     * Para `Traslado*`: Imprime `${cant} ${cant === 1 ? 'Viaje' : 'Viajes'}`.
      * Para `Valor Fijo`: Imprime `${cant} ${cant === 1 ? 'Servicio' : 'Servicios'}`.
   5. `Tarifa Unitario`:
-     * Para modalidades por hora (`Horas Diarias Minimas` y `Horas Mes Minimas`): Imprime explícitamente el sufijo de tiempo: `$ Tarifa / hr`.
-     * Para modalidades fijas (`Traslado` y `Valor Fijo`): Imprime `$ Tarifa`.
+     * Para modalidades por hora (`Hora Efectiva`, `Horas Dia Minimas`, `Horas Mes Minimas`): Imprime explícitamente el sufijo de tiempo: `$ Tarifa / hr`.
+     * Para modalidades fijas/periódicas (`Valor Fijo`, `Valor Fijo Diario`, `Valor Fijo Mensual`, `Traslado*`): Imprime `$ Tarifa` (con sufijo `/ día` o `/ mes` cuando corresponda).
   6. `Subtotal (Neto)`: Monto neto final de la fila.
 - **Consistencia de Sumatorias:** La suma de los subtotales calculados por línea coincide al $100\%$ con el `Total Neto` del documento, erradicando divergencias entre la grilla del CRM y el PDF impreso.
 
@@ -263,11 +288,12 @@ La tabla de servicios del PDF de cotización debe reflejar idéntica consistenci
 - Al parsear el array `crm.lineas_servicio` almacenado en `json_field`:
   1. Se debe garantizar la declaración obligatoria en el scope de la variable `let mappedTipo = l.tipo || ''`.
   2. Dicha variable debe normalizarse contra el catálogo maestro de equipos (`GRUAS TELESCOPICAS`, `CAMIONES`, `GRUA HORQUILLA`, `MANIPULADOR TELESCOPICO`, `VEHICULOS LIVIANOS`, `PLATAFORMAS`, `TRASLADOS`, `ACCESORIOS`, `PERSONAL CERTIFICADO`, `OTROS`).
-  3. Mapeo transparente de datos legados:
-     * Unidades legacy `Horas`, `Diario`, `Jornada` se transforman a `Horas Diarias Minimas` poblando `cantidad_dias` y `cantidad_horas`.
-     * Unidades legacy `Mensual`, `Horas Mensuales Minimas` se transforman a `Horas Mes Minimas` poblando `cantidad_meses` y `cantidad_horas`.
-     * Unidades legacy `Flete`, `Viaje`, `Traslados` se transforman a `Traslado`.
-     * Cualquier otra unidad desconocida se transforma a `Valor Fijo`.
+  3. Mapeo transparente de datos legados (`REQ-1258`):
+     * Etiquetas legacy `'Horas'`, `'Hora'`, `'Hrs'`: si la línea trae `pisoMinimo > 0` (o `horas_minimas > 0`), se homologa a `Horas Dia Minimas` (`HRS_DIA_MIN`) conservando su piso pactado; si `pisoMinimo === 0` (o nulo/vacío sin piso), se homologa a `Hora Efectiva` (`HORA_EFECTIVA`), quedando estrictamente prohibido inventar `8.0` por defecto.
+     * Etiquetas legacy `'Diario'`, `'Jornada'`, `'Turno'`, `'Por Dia'` se homologan automáticamente a `Valor Fijo Diario` (`VALOR_FIJO_DIARIO`) con `pisoMinimo = 0`.
+     * Etiquetas legacy `'Mensual'` (sin `'Hora'`/`'Hrs'`) se homologan a `Valor Fijo Mensual` (`VALOR_FIJO_MENSUAL`); `'Horas Mensuales Minimas'` / `'Horas Mes Minimas'` se homologan a `Horas Mes Minimas` (`HRS_MES_MIN`).
+     * Etiquetas legacy `'Flete'`, `'Viaje'`, `'Traslados'` / `'Traslado'` se homologan a `Traslado Ida y Vuelta` / `Traslado Ida` / `Traslado Vuelta` según correspondencia.
+     * Cualquier otra unidad desconocida se transforma a `Valor Fijo` (`VALOR_FIJO`).
   4. Ninguna inconsistencia de datos legados en la base de datos puede provocar un `ReferenceError` ni abortar la inicialización de la pantalla.
 
 ---
@@ -1208,8 +1234,8 @@ Queda **estrictamente prohibido** evaluar el texto libre `l.descripcion` o depen
 
 | Código Línea (`linea_servicio`) | Nombre Comercial | Tipo OT Handoff (`tipo_ot`) | Recurso Primario Típico (Nodo Raíz) | Política de Cobro Natural | Botones de Ramas Contextuales Directas (`├──` / `└──`) |
 | :--- | :--- | :---: | :--- | :--- | :--- |
-| **`TRANSPORTE`** | **Servicio de Transporte / Flete** | `OT-FLETE` | Cama Baja, Camión Rampa, Camión Pluma de Autocarga o Tractocamión (traslado de activo del cliente de Origen A $\rightarrow$ Destino B). | `Valor Fijo` (Suma Alzada por viaje) o `Traslado` | `[ + Camioneta Escolta ]`<br>`[ + Conductor Adicional ]`<br>`[ + Rampla / Flete Extra ]` |
-| **`RENTAL`** | **Arriendo de Equipos (Rental)** | `OT-RENTAL` | Grúa Horquilla, Manipulador Telescópico, Plataforma o Grúa cedida en obra por período continuo. | `Horas Mes Minimas` (ej. $180\text{ hrs/mes}$ sin mínimo diario, `REQ-1113`) o `Horas Diarias Minimas` | `[ + Flete de Entrega ]` (Día 1)<br>`[ + Flete de Retiro ]` (Pendiente aviso término)<br>`[ + Operador en Faena ]` |
+| **`TRANSPORTE`** | **Servicio de Transporte / Flete** | `OT-FLETE` | Cama Baja, Camión Rampa, Camión Pluma de Autocarga o Tractocamión (traslado de activo del cliente de Origen A $\rightarrow$ Destino B). | `Traslado Ida`, `Traslado Vuelta`, `Traslado Ida y Vuelta` o `Valor Fijo` | `[ + Camioneta Escolta ]`<br>`[ + Conductor Adicional ]`<br>`[ + Rampla / Flete Extra ]` |
+| **`RENTAL`** | **Arriendo de Equipos (Rental)** | `OT-RENTAL` | Grúa Horquilla, Manipulador Telescópico, Plataforma o Grúa cedida en obra por período continuo sin operador. | `Valor Fijo Diario` o `Valor Fijo Mensual` (`1 mes = 30 días`, prohibido por horas según `REQ-1209`, `SPEC-129`, `REQ-1258`) | `[ + Flete de Entrega ]` (Día 1)<br>`[ + Flete de Retiro ]` (Pendiente aviso término)<br>`[ + Operador en Faena ]` |
 | **`PROFESIONAL`** | **Servicios Profesionales** | `OT-STAFF` | Rigger Acreditado, Asesor en Prevención de Riesgos (APR / Sernageomin) o Supervisor Técnico. | `Horas Diarias Minimas` (Jornada) o `Valor Fijo` (Estudio) | `[ + Viático Alojamiento ]`<br>`[ + Viático Alimentación ]`<br>`[ + Traslado de Personal ]`<br>`[ + Plan de Rigging / Memoria ]` |
 | **`IZAJE`** | **Servicio de Grúa / Izaje** | `OT-MANIOBRA` | Grúa Telescópica, Grúa Hidráulica o Camión Pluma en maniobra de levante y montaje. | `Horas Diarias Minimas` (con piso garantizado por jornada, ej. $8\text{ hrs}$) | `[ + Equipo de Apoyo (Contrapesos) ]`<br>`[ + Traslado Grúa ]`<br>`[ + Personal / Rigger ]`<br>`[ + Balancín / Canastillo ]` |
 
@@ -1854,3 +1880,52 @@ Permite corregir o reasignar la empresa emisora del grupo (GSP, BMQ, LDS, RYL) y
 
 5. **Eslabón 5 — Salida en Documentos Oficiales PDF (`proyectoModel.generarOTVersion` y Cotización PDF):**
    - `proyectoModel.generarOTVersion(id_proyecto)` consulta exclusivamente **`p.id_empresa`** (prohibido leer el campo inexistente `p.id_empresa_emisora`) contra `tpar_empresas` y el mapa de emisores (`EMISORES`) para imprimir razón social, RUT, dirección comercial, logo corporativo y cuentas bancarias exactas de la empresa emisora vigente.
+
+---
+
+## 36. Remediación SSOT de Modalidades de Cobro, Taxonomía Canónica `unidadCanon`, Candado `SPEC-129` y Preservación de Ceros (`REQ-1258` — Solo DEV)
+
+### 36.1. Matriz Canónica de 10 Códigos `unidadCanon` (`<= 20` caracteres para `VARCHAR(20)`)
+
+Todo el ecosistema Comercial ➔ Clasificador ➔ Motor SSOT ➔ Reports ➔ ITS ➔ EDP ➔ Contabilidad/BI opera exclusivamente sobre los siguientes **10 códigos canónicos** (`clasificadorLineasComercialesService.js` y `motorValorizacionService.js`):
+
+| Grupo | Código `unidadCanon` | Longitud | Etiqueta UI Estructurador | Alias BD Report (`tedp_reporte_avance.unidad_cobro`) | Comportamiento de Cobro y Horas |
+| :--- | :--- | :---: | :--- | :--- | :--- |
+| **Horaria** | `HORA_EFECTIVA` | 13 | `Hora Efectiva` | `HORA_EFECTIVA` | `pisoMinimo = 0`, `bolsa = 0`. Factura las horas reales operadas (`horas_facturables = horas_operadas`, respetando override `0`). |
+| **Horaria** | `HRS_DIA_MIN` | 11 | `Horas Dia Minimas` | `HRS_DIA` | `pisoMinimo > 0` (ej. `8.0`). Aplica piso mínimo por jornada y sobretiempo sobre el piso. |
+| **Horaria** | `HRS_MES_MIN` | 11 | `Horas Mes Minimas` | `HRS_MES` | `bolsa > 0` (ej. `180`). Cierre parcial por horas reales; cierre mensual garantiza bolsa mínima. |
+| **Periódica / Plana** | `VALOR_FIJO` | 10 | `Valor Fijo` | `VALOR_FIJO` | No cobra por hora (`horas_facturables = 0`, `horas_operadas` intacto). `1` cobro plano por ítem (`cantidad * valor_unitario`). |
+| **Periódica / Plana** | `VALOR_FIJO_DIARIO` | 17 | `Valor Fijo Diario` | `VALOR_FIJO_DIARIO` | No cobra por hora (`horas_facturables = 0`, `horas_operadas` intacto). Cobra `N` días asistidos/respaldados (o corridos en `RENTAL`) $\times$ `tarifaDiaria`. Nunca colapsa a cantidad `1` en `lineaCobroUnico.js`. |
+| **Periódica / Plana** | `VALOR_FIJO_MENSUAL` | 18 | `Valor Fijo Mensual` | `VALOR_FIJO_MENSUAL` | No cobra por hora (`horas_facturables = 0`, `horas_operadas` intacto). Cobra `N` períodos mensuales (`dias/30` en `RENTAL`, nunca `180` horas). |
+| **Logística** | `TRASLADO_IDA` | 12 | `Traslado Ida` | `TRASLADO_IDA` | Traslado único de ida; cobro al $100\%$ (`cantidad * tarifa`, prohibido dividir `/ 2`). |
+| **Logística** | `TRASLADO_VUELTA` | 15 | `Traslado Vuelta` | `TRASLADO_VUELTA` | Traslado único de retorno; cobro al $100\%$ (`cantidad * tarifa`, prohibido dividir `/ 2`). |
+| **Logística** | `TRASLADO_IDA_VUELTA` | 19 | `Traslado Ida y Vuelta` | `TRASLADO_IDA_VUELTA` | Traslado completo ida y vuelta en línea única; cobro al $100\%$ (`cantidad * tarifa`, prohibido dividir `/ 2`). |
+| **Otros** | `OTRO` | 4 | *(Fallback controlado)* | `OTRO` | Ítems auxiliares no clasificados en los 9 códigos anteriores. |
+
+- **Regla Inmutable para Etiquetas Legacy `'Horas'` / `'Hora'` / `'Hrs'` en OTs Históricas:**
+  - Si la línea/proyecto trae `pisoMinimo > 0` (o `horas_minimas > 0`) $\rightarrow$ `HRS_DIA_MIN` (conserva su piso pactado).
+  - Si trae `pisoMinimo === 0` (o nulo/vacío sin piso) $\rightarrow$ `HORA_EFECTIVA` (**prohibido inventar `8.0` por defecto**).
+
+### 36.2. Los 5 Eslabones E2E de `REQ-1258` en Preventa, Estructurador y Torre
+
+1. **Eslabón 1 — Captura en UI (`GestorOportunidades.vue`):**
+   - **Catálogo Cerrado (`unidadesMedidaDisponibles`):** Habilita exactamente `'Hora Efectiva'`, `'Horas Dia Minimas'`, `'Horas Mes Minimas'`, `'Valor Fijo'`, `'Valor Fijo Diario'`, `'Valor Fijo Mensual'`, `'Traslado Ida'`, `'Traslado Vuelta'`, `'Traslado Ida y Vuelta'`.
+   - **Retiro de `'Diario'` Ambiguo:** Se retira `'Diario'` suelto del selector de creación nueva en favor de `'Valor Fijo Diario'`. Al abrir cotizaciones históricas con `'Diario'`, se auto-homologa a `'Valor Fijo Diario'` (`VALOR_FIJO_DIARIO`).
+   - **Cero Forzado en Modalidades Sin Piso y Eliminación de Fallbacks `||`:** Al seleccionar `'Hora Efectiva'`, `'Valor Fijo'`, `'Valor Fijo Diario'`, `'Valor Fijo Mensual'` o `'Traslado*'`, se fija y oculta/limpia `pisoMinimo = 0`. Todo lector numérico en frontend reemplaza `|| 4` / `|| 8` por coalescencia nula (`??`) preservando `pisoMinimo === 0`.
+   - **Candado Preventivo `SPEC-129`:** Bloquea el guardado y el handoff a Operaciones con alerta descriptiva si alguna línea viola la matriz `SPEC-129` (ej. `RENTAL` con unidad horaria; `Solo Traslado` con unidad horaria o mensual).
+
+2. **Eslabón 2 — Contrato API (`clasificadorLineasComercialesService.js`, `motorValorizacionService.js`, `lineaCobroUnico.js`, `proyectosController.js`, `proyectoModel.js`):**
+   - **`lineaCobroUnico.js`:** `esUnidadCobroUnico()` evalúa primero si el texto normalizado contiene `'DIARIO'`, `\bDIA(S)?\b`, `'JORNADA'`, `'TURNO'`, `'MENSUAL'` o `\bMES(ES)?\b`; si los contiene retorna `false`, impidiendo que `'Valor Fijo Diario'` o `'Valor Fijo Mensual'` caigan en cobro único de cantidad `1`. Expone además los helpers puros `esUnidadValorFijoDiario(u)`, `esUnidadValorFijoMensual(u)`, `esUnidadHoraEfectiva(u)` y `esUnidadNoHoraria(u)`.
+   - **`clasificadorLineasComercialesService.js`:** Expone `normalizarUnidadCanon(rawUnidad, contextoLinea)`, `clasificarLineasProyecto(...)` (poblando `modalidadPrincipal` exacta entre `'POR_HORA'`, `'HORA_EFECTIVA'`, `'BOLSA_MENSUAL'`, `'VALOR_FIJO'`, `'VALOR_FIJO_DIARIO'`, `'VALOR_FIJO_MENSUAL'`, `'SOLO_TRASLADO'`, `'RENTAL_DIARIO'`, `'RENTAL_MENSUAL'`, `'SOLO_RIGGER'`, más las banderas `tieneLineaHoraria` y `cobraPorHoraPrincipal`) y `validarReglaMatrizSpec129({ lineaNegocio, modalidadCobro, unidadCanon })`. Erradica fallbacks destructivos (`180` / `8.0`) usando `parseNumStrict` con `??`.
+   - **`motorValorizacionService.js`:** Unifica `normalizarUnidad` con `normalizarUnidadCanon` y resuelve determinísticamente `resolverReglaComercialProyecto` y `valorizarProyecto` (`VALOR_FIJO_DIARIO` por días asistidos/corridos/cotizados; `VALOR_FIJO_MENSUAL` por `dias/30` en `RENTAL` o períodos mensuales con operador; `SOLO_TRASLADO` en línea única al `100%` sin división `/ 2`).
+
+3. **Eslabón 3 — Persistencia Relacional PostgreSQL (`tpry_proyecto`, `tedp_reporte_avance`, sin prefijos de esquema):**
+   - En `proyectoModel.updateProyecto`, se elimina la traba `if (nuevoPisoMinimoParaReports > 0)` para que al cambiar una OT abierta en DEV hacia `'Hora Efectiva'`, `'Valor Fijo'`, `'Valor Fijo Diario'` o `'Valor Fijo Mensual'` (`piso = 0`), los reports **abiertos no sellados en EDP (`id_edp IS NULL`)** actualicen automáticamente su `unidad_cobro`, `horas_minimas = 0` y `horas_facturables` correspondiente.
+   - Todas las consultas SQL omiten prefijos de esquema (`search_path` activo).
+
+4. **Eslabón 4 — Visualización Interna en Consola Web (`GestorOportunidades.vue`, `Torre.vue`):**
+   - En `GestorOportunidades.vue` (Sub-tab 6 y grilla comercial), los badges de modalidad exhiben explícitamente `Fijo Diario` (`VALOR_FIJO_DIARIO`), `Fijo Mensual` (`VALOR_FIJO_MENSUAL`), `Valor Fijo` (`VALOR_FIJO`) y `Hora Efectiva` (`HORA_EFECTIVA`).
+   - En `Torre.vue`, el cálculo de devengado en tarjetas respeta `VALOR_FIJO_DIARIO` (`tarifa * días`), `VALOR_FIJO_MENSUAL`, `VALOR_FIJO` y `0` explícito en `horas_facturables`.
+
+5. **Eslabón 5 — Salida en Documentos Oficiales PDF / Correo (`proyectoModel.js`):**
+   - Los generadores HTML/PDF de Cotización y Ficha OT imprimen etiquetas legibles para `Hora Efectiva`, `Valor Fijo Diario`, `Valor Fijo Mensual`, `Traslado Ida`, `Traslado Vuelta` y `Traslado Ida y Vuelta`, ocultando `Piso Mínimo: 8 hrs` cuando `piso === 0` y liquidando al `100%` la línea única de traslado sin divisiones `/ 2`.
