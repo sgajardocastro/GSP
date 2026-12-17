@@ -2138,20 +2138,26 @@ class ProyectoModel {
 
       let personasRelOT = [];
       const eqToPersonaRelMap = new Map();
+      const eqToPersonasRelListMap = new Map();
       try {
         const perRelPreRes = await client.query(`
-          SELECT rp.id_rel_persona, rp.id_user, rp.id_equipo, rp.rol_asignado, u.name_frst, u.apellido_pat, u.rut as rut_user, u.email, u.movil as fono
+          SELECT rp.id_rel_persona, rp.id_user, rp.id_equipo, rp.rol_asignado,
+                 rp.fecha_plan_ini, rp.fecha_plan_fin, rp.orden_turno,
+                 u.name_frst, u.apellido_pat, u.rut as rut_user, u.email, u.movil as fono
           FROM tpry_rel_persona rp
           INNER JOIN tsec_users u ON rp.id_user = u.id_user
           WHERE rp.id_proyecto = $1 AND COALESCE(rp.estado_real, 'PROGRAMADO') NOT IN ('CANCELADO', 'REEMPLAZADO')
-          ORDER BY rp.fecha_plan_ini ASC, rp.id_rel_persona ASC
+          ORDER BY COALESCE(rp.orden_turno, 1) ASC, rp.fecha_plan_ini ASC, rp.id_rel_persona ASC
         `, [id_proyecto]);
         personasRelOT = perRelPreRes.rows || [];
         personasRelOT.forEach(pr => {
           const rolU = String(pr.rol_asignado || '').toUpperCase();
           const esOpOChof = rolU.includes('OPERADOR') || rolU.includes('CHOFER') || rolU.includes('CONDUCTOR');
-          if (pr.id_equipo && esOpOChof && !eqToPersonaRelMap.has(Number(pr.id_equipo))) {
-            eqToPersonaRelMap.set(Number(pr.id_equipo), pr);
+          if (pr.id_equipo && esOpOChof) {
+            const eqKey = Number(pr.id_equipo);
+            if (!eqToPersonaRelMap.has(eqKey)) eqToPersonaRelMap.set(eqKey, pr);
+            if (!eqToPersonasRelListMap.has(eqKey)) eqToPersonasRelListMap.set(eqKey, []);
+            eqToPersonasRelListMap.get(eqKey).push(pr);
           }
         });
       } catch (errPerPre) {
@@ -2361,10 +2367,11 @@ class ProyectoModel {
           const esTransporte = rolUpper.includes('TRASLADO') || rolUpper.includes('TRANSPORTE') || tipUpper.includes('TRACTO') || tipUpper.includes('CAMA BAJA') || tipUpper.includes('RAMPLA');
 
           // Cruce de operador/chofer con prioridad relacional estricta:
-          // 1) tpry_rel_persona vinculada directamente al id_equipo
+          // 1) TODOS los registros activos en tpry_rel_persona vinculados al id_equipo (soporte múltiples turnos/relevos)
           // 2) tequ_log_desplazamiento del equipo
-          // 3) línea comercial o extraAsoc
-          const perDirecta = eqToPersonaRelMap.get(Number(eqRel.id_equipo));
+          // 3) línea comercial o extraAsoc (fallback legado)
+          const personasRelEq = eqToPersonasRelListMap.get(Number(eqRel.id_equipo)) || [];
+          const perDirecta = personasRelEq[0] || eqToPersonaRelMap.get(Number(eqRel.id_equipo)) || null;
           let userIdMatch = perDirecta ? perDirecta.id_user : (eqToUserRelMap.get(Number(eqRel.id_equipo)) || null);
           const lineaAsoc = lineasServicio.find(l => Number(l.equipo_asignado_id || l.equipo_id || 0) === Number(eqRel.id_equipo));
           const extraAsoc = equiposExtra.find(ex => Number(typeof ex === 'object' ? ex.id_equipo : ex) === Number(eqRel.id_equipo));
@@ -2374,7 +2381,17 @@ class ProyectoModel {
             ? lineaAsoc.turnos_operadores.filter(t => t && t.operador_id)
             : [];
 
-          if (turnos.length > 0) {
+          if (personasRelEq.length > 0) {
+            choferLabel = personasRelEq.map(pr => {
+              const u = getUserInfo(pr.id_user) || {};
+              const nomStr = u.nombre_user || u.name_frst || [pr.name_frst, pr.apellido_pat].filter(Boolean).join(' ') || 'Operador';
+              const rolLbl = pr.rol_asignado || (esTransporte ? 'Chofer' : 'Operador');
+              const rngPer = fmtRangoTurnoOT(pr.fecha_plan_ini || eqRel.fecha_plan_ini, pr.fecha_plan_fin || eqRel.fecha_plan_fin);
+              return rngPer
+                ? `<strong>${nomStr}</strong> (${rolLbl} • ${rngPer})`
+                : `<strong>${nomStr}</strong> (${rolLbl})`;
+            }).join('<br>');
+          } else if (turnos.length > 0) {
             choferLabel = turnos.map(t => {
               const u = getUserInfo(t.operador_id) || {};
               const nom = u.nombre_user || u.name_frst || 'Operador';
