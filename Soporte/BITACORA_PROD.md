@@ -77,6 +77,7 @@
 | `SUP-20261217-03` | 17/12 | `GSP-2612-00177` (`320`) | Al cambiar grúa a `VCTR.81-9` y asignar relevo, al reingresar volvía a `TLXF.37-9` sin operador y OT PDF solo listaba 1 operador | `Falla Software` | `Mixta (Código + Datafix)` | `Nuevo` | 15:33 | 16:21 | 26m | 26m | `asignacionRecursosController.js` omitía `id_equipo=$9`; `proyectoModel.js` usaba mapa 1-a-1 en Sección 3 OT PDF; corregidos ambos en DEV/PROD + datafix `id_rel_equipo=389` | ✅ Resuelto | — |
 | `SUP-20261217-04` | 17/12 | `GSP-2611-00071` (`133`) + `BMQ-2612-00012`, `00098`, `00166` | Report (`#248`) y Excel horas operador asignaban al Rigger (`Cristóbal Becerra`) como operador en vez de `Víctor Márquez` | `Falla Software` | `Mixta (Código + Datafix)` | `Nuevo` | 17:25 | 17:35 | 10m | 10m | `reportDiarioController.js:1155` tenía `OR id_equipo=$2` anulando filtro de rol; corregido en DEV/PROD + datafix 6 reports (`#248,#676,#525,#533,#583,#673`) | ✅ Resuelto | — |
 | `SUP-20261218-01` | 18/12 | Kanban (`Torre.vue`, `v2.0.56`) | Pantalla en negro al entrar a Seguimiento Comercial ➔ Kanban (`ReferenceError: rolesUsuarioFrescos is not defined`) | `Falla Software` | `Modificación Software` | `Nuevo` | 10:02 | 10:10 | 8m | 8m | Corregido `rolesUsuarioFrescos.value` ➔ `freshUserRoles.value` en `Torre.vue:2438`, compilado y desplegado en DEV y PROD (`v2.0.56`) | ✅ Resuelto | — |
+| `SUP-20261218-02` | 18/12 | CRM — Visita a Terreno (`GestorOportunidades.vue`, `PanelVisitaManual.vue`) | Botón `+ CARGAR VISITA ESCANEADA` no respondía al clic en OTs en Operaciones y desbordaba su contenedor | `Falla Software` | `Modificación Software` | `Nuevo` | 10:39 | 10:49 | 10m | 10m | Movido `<PanelVisitaManual>` fuera de `<fieldset :disabled="isBloqueadoComercial ...">` en `GestorOportunidades.vue` y removido `shrink-0` en `PanelVisitaManual.vue`, compilado y desplegado en PROD y DEV (`v2.0.56`) | ✅ Resuelto | — |
 
 ---
 
@@ -84,18 +85,18 @@
 
 > *Nota: Los 7 casos heredados de la bitácora previa sin timestamp exacto (`30/11`, `01/12` iniciales, `09/12` `00132` y `15/12` `311`) se contabilizan en cantidad y clasificación, pero no suman minutos en el acumulado de tiempos.*
 
-### 1. Distribución por Origen y Tipo de Resolución (Total: 52 casos)
+### 1. Distribución por Origen y Tipo de Resolución (Total: 53 casos)
 | Dimensión | Categoría | Cantidad | % |
 | :--- | :--- | :---: | :---: |
-| **Origen** | `Falla Software` | 40 | 76.9% |
-| **Origen** | `Datos / Operación` | 5 | 9.6% |
-| **Origen** | `Error Usuario` | 5 | 9.6% |
+| **Origen** | `Falla Software` | 41 | 77.4% |
+| **Origen** | `Datos / Operación` | 5 | 9.4% |
+| **Origen** | `Error Usuario` | 5 | 9.4% |
 | **Origen** | `Requerimiento` | 2 | 3.8% |
-| **Resolución** | `Modificación Software` | 18 | 34.6% |
-| **Resolución** | `Datafix` | 17 | 32.7% |
-| **Resolución** | `Mixta (Código + Datafix)` | 15 | 28.8% |
+| **Resolución** | `Modificación Software` | 19 | 35.8% |
+| **Resolución** | `Datafix` | 17 | 32.1% |
+| **Resolución** | `Mixta (Código + Datafix)` | 15 | 28.3% |
 | **Resolución** | `Soporte / Guía` | 2 | 3.8% |
 
-### 2. Acumulado de Tiempos Medidos (45 casos con timestamp)
-* **Tiempo Efectivo Total:** **1,031 min** (**17.2 hrs**)
-* **Tiempo Total Transcurrido (Lead Time):** **2,470 min** (**41.2 hrs**)
+### 2. Acumulado de Tiempos Medidos (46 casos con timestamp)
+* **Tiempo Efectivo Total:** **1,041 min** (**17.4 hrs**)
+* **Tiempo Total Transcurrido (Lead Time):** **2,480 min** (**41.3 hrs**)

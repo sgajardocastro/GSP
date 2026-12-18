@@ -20,7 +20,7 @@
         </p>
       </div>
 
-      <div class="flex flex-wrap items-center gap-2 shrink-0">
+      <div class="flex flex-wrap items-center gap-2">
         <a
           :href="getPlantillaPdfUrl(false)"
           target="_blank"

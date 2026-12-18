@@ -6309,20 +6309,6 @@
                     :mostrar-boton-sincronizar="!isBloqueadoComercial"
                     @sincronizar="sincronizarDesdeVisitaCanon(false)"
                   />
-
-                  <!-- Visitas Técnicas Manuales (Papel -> Carga Digital LG-Storage REQ-1240) -->
-                  <PanelVisitaManual
-                    class="mt-3"
-                    :id-proyecto="props.proyectoId || currentProyectoId || opportunity.id_proyecto"
-                    :codi-proyecto="opportunity.codi_proyecto || ''"
-                    :nombre-proyecto="siteVisit.obra_nombre || opportunity.nombre_proyecto || ''"
-                    :cliente-nombre="selectedClient?.razon_social || ''"
-                    :visitas-survey="visitasDelProyecto"
-                    :usuarios-inspectores="tecnicosInspectores"
-                    origen-carga="CRM_TERRENO"
-                    @actualizado="() => { siteVisit.visita_terreno = true; fetchVisitasTerreno() }"
-                    @requiere-guardar-proyecto="guardarEnPreventa"
-                  />
                 </div>
               </div>
 
@@ -6897,6 +6883,21 @@
 
           </div>
           </fieldset>
+
+          <!-- Visitas Técnicas Manuales (fuera de fieldset disabled para permitir carga digital en cualquier estado) -->
+          <PanelVisitaManual
+            v-if="activeTab === 'terreno'"
+            class="mt-3"
+            :id-proyecto="props.proyectoId || currentProyectoId || opportunity.id_proyecto"
+            :codi-proyecto="opportunity.codi_proyecto || ''"
+            :nombre-proyecto="siteVisit.obra_nombre || opportunity.nombre_proyecto || ''"
+            :cliente-nombre="selectedClient?.razon_social || ''"
+            :visitas-survey="visitasDelProyecto"
+            :usuarios-inspectores="tecnicosInspectores"
+            origen-carga="CRM_TERRENO"
+            @actualizado="() => { siteVisit.visita_terreno = true; fetchVisitasTerreno() }"
+            @requiere-guardar-proyecto="guardarEnPreventa"
+          />
         </div>
       </div>
       </div>
