@@ -2435,7 +2435,7 @@ const esFinalizadoOperacional = (p) => {
 const puedeArchivarBibliotecaKanban = computed(() => {
   let u = {}
   try { u = JSON.parse(localStorage.getItem('user') || '{}') } catch (_) { u = {} }
-  const rolesArr = [...(Array.isArray(u.roles) ? u.roles : []), ...(Array.isArray(rolesUsuarioFrescos.value) ? rolesUsuarioFrescos.value : [])]
+  const rolesArr = [...(Array.isArray(u.roles) ? u.roles : []), ...(Array.isArray(freshUserRoles.value) ? freshUserRoles.value : [])]
   const rolesTxt = rolesArr.map(r => String(r?.name_rol || r?.nombre || r || '').toUpperCase())
   return rolesTxt.some(r => r === 'GSP_PROG' || r.includes('CONTROL_GESTION') || r.includes('CONTROL GESTION'))
 })
