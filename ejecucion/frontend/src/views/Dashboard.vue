@@ -127,11 +127,11 @@
     <!-- =================================================================== -->
     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3">
       <!-- KPI 1: Venta Cerrada vs Cotizado -->
-      <div class="bg-[#0f1629] border border-blue-500/25 rounded-2xl p-4 flex flex-col justify-between">
-        <div class="flex items-start justify-between gap-2">
+      <div class="bg-[#0f1629] border border-blue-500/25 rounded-2xl p-3.5 flex flex-col justify-between">
+        <div class="flex flex-wrap items-center justify-between gap-1">
           <span class="text-[10px] font-black uppercase tracking-wider text-blue-400 leading-tight">1. Venta Cerrada</span>
-          <div class="flex items-center gap-1.5 shrink-0">
-            <span class="px-2 py-0.5 rounded-full text-[10px] font-mono font-black bg-blue-500/15 text-blue-300 border border-blue-500/30">
+          <div class="flex items-center gap-1 shrink-0 ml-auto">
+            <span class="px-1.5 py-0.5 rounded-full text-[9.5px] font-mono font-black bg-blue-500/15 text-blue-300 border border-blue-500/30">
               Cierre {{ totCom.ratio_cierre_pct }}%
             </span>
             <span
@@ -159,11 +159,11 @@
       </div>
 
       <!-- KPI 2: Devengado en Terreno -->
-      <div class="bg-[#0f1629] border border-cyan-500/25 rounded-2xl p-4 flex flex-col justify-between">
-        <div class="flex items-start justify-between gap-2">
+      <div class="bg-[#0f1629] border border-cyan-500/25 rounded-2xl p-3.5 flex flex-col justify-between">
+        <div class="flex flex-wrap items-center justify-between gap-1">
           <span class="text-[10px] font-black uppercase tracking-wider text-cyan-400 leading-tight">2. Devengado Terreno</span>
-          <div class="flex items-center gap-1.5 shrink-0">
-            <span class="text-[10px] font-mono text-cyan-300 font-bold">{{ pctSobreVenta(totCom.monto_devengado_neto) }}% ejec.</span>
+          <div class="flex items-center gap-1 shrink-0 ml-auto">
+            <span class="text-[9.5px] font-mono text-cyan-300 font-bold">{{ pctSobreVenta(totCom.monto_devengado_neto) }}% ejec.</span>
             <span
               class="inline-flex items-center justify-center p-0.5 rounded hover:bg-white/10 cursor-help"
               @mouseenter="abrirKpiTooltip($event, 'kpi2')"
@@ -185,17 +185,17 @@
 
       <!-- KPI 3: DEVENGADO SIN FACTURAR (Alerta Ejecutiva) -->
       <div
-        class="bg-[#0f1629] border rounded-2xl p-4 flex flex-col justify-between cursor-pointer transition-all hover:brightness-110"
+        class="bg-[#0f1629] border rounded-2xl p-3.5 flex flex-col justify-between cursor-pointer transition-all hover:brightness-110"
         :class="kpisPulso.devengadoSinFacturarPct >= 40 ? 'border-amber-500/50 bg-amber-950/10' : 'border-white/10'"
         @click="vistaActiva = 'comercial'; lenteEjecutivos = 'caja'"
       >
-        <div class="flex items-start justify-between gap-2">
-          <span class="text-[10px] font-black uppercase tracking-wider text-amber-400 flex items-start gap-1 leading-tight">
-            <AlertTriangle class="w-3.5 h-3.5 shrink-0 mt-0.5" />
+        <div class="flex flex-wrap items-center justify-between gap-1">
+          <span class="text-[10px] font-black uppercase tracking-wider text-amber-400 flex items-center gap-1 leading-tight">
+            <AlertTriangle class="w-3.5 h-3.5 shrink-0" />
             <span>3. Devengado sin Facturar</span>
           </span>
-          <div class="flex items-center gap-1.5 shrink-0">
-            <span class="px-2 py-0.5 rounded-full text-[10px] font-mono font-black bg-amber-500/20 text-amber-300">
+          <div class="flex items-center gap-1 shrink-0 ml-auto">
+            <span class="px-1.5 py-0.5 rounded-full text-[9.5px] font-mono font-black bg-amber-500/20 text-amber-300">
               {{ kpisPulso.devengadoSinFacturarPct }}% deveng.
             </span>
             <span
@@ -219,13 +219,13 @@
 
       <!-- KPI 4: PENDIENTE POR FACTURAR (Listo Facturar vs Espera OC) -->
       <div
-        class="bg-[#0f1629] border border-orange-500/30 rounded-2xl p-4 flex flex-col justify-between cursor-pointer transition-all hover:brightness-110"
+        class="bg-[#0f1629] border border-orange-500/30 rounded-2xl p-3.5 flex flex-col justify-between cursor-pointer transition-all hover:brightness-110"
         @click="vistaActiva = 'comercial'"
       >
-        <div class="flex items-start justify-between gap-2">
+        <div class="flex flex-wrap items-center justify-between gap-1">
           <span class="text-[10px] font-black uppercase tracking-wider text-orange-300 leading-tight">4. Pendiente Facturar</span>
-          <div class="flex items-center gap-1.5 shrink-0">
-            <span class="px-2 py-0.5 rounded-full text-[10px] font-mono font-black bg-orange-500/15 text-orange-300 border border-orange-500/30">
+          <div class="flex items-center gap-1 shrink-0 ml-auto">
+            <span class="px-1.5 py-0.5 rounded-full text-[9.5px] font-mono font-black bg-orange-500/15 text-orange-300 border border-orange-500/30">
               {{ totCom.pendiente_facturar_total_count || 0 }} OTs
             </span>
             <span
@@ -266,11 +266,11 @@
       </div>
 
       <!-- KPI 5: Facturado Neto -->
-      <div class="bg-[#0f1629] border border-emerald-500/25 rounded-2xl p-4 flex flex-col justify-between">
-        <div class="flex items-start justify-between gap-2">
+      <div class="bg-[#0f1629] border border-emerald-500/25 rounded-2xl p-3.5 flex flex-col justify-between">
+        <div class="flex flex-wrap items-center justify-between gap-1">
           <span class="text-[10px] font-black uppercase tracking-wider text-emerald-400 leading-tight">5. Facturado Neto</span>
-          <div class="flex items-center gap-1.5 shrink-0">
-            <span class="text-[10px] font-mono text-emerald-300 font-bold">{{ totCom.facturas_count }} DTE</span>
+          <div class="flex items-center gap-1 shrink-0 ml-auto">
+            <span class="text-[9.5px] font-mono text-emerald-300 font-bold">{{ totCom.facturas_count }} DTE</span>
             <span
               class="inline-flex items-center justify-center p-0.5 rounded hover:bg-white/10 cursor-help"
               @mouseenter="abrirKpiTooltip($event, 'kpi5')"
@@ -297,15 +297,15 @@
 
       <!-- KPI 6: Rentabilidad y Productividad Flota -->
       <div
-        class="bg-[#0f1629] border rounded-2xl p-4 flex flex-col justify-between cursor-pointer transition-all hover:brightness-110"
+        class="bg-[#0f1629] border rounded-2xl p-3.5 flex flex-col justify-between cursor-pointer transition-all hover:brightness-110"
         :class="totFlota.margen_neto >= 0 ? 'border-emerald-500/25' : 'border-red-500/40'"
         @click="vistaActiva = 'flota'"
       >
-        <div class="flex items-start justify-between gap-2">
+        <div class="flex flex-wrap items-center justify-between gap-1">
           <span class="text-[10px] font-black uppercase tracking-wider text-slate-300 leading-tight">6. Margen & Prod. Flota</span>
-          <div class="flex items-center gap-1.5 shrink-0">
+          <div class="flex items-center gap-1 shrink-0 ml-auto">
             <span
-              class="px-2 py-0.5 rounded-full text-[10px] font-mono font-black"
+              class="px-1.5 py-0.5 rounded-full text-[9.5px] font-mono font-black"
               :class="totFlota.margen_neto >= 0 ? 'bg-emerald-500/15 text-emerald-300' : 'bg-red-500/20 text-red-300'"
             >
               Margen {{ totFlota.margen_pct }}%
