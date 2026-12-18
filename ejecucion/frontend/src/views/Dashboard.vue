@@ -127,22 +127,20 @@
     <!-- =================================================================== -->
     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3">
       <!-- KPI 1: Venta Cerrada vs Cotizado -->
-      <div class="bg-[#0f1629] border border-blue-500/25 rounded-2xl p-4 flex flex-col justify-between relative">
+      <div class="bg-[#0f1629] border border-blue-500/25 rounded-2xl p-4 flex flex-col justify-between">
         <div class="flex items-center justify-between gap-1">
-          <div class="flex items-center gap-1.5">
+          <div class="flex items-center gap-1 min-w-0">
             <span class="text-[10px] font-black uppercase tracking-wider text-blue-400">1. Venta Cerrada</span>
-            <div class="relative group/tip inline-flex items-center">
-              <Info class="w-3.5 h-3.5 text-slate-400 hover:text-blue-300 cursor-help transition-colors" />
-              <div class="pointer-events-none opacity-0 invisible group-hover/tip:opacity-100 group-hover/tip:visible transition-all duration-150 absolute left-0 top-full mt-2 w-72 z-50 bg-[#0b1120]/95 backdrop-blur-md border border-blue-500/35 rounded-xl p-3 shadow-2xl text-left">
-                <div class="text-[11px] font-bold text-blue-300 mb-1">1. Venta Cerrada</div>
-                <p class="text-[11px] text-slate-300 leading-snug mb-2">Suma neta de cotizaciones adjudicadas o en ejecución dentro del período (compromiso comercial, aún no facturado).</p>
-                <div class="bg-slate-900/90 border border-slate-700/70 rounded-lg px-2 py-1.5 text-[10px] font-mono text-cyan-300 leading-relaxed">
-                  Σ Neto Cotizaciones (Estado ≥ 3)<br/>% Cierre = Ventas ÷ Cotizaciones
-                </div>
-              </div>
-            </div>
+            <span
+              class="inline-flex items-center shrink-0 p-0.5 rounded hover:bg-white/10 cursor-help"
+              @mouseenter="abrirKpiTooltip($event, 'kpi1')"
+              @mouseleave="cerrarKpiTooltip"
+              @click.stop
+            >
+              <Info class="w-3.5 h-3.5 text-slate-400 hover:text-blue-300 transition-colors" />
+            </span>
           </div>
-          <span class="px-2 py-0.5 rounded-full text-[10px] font-mono font-black bg-blue-500/15 text-blue-300 border border-blue-500/30">
+          <span class="px-2 py-0.5 rounded-full text-[10px] font-mono font-black bg-blue-500/15 text-blue-300 border border-blue-500/30 shrink-0">
             Cierre {{ totCom.ratio_cierre_pct }}%
           </span>
         </div>
@@ -161,22 +159,20 @@
       </div>
 
       <!-- KPI 2: Devengado en Terreno -->
-      <div class="bg-[#0f1629] border border-cyan-500/25 rounded-2xl p-4 flex flex-col justify-between relative">
+      <div class="bg-[#0f1629] border border-cyan-500/25 rounded-2xl p-4 flex flex-col justify-between">
         <div class="flex items-center justify-between gap-1">
-          <div class="flex items-center gap-1.5">
+          <div class="flex items-center gap-1 min-w-0">
             <span class="text-[10px] font-black uppercase tracking-wider text-cyan-400">2. Devengado Terreno</span>
-            <div class="relative group/tip inline-flex items-center">
-              <Info class="w-3.5 h-3.5 text-slate-400 hover:text-cyan-300 cursor-help transition-colors" />
-              <div class="pointer-events-none opacity-0 invisible group-hover/tip:opacity-100 group-hover/tip:visible transition-all duration-150 absolute left-0 top-full mt-2 w-72 z-50 bg-[#0b1120]/95 backdrop-blur-md border border-cyan-500/35 rounded-xl p-3 shadow-2xl text-left">
-                <div class="text-[11px] font-bold text-cyan-300 mb-1">2. Devengado Terreno</div>
-                <p class="text-[11px] text-slate-300 leading-snug mb-2">Valorización neta del trabajo efectivamente ejecutado en faena según los Reports firmados del período.</p>
-                <div class="bg-slate-900/90 border border-slate-700/70 rounded-lg px-2 py-1.5 text-[10px] font-mono text-cyan-300 leading-relaxed">
-                  Σ Valorización Reports Firmados<br/>(según tarifa y modalidad cotizada)
-                </div>
-              </div>
-            </div>
+            <span
+              class="inline-flex items-center shrink-0 p-0.5 rounded hover:bg-white/10 cursor-help"
+              @mouseenter="abrirKpiTooltip($event, 'kpi2')"
+              @mouseleave="cerrarKpiTooltip"
+              @click.stop
+            >
+              <Info class="w-3.5 h-3.5 text-slate-400 hover:text-cyan-300 transition-colors" />
+            </span>
           </div>
-          <span class="text-[10px] font-mono text-cyan-300 font-bold">{{ pctSobreVenta(totCom.monto_devengado_neto) }}% ejec.</span>
+          <span class="text-[10px] font-mono text-cyan-300 font-bold shrink-0">{{ pctSobreVenta(totCom.monto_devengado_neto) }}% ejec.</span>
         </div>
         <div class="text-xl md:text-2xl font-black font-mono text-cyan-300 mt-1.5" :title="fmtExacto(totCom.monto_devengado_neto)">
           {{ fmt(totCom.monto_devengado_neto) }}
@@ -189,30 +185,26 @@
 
       <!-- KPI 3: DEVENGADO SIN FACTURAR (Alerta Ejecutiva) -->
       <div
-        class="bg-[#0f1629] border rounded-2xl p-4 flex flex-col justify-between cursor-pointer transition-all hover:brightness-110 relative"
+        class="bg-[#0f1629] border rounded-2xl p-4 flex flex-col justify-between cursor-pointer transition-all hover:brightness-110"
         :class="kpisPulso.devengadoSinFacturarPct >= 40 ? 'border-amber-500/50 bg-amber-950/10' : 'border-white/10'"
         @click="vistaActiva = 'comercial'; lenteEjecutivos = 'caja'"
       >
         <div class="flex items-center justify-between gap-1">
-          <div class="flex items-center gap-1">
+          <div class="flex items-center gap-1 min-w-0">
             <span class="text-[10px] font-black uppercase tracking-wider text-amber-400 flex items-center gap-1">
-              <AlertTriangle class="w-3.5 h-3.5" />
-              3. Devengado sin Facturar
+              <AlertTriangle class="w-3.5 h-3.5 shrink-0" />
+              <span>3. Devengado sin Facturar</span>
             </span>
-            <div class="relative group/tip inline-flex items-center" @click.stop>
-              <Info class="w-3.5 h-3.5 text-slate-400 hover:text-amber-300 cursor-help transition-colors" />
-              <div class="pointer-events-none opacity-0 invisible group-hover/tip:opacity-100 group-hover/tip:visible transition-all duration-150 absolute left-0 top-full mt-2 w-80 z-50 bg-[#0b1120]/95 backdrop-blur-md border border-amber-500/40 rounded-xl p-3 shadow-2xl text-left">
-                <div class="text-[11px] font-bold text-amber-300 mb-1">3. Devengado sin Facturar</div>
-                <p class="text-[11px] text-slate-300 leading-snug mb-2">Trabajo ejecutado en terreno (Reports) que aún no cuenta con Factura DTE emitida al cliente.</p>
-                <div class="bg-slate-900/90 border border-slate-700/70 rounded-lg px-2 py-1.5 text-[10px] font-mono text-amber-200 leading-relaxed">
-                  Total = MAX(0, Devengado − Facturado)<br/>
-                  Sin EDP = MAX(0, Devengado − Monto EDP)<br/>
-                  En EDP = MAX(0, Monto EDP − Facturado)
-                </div>
-              </div>
-            </div>
+            <span
+              class="inline-flex items-center shrink-0 p-0.5 rounded hover:bg-white/10 cursor-help"
+              @mouseenter="abrirKpiTooltip($event, 'kpi3')"
+              @mouseleave="cerrarKpiTooltip"
+              @click.stop
+            >
+              <Info class="w-3.5 h-3.5 text-slate-400 hover:text-amber-300 transition-colors" />
+            </span>
           </div>
-          <span class="px-2 py-0.5 rounded-full text-[10px] font-mono font-black bg-amber-500/20 text-amber-300">
+          <span class="px-2 py-0.5 rounded-full text-[10px] font-mono font-black bg-amber-500/20 text-amber-300 shrink-0">
             {{ kpisPulso.devengadoSinFacturarPct }}% deveng.
           </span>
         </div>
@@ -227,25 +219,22 @@
 
       <!-- KPI 4: PENDIENTE POR FACTURAR (Listo Facturar vs Espera OC) -->
       <div
-        class="bg-[#0f1629] border border-orange-500/30 rounded-2xl p-4 flex flex-col justify-between cursor-pointer transition-all hover:brightness-110 relative"
+        class="bg-[#0f1629] border border-orange-500/30 rounded-2xl p-4 flex flex-col justify-between cursor-pointer transition-all hover:brightness-110"
         @click="vistaActiva = 'comercial'"
       >
         <div class="flex items-center justify-between gap-1">
-          <div class="flex items-center gap-1.5">
+          <div class="flex items-center gap-1 min-w-0">
             <span class="text-[10px] font-black uppercase tracking-wider text-orange-300">4. Pendiente Facturar</span>
-            <div class="relative group/tip inline-flex items-center" @click.stop>
-              <Info class="w-3.5 h-3.5 text-slate-400 hover:text-orange-300 cursor-help transition-colors" />
-              <div class="pointer-events-none opacity-0 invisible group-hover/tip:opacity-100 group-hover/tip:visible transition-all duration-150 absolute left-1/2 -translate-x-1/2 top-full mt-2 w-80 z-50 bg-[#0b1120]/95 backdrop-blur-md border border-orange-500/35 rounded-xl p-3 shadow-2xl text-left">
-                <div class="text-[11px] font-bold text-orange-300 mb-1">4. Pendiente Facturar</div>
-                <p class="text-[11px] text-slate-300 leading-snug mb-2">Saldo real pendiente de facturar calculado OT por OT en el período, distinguiendo lo listo para DTE vs lo retenido por falta de OC.</p>
-                <div class="bg-slate-900/90 border border-slate-700/70 rounded-lg px-2 py-1.5 text-[10px] font-mono text-orange-200 leading-relaxed">
-                  Σ Saldo por OT (EDP − DTE o Prod. − DTE)<br/>
-                  Listo vs Esp. OC (si requiere OC sin cargar)
-                </div>
-              </div>
-            </div>
+            <span
+              class="inline-flex items-center shrink-0 p-0.5 rounded hover:bg-white/10 cursor-help"
+              @mouseenter="abrirKpiTooltip($event, 'kpi4')"
+              @mouseleave="cerrarKpiTooltip"
+              @click.stop
+            >
+              <Info class="w-3.5 h-3.5 text-slate-400 hover:text-orange-300 transition-colors" />
+            </span>
           </div>
-          <span class="px-2 py-0.5 rounded-full text-[10px] font-mono font-black bg-orange-500/15 text-orange-300 border border-orange-500/30">
+          <span class="px-2 py-0.5 rounded-full text-[10px] font-mono font-black bg-orange-500/15 text-orange-300 border border-orange-500/30 shrink-0">
             {{ totCom.pendiente_facturar_total_count || 0 }} OTs
           </span>
         </div>
@@ -277,22 +266,20 @@
       </div>
 
       <!-- KPI 5: Facturado Neto -->
-      <div class="bg-[#0f1629] border border-emerald-500/25 rounded-2xl p-4 flex flex-col justify-between relative">
+      <div class="bg-[#0f1629] border border-emerald-500/25 rounded-2xl p-4 flex flex-col justify-between">
         <div class="flex items-center justify-between gap-1">
-          <div class="flex items-center gap-1.5">
+          <div class="flex items-center gap-1 min-w-0">
             <span class="text-[10px] font-black uppercase tracking-wider text-emerald-400">5. Facturado Neto</span>
-            <div class="relative group/tip inline-flex items-center">
-              <Info class="w-3.5 h-3.5 text-slate-400 hover:text-emerald-300 cursor-help transition-colors" />
-              <div class="pointer-events-none opacity-0 invisible group-hover/tip:opacity-100 group-hover/tip:visible transition-all duration-150 absolute right-0 top-full mt-2 w-72 z-50 bg-[#0b1120]/95 backdrop-blur-md border border-emerald-500/35 rounded-xl p-3 shadow-2xl text-left">
-                <div class="text-[11px] font-bold text-emerald-300 mb-1">5. Facturado Neto</div>
-                <p class="text-[11px] text-slate-300 leading-snug mb-2">Ingreso neto efectivamente facturado mediante documentos DTE emitidos en el período.</p>
-                <div class="bg-slate-900/90 border border-slate-700/70 rounded-lg px-2 py-1.5 text-[10px] font-mono text-emerald-200 leading-relaxed">
-                  Σ Monto Neto DTE (según fecha emisión)<br/>% Venta = Facturado ÷ Venta Cerrada
-                </div>
-              </div>
-            </div>
+            <span
+              class="inline-flex items-center shrink-0 p-0.5 rounded hover:bg-white/10 cursor-help"
+              @mouseenter="abrirKpiTooltip($event, 'kpi5')"
+              @mouseleave="cerrarKpiTooltip"
+              @click.stop
+            >
+              <Info class="w-3.5 h-3.5 text-slate-400 hover:text-emerald-300 transition-colors" />
+            </span>
           </div>
-          <span class="text-[10px] font-mono text-emerald-300 font-bold">{{ totCom.facturas_count }} DTE</span>
+          <span class="text-[10px] font-mono text-emerald-300 font-bold shrink-0">{{ totCom.facturas_count }} DTE</span>
         </div>
         <div class="text-xl md:text-2xl font-black font-mono text-emerald-400 mt-1.5" :title="fmtExacto(totCom.monto_facturado_neto)">
           {{ fmt(totCom.monto_facturado_neto) }}
@@ -310,27 +297,24 @@
 
       <!-- KPI 6: Rentabilidad y Productividad Flota -->
       <div
-        class="bg-[#0f1629] border rounded-2xl p-4 flex flex-col justify-between cursor-pointer transition-all hover:brightness-110 relative"
+        class="bg-[#0f1629] border rounded-2xl p-4 flex flex-col justify-between cursor-pointer transition-all hover:brightness-110"
         :class="totFlota.margen_neto >= 0 ? 'border-emerald-500/25' : 'border-red-500/40'"
         @click="vistaActiva = 'flota'"
       >
         <div class="flex items-center justify-between gap-1">
-          <div class="flex items-center gap-1.5">
+          <div class="flex items-center gap-1 min-w-0">
             <span class="text-[10px] font-black uppercase tracking-wider text-slate-300">6. Margen & Prod. Flota</span>
-            <div class="relative group/tip inline-flex items-center" @click.stop>
-              <Info class="w-3.5 h-3.5 text-slate-400 hover:text-emerald-300 cursor-help transition-colors" />
-              <div class="pointer-events-none opacity-0 invisible group-hover/tip:opacity-100 group-hover/tip:visible transition-all duration-150 absolute right-0 top-full mt-2 w-80 z-50 bg-[#0b1120]/95 backdrop-blur-md border border-emerald-500/35 rounded-xl p-3 shadow-2xl text-left">
-                <div class="text-[11px] font-bold text-emerald-300 mb-1">6. Margen & Prod. Flota</div>
-                <p class="text-[11px] text-slate-300 leading-snug mb-2">Utilidad operativa neta generada por la flota en el período descontando costos directos, taller y costo fijo prorrateado.</p>
-                <div class="bg-slate-900/90 border border-slate-700/70 rounded-lg px-2 py-1.5 text-[10px] font-mono text-emerald-200 leading-relaxed">
-                  Margen = Producción Flota − (Costos ITS + Taller + Costo Fijo Prorrateado)<br/>
-                  % Margen = Margen ÷ Producción Flota
-                </div>
-              </div>
-            </div>
+            <span
+              class="inline-flex items-center shrink-0 p-0.5 rounded hover:bg-white/10 cursor-help"
+              @mouseenter="abrirKpiTooltip($event, 'kpi6')"
+              @mouseleave="cerrarKpiTooltip"
+              @click.stop
+            >
+              <Info class="w-3.5 h-3.5 text-slate-400 hover:text-emerald-300 transition-colors" />
+            </span>
           </div>
           <span
-            class="px-2 py-0.5 rounded-full text-[10px] font-mono font-black"
+            class="px-2 py-0.5 rounded-full text-[10px] font-mono font-black shrink-0"
             :class="totFlota.margen_neto >= 0 ? 'bg-emerald-500/15 text-emerald-300' : 'bg-red-500/20 text-red-300'"
           >
             Margen {{ totFlota.margen_pct }}%
@@ -1141,6 +1125,21 @@
         </div>
       </div>
     </section>
+
+    <Teleport to="body">
+      <div
+        v-if="kpiTooltip.visible"
+        class="pointer-events-none fixed z-[9999] w-80 bg-[#0b1120]/95 backdrop-blur-md rounded-xl p-3.5 shadow-2xl border text-left transition-opacity duration-150"
+        :class="kpiTooltip.borderClass"
+        :style="{ left: `${kpiTooltip.x}px`, top: `${kpiTooltip.y}px` }"
+      >
+        <div class="text-xs font-bold mb-1" :class="kpiTooltip.titleClass">{{ kpiTooltip.title }}</div>
+        <p class="text-[11px] text-slate-300 leading-snug mb-2">{{ kpiTooltip.desc }}</p>
+        <div class="bg-slate-900/95 border border-slate-700/80 rounded-lg px-2.5 py-1.5 text-[10px] font-mono leading-relaxed whitespace-pre-line" :class="kpiTooltip.formulaClass">
+          {{ kpiTooltip.formula }}
+        </div>
+      </div>
+    </Teleport>
   </div>
 </template>
 
@@ -1277,6 +1276,86 @@ const kpisPulso = computed(() => {
   const devengadoSinFacturarPct = dev > 0 ? Number(((devengadoSinFacturar / dev) * 100).toFixed(1)) : 0
   return { devengadoSinFacturar, sinEdp, enEdpSinFacturar, devengadoSinFacturarPct }
 })
+
+const KPI_TOOLTIPS = {
+  kpi1: {
+    title: '1. Venta Cerrada',
+    desc: 'Suma neta de cotizaciones adjudicadas o en ejecución dentro del período (compromiso comercial, aún no facturado).',
+    formula: 'Σ Neto Cotizaciones (Estado ≥ 3)\n% Cierre = Ventas ÷ Cotizaciones',
+    titleClass: 'text-blue-300',
+    borderClass: 'border-blue-500/40',
+    formulaClass: 'text-cyan-300'
+  },
+  kpi2: {
+    title: '2. Devengado Terreno',
+    desc: 'Valorización neta del trabajo efectivamente ejecutado en faena según los Reports firmados del período.',
+    formula: 'Σ Valorización Reports Firmados\n(según tarifa y modalidad cotizada)',
+    titleClass: 'text-cyan-300',
+    borderClass: 'border-cyan-500/40',
+    formulaClass: 'text-cyan-300'
+  },
+  kpi3: {
+    title: '3. Devengado sin Facturar',
+    desc: 'Trabajo ejecutado en terreno (Reports) que aún no cuenta con Factura DTE emitida al cliente.',
+    formula: 'Total = MAX(0, Devengado − Facturado)\nSin EDP = MAX(0, Devengado − Monto EDP)\nEn EDP = MAX(0, Monto EDP − Facturado)',
+    titleClass: 'text-amber-300',
+    borderClass: 'border-amber-500/45',
+    formulaClass: 'text-amber-200'
+  },
+  kpi4: {
+    title: '4. Pendiente Facturar',
+    desc: 'Saldo real pendiente de facturar calculado OT por OT en el período, distinguiendo lo listo para DTE vs lo retenido por falta de OC.',
+    formula: 'Σ Saldo por OT (EDP − DTE o Prod. − DTE)\nListo vs Esp. OC (si requiere OC sin cargar)',
+    titleClass: 'text-orange-300',
+    borderClass: 'border-orange-500/40',
+    formulaClass: 'text-orange-200'
+  },
+  kpi5: {
+    title: '5. Facturado Neto',
+    desc: 'Ingreso neto efectivamente facturado mediante documentos DTE emitidos en el período.',
+    formula: 'Σ Monto Neto DTE (según fecha emisión)\n% Venta = Facturado ÷ Venta Cerrada',
+    titleClass: 'text-emerald-300',
+    borderClass: 'border-emerald-500/40',
+    formulaClass: 'text-emerald-200'
+  },
+  kpi6: {
+    title: '6. Margen & Prod. Flota',
+    desc: 'Utilidad operativa neta generada por la flota en el período descontando costos directos, taller y costo fijo prorrateado.',
+    formula: 'Margen = Producción Flota − (Costos ITS + Taller + Costo Fijo Prorrateado)\n% Margen = Margen ÷ Producción Flota',
+    titleClass: 'text-emerald-300',
+    borderClass: 'border-emerald-500/40',
+    formulaClass: 'text-emerald-200'
+  }
+}
+
+const kpiTooltip = ref({
+  visible: false,
+  title: '',
+  desc: '',
+  formula: '',
+  titleClass: '',
+  borderClass: '',
+  formulaClass: '',
+  x: 0,
+  y: 0
+})
+
+const abrirKpiTooltip = (evt, key) => {
+  const cfg = KPI_TOOLTIPS[key]
+  if (!cfg) return
+  const rect = evt.currentTarget.getBoundingClientRect()
+  const maxLeft = (typeof window !== 'undefined' ? window.innerWidth : 1440) - 336
+  kpiTooltip.value = {
+    visible: true,
+    ...cfg,
+    x: Math.max(12, Math.min(rect.left, maxLeft)),
+    y: rect.bottom + 8
+  }
+}
+
+const cerrarKpiTooltip = () => {
+  kpiTooltip.value.visible = false
+}
 
 const ejecutivoObjSeleccionado = computed(() =>
   ejecutivos.value.find((e) => e.ejecutivo_key === ejecutivoSeleccionado.value) || null

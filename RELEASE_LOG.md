@@ -2,6 +2,12 @@
 
 Este archivo contiene el historial detallado de versiones y mejoras liberadas en los ambientes del Ecosistema GSP (Web, PWA y Backend).
 
+## [Portal Web GSP] - Versión 2.0.56 (Frontend) (DEV) - Dashboard Ejecutivo: Popovers Teleport en los 6 KPIs sin solapamiento (`SPEC-138`)
+- **Ambiente:** `dev` (SOLO DEV — rama `dev`)
+- **Fecha:** 2026-12-17
+- **Ruta de Despliegue:** `/var/www/html/lg-gsp-dev`
+- **Requerimiento Backlog:** `REQ-1264` — Corrección de stacking context (`<Teleport to="body">` con `z-[9999]`) y `shrink-0` en íconos `Info` para los 6 KPIs superiores de `Dashboard.vue`, evitando solapamiento bajo tarjetas adyacentes con `hover:brightness-110`.
+
 ## [Portal Web GSP] - Versión 2.0.55 (Frontend) (DEV) - Dashboard Ejecutivo: Tooltips Visuales con Definición y Fórmula en los 6 KPIs (`SPEC-138`)
 - **Ambiente:** `dev` (SOLO DEV — rama `dev`)
 - **Fecha:** 2026-12-17

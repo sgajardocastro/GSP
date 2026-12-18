@@ -1791,3 +1791,5 @@ Actualmente la visita a terreno se puede crear desde el comercial. Esto no es co
   - [x] **2. Frontend (`Dashboard.vue`):** Renombrado a `3. Devengado sin Facturar`, reemplazo de `Sin ITS` / `En ITS/EDP` por `Sin EDP` / `En EDP` en `kpisPulso` usando `totCom.monto_edp_neto`, y tooltips explicativos con definición y fórmula exacta.
 * [x] **208. `[REQ-1263]` *(Dashboard Ejecutivo: Tooltips UI Visuales con Definición y Fórmula en los 6 KPIs — `SPEC-138`)* [Portal Web `v2.0.55` DEV - 17-Dic-2026]:**
   - [x] **1. Frontend (`Dashboard.vue`):** Popover visual estilizado (`Info` icon + tarjeta dark-glass con significado y bloque monospace de fórmula) en los 6 KPIs superiores (`1. Venta Cerrada` a `6. Margen & Prod. Flota`), reemplazando los `title` nativos extensos.
+* [x] **209. `[REQ-1264]` *(Dashboard Ejecutivo: Popovers Teleport sin Solapamiento en los 6 KPIs — `SPEC-138`)* [Portal Web `v2.0.56` DEV - 17-Dic-2026]:**
+  - [x] **1. Frontend (`Dashboard.vue`):** Migración del popover explicativo a `<Teleport to="body">` (`fixed z-[9999]`) con `shrink-0` en los 6 íconos `Info`, evitando que `hover:brightness-110` de tarjetas adyacentes tape los tooltips.
