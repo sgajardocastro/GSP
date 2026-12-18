@@ -1,4 +1,23 @@
 const inventarioModel = require('../models/inventarioModel');
+const pool = require('../config/postgresPool');
+const { verificarUsuarioJwtRequest } = require('../middleware/authMiddleware');
+
+const ROLES_AUTORIZADOS_REBAJA_SIN_OT = new Set(['GSP_BODEGA', 'ADMIN', 'ADMINISTRADOR']);
+const CATEGORIAS_CONSUMO_VALIDAS = new Set(['INSUMO_LIMPIEZA', 'EPP_TRANSITORIO']);
+
+function contieneBase64Prohibido(obj) {
+  if (!obj) return false;
+  if (typeof obj === 'string') {
+    return /data:[a-zA-Z0-9.+\-\/]+;base64,/i.test(obj);
+  }
+  if (Array.isArray(obj)) {
+    return obj.some(item => contieneBase64Prohibido(item));
+  }
+  if (typeof obj === 'object') {
+    return Object.values(obj).some(val => contieneBase64Prohibido(val));
+  }
+  return false;
+}
 
 class InventarioController {
   _getEmpresaId(req) {
@@ -8,6 +27,29 @@ class InventarioController {
 
   _getUserId(req) {
     return req.user?.id_user || 1;
+  }
+
+  async _autorizarRebajaSinOt(req, res) {
+    const userJwt = await verificarUsuarioJwtRequest(req, pool);
+    if (!userJwt) {
+      res.status(401).json({
+        success: false,
+        code: (req && req._jwtAuthError) || 'NO_AUTENTICADO',
+        error: 'Sesión no válida o expirada. Inicie sesión nuevamente para operar Rebaja sin OT.'
+      });
+      return null;
+    }
+    const roles = Array.isArray(userJwt.rolesNames) ? userJwt.rolesNames : [];
+    const autorizado = roles.some(r => ROLES_AUTORIZADOS_REBAJA_SIN_OT.has(String(r || '').trim().toUpperCase()));
+    if (!autorizado) {
+      res.status(403).json({
+        success: false,
+        code: 'ROL_NO_AUTORIZADO',
+        error: 'Acceso denegado: la Rebaja Autónoma sin OT está permitida únicamente para los roles GSP_BODEGA, ADMIN y ADMINISTRADOR.'
+      });
+      return null;
+    }
+    return userJwt;
   }
 
   // =========================================================================
@@ -244,6 +286,115 @@ class InventarioController {
     } catch (err) {
       console.error('Error en InventarioController.getConsumosOt:', err);
       return res.status(500).json({ success: false, error: err.message });
+    }
+  }
+
+  // =========================================================================
+  // 5.1. REBAJA AUTÓNOMA SIN OT (SPEC-017 §5 / REQ-1265)
+  // =========================================================================
+
+  async getRebajasSinOt(req, res) {
+    try {
+      const userJwt = await this._autorizarRebajaSinOt(req, res);
+      if (!userJwt) return;
+      const empresaId = this._getEmpresaId(req);
+      const filtros = {
+        q: req.query.q,
+        categoria_consumo: req.query.categoria_consumo,
+        fecha_desde: req.query.fecha_desde,
+        fecha_hasta: req.query.fecha_hasta,
+        limit: req.query.limit
+      };
+      const rows = await inventarioModel.getRebajasSinOt(empresaId, filtros);
+      return res.status(200).json({ success: true, count: rows.length, data: rows });
+    } catch (err) {
+      console.error('Error en InventarioController.getRebajasSinOt:', err);
+      return res.status(500).json({ success: false, error: err.message });
+    }
+  }
+
+  async crearRebajaSinOt(req, res) {
+    try {
+      if (contieneBase64Prohibido(req.body)) {
+        return res.status(422).json({
+          success: false,
+          code: 'BASE64_PROHIBIDO_LG_STORAGE',
+          error: 'Prohibido enviar archivos o imágenes en Base64. Suba el respaldo previamente mediante POST /v1/storage/upload.'
+        });
+      }
+
+      const userJwt = await this._autorizarRebajaSinOt(req, res);
+      if (!userJwt) return;
+
+      const body = req.body || {};
+      const idProducto = parseInt(body.id_producto, 10);
+      const idUbicacion = parseInt(body.id_ubicacion, 10);
+      const cantidad = Number(body.cantidad);
+      const categoriaConsumo = String(body.categoria_consumo || '').trim().toUpperCase();
+      const receptorAreaPersona = String(body.receptor_area_persona || '').trim();
+      const autorizadoPorNombre = String(body.autorizado_por_nombre || '').trim();
+      const autorizadoPorCorreo = body.autorizado_por_correo ? String(body.autorizado_por_correo).trim() : '';
+      const fechaAutorizacion = body.fecha_autorizacion ? String(body.fecha_autorizacion).trim() : null;
+      const observaciones = String(body.observaciones || '').trim();
+      const rawDocId = body.id_doc_autorizacion;
+      const idDocAutorizacion = (rawDocId !== undefined && rawDocId !== null && String(rawDocId).trim() !== '')
+        ? parseInt(rawDocId, 10)
+        : null;
+
+      if (!Number.isInteger(idProducto) || idProducto <= 0) {
+        return res.status(422).json({ success: false, code: 'ID_PRODUCTO_OBLIGATORIO', error: 'Debe seleccionar un producto válido.' });
+      }
+      if (!Number.isInteger(idUbicacion) || idUbicacion <= 0) {
+        return res.status(422).json({ success: false, code: 'ID_UBICACION_OBLIGATORIO', error: 'Debe seleccionar un casillero/ubicación válido.' });
+      }
+      if (!Number.isFinite(cantidad) || cantidad <= 0) {
+        return res.status(422).json({ success: false, code: 'CANTIDAD_INVALIDA', error: 'La cantidad a rebajar debe ser mayor a 0.' });
+      }
+      if (!CATEGORIAS_CONSUMO_VALIDAS.has(categoriaConsumo)) {
+        return res.status(422).json({ success: false, code: 'CATEGORIA_CONSUMO_INVALIDA', error: 'Categoría de consumo inválida (use INSUMO_LIMPIEZA o EPP_TRANSITORIO).' });
+      }
+      if (receptorAreaPersona.length < 2 || receptorAreaPersona.length > 150) {
+        return res.status(422).json({ success: false, code: 'RECEPTOR_OBLIGATORIO', error: 'Debe indicar quién retira o el área destino (2 a 150 caracteres).' });
+      }
+      if (autorizadoPorNombre.length < 2 || autorizadoPorNombre.length > 150) {
+        return res.status(422).json({ success: false, code: 'AUTORIZADO_POR_OBLIGATORIO', error: 'Debe indicar quién autorizó por correo (2 a 150 caracteres).' });
+      }
+      if (autorizadoPorCorreo && (autorizadoPorCorreo.length > 150 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(autorizadoPorCorreo))) {
+        return res.status(422).json({ success: false, code: 'CORREO_AUTORIZADOR_INVALIDO', error: 'El correo de quien autoriza no tiene un formato válido.' });
+      }
+      if (fechaAutorizacion && !/^\d{4}-\d{2}-\d{2}$/.test(fechaAutorizacion)) {
+        return res.status(422).json({ success: false, code: 'FECHA_AUTORIZACION_INVALIDA', error: 'La fecha de autorización debe tener formato YYYY-MM-DD.' });
+      }
+      if (observaciones.length < 3) {
+        return res.status(422).json({ success: false, code: 'OBSERVACIONES_OBLIGATORIO', error: 'Debe ingresar observaciones o justificación (mínimo 3 caracteres).' });
+      }
+      if (idDocAutorizacion !== null && (!Number.isInteger(idDocAutorizacion) || idDocAutorizacion <= 0)) {
+        return res.status(422).json({ success: false, code: 'ID_DOC_AUTORIZACION_INVALIDO', error: 'El identificador de documento de respaldo debe ser un entero positivo.' });
+      }
+
+      const empresaId = this._getEmpresaId(req);
+      const result = await inventarioModel.crearRebajaSinOt(empresaId, userJwt.id_user, userJwt.nombre_usuario, {
+        id_producto: idProducto,
+        id_ubicacion: idUbicacion,
+        cantidad,
+        categoria_consumo: categoriaConsumo,
+        receptor_area_persona: receptorAreaPersona,
+        autorizado_por_nombre: autorizadoPorNombre,
+        autorizado_por_correo: autorizadoPorCorreo || null,
+        fecha_autorizacion: fechaAutorizacion || null,
+        observaciones,
+        id_doc_autorizacion: idDocAutorizacion
+      });
+
+      return res.status(201).json({
+        success: true,
+        data: result,
+        message: `Rebaja autónoma ${result.documento_folio} registrada exitosamente.`
+      });
+    } catch (err) {
+      console.error('Error en InventarioController.crearRebajaSinOt:', err);
+      const status = err.statusCode || (err.code ? 422 : 500);
+      return res.status(status).json({ success: false, code: err.code || null, error: err.message });
     }
   }
 

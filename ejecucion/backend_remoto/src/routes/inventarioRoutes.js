@@ -2,7 +2,7 @@ const express = require('express');
 const router = express.Router();
 const inventarioController = require('../controllers/inventarioController');
 const jwt = require('jsonwebtoken');
-const { decryptToken } = require('../middleware/authMiddleware');
+const { decryptToken, verifyToken } = require('../middleware/authMiddleware');
 
 const jwtSecret = process.env.JWT_SECRET || 'secret';
 const jwtEncryptSecret = process.env.JWT_ENCRYPT_SECRET || 'encrypt-secret';
@@ -94,6 +94,12 @@ router.post('/despacho-linea-ot', authOrFallback, (req, res) => inventarioContro
 router.post('/despacho-ot', authOrFallback, (req, res) => inventarioController.despacharOt(req, res));
 router.post('/despacho', authOrFallback, (req, res) => inventarioController.despacharOt(req, res));
 router.post('/devolucion-ot', authOrFallback, (req, res) => inventarioController.devolverOt(req, res));
+
+// =============================================================================
+// 5.1. REBAJA AUTÓNOMA SIN OT (SPEC-017 §5 / REQ-1265)
+// =============================================================================
+router.get('/rebajas-sin-ot', verifyToken, (req, res) => inventarioController.getRebajasSinOt(req, res));
+router.post('/rebajas-sin-ot', verifyToken, (req, res) => inventarioController.crearRebajaSinOt(req, res));
 
 // =============================================================================
 // 6. KARDEX / MOVIMIENTOS & AUDITORÍA

@@ -1156,6 +1156,9 @@ class InventarioModel {
         OR COALESCE(r.proveedor_o_origen, '') ILIKE $${paramIdx}
         OR COALESCE(m.numero_factura, '') ILIKE $${paramIdx}
         OR COALESCE(r.numero_factura, '') ILIKE $${paramIdx}
+        OR COALESCE(m.receptor_area_persona, '') ILIKE $${paramIdx}
+        OR COALESCE(m.autorizado_por_nombre, '') ILIKE $${paramIdx}
+        OR COALESCE(m.categoria_consumo, '') ILIKE $${paramIdx}
         OR COALESCE(m.observaciones, '') ILIKE $${paramIdx}
         OR p.sku ILIKE $${paramIdx}
         OR p.nombre ILIKE $${paramIdx}
@@ -1199,6 +1202,13 @@ class InventarioModel {
         COALESCE(r.fecha_documento, m.fecha_movimiento::date) AS fecha_documento,
         m.motivo_baja,
         m.id_movimiento_reversado,
+        m.categoria_consumo,
+        m.receptor_area_persona,
+        m.autorizado_por_nombre,
+        m.autorizado_por_correo,
+        m.fecha_autorizacion,
+        m.id_doc_autorizacion,
+        CASE WHEN m.id_doc_autorizacion IS NOT NULL THEN '/api/archivo/ver/' || m.id_doc_autorizacion::text ELSE NULL END AS url_respaldo,
         m.observaciones
       FROM tinv_movimiento m
       JOIN tinv_producto p ON m.id_producto = p.id_producto
@@ -1351,6 +1361,243 @@ class InventarioModel {
         producto_nombre: prodRows[0]?.nombre,
         ubicacion_codigo: st.ubicacion_codigo,
         usuario_nombre: nombreUsuario
+      };
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  // =========================================================================
+  // 6.1. REBAJA AUTÓNOMA SIN OT (SPEC-017 §5 / REQ-1265)
+  // =========================================================================
+
+  async getRebajasSinOt(empresaId = 9, filtros = {}) {
+    const whereClauses = [
+      'm.id_empresa = $1',
+      `m.tipo_movimiento = 'SALIDA_AUTONOMA'`,
+      `m.documento_tipo = 'REBAJA_SIN_OT'`
+    ];
+    const params = [empresaId];
+    let paramIdx = 2;
+
+    if (filtros.categoria_consumo && filtros.categoria_consumo !== 'TODOS') {
+      whereClauses.push(`m.categoria_consumo = $${paramIdx}`);
+      params.push(String(filtros.categoria_consumo).trim().toUpperCase());
+      paramIdx++;
+    }
+
+    if (filtros.fecha_desde) {
+      whereClauses.push(`m.fecha_movimiento >= $${paramIdx}::date`);
+      params.push(filtros.fecha_desde);
+      paramIdx++;
+    }
+
+    if (filtros.fecha_hasta) {
+      whereClauses.push(`m.fecha_movimiento < ($${paramIdx}::date + INTERVAL '1 day')`);
+      params.push(filtros.fecha_hasta);
+      paramIdx++;
+    }
+
+    if (filtros.q && String(filtros.q).trim()) {
+      whereClauses.push(`(
+        COALESCE(m.documento_folio, '') ILIKE $${paramIdx}
+        OR p.sku ILIKE $${paramIdx}
+        OR p.nombre ILIKE $${paramIdx}
+        OR u.codigo ILIKE $${paramIdx}
+        OR COALESCE(m.receptor_area_persona, '') ILIKE $${paramIdx}
+        OR COALESCE(m.autorizado_por_nombre, '') ILIKE $${paramIdx}
+        OR COALESCE(m.autorizado_por_correo, '') ILIKE $${paramIdx}
+        OR COALESCE(m.observaciones, '') ILIKE $${paramIdx}
+      )`);
+      params.push(`%${String(filtros.q).trim()}%`);
+      paramIdx++;
+    }
+
+    const limitVal = filtros.limit ? Math.min(2000, Math.max(1, Number(filtros.limit))) : 300;
+
+    const query = `
+      SELECT
+        m.id_movimiento AS id,
+        m.documento_folio,
+        m.fecha_movimiento,
+        p.id_producto,
+        p.sku,
+        p.nombre AS producto_nombre,
+        COALESCE(p.unidad_medida_base, 'UN') AS uom,
+        u.id_ubicacion,
+        u.codigo AS ubicacion_codigo,
+        ABS(m.cantidad) AS cantidad_rebajada,
+        m.costo_unitario_pmp,
+        ROUND(ABS(m.cantidad) * COALESCE(m.costo_unitario_pmp, 0), 0) AS valor_total,
+        m.stock_anterior,
+        m.stock_posterior,
+        m.categoria_consumo,
+        m.receptor_area_persona,
+        m.autorizado_por_nombre,
+        m.autorizado_por_correo,
+        m.fecha_autorizacion,
+        m.id_doc_autorizacion,
+        f.name_doc_orig AS respaldo_nombre,
+        f.mimetype AS respaldo_mimetype,
+        CASE WHEN m.id_doc_autorizacion IS NOT NULL THEN '/api/archivo/ver/' || m.id_doc_autorizacion::text ELSE NULL END AS url_respaldo,
+        m.observaciones,
+        m.id_usuario,
+        COALESCE(NULLIF(m.usuario_registro, ''), TRIM(CONCAT(usr.name_frst, ' ', COALESCE(usr.apellido_pat, ''))), usr.email, 'Usuario Bodega') AS usuario_nombre,
+        EXISTS (
+          SELECT 1 FROM tinv_movimiento rev
+          WHERE rev.id_movimiento_reversado = m.id_movimiento
+        ) AS reversado
+      FROM tinv_movimiento m
+      JOIN tinv_producto p ON m.id_producto = p.id_producto
+      JOIN tinv_ubicacion u ON m.id_ubicacion = u.id_ubicacion
+      LEFT JOIN tsec_users usr ON usr.id_user = m.id_usuario
+      LEFT JOIN tfmg_file f ON f.id_doc = m.id_doc_autorizacion
+      WHERE ${whereClauses.join(' AND ')}
+      ORDER BY m.id_movimiento DESC
+      LIMIT ${limitVal};
+    `;
+    const { rows } = await this.pool.query(query, params);
+    return rows;
+  }
+
+  async crearRebajaSinOt(empresaId = 9, userId = 1, userName = '', data = {}) {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+
+      const idProducto = Number(data.id_producto);
+      const idUbicacion = Number(data.id_ubicacion);
+      const cantidad = Number(data.cantidad);
+      const idDocAutorizacion = data.id_doc_autorizacion ? Number(data.id_doc_autorizacion) : null;
+
+      let respaldoNombre = null;
+      let respaldoMimetype = null;
+      if (idDocAutorizacion) {
+        const { rows: docRows } = await client.query(`
+          SELECT id_doc, name_doc_orig, mimetype
+          FROM tfmg_file
+          WHERE id_doc = $1
+          LIMIT 1;
+        `, [idDocAutorizacion]);
+        if (!docRows.length) {
+          const err = new Error('El documento de respaldo indicado (id_doc_autorizacion) no existe en tfmg_file.');
+          err.statusCode = 422;
+          err.code = 'DOC_AUTORIZACION_NO_EXISTE';
+          throw err;
+        }
+        respaldoNombre = docRows[0].name_doc_orig || null;
+        respaldoMimetype = docRows[0].mimetype || null;
+      }
+
+      const { rows: prodRows } = await client.query(`
+        SELECT id_producto, sku, nombre, COALESCE(unidad_medida_base, 'UN') AS uom, costo_pmp_vigente
+        FROM tinv_producto
+        WHERE id_producto = $1 AND id_empresa = $2
+        LIMIT 1;
+      `, [idProducto, empresaId]);
+      if (!prodRows.length) {
+        const err = new Error('El producto seleccionado no existe para esta empresa.');
+        err.statusCode = 422;
+        err.code = 'PRODUCTO_NO_ENCONTRADO';
+        throw err;
+      }
+      const prod = prodRows[0];
+      const pmp = Number(prod.costo_pmp_vigente || 0);
+
+      const { rows: stRows } = await client.query(`
+        SELECT s.id_stock, s.cantidad_fisica, COALESCE(s.cantidad_reservada, 0) AS cantidad_reservada,
+               u.id_bodega, u.codigo AS ubicacion_codigo
+        FROM tinv_stock s
+        JOIN tinv_ubicacion u ON u.id_ubicacion = s.id_ubicacion
+        WHERE s.id_empresa = $1
+          AND s.id_producto = $2
+          AND s.id_ubicacion = $3
+          AND s.estado_stock = 'LIBRE'
+        FOR UPDATE OF s;
+      `, [empresaId, idProducto, idUbicacion]);
+
+      const stockAnt = stRows.length ? Number(stRows[0].cantidad_fisica) : 0;
+      const reservado = stRows.length ? Number(stRows[0].cantidad_reservada || 0) : 0;
+      const disponible = Math.max(0, stockAnt - reservado);
+
+      if (!stRows.length || stockAnt < cantidad || disponible < cantidad) {
+        const err = new Error(`STOCK_INSUFICIENTE: Disponible libre en casillero: ${disponible}, solicitado rebajar: ${cantidad}.`);
+        err.statusCode = 422;
+        err.code = 'STOCK_INSUFICIENTE';
+        throw err;
+      }
+
+      const st = stRows[0];
+      const stockPost = stockAnt - cantidad;
+
+      await client.query(`
+        UPDATE tinv_stock
+        SET cantidad_fisica = $1, updated_at = NOW()
+        WHERE id_stock = $2;
+      `, [stockPost, st.id_stock]);
+
+      const { rows: seqRows } = await client.query(`
+        SELECT TO_CHAR(CURRENT_DATE, 'YYMM') AS yymm,
+               nextval('seq_tinv_rebaja_sin_ot_folio') AS seq;
+      `);
+      const yymm = seqRows[0]?.yymm || new Date().toISOString().slice(2, 7).replace('-', '');
+      const folio = `RSO-${yymm}-${String(seqRows[0]?.seq || 1).padStart(4, '0')}`;
+
+      let nombreEjecutor = String(userName || '').trim();
+      if (!nombreEjecutor) {
+        const { rows: usrRows } = await client.query(`
+          SELECT TRIM(CONCAT(name_frst, ' ', COALESCE(apellido_pat, ''))) AS nombre_completo, email
+          FROM tsec_users WHERE id_user = $1 LIMIT 1;
+        `, [userId]);
+        nombreEjecutor = (usrRows[0]?.nombre_completo || usrRows[0]?.email || 'Usuario Bodega').trim();
+      }
+
+      const { rows: movRows } = await client.query(`
+        INSERT INTO tinv_movimiento (
+          id_empresa, id_bodega, id_producto, tipo_movimiento,
+          documento_tipo, documento_folio, id_ubicacion,
+          cantidad, costo_unitario_pmp, stock_anterior, stock_posterior,
+          id_usuario, usuario_registro, observaciones,
+          categoria_consumo, receptor_area_persona,
+          autorizado_por_nombre, autorizado_por_correo,
+          fecha_autorizacion, id_doc_autorizacion
+        ) VALUES (
+          $1, $2, $3, 'SALIDA_AUTONOMA',
+          'REBAJA_SIN_OT', $4, $5,
+          $6, $7, $8, $9,
+          $10, $11, $12,
+          $13, $14,
+          $15, $16,
+          COALESCE($17::date, CURRENT_DATE), $18
+        ) RETURNING *;
+      `, [
+        empresaId, st.id_bodega, idProducto,
+        folio, idUbicacion,
+        -Math.abs(cantidad), pmp, stockAnt, stockPost,
+        userId, nombreEjecutor, data.observaciones,
+        data.categoria_consumo, data.receptor_area_persona,
+        data.autorizado_por_nombre, data.autorizado_por_correo || null,
+        data.fecha_autorizacion || null, idDocAutorizacion
+      ]);
+
+      await client.query('COMMIT');
+      const mov = movRows[0];
+      return {
+        ...mov,
+        id: mov.id_movimiento,
+        sku: prod.sku,
+        producto_nombre: prod.nombre,
+        uom: prod.uom,
+        ubicacion_codigo: st.ubicacion_codigo,
+        cantidad_rebajada: Math.abs(cantidad),
+        valor_total: Math.round(Math.abs(cantidad) * pmp),
+        usuario_nombre: nombreEjecutor,
+        respaldo_nombre: respaldoNombre,
+        respaldo_mimetype: respaldoMimetype,
+        url_respaldo: idDocAutorizacion ? `/api/archivo/ver/${idDocAutorizacion}` : null
       };
     } catch (err) {
       await client.query('ROLLBACK');

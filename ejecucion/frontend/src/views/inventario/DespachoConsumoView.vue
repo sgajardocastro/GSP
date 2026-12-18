@@ -23,6 +23,15 @@
 
       <div class="flex items-center gap-3">
         <button
+          v-if="activeTab === 'rebaja_sin_ot' && puedeRebajarSinOt"
+          @click="abrirModalRebajaSinOt"
+          class="px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs uppercase tracking-wider flex items-center gap-2 transition-all shadow-lg shadow-emerald-500/20"
+        >
+          <Plus class="w-4 h-4" />
+          <span>+ Registrar Rebaja sin OT</span>
+        </button>
+        <button
+          v-else
           @click="abrirModalDespachoRapido"
           class="px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-xs uppercase tracking-wider flex items-center gap-2 transition-all shadow-lg shadow-amber-500/20"
         >
@@ -110,6 +119,20 @@
         <span>Devolución a Bodega (Crédito a OT)</span>
         <span v-if="consumosWms.length > 0" class="px-2 py-0.2 rounded-full text-[10px] bg-slate-950/80 font-mono" :class="activeTab === 'devolucion' ? 'text-slate-950 bg-amber-400/40' : 'text-slate-400'">
           {{ consumosWms.length }}
+        </span>
+      </button>
+      <button
+        v-if="puedeRebajarSinOt"
+        @click="activeTab = 'rebaja_sin_ot'"
+        :class="[
+          'px-4 py-2 font-black text-xs rounded-xl uppercase tracking-wider transition-all flex items-center gap-2',
+          activeTab === 'rebaja_sin_ot' ? 'bg-emerald-500 text-slate-950 shadow-lg shadow-emerald-500/20' : 'bg-slate-900/60 text-slate-400 hover:text-white border border-slate-800'
+        ]"
+      >
+        <FileCheck2 class="w-4 h-4" />
+        <span>Rebaja sin OT (Insumos &amp; EPP)</span>
+        <span v-if="rebajasSinOt.length > 0" class="px-2 py-0.2 rounded-full text-[10px] font-mono" :class="activeTab === 'rebaja_sin_ot' ? 'text-slate-950 bg-emerald-300/60' : 'bg-slate-950/80 text-slate-400'">
+          {{ rebajasSinOt.length }}
         </span>
       </button>
     </div>
@@ -492,6 +515,158 @@
     </div>
 
     <!-- ===================================================================== -->
+    <!-- PESTAÑA 3: REBAJA AUTÓNOMA SIN OT (SPEC-017 §5 / REQ-1265)            -->
+    <!-- ===================================================================== -->
+    <div v-if="activeTab === 'rebaja_sin_ot' && puedeRebajarSinOt" class="space-y-4">
+      <div class="bg-slate-900/80 border border-slate-800 rounded-2xl overflow-hidden shadow-xl">
+        <div class="p-4 border-b border-slate-800 bg-slate-950/60 flex flex-wrap justify-between items-center gap-3">
+          <div>
+            <div class="flex items-center gap-2">
+              <h2 class="text-xs font-bold text-white uppercase font-mono tracking-wider">Bitácora de Rebajas Autónomas sin OT</h2>
+              <span class="px-2 py-0.5 rounded text-[10px] font-black uppercase bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-mono">
+                RBAC: GSP_BODEGA / ADMIN
+              </span>
+            </div>
+            <p class="text-[11px] text-slate-400 mt-0.5">
+              Salida de stock libre para implementos de limpieza, insumos generales y entrega transitoria de EPPs con autorización por correo. No imputa a OTs de Taller ni registra mermas.
+            </p>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2 text-xs">
+            <div class="relative w-56">
+              <Search class="w-4 h-4 absolute left-3 top-2.5 text-slate-500" />
+              <input
+                v-model="searchRebaja"
+                type="text"
+                placeholder="Buscar folio, SKU, retira o autoriza..."
+                class="w-full bg-slate-950 border border-slate-800 rounded-xl pl-9 pr-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500 font-mono"
+              />
+            </div>
+            <select
+              v-model="filtroCategoriaRebaja"
+              class="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-emerald-500 font-mono"
+            >
+              <option value="TODOS">Todas las categorías</option>
+              <option value="INSUMO_LIMPIEZA">Insumo General / Limpieza</option>
+              <option value="EPP_TRANSITORIO">EPP Transitorio</option>
+            </select>
+            <input
+              v-model="fechaDesdeRebaja"
+              type="date"
+              class="bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 text-xs text-white font-mono focus:outline-none focus:border-emerald-500"
+              title="Desde"
+            />
+            <input
+              v-model="fechaHastaRebaja"
+              type="date"
+              class="bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 text-xs text-white font-mono focus:outline-none focus:border-emerald-500"
+              title="Hasta"
+            />
+            <button
+              @click="abrirModalRebajaSinOt"
+              class="px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs uppercase tracking-wider flex items-center gap-1.5 transition-all"
+            >
+              <Plus class="w-3.5 h-3.5" />
+              <span>Nueva Rebaja</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr class="bg-slate-950 text-slate-400 border-b border-slate-800 font-mono font-bold uppercase text-[11px]">
+                <th class="p-3">Folio</th>
+                <th class="p-3">Fecha</th>
+                <th class="p-3">Producto / SKU</th>
+                <th class="p-3">Casillero</th>
+                <th class="p-3">Categoría</th>
+                <th class="p-3 text-center">Cant. Rebajada</th>
+                <th class="p-3">Retira / Área Destino</th>
+                <th class="p-3">Autorizado Por</th>
+                <th class="p-3">Ejecutor Bodega</th>
+                <th class="p-3 text-right">Impacto PMP</th>
+                <th class="p-3 text-center">Respaldo</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-800/60 font-mono">
+              <tr v-for="r in filteredRebajasSinOt" :key="r.id" class="hover:bg-slate-800/30 transition-colors">
+                <td class="p-3 font-black text-emerald-400 whitespace-nowrap">
+                  {{ r.documento_folio }}
+                  <div v-if="r.reversado" class="text-[9px] text-rose-400 uppercase font-bold">Reversado</div>
+                </td>
+                <td class="p-3 text-slate-400 text-[11px] whitespace-nowrap">
+                  {{ formatDateShort(r.fecha_movimiento) }}
+                </td>
+                <td class="p-3 font-sans">
+                  <div class="font-bold text-white">{{ r.producto_nombre }}</div>
+                  <div class="text-[11px] text-amber-400/90 font-mono">{{ r.sku }}</div>
+                </td>
+                <td class="p-3 font-bold text-amber-300 whitespace-nowrap">
+                  📍 {{ r.ubicacion_codigo }}
+                </td>
+                <td class="p-3 whitespace-nowrap">
+                  <span
+                    :class="[
+                      'px-2 py-0.5 rounded text-[10px] font-black uppercase border',
+                      r.categoria_consumo === 'EPP_TRANSITORIO'
+                        ? 'bg-cyan-500/10 text-cyan-300 border-cyan-500/30'
+                        : 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30'
+                    ]"
+                  >
+                    {{ r.categoria_consumo === 'EPP_TRANSITORIO' ? 'EPP Transitorio' : 'Insumo / Limpieza' }}
+                  </span>
+                </td>
+                <td class="p-3 text-center font-black text-rose-400 whitespace-nowrap">
+                  −{{ formatCantidad(r.cantidad_rebajada, r.uom) }}
+                </td>
+                <td class="p-3 font-sans text-slate-200">
+                  <div class="font-semibold">{{ r.receptor_area_persona }}</div>
+                  <div v-if="r.observaciones" class="text-[10px] text-slate-400 truncate max-w-[180px]" :title="r.observaciones">
+                    {{ r.observaciones }}
+                  </div>
+                </td>
+                <td class="p-3 font-sans">
+                  <div class="font-bold text-white">{{ r.autorizado_por_nombre }}</div>
+                  <div v-if="r.autorizado_por_correo" class="text-[10px] text-cyan-300 font-mono">{{ r.autorizado_por_correo }}</div>
+                  <div v-if="r.fecha_autorizacion" class="text-[10px] text-slate-400 font-mono">Aut: {{ formatDate(r.fecha_autorizacion) }}</div>
+                </td>
+                <td class="p-3 font-sans text-[11px] text-slate-300">
+                  {{ r.usuario_nombre || 'Bodega' }}
+                </td>
+                <td class="p-3 text-right font-bold text-rose-400 whitespace-nowrap">
+                  −{{ formatCurrency(r.valor_total) }}
+                </td>
+                <td class="p-3 text-center whitespace-nowrap">
+                  <a
+                    v-if="r.id_doc_autorizacion"
+                    :href="resolverFotoUrl(r.url_respaldo || `/api/archivo/ver/${r.id_doc_autorizacion}`)"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-500/30 text-[10px] font-bold uppercase transition-colors"
+                    :title="r.respaldo_nombre || 'Ver respaldo de correo'"
+                  >
+                    <ExternalLink class="w-3 h-3" />
+                    <span>Ver Respaldo</span>
+                  </a>
+                  <span v-else class="text-[10px] text-slate-500 font-sans italic">Sin adjunto</span>
+                </td>
+              </tr>
+
+              <tr v-if="filteredRebajasSinOt.length === 0">
+                <td colspan="11" class="p-8 text-center text-slate-500 font-sans">
+                  <FileCheck2 class="w-8 h-8 mx-auto mb-2 text-slate-600" />
+                  <p class="font-bold text-white">No se registran rebajas autónomas sin OT con los filtros aplicados.</p>
+                  <p class="text-xs text-slate-400 mt-1">Presione "+ Registrar Rebaja sin OT" para descontar insumos o EPPs transitorios con autorización por correo.</p>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+
+    <!-- ===================================================================== -->
     <!-- MODAL ENTERPRISE 1: DESPACHO DE REPUESTOS DESDE BODEGA WMS            -->
     <!-- ===================================================================== -->
     <div v-if="showDespachoModal" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
@@ -858,6 +1033,247 @@
       </div>
     </div>
 
+    <!-- ===================================================================== -->
+    <!-- MODAL ENTERPRISE 4: REBAJA AUTÓNOMA SIN OT (SPEC-017 §5 / REQ-1265)   -->
+    <!-- ===================================================================== -->
+    <div v-if="showRebajaModal" class="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/80 backdrop-blur-sm">
+      <div class="bg-slate-900 border border-slate-800 rounded-3xl w-full max-w-2xl max-h-[92vh] overflow-y-auto shadow-2xl space-y-4 p-6">
+        <div class="flex items-center justify-between border-b border-slate-800 pb-3">
+          <div class="flex items-center gap-2.5">
+            <div class="p-2 rounded-xl bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+              <FileCheck2 class="w-5 h-5" />
+            </div>
+            <div>
+              <h3 class="text-base font-bold text-white uppercase font-mono">Rebaja Autónoma sin OT</h3>
+              <p class="text-[11px] text-slate-400">
+                Descuento de stock libre para limpieza, insumos generales o EPP transitorio con autorización por correo.
+              </p>
+            </div>
+          </div>
+          <button @click="showRebajaModal = false" class="text-slate-400 hover:text-white p-1 rounded-lg">
+            <X class="w-5 h-5" />
+          </button>
+        </div>
+
+        <!-- Buscador de Producto -->
+        <div class="space-y-2">
+          <label class="text-[11px] font-bold text-slate-300 uppercase font-mono">Buscar Producto / Insumo con Stock Libre *</label>
+          <div class="relative">
+            <Search class="w-4 h-4 absolute left-3 top-3 text-slate-500" />
+            <input
+              v-model="searchProdRebaja"
+              type="text"
+              placeholder="Escriba código SKU, nombre o código legado..."
+              class="w-full bg-slate-950 border border-slate-800 rounded-xl pl-9 pr-3 py-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500 font-mono"
+            />
+          </div>
+
+          <div v-if="productosRebajaFiltrados.length > 0 && !productoRebajaSeleccionado" class="max-h-44 overflow-y-auto bg-slate-950 border border-slate-800 rounded-xl divide-y divide-slate-800/60">
+            <div
+              v-for="p in productosRebajaFiltrados.slice(0, 20)"
+              :key="p.id"
+              @click="seleccionarProductoRebaja(p)"
+              class="p-2.5 hover:bg-slate-800/60 cursor-pointer flex items-center justify-between text-xs"
+            >
+              <div class="min-w-0 pr-2">
+                <span class="font-mono font-bold text-emerald-400 mr-2">{{ p.sku || 'S/SKU' }}</span>
+                <span class="text-white font-medium">{{ p.nombre }}</span>
+              </div>
+              <div class="text-right font-mono shrink-0">
+                <span class="text-emerald-400 font-bold mr-2">{{ formatCantidad(p.stock_disponible ?? p.stock_fisico, p.uom) }}</span>
+                <span class="text-slate-400 text-[11px]">PMP: {{ formatCurrency(p.pmp) }}</span>
+              </div>
+            </div>
+          </div>
+          <div v-else-if="searchProdRebaja.trim() && productosRebajaFiltrados.length === 0 && !productoRebajaSeleccionado" class="p-3 bg-slate-950 border border-slate-800 rounded-xl text-xs text-slate-400">
+            No se encontraron productos con stock libre para "{{ searchProdRebaja }}".
+          </div>
+        </div>
+
+        <!-- Ficha del producto seleccionado + casillero + cantidad -->
+        <div v-if="productoRebajaSeleccionado" class="p-3.5 bg-slate-950/80 rounded-2xl border border-emerald-500/30 space-y-3">
+          <div class="flex items-center justify-between">
+            <div>
+              <span class="font-mono font-black text-xs text-emerald-400">{{ productoRebajaSeleccionado.sku }}</span>
+              <h4 class="text-xs font-bold text-white">{{ productoRebajaSeleccionado.nombre }}</h4>
+            </div>
+            <button @click="productoRebajaSeleccionado = null; rebajaForm.id_producto = ''; rebajaForm.id_ubicacion = ''" class="text-xs text-slate-400 hover:text-rose-400">
+              Cambiar producto ✕
+            </button>
+          </div>
+
+          <div class="space-y-1">
+            <label class="text-[11px] font-bold text-slate-300 uppercase font-mono">Casillero / Ubicación de Retiro *</label>
+            <div v-if="ubicacionesRebaja.length === 0" class="p-2.5 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs">
+              Sin stock libre disponible en casilleros para este producto.
+            </div>
+            <select
+              v-else
+              v-model="rebajaForm.id_ubicacion"
+              class="w-full bg-slate-900 border border-slate-800 rounded-xl p-2.5 text-xs text-white focus:outline-none focus:border-emerald-500 font-mono"
+            >
+              <option value="" disabled>Seleccione casillero con stock...</option>
+              <option v-for="ub in ubicacionesRebaja" :key="ub.id_ubicacion" :value="ub.id_ubicacion">
+                📍 {{ ub.codigo_ubicacion }} · Disponible: {{ formatCantidad(ub.cantidad_disponible, productoRebajaSeleccionado.uom) }}
+              </option>
+            </select>
+          </div>
+
+          <div class="grid grid-cols-2 gap-3">
+            <div>
+              <label class="text-[11px] font-bold text-slate-300 uppercase font-mono block mb-1">Cantidad a Rebajar *</label>
+              <input
+                v-model.number="rebajaForm.cantidad"
+                type="number"
+                :step="esUnidadDiscreta(productoRebajaSeleccionado.uom) ? '1' : '0.1'"
+                :min="esUnidadDiscreta(productoRebajaSeleccionado.uom) ? '1' : '0.1'"
+                :max="maxRebajaDisponible"
+                class="w-full bg-slate-900 border border-slate-800 rounded-xl p-2.5 text-center text-sm font-black text-white focus:outline-none focus:border-emerald-500 font-mono"
+              />
+              <span class="text-[10px] text-slate-400 mt-0.5 block">
+                Máximo disponible: {{ maxRebajaDisponible }} {{ productoRebajaSeleccionado.uom || 'UN' }}
+              </span>
+            </div>
+            <div>
+              <label class="text-[11px] font-bold text-slate-300 uppercase font-mono block mb-1">Valorización PMP</label>
+              <div class="w-full bg-slate-900 border border-slate-800 rounded-xl p-2.5 text-center text-sm font-black text-emerald-400 font-mono">
+                {{ formatCurrency((Number(rebajaForm.cantidad) || 0) * (Number(productoRebajaSeleccionado.pmp) || 0)) }}
+              </div>
+              <span class="text-[10px] text-slate-400 mt-0.5 block">Costo unitario PMP: {{ formatCurrency(productoRebajaSeleccionado.pmp) }}</span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Categoría y Receptor -->
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div>
+            <label class="text-[11px] font-bold text-slate-300 uppercase font-mono block mb-1">Categoría de Consumo *</label>
+            <select
+              v-model="rebajaForm.categoria_consumo"
+              class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-xs text-white focus:outline-none focus:border-emerald-500 font-mono"
+            >
+              <option value="INSUMO_LIMPIEZA">Insumo General / Limpieza</option>
+              <option value="EPP_TRANSITORIO">EPP (Transitorio previo a Prevencionista)</option>
+            </select>
+          </div>
+          <div>
+            <label class="text-[11px] font-bold text-slate-300 uppercase font-mono block mb-1">Quién Retira / Área Destino *</label>
+            <input
+              v-model="rebajaForm.receptor_area_persona"
+              type="text"
+              maxlength="150"
+              placeholder="Ej: Juan Pérez / Aseo Taller / Operaciones"
+              class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+            />
+          </div>
+        </div>
+
+        <!-- Autorización por Correo -->
+        <div class="p-3.5 rounded-2xl bg-slate-950/60 border border-slate-800 space-y-3">
+          <div class="text-[11px] font-bold text-cyan-300 uppercase font-mono">Trazabilidad de Autorización por Correo</div>
+          <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+            <div>
+              <label class="text-[10px] font-bold text-slate-300 uppercase font-mono block mb-1">Autorizado Por (Nombre) *</label>
+              <input
+                v-model="rebajaForm.autorizado_por_nombre"
+                type="text"
+                maxlength="150"
+                placeholder="Nombre quien autorizó"
+                class="w-full bg-slate-900 border border-slate-800 rounded-xl p-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+              />
+            </div>
+            <div>
+              <label class="text-[10px] font-bold text-slate-300 uppercase font-mono block mb-1">Correo Autorizador (Opcional)</label>
+              <input
+                v-model="rebajaForm.autorizado_por_correo"
+                type="email"
+                maxlength="150"
+                placeholder="autorizador@arriendosanpablo.cl"
+                class="w-full bg-slate-900 border border-slate-800 rounded-xl p-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500 font-mono"
+              />
+            </div>
+            <div>
+              <label class="text-[10px] font-bold text-slate-300 uppercase font-mono block mb-1">Fecha Autorización *</label>
+              <input
+                v-model="rebajaForm.fecha_autorizacion"
+                type="date"
+                class="w-full bg-slate-900 border border-slate-800 rounded-xl p-2.5 text-xs text-white focus:outline-none focus:border-emerald-500 font-mono"
+              />
+            </div>
+          </div>
+
+          <!-- Adjunto opcional LG-Storage -->
+          <div>
+            <label class="text-[10px] font-bold text-slate-300 uppercase font-mono block mb-1">
+              Respaldo de Correo (Opcional · .pdf, .png, .jpg, .eml, .msg)
+            </label>
+            <div v-if="!rebajaForm.id_doc_autorizacion" class="flex items-center gap-3">
+              <label class="cursor-pointer inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs font-bold text-cyan-300 transition-colors">
+                <Upload class="w-4 h-4" />
+                <span>{{ subiendoRespaldo ? 'Subiendo a LG-Storage...' : 'Adjuntar respaldo de correo' }}</span>
+                <input
+                  type="file"
+                  accept=".pdf,.png,.jpg,.jpeg,.eml,.msg"
+                  class="hidden"
+                  :disabled="subiendoRespaldo"
+                  @change="onRespaldoFileSelected"
+                />
+              </label>
+              <span class="text-[10px] text-slate-400">Almacenamiento directo en LG-Storage (máx. 15 MB)</span>
+            </div>
+            <div v-else class="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-cyan-500/10 border border-cyan-500/30 text-xs">
+              <div class="flex items-center gap-2 min-w-0">
+                <FileCheck2 class="w-4 h-4 text-cyan-400 shrink-0" />
+                <span class="text-white font-semibold truncate">{{ rebajaForm.respaldo_nombre || `Documento #${rebajaForm.id_doc_autorizacion}` }}</span>
+                <span class="text-[10px] font-mono text-cyan-300">ID #{{ rebajaForm.id_doc_autorizacion }}</span>
+              </div>
+              <div class="flex items-center gap-2 shrink-0">
+                <a
+                  :href="resolverFotoUrl(`/api/archivo/ver/${rebajaForm.id_doc_autorizacion}`)"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="text-[10px] font-bold text-cyan-300 hover:text-white underline"
+                >
+                  Ver
+                </a>
+                <button @click="limpiarRespaldoRebaja" class="text-[10px] font-bold text-rose-400 hover:text-rose-300">
+                  Quitar ✕
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Observaciones -->
+        <div>
+          <label class="text-[11px] font-bold text-slate-300 uppercase font-mono block mb-1">Observaciones / Motivo de Entrega *</label>
+          <textarea
+            v-model="rebajaForm.observaciones"
+            rows="2"
+            placeholder="Indique el detalle de la entrega o uso autónomo..."
+            class="w-full bg-slate-950 border border-slate-800 rounded-xl p-2.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500"
+          ></textarea>
+        </div>
+
+        <div class="flex items-center justify-end gap-3 pt-3 border-t border-slate-800">
+          <button
+            @click="showRebajaModal = false"
+            class="px-4 py-2 rounded-xl text-xs font-bold text-slate-400 hover:text-white"
+          >
+            Cancelar
+          </button>
+          <button
+            @click="ejecutarRebajaSinOt"
+            :disabled="!formularioRebajaValido || guardandoRebaja || subiendoRespaldo"
+            class="bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 disabled:cursor-not-allowed text-slate-950 font-black px-5 py-2.5 rounded-xl text-xs uppercase tracking-wider shadow-lg shadow-emerald-500/20 flex items-center gap-2 transition-all"
+          >
+            <FileCheck2 class="w-4 h-4" />
+            <span>{{ guardandoRebaja ? 'Registrando...' : 'Confirmar Rebaja sin OT' }}</span>
+          </button>
+        </div>
+      </div>
+    </div>
+
     <!-- BANNER TOAST NOTIFICACIÓN -->
     <div
       v-if="toast.show"
@@ -877,13 +1293,52 @@
 import { ref, computed, onMounted } from 'vue'
 import {
   Send, RefreshCw, Plus, ArrowDownLeft, ArrowUpRight, Search,
-  CheckCircle2, AlertCircle, X, Wrench, Package, DollarSign
+  CheckCircle2, AlertCircle, X, Wrench, Package, DollarSign,
+  FileCheck2, Upload, ExternalLink
 } from 'lucide-vue-next'
 import apiAxios from '../../services/api'
+import { syncActiveEnvSession } from '../../utils/authSession'
+import { resolverFotoUrl } from '../../utils/storage'
 
 // Estado General
 const activeTab = ref('salida')
 const loading = ref(false)
+
+// RBAC Rebaja sin OT (GSP_BODEGA + ADMIN + ADMINISTRADOR)
+const ROLES_REBAJA_SIN_OT = new Set(['GSP_BODEGA', 'ADMIN', 'ADMINISTRADOR'])
+const userRoles = ref([])
+const currentUserId = ref(null)
+const puedeRebajarSinOt = computed(() => userRoles.value.some(r => ROLES_REBAJA_SIN_OT.has(r)))
+
+const cargarRolesUsuario = async () => {
+  try {
+    const { user } = syncActiveEnvSession()
+    const uid = Number(user?.id || user?.id_user || 0)
+    currentUserId.value = uid > 0 ? uid : null
+    const localRoles = Array.isArray(user?.roles)
+      ? user.roles.map(r => String(r?.name || r?.codi_rol || r?.name_rol || r || '').trim().toUpperCase()).filter(Boolean)
+      : []
+    if (localRoles.length > 0) {
+      userRoles.value = localRoles
+      return
+    }
+    if (!uid) return
+    const [rRes, urRes] = await Promise.all([
+      apiAxios.get('/servicio/leanglobal/obtenerRoles'),
+      apiAxios.get('/servicio/leanglobal/obtenerUsuariosRoles')
+    ])
+    const rolesCatalog = Array.isArray(rRes.data?.data) ? rRes.data.data : (Array.isArray(rRes.data) ? rRes.data : [])
+    const urList = Array.isArray(urRes.data?.data) ? urRes.data.data : (Array.isArray(urRes.data) ? urRes.data : [])
+    const roleMap = new Map(rolesCatalog.map(r => [Number(r.id_rol ?? r.id), String(r.codi_rol ?? r.name_rol ?? '').trim().toUpperCase()]))
+    const freshCodes = urList
+      .filter(ur => Number(ur.id_user) === uid)
+      .map(ur => roleMap.get(Number(ur.id_rol)))
+      .filter(Boolean)
+    userRoles.value = Array.from(new Set(freshCodes))
+  } catch (e) {
+    console.warn('No se pudieron cargar roles RBAC en DespachoConsumoView:', e)
+  }
+}
 
 // Listas principales
 const otsActivas = ref([])
@@ -891,6 +1346,34 @@ const catalogoProductos = ref([])
 const consumosWms = ref([])
 const todasUbicaciones = ref([])
 const kardexHoy = ref([])
+const rebajasSinOt = ref([])
+
+// Filtros Rebaja sin OT
+const searchRebaja = ref('')
+const filtroCategoriaRebaja = ref('TODOS')
+const fechaDesdeRebaja = ref('')
+const fechaHastaRebaja = ref('')
+
+// Modal Rebaja sin OT
+const showRebajaModal = ref(false)
+const searchProdRebaja = ref('')
+const productoRebajaSeleccionado = ref(null)
+const ubicacionesRebaja = ref([])
+const guardandoRebaja = ref(false)
+const subiendoRespaldo = ref(false)
+const rebajaForm = ref({
+  id_producto: '',
+  id_ubicacion: '',
+  cantidad: 1,
+  categoria_consumo: 'INSUMO_LIMPIEZA',
+  receptor_area_persona: '',
+  autorizado_por_nombre: '',
+  autorizado_por_correo: '',
+  fecha_autorizacion: new Date().toISOString().slice(0, 10),
+  id_doc_autorizacion: null,
+  respaldo_nombre: '',
+  observaciones: ''
+})
 
 // Filtros y búsquedas
 const searchOt = ref('')
@@ -1093,10 +1576,90 @@ const formularioDevolucionValido = computed(() => {
   )
 })
 
+const filteredRebajasSinOt = computed(() => {
+  let list = rebajasSinOt.value
+  if (filtroCategoriaRebaja.value !== 'TODOS') {
+    list = list.filter(r => r.categoria_consumo === filtroCategoriaRebaja.value)
+  }
+  if (fechaDesdeRebaja.value) {
+    list = list.filter(r => r.fecha_movimiento && String(r.fecha_movimiento).slice(0, 10) >= fechaDesdeRebaja.value)
+  }
+  if (fechaHastaRebaja.value) {
+    list = list.filter(r => r.fecha_movimiento && String(r.fecha_movimiento).slice(0, 10) <= fechaHastaRebaja.value)
+  }
+  if (searchRebaja.value.trim()) {
+    const q = searchRebaja.value.toLowerCase()
+    list = list.filter(r =>
+      (r.documento_folio && r.documento_folio.toLowerCase().includes(q)) ||
+      (r.sku && r.sku.toLowerCase().includes(q)) ||
+      (r.producto_nombre && r.producto_nombre.toLowerCase().includes(q)) ||
+      (r.ubicacion_codigo && r.ubicacion_codigo.toLowerCase().includes(q)) ||
+      (r.receptor_area_persona && r.receptor_area_persona.toLowerCase().includes(q)) ||
+      (r.autorizado_por_nombre && r.autorizado_por_nombre.toLowerCase().includes(q)) ||
+      (r.autorizado_por_correo && r.autorizado_por_correo.toLowerCase().includes(q)) ||
+      (r.observaciones && r.observaciones.toLowerCase().includes(q))
+    )
+  }
+  return list
+})
+
+const productosRebajaFiltrados = computed(() => {
+  const conStock = catalogoProductos.value.filter(p => Number(p.stock_disponible ?? p.stock_fisico ?? 0) > 0)
+  const q = searchProdRebaja.value.trim().toLowerCase()
+  if (!q) return conStock
+  return conStock.filter(p =>
+    (p.sku && p.sku.toLowerCase().includes(q)) ||
+    (p.nombre && p.nombre.toLowerCase().includes(q)) ||
+    (p.codigo_legado && p.codigo_legado.toLowerCase().includes(q)) ||
+    (p.codigo_fabricante && p.codigo_fabricante.toLowerCase().includes(q))
+  )
+})
+
+const maxRebajaDisponible = computed(() => {
+  if (!rebajaForm.value.id_ubicacion) {
+    return Number(productoRebajaSeleccionado.value?.stock_disponible ?? productoRebajaSeleccionado.value?.stock_fisico ?? 0)
+  }
+  const ub = ubicacionesRebaja.value.find(u => Number(u.id_ubicacion) === Number(rebajaForm.value.id_ubicacion))
+  return Number(ub?.cantidad_disponible || 0)
+})
+
+const formularioRebajaValido = computed(() => {
+  const correo = String(rebajaForm.value.autorizado_por_correo || '').trim()
+  const correoValido = !correo || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(correo)
+  return Boolean(
+    productoRebajaSeleccionado.value &&
+    rebajaForm.value.id_ubicacion &&
+    Number(rebajaForm.value.cantidad) > 0 &&
+    Number(rebajaForm.value.cantidad) <= maxRebajaDisponible.value &&
+    ['INSUMO_LIMPIEZA', 'EPP_TRANSITORIO'].includes(rebajaForm.value.categoria_consumo) &&
+    String(rebajaForm.value.receptor_area_persona || '').trim().length >= 2 &&
+    String(rebajaForm.value.autorizado_por_nombre || '').trim().length >= 2 &&
+    correoValido &&
+    rebajaForm.value.fecha_autorizacion &&
+    String(rebajaForm.value.observaciones || '').trim().length >= 3
+  )
+})
+
 // Acciones & API
+const cargarRebajasSinOt = async () => {
+  if (!puedeRebajarSinOt.value) {
+    rebajasSinOt.value = []
+    return
+  }
+  try {
+    const res = await apiAxios.get('/inventario/rebajas-sin-ot')
+    rebajasSinOt.value = res.data?.data || []
+  } catch (err) {
+    if (err.response?.status !== 403 && err.response?.status !== 401) {
+      console.error('Error cargando bitácora Rebaja sin OT:', err)
+    }
+  }
+}
+
 const cargarDatos = async () => {
   loading.value = true
   try {
+    await cargarRolesUsuario()
     const [resOts, resProds, resConsumos, resUbicaciones, resKardex] = await Promise.all([
       apiAxios.get('/mantenimiento/ots'),
       apiAxios.get('/inventario/productos'),
@@ -1114,6 +1677,7 @@ const cargarDatos = async () => {
     consumosWms.value = resConsumos.data?.data || resConsumos.data || []
     todasUbicaciones.value = resUbicaciones.data?.data || resUbicaciones.data || []
     kardexHoy.value = resKardex.data?.data || resKardex.data || []
+    await cargarRebajasSinOt()
 
     // Si hay una OT seleccionada, refrescar su detalle
     if (selectedOt.value) {
@@ -1341,4 +1905,151 @@ const ejecutarDespachoLinea = async () => {
 onMounted(() => {
   cargarDatos()
 })
+
+const abrirModalRebajaSinOt = () => {
+  searchProdRebaja.value = ''
+  productoRebajaSeleccionado.value = null
+  ubicacionesRebaja.value = []
+  rebajaForm.value = {
+    id_producto: '',
+    id_ubicacion: '',
+    cantidad: 1,
+    categoria_consumo: 'INSUMO_LIMPIEZA',
+    receptor_area_persona: '',
+    autorizado_por_nombre: '',
+    autorizado_por_correo: '',
+    fecha_autorizacion: new Date().toISOString().slice(0, 10),
+    id_doc_autorizacion: null,
+    respaldo_nombre: '',
+    observaciones: ''
+  }
+  showRebajaModal.value = true
+}
+
+const seleccionarProductoRebaja = async (prod) => {
+  productoRebajaSeleccionado.value = prod
+  rebajaForm.value.id_producto = prod.id
+  rebajaForm.value.cantidad = 1
+  rebajaForm.value.id_ubicacion = ''
+  ubicacionesRebaja.value = []
+  try {
+    const { data } = await apiAxios.get('/inventario/existencias', {
+      params: { id_producto: prod.id, estado_stock: 'LIBRE', solo_con_stock: true }
+    })
+    const existencias = data?.data || data || []
+    ubicacionesRebaja.value = existencias
+      .filter(e => Number(e.id_producto) === Number(prod.id) && (e.estado_stock || 'LIBRE') === 'LIBRE')
+      .map(e => {
+        const fisica = Number(e.cantidad_fisica || 0)
+        const reservada = Number(e.cantidad_reservada || 0)
+        return {
+          id_ubicacion: Number(e.id_ubicacion),
+          codigo_ubicacion: e.codigo_ubicacion || e.ubicacion_codigo || 'Pañol',
+          cantidad_disponible: Math.max(0, fisica - reservada)
+        }
+      })
+      .filter(u => u.id_ubicacion > 0 && u.cantidad_disponible > 0)
+
+    if (ubicacionesRebaja.value.length > 0) {
+      rebajaForm.value.id_ubicacion = ubicacionesRebaja.value[0].id_ubicacion
+    }
+  } catch (err) {
+    console.error('Error cargando existencias para Rebaja sin OT:', err)
+  }
+}
+
+const inferMimeRespaldo = (file) => {
+  if (file.type) return file.type
+  const lower = String(file.name || '').toLowerCase()
+  if (lower.endsWith('.eml')) return 'message/rfc822'
+  if (lower.endsWith('.msg')) return 'application/vnd.ms-outlook'
+  if (lower.endsWith('.pdf')) return 'application/pdf'
+  if (lower.endsWith('.png')) return 'image/png'
+  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg'
+  return 'application/octet-stream'
+}
+
+const onRespaldoFileSelected = async (event) => {
+  const file = event.target?.files?.[0]
+  if (!file) return
+
+  const ext = String(file.name || '').toLowerCase().split('.').pop()
+  if (!['pdf', 'png', 'jpg', 'jpeg', 'eml', 'msg'].includes(ext)) {
+    mostrarToast('Formato no permitido. Use .pdf, .png, .jpg, .eml o .msg.', 'error')
+    event.target.value = ''
+    return
+  }
+  if (file.size > 15 * 1024 * 1024) {
+    mostrarToast('El archivo excede el máximo de 15 MB.', 'error')
+    event.target.value = ''
+    return
+  }
+
+  subiendoRespaldo.value = true
+  try {
+    const formData = new FormData()
+    formData.append('archivo', file)
+    formData.append('tenant_code', 'gsp')
+    formData.append('modulo', 'general')
+    formData.append('tipo_doc', 'RESPALDO_REBAJA_SIN_OT')
+    formData.append('mimetype', inferMimeRespaldo(file))
+    formData.append('name_doc_orig', file.name)
+    if (currentUserId.value) {
+      formData.append('id_user', String(currentUserId.value))
+    }
+    formData.append('estado', 'A')
+
+    const res = await apiAxios.post('/v1/storage/upload', formData, {
+      headers: { 'Content-Type': 'multipart/form-data' }
+    })
+    const idDoc = res.data?.data?.id_doc
+    if (!idDoc) {
+      throw new Error('No se recibió id_doc desde LG-Storage.')
+    }
+    rebajaForm.value.id_doc_autorizacion = Number(idDoc)
+    rebajaForm.value.respaldo_nombre = res.data?.data?.name_doc_orig || file.name
+    mostrarToast(`Respaldo "${rebajaForm.value.respaldo_nombre}" cargado en LG-Storage (#${idDoc}).`)
+  } catch (err) {
+    console.error('Error subiendo respaldo de correo:', err)
+    mostrarToast(err.response?.data?.message || err.message || 'Error al subir respaldo a LG-Storage', 'error')
+  } finally {
+    subiendoRespaldo.value = false
+    if (event.target) event.target.value = ''
+  }
+}
+
+const limpiarRespaldoRebaja = () => {
+  rebajaForm.value.id_doc_autorizacion = null
+  rebajaForm.value.respaldo_nombre = ''
+}
+
+const ejecutarRebajaSinOt = async () => {
+  if (!formularioRebajaValido.value) return
+  guardandoRebaja.value = true
+  try {
+    const payload = {
+      id_producto: rebajaForm.value.id_producto,
+      id_ubicacion: rebajaForm.value.id_ubicacion,
+      cantidad: rebajaForm.value.cantidad,
+      categoria_consumo: rebajaForm.value.categoria_consumo,
+      receptor_area_persona: rebajaForm.value.receptor_area_persona.trim(),
+      autorizado_por_nombre: rebajaForm.value.autorizado_por_nombre.trim(),
+      autorizado_por_correo: rebajaForm.value.autorizado_por_correo?.trim() || null,
+      fecha_autorizacion: rebajaForm.value.fecha_autorizacion,
+      id_doc_autorizacion: rebajaForm.value.id_doc_autorizacion || null,
+      observaciones: rebajaForm.value.observaciones.trim()
+    }
+
+    const { data } = await apiAxios.post('/inventario/rebajas-sin-ot', payload)
+    const folio = data?.data?.documento_folio || 'RSO'
+    mostrarToast(`Rebaja sin OT ${folio} registrada exitosamente.`)
+    showRebajaModal.value = false
+    await cargarDatos()
+  } catch (err) {
+    console.error('Error registrando Rebaja sin OT:', err)
+    mostrarToast(err.response?.data?.error || err.message || 'Error al registrar la Rebaja sin OT', 'error')
+  } finally {
+    guardandoRebaja.value = false
+  }
+}
 </script>

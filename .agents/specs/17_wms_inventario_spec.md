@@ -83,3 +83,43 @@ El módulo WMS-Lite gestiona el ciclo completo de inventario físico de repuesto
 - `POST /api/inventario/traspasos/:id/recibir` — Confirmación de recepción de traspaso.
 - `POST /api/inventario/despacho` — Despacho de material imputado a OT.
 - `GET /api/inventario/alertas/stock` — Reporte de productos bajo nivel mínimo.
+
+---
+
+## 5. Rebaja Autónoma sin OT (`Rebaja sin OT` — Insumos Generales, Limpieza y EPPs Transitorios)
+
+Módulo dedicado en Bodega para rebajar stock libre sin requerir una Orden de Trabajo (ej. útiles de aseo, insumos generales y entrega transitoria de EPPs previa al futuro módulo de pedidos de Prevencionista), dejando trazabilidad nominal obligatoria de quién autorizó por correo y respaldo documental opcional vía `LG-Storage`.
+
+### Checklist Obligatorio de 5 Eslabones E2E
+
+1. **Eslabón 1 — Captura en UI (`DespachoConsumoView.vue`, `/inventario/despacho`):**
+   - Tercera pestaña dedicada **`Rebaja sin OT`** (junto a `Salida a OT` y `Devolución a Bodega`, sin tocar ni mezclar la lógica de imputación a OT).
+   - **RBAC:** Acceso exclusivo para roles **`GSP_BODEGA`** y **`ADMIN` / `ADMINISTRADOR`**.
+   - **Campos del formulario / modal:**
+     - Existencia (`id_producto` × `id_ubicacion` con stock `LIBRE > 0`) y `cantidad` (> 0 y ≤ disponible).
+     - `categoria_consumo`: `INSUMO_LIMPIEZA` (*Insumo General / Limpieza*) | `EPP_TRANSITORIO` (*EPP — Transitorio previo a Prevencionista*).
+     - `receptor_area_persona` *(obligatorio)*: persona que retira o área destino.
+     - `autorizado_por_nombre` *(obligatorio)* y `autorizado_por_correo` *(opcional/recomendado)* + `fecha_autorizacion` *(default fecha actual)*.
+     - **Respaldo de correo (`id_doc_autorizacion`):** carga opcional (`.pdf`, `.png`, `.jpg`, `.eml`, `.msg`) vía `POST /v1/storage/upload` (`modulo = 'general'`), prohibido Base64.
+     - `observaciones` *(obligatorio)*.
+
+2. **Eslabón 2 — Contrato API (`/api/inventario/rebajas-sin-ot`):**
+   - `GET /api/inventario/rebajas-sin-ot` — Lista el historial de rebajas sin OT filtrable por texto/categoría/fechas, exponiendo `id_doc_autorizacion` y `/api/archivo/ver/:id_doc_autorizacion`.
+   - `POST /api/inventario/rebajas-sin-ot` — Registra atómicamente la rebaja (`tipo_movimiento = 'SALIDA_AUTONOMA'`, `documento_tipo = 'REBAJA_SIN_OT'`, folio `RSO-YYMM-XXXX`) validando RBAC (`GSP_BODEGA` / `ADMIN`), stock `LIBRE` con `FOR UPDATE OF s`, rechazo `HTTP 422` ante Base64 o datos obligatorios faltantes.
+
+3. **Eslabón 3 — Persistencia Relacional PostgreSQL (`tinv_movimiento`):**
+   - Columnas agregadas en `tinv_movimiento`:
+     - `categoria_consumo VARCHAR(40) NULL`
+     - `receptor_area_persona VARCHAR(150) NULL`
+     - `autorizado_por_nombre VARCHAR(150) NULL`
+     - `autorizado_por_correo VARCHAR(150) NULL`
+     - `fecha_autorizacion DATE NULL`
+     - `id_doc_autorizacion INTEGER NULL REFERENCES tfmg_file(id_doc) ON DELETE SET NULL`
+   - Descuenta `tinv_stock.cantidad_fisica` (`LIBRE`) y registra `costo_unitario_pmp`, `stock_anterior`, `stock_posterior`, sin contaminar `BAJA_INVENTARIO` (mermas/scrap) ni costos de OTs de Taller.
+
+4. **Eslabón 4 — Visualización Interna en Consola Web:**
+   - Bitácora dedicada dentro de la pestaña **`Rebaja sin OT`** mostrando folio, fecha, producto/SKU, casillero, cantidad, categoría (`Insumo` / `EPP`), quién retira, **Autorizado por**, ejecutor en Bodega, impacto PMP y botón `Ver Respaldo` si existe `id_doc_autorizacion`.
+   - Visibilidad automática en el Historial Kardex por producto (`getKardexMovimientos`).
+
+5. **Eslabón 5 — Respaldo Documental (`LG-Storage`):**
+   - Descarga/visualización directa del correo o captura de autorización en 1 clic mediante `/api/archivo/ver/:id_doc_autorizacion` (`tfmg_file`).

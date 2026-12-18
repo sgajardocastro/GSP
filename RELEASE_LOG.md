@@ -2,6 +2,17 @@
 
 Este archivo contiene el historial detallado de versiones y mejoras liberadas en los ambientes del Ecosistema GSP (Web, PWA y Backend).
 
+## [Portal Web GSP y Backend API] - Versión 2.0.57 (Frontend) / `2.0.56` (Backend) (DEV) - Rebaja Autónoma sin OT en Bodega (`REQ-1265` / `SPEC-017 §5`)
+- **Ambiente:** `dev` (SOLO DEV — rama `dev`)
+- **Fecha:** 2026-12-18
+- **Ruta de Despliegue:** `/var/www/html/lg-gsp-dev`, `/home/nodeadmin/proyectos/lean-services-gsp` (PM2 ID 10) y esquema PostgreSQL `sch_leangsp`
+- **Requerimiento Backlog:** `REQ-1265` — Implementación E2E de la tercera pestaña `Rebaja sin OT` en Despacho WMS para rebajar insumos de limpieza, insumos generales y EPPs transitorios con autorización por correo, respaldo documental opcional en `LG-Storage`, RBAC estricto (`GSP_BODEGA`, `ADMIN`, `ADMINISTRADOR`) y trazabilidad completa en Kardex sin contaminar mermas ni OTs de Taller.
+- **Especificación Técnica:**
+  - **[Spec Maestra (`.agents/specs/17_wms_inventario_spec.md` §5)]**: Contrato E2E de 5 eslabones para `SALIDA_AUTONOMA` / `REBAJA_SIN_OT`.
+  - **[BD DEV (`ejecucion/bd/20261218_req1265_rebaja_sin_ot_bodega_dev.sql`)]**: Ampliación de `tinv_movimiento` (`categoria_consumo`, `receptor_area_persona`, `autorizado_por_nombre`, `autorizado_por_correo`, `fecha_autorizacion`, `id_doc_autorizacion` FK a `tfmg_file`), `CHECK` con `SALIDA_AUTONOMA` y secuencia `seq_tinv_rebaja_sin_ot_folio`.
+  - **[Backend (`inventarioRoutes.js`, `inventarioController.js`, `inventarioModel.js`)]**: Rutas `GET`/`POST /api/inventario/rebajas-sin-ot` con `verifyToken` + `verificarUsuarioJwtRequest` (RBAC `GSP_BODEGA`, `ADMIN`, `ADMINISTRADOR`), rechazo `HTTP 422` ante Base64 o datos faltantes, bloqueo pesimista `FOR UPDATE OF s` sobre stock `LIBRE`, folio `RSO-YYMM-XXXX` y exposición en `getKardexMovimientos`.
+  - **[Frontend (`DespachoConsumoView.vue`, `ProductosView.vue`)]**: Pestaña dedicada `Rebaja sin OT`, modal con carga opcional a `POST /v1/storage/upload` (`modulo = 'general'`), bitácora filtrable con `Ver Respaldo` (`/api/archivo/ver/:id_doc_autorizacion`) y renderizado enriquecido en Kardex por producto.
+
 ## [Portal Web GSP] - Versión 2.0.56 (Frontend) (DEV) - Dashboard Ejecutivo: Popovers Teleport en los 6 KPIs sin solapamiento (`SPEC-138`)
 - **Ambiente:** `dev` (SOLO DEV — rama `dev`)
 - **Fecha:** 2026-12-17

@@ -550,6 +550,29 @@
                         <div class="font-bold text-cyan-400 font-mono">OT: {{ k.documento_folio || k.referencia || 'OT' }}</div>
                         <div v-if="k.ubicacion_codigo" class="text-[10px] text-slate-400 font-mono">📍 {{ k.ubicacion_codigo }}</div>
                       </template>
+                      <template v-else-if="k.tipo_movimiento === 'SALIDA_AUTONOMA'">
+                        <div class="flex items-center gap-1.5 flex-wrap">
+                          <span class="px-1.5 py-0.5 rounded text-[9px] font-black uppercase bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                            {{ k.categoria_consumo === 'EPP_TRANSITORIO' ? 'EPP Transitorio' : 'Insumo / Limpieza' }}
+                          </span>
+                          <a
+                            v-if="k.id_doc_autorizacion"
+                            :href="resolverFotoUrl(k.url_respaldo || `/api/archivo/ver/${k.id_doc_autorizacion}`)"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            class="text-[10px] font-bold text-cyan-300 hover:text-white underline"
+                          >
+                            Ver Respaldo
+                          </a>
+                        </div>
+                        <div v-if="k.receptor_area_persona" class="text-[11px] text-white font-semibold mt-0.5">
+                          Retira: {{ k.receptor_area_persona }}
+                        </div>
+                        <div v-if="k.autorizado_por_nombre" class="text-[10px] text-cyan-300">
+                          Aut: {{ k.autorizado_por_nombre }}
+                        </div>
+                        <div v-if="k.ubicacion_codigo" class="text-[10px] text-slate-400 font-mono">📍 {{ k.ubicacion_codigo }}</div>
+                      </template>
                       <template v-else>
                         <div class="text-slate-300 text-[11px]">{{ k.motivo_baja || k.documento_tipo || 'Interno' }}</div>
                         <div v-if="k.ubicacion_codigo" class="text-[10px] text-slate-400 font-mono">📍 {{ k.ubicacion_codigo }}</div>
@@ -797,6 +820,7 @@ import {
   X 
 } from 'lucide-vue-next'
 import apiAxios from '../../services/api'
+import { resolverFotoUrl } from '../../utils/storage'
 
 // Estado reactivo de datos
 const productos = ref([])
@@ -863,7 +887,10 @@ const kardexFiltradoProducto = computed(() => {
       (k.numero_factura || '').toLowerCase().includes(q) ||
       (k.proveedor_nombre || '').toLowerCase().includes(q) ||
       (k.observaciones || '').toLowerCase().includes(q) ||
-      (k.motivo_baja || '').toLowerCase().includes(q)
+      (k.motivo_baja || '').toLowerCase().includes(q) ||
+      (k.receptor_area_persona || '').toLowerCase().includes(q) ||
+      (k.autorizado_por_nombre || '').toLowerCase().includes(q) ||
+      (k.categoria_consumo || '').toLowerCase().includes(q)
     )
   }
   return list
