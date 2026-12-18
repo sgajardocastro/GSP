@@ -2,6 +2,12 @@
 
 Este archivo contiene el historial detallado de versiones y mejoras liberadas en los ambientes del Ecosistema GSP (Web, PWA y Backend).
 
+## [Portal Web GSP] - Versión 2.0.55 (Frontend) (DEV) - Dashboard Ejecutivo: Tooltips Visuales con Definición y Fórmula en los 6 KPIs (`SPEC-138`)
+- **Ambiente:** `dev` (SOLO DEV — rama `dev`)
+- **Fecha:** 2026-12-17
+- **Ruta de Despliegue:** `/var/www/html/lg-gsp-dev`
+- **Requerimiento Backlog:** `REQ-1263` — Incorporación de popovers UI visuales (`Info` + glass dark card) en los 6 KPIs superiores de `Dashboard.vue`, reemplazando los tooltips nativos planos y explicando qué representa cada indicador y su fórmula exacta.
+
 ## [Portal Web GSP] - Versión 2.0.54 (Frontend) (DEV) - Dashboard Ejecutivo: KPI 3 "Devengado sin Facturar", Desglose EDP y Tooltips de Fórmula (`SPEC-138`)
 - **Ambiente:** `dev` (SOLO DEV — rama `dev`)
 - **Fecha:** 2026-12-17
