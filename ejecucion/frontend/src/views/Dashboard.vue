@@ -163,28 +163,28 @@
         </div>
       </div>
 
-      <!-- KPI 3: CAJA ATRAPADA POR LIQUIDAR (Alerta Ejecutiva) -->
+      <!-- KPI 3: DEVENGADO SIN FACTURAR (Alerta Ejecutiva) -->
       <div
         class="bg-[#0f1629] border rounded-2xl p-4 flex flex-col justify-between cursor-pointer transition-all hover:brightness-110"
-        :class="kpisPulso.cajaAtrapadaPct >= 40 ? 'border-amber-500/50 bg-amber-950/10' : 'border-white/10'"
+        :class="kpisPulso.devengadoSinFacturarPct >= 40 ? 'border-amber-500/50 bg-amber-950/10' : 'border-white/10'"
         @click="vistaActiva = 'comercial'; lenteEjecutivos = 'caja'"
-        title="Clic para inspeccionar en qué ejecutivo o etapa está retenida la liquidación"
+        title="Representa el monto neto ejecutado en terreno (Reports) que aún no tiene Factura DTE emitida. Fórmula: MAX(0, Devengado Terreno − Facturado Neto). Desglose: Sin EDP = MAX(0, Devengado Terreno − Monto en EDP); En EDP = MAX(0, Monto en EDP − Facturado Neto)."
       >
         <div class="flex items-center justify-between">
           <span class="text-[10px] font-black uppercase tracking-wider text-amber-400 flex items-center gap-1">
             <AlertTriangle class="w-3.5 h-3.5" />
-            3. Caja por Liquidar
+            3. Devengado sin Facturar
           </span>
           <span class="px-2 py-0.5 rounded-full text-[10px] font-mono font-black bg-amber-500/20 text-amber-300">
-            {{ kpisPulso.cajaAtrapadaPct }}% deveng.
+            {{ kpisPulso.devengadoSinFacturarPct }}% deveng.
           </span>
         </div>
-        <div class="text-xl md:text-2xl font-black font-mono text-amber-300 mt-1.5" :title="fmtExacto(kpisPulso.cajaAtrapadaTotal)">
-          {{ fmt(kpisPulso.cajaAtrapadaTotal) }}
+        <div class="text-xl md:text-2xl font-black font-mono text-amber-300 mt-1.5" :title="fmtExacto(kpisPulso.devengadoSinFacturar)">
+          {{ fmt(kpisPulso.devengadoSinFacturar) }}
         </div>
         <div class="mt-2 flex items-center justify-between text-[10px] font-mono text-slate-300 pt-1 border-t border-white/5">
-          <span class="text-rose-300" :title="fmtExacto(kpisPulso.sinIts)">Sin ITS: {{ fmt(kpisPulso.sinIts) }}</span>
-          <span class="text-indigo-300" :title="fmtExacto(kpisPulso.enProcesoEdp)">En ITS/EDP: {{ fmt(kpisPulso.enProcesoEdp) }}</span>
+          <span class="text-rose-300" :title="`Trabajo ejecutado en terreno aún sin Estado de Pago (Prefactura). Fórmula: MAX(0, Devengado Terreno − Monto en EDP) = ${fmtExacto(kpisPulso.sinEdp)}`">Sin EDP: {{ fmt(kpisPulso.sinEdp) }}</span>
+          <span class="text-indigo-300" :title="`Monto respaldado en Estado de Pago (Prefactura) aún pendiente de Factura DTE. Fórmula: MAX(0, Monto en EDP − Facturado Neto) = ${fmtExacto(kpisPulso.enEdpSinFacturar)}`">En EDP: {{ fmt(kpisPulso.enEdpSinFacturar) }}</span>
         </div>
       </div>
 
@@ -1196,13 +1196,13 @@ const pctSobreVenta = (val) => (totCom.value.monto_vendido_neto > 0 ? Number(((N
 // ─── COMPUTEDS DE NEGOCIO (PULSO Y COMERCIAL) ───
 const kpisPulso = computed(() => {
   const dev = Number(totCom.value.monto_devengado_neto || 0)
-  const its = Number(totCom.value.monto_its_neto || 0)
+  const edp = Number(totCom.value.monto_edp_neto || 0)
   const fact = Number(totCom.value.monto_facturado_neto || 0)
-  const cajaAtrapadaTotal = Math.max(0, dev - fact)
-  const sinIts = Math.max(0, dev - its)
-  const enProcesoEdp = Math.max(0, its - fact)
-  const cajaAtrapadaPct = dev > 0 ? Number(((cajaAtrapadaTotal / dev) * 100).toFixed(1)) : 0
-  return { cajaAtrapadaTotal, sinIts, enProcesoEdp, cajaAtrapadaPct }
+  const devengadoSinFacturar = Math.max(0, dev - fact)
+  const sinEdp = Math.max(0, dev - edp)
+  const enEdpSinFacturar = Math.max(0, edp - fact)
+  const devengadoSinFacturarPct = dev > 0 ? Number(((devengadoSinFacturar / dev) * 100).toFixed(1)) : 0
+  return { devengadoSinFacturar, sinEdp, enEdpSinFacturar, devengadoSinFacturarPct }
 })
 
 const ejecutivoObjSeleccionado = computed(() =>

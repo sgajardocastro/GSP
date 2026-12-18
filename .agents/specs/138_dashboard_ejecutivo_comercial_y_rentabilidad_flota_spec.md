@@ -84,7 +84,7 @@ Para evitar la contaminación de KPIs con acumulados históricos al consultar ra
 ### 2.2 Capa 1 — Pulso Global Fijo (5 KPIs Accionables)
 1. **Venta Materializada:** Monto cerrado, ratio de cierre `%` y micro-barra sobre lo cotizado.
 2. **Devengado en Terreno:** Producción ejecutada respaldada por `reports` y `horas`.
-3. **Caja Atrapada por Liquidar:** Alerta ejecutiva en ámbar/rojo con desglose de caja sin ITS vs en proceso EDP/factura.
+3. **Devengado sin Facturar:** Alerta ejecutiva en ámbar/rojo que mide `MAX(0, Devengado Terreno - Facturado Neto)` con tooltip explicativo (significado + fórmula) y desglose comercial hacia el cliente en `Sin EDP` (`MAX(0, Devengado - Monto EDP)`) vs `En EDP` (`MAX(0, Monto EDP - Facturado DTE)`), excluyendo el ITS (control interno).
 4. **Facturado Neto:** DTEs emitidos y `%` facturado sobre venta materializada.
 5. **Productividad & Margen de Flota:** Margen `$` y `%` neto, desglose de equipos productivos vs parados con costo, y píldora de **`Productividad Media $/hr`**.
 

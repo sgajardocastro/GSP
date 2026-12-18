@@ -1785,3 +1785,7 @@ Actualmente la visita a terreno se puede crear desde el comercial. Esto no es co
   - [x] **3. Frontend (`authSession.js`, `useAuth.js`, `api.js`, `ModalCaratulaEDP.vue`, `ModalITS.vue`):** Control de expiración `gsp_token_exp_${env}` compatible con tokens AES cifrados, ampliación de `esMensajeToken` sin carreras de `alert()` y textos amigables en apertura de PDFs y modales.
   - [x] **4. BD DEV & Auditoría PROD (`tsec_users`):** Verificación en solo lectura de PROD (`id_user = 65` única titular de `controlflota@arriendosanpablo.cl`) y desactivación de colisión `id_user = 104` en DEV (`sch_leangsp`).
 
+
+* [x] **207. `[REQ-1262]` *(Dashboard Ejecutivo: KPI 3 "Devengado sin Facturar", Desglose EDP sin ITS y Tooltips con Fórmula — `SPEC-138`)* [Portal Web `v2.0.54` DEV - 17-Dic-2026]:**
+  - [x] **1. Spec Maestra (`.agents/specs/138_dashboard_ejecutivo_comercial_y_rentabilidad_flota_spec.md`):** Actualización de KPI 3 a `Devengado sin Facturar` con desglose `Sin EDP` (`MAX(0, Devengado - Monto EDP)`) vs `En EDP` (`MAX(0, Monto EDP - Facturado DTE)`), excluyendo ITS.
+  - [x] **2. Frontend (`Dashboard.vue`):** Renombrado a `3. Devengado sin Facturar`, reemplazo de `Sin ITS` / `En ITS/EDP` por `Sin EDP` / `En EDP` en `kpisPulso` usando `totCom.monto_edp_neto`, y tooltips explicativos con definición y fórmula exacta.

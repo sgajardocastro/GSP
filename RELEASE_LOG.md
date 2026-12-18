@@ -2,7 +2,16 @@
 
 Este archivo contiene el historial detallado de versiones y mejoras liberadas en los ambientes del Ecosistema GSP (Web, PWA y Backend).
 
-## [Portal Web GSP y Backend API] - Versión `2.0.53` (Frontend) / `2.0.55` (Backend) (DEV) - Hoja 2 Resumen Diario en PDF EDP, Saneamiento Sesión Yiara Mendoza y Mensajes Claros de Expiración (`REQ-1261`)
+## [Portal Web GSP] - Versión 2.0.54 (Frontend) (DEV) - Dashboard Ejecutivo: KPI 3 "Devengado sin Facturar", Desglose EDP y Tooltips de Fórmula (`SPEC-138`)
+- **Ambiente:** `dev` (SOLO DEV — rama `dev`)
+- **Fecha:** 2026-12-17
+- **Ruta de Despliegue:** `/var/www/html/lg-gsp-dev`
+- **Requerimiento Backlog:** `REQ-1262` — Corrección semántica y comercial en KPI 3 del Dashboard Ejecutivo: renombrado a `3. Devengado sin Facturar`, reemplazo de referencias internas al ITS por `Sin EDP` vs `En EDP` (prefactura) usando `monto_edp_neto`, y tooltips explicativos con definición y fórmula exacta.
+- **Especificación Técnica:**
+  - **[Spec Maestra (`.agents/specs/138_dashboard_ejecutivo_comercial_y_rentabilidad_flota_spec.md`)]**: Definición formal de KPI 3 (`Devengado sin Facturar`: `MAX(0, Devengado - Facturado)` con desglose `Sin EDP` / `En EDP`).
+  - **[Frontend (`Dashboard.vue`)]**: Actualización de `kpisPulso` (`devengadoSinFacturar`, `sinEdp`, `enEdpSinFacturar`, `devengadoSinFacturarPct`) y tooltips en tarjeta y sub-indicadores.
+
+## [Portal Web GSP y Backend API] - Versión 2.0.53 (Frontend) / `2.0.55` (Backend) (DEV) - Hoja 2 Resumen Diario en PDF EDP, Saneamiento Sesión Yiara Mendoza y Mensajes Claros de Expiración (`REQ-1261`)
 - **Ambiente:** `dev` (SOLO DEV — rama `dev`)
 - **Fecha:** 2026-12-17
 - **Ruta de Despliegue:** `/var/www/html/lg-gsp-dev`, `/home/nodeadmin/proyectos/lean-services-gsp` (PM2 ID 10) y esquema PostgreSQL `sch_leangsp`
