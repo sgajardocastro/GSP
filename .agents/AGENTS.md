@@ -257,9 +257,10 @@
 
 1. **Infraestructura y Conexión SSH:**
    - **Servidor Remoto:** Linux CentOS (`servidor.leanglobal.cl` / 138.255.103.18), Puerto SSH `1295`.
-   - **Gestor de Procesos:** PM2 con el nombre `lean-services-gsp` (PID / PM2 ID: 10, puerto interno 3006).
-   - **Restricción Estricta de Ámbito:** Queda estrictamente prohibido modificar, detener o reiniciar cualquier otro backend o proceso distinto a `lean-services-gsp` (ID: 10). Nunca matar procesos globales de Node.js en el servidor remoto.
-   - **Proxy Nginx:** `/etc/nginx/sites-enabled/https_le.conf` (mapea `/lg-gsp/` al puerto 3006).
+   - **Acceso `nodeadmin` (Obligatorio):** `nodeadmin` no posee acceso SSH directo. Para operar como `nodeadmin` en el servidor remoto (PM2, `git pull`, inspección de logs/BD), se debe conectar por SSH con `root` y ejecutar inmediatamente `su - nodeadmin -c "..."`.
+   - **Gestor de Procesos:** PM2 con el nombre `lean-services-gsp` (DEV: PM2 ID `10`, puerto `3010`; PROD: PM2 ID `13`, puerto `3016`).
+   - **Restricción Estricta de Ámbito:** Queda estrictamente prohibido modificar, detener o reiniciar cualquier otro backend o proceso distinto a `lean-services-gsp` (DEV ID `10` / PROD ID `13`). Nunca matar procesos globales de Node.js en el servidor remoto.
+   - **Proxy Nginx:** `/etc/nginx/sites-enabled/https_le.conf` (mapea `/lg-gsp/` al puerto correspondiente).
 
 2. **Servicio de Mensajería y Correo Enriquecido B2B (`POST /message`):**
    - En el backend de LeanGlobal (`messageModel.js`), el servidor asigna el parámetro `cuerpo` directamente al campo `html` de Nodemailer (`html: req.body.cuerpo`).
@@ -310,7 +311,7 @@
 ## 📌 ARTÍCULO 14: Protocolo Seguro de `git commit` en Windows (`core.fsmonitor=false`)
 
 1. **Prohibido ejecutar `git commit` interactivo directo desde shells automatizadas en este workspace:**  
-   Este repositorio tiene `core.fsmonitor=true` en `.git/config`, lo que retiene handles/pipes en Windows y deja colgada la sesión indefinidamente al invocar `git commit`.
+   Este repositorio tiene `core.fsmonitor=true` en `.git/config`, lo que retiene handles/pipes en Windows y deja colgada la sesión indefinidamente al invocar `git commit` (la ruta `Google Drive` es únicamente el nombre de la carpeta local, no la causa del bloqueo).
 2. **Procedimiento Obligatorio (< 2 segundos):**  
    - Para `git add` / `git status`: pasar siempre `-c core.fsmonitor=false`.  
    - Para crear el commit: usar Node `spawnSync` con `{ windowsHide: true, timeout: 4000 }` y `-c core.fsmonitor=false -c core.untrackedcache=false` ejecutando `git write-tree` $\rightarrow$ `git commit-tree` $\rightarrow$ `git update-ref refs/heads/<rama>`.

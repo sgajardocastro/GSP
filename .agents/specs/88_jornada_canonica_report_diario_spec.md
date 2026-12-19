@@ -172,28 +172,32 @@ Gate: **100% PASA** en DEV antes de desplegar a PROD. Además: build de la PWA c
      - Esquina superior derecha del PDF de Report Diario: `FOLIO: REP-{codi_proyecto}-D{dia_correlativo}`.
      - Recuadro inferior derecho del PDF de Report Diario: cuando aún no está certificado FES, muestra el mismo `REP-{codi_proyecto}-D{dia_correlativo}` (`Registro Operativo en Faena`); cuando está certificado FES, muestra el folio `REP-{codi_proyecto}-D{dia_correlativo}` y debajo el código de verificación legal `Sello FES: FES-REP-...`.
 
-### 6.2. `INV-14`: Doble Candado Independiente por Dominio de Negocio (`candado_comercial_edp` vs. `candado_costos_its`)
+### 6.2. `INV-14`: Doble Candado Independiente por Dominio de Negocio (`candado_comercial_edp` vs. `candado_costos_its` — *Actualizado por `REQ-1268`*)
 1. **Separación Estructural de Dominios en el Report Diario:**
    - **Dominio Comercial (Cobro al Cliente $\to$ EDP):** Abarca `fecha_reporte`, `id_equipo`, `hora_inicio`, `hora_termino`, `horas_colacion`, `horas_standby_cliente`, `horas_standby_gsp`, `horas_operadas`, `horas_facturables`, `horas_sobretiempo`, horómetros, odómetros, `observaciones_cliente` y el PDF oficial cara al mandante (`id_doc_pdf`).
      - Se bloquea con **`candado_comercial_edp = true`** cuando `rep.id_edp IS NOT NULL` (o figura en `tedp_estado_pago_reporte` de un EDP `DE_COBRO` no anulado).
-   - **Dominio Interno de Costos y RRHH (Pago de Personal $\to$ ITS / Remuneraciones):** Abarca exclusivamente la **Sección 3 (`liquidacion_personal_dia`)**: `horas_faena_pagar`, `horas_flete_pagar`, `horas_totales_pagar`, `precio_unitario` (valor hora operador), `monto_viatico_operador`, `horas_totales_rigger` y `monto_viatico_rigger`.
-     - Se bloquea con **`candado_costos_its = true`** **únicamente** cuando el ITS de la OT (`tits_informe_termino.estado_its`) alcanzó su cierre final contable (`estado_its IN ('CONCLUIDO', 'APROBADO', 'RECIBIDO_CONTABILIDAD')`).
+   - **Dominio Interno de Costos y RRHH (Pago de Personal $\to$ Excel de Servicios / Remuneraciones / ITS):** Abarca exclusivamente la **Sección 3 (`liquidacion_personal_dia`)** (`horas_faena_pagar`, `horas_flete_pagar`, `horas_totales_pagar`, `precio_unitario`, `monto_viatico_operador`, `horas_totales_rigger`, `monto_viatico_rigger`) **y la corrección interna de trabajador asignado (`id_user_operador`, `id_user_rigger`)**.
+     - El **ITS** se considera sellado por Contabilidad (`candado_costos_its = true` para efectos de propagación al ITS) **únicamente** cuando `tits_informe_termino.estado_its IN ('CONCLUIDO', 'APROBADO', 'RECIBIDO_CONTABILIDAD')`. Los estados en curso o revisión (`BORRADOR`, `EN_CORRECCION`, `EN_REVISION_OPERACIONES`, `EN_REVISION_CONTABILIDAD`) **NO** bloquean ni son sellados de Contabilidad.
+     - Para perfiles autorizados (**Control de Gestión / Yiara Mendoza (`GSP_APROB`) y Administración (`Admin`)**; excluido `GSP_PROG`) certificando con **PIN FES**, la edición de `liquidacion_personal_dia` y `id_user_operador` / `id_user_rigger` permanece **siempre habilitada** hasta el cierre mensual de remuneraciones, incluso con EDP emitido o ITS `CONCLUIDO`:
+       - Si el ITS **no** está concluido por Contabilidad, sincroniza automáticamente al ITS activo.
+       - Si el ITS **ya está concluido** por Contabilidad, guarda igualmente en el Report Diario (reflejándose de inmediato en `PerspectivaContabilidad` y Excel RRHH / `Planilla SERVICIOS`) **sin alterar el ITS ya sellado**, ni el EDP comercial, ni el PDF/notificaciones al cliente.
 2. **Los 5 Eslabones E2E del Doble Candado:**
    - **Eslabón 1 — UI (`ModalVisorReport.vue`):**
-     - `getReportsPorProyecto` y `getPendientesAnalista` retornan `estado_its` y `bloqueado_costos_its` junto a `bloqueado_por_edp`.
-     - Si `esLiquidadoEdp === true` y `esCostosItsCerrado === false`: Secciones 1 y 2 permanecen bloqueadas (`🔒 Liquidado en EDP`), mientras que la **Sección 3 (RRHH / Viáticos)** permanece editable con indicador `🔓 Abierto para cierre ITS / RRHH` y el botón de acción rotula **`Guardar Liquidación RRHH con PIN FES`** (ocultando el envío de copia al cliente).
-     - Si `esCostosItsCerrado === true`: los inputs de la Sección 3 quedan `disabled` en la UI con badge `🔒 Costos cerrados en ITS Contabilidad`.
+     - `getReportsPorProyecto` y `getPendientesAnalista` retornan `estado_its` y `bloqueado_costos_its` (`['CONCLUIDO', 'APROBADO', 'RECIBIDO_CONTABILIDAD']`) junto a `bloqueado_por_edp`.
+     - Si `esLiquidadoEdp === true` (o si `esCostosItsCerrado === true` para perfil autorizado `Admin` / `GSP_APROB` / `controlflota@arriendosanpablo.cl`): los campos comerciales permanecen bloqueados (`🔒 Liquidado en EDP`), mientras que los selectores de **Operador / Rigger** y la **Sección 3 (RRHH / Viáticos)** permanecen editables con botón **`Guardar Liquidación RRHH con PIN FES`** (ocultando el envío de copia al cliente).
+     - Para perfiles no autorizados cuando `esCostosItsCerrado === true`: la Sección 3 queda `disabled` con badge `🔒 Costos cerrados en ITS Contabilidad`.
    - **Eslabón 2 — API (`reportDiarioController.js`):**
-     - En `POST /api/operaciones/report/:id/validar` (y endpoint dedicado `POST /api/operaciones/report/:id/liquidacion-rrhh`):
-       - Si `candado_comercial_edp === true` y el payload intenta modificar cualquier campo comercial (`ajustes` sobre horarios, fecha, equipo, horas facturables), responde `HTTP 409 INMUTABILIDAD_COMERCIAL_EDP`.
-       - Si `candado_comercial_edp === true` pero el cambio es **exclusivamente sobre `liquidacion_personal_dia`** (y `candado_costos_its === false`), valida el PIN FES del usuario autorizado (`PMO`, `OPERACIONES`, `CONTABILIDAD`, `ADMIN`) y **permite el guardado (`HTTP 200 OK`)**.
-       - Si `candado_costos_its === true` y se intenta alterar `liquidacion_personal_dia`, responde `HTTP 409 INMUTABILIDAD_COSTOS_ITS`.
-   - **Eslabón 3 — Persistencia Transaccional y Propagación al ITS (`PostgreSQL`):**
+     - En `POST /api/operaciones/report/:id/validar` y `POST /api/operaciones/report/:id/liquidacion-rrhh`:
+       - Si `candado_comercial_edp === true` y el payload intenta modificar campos comerciales (distintos de `liquidacion_personal_dia`, `id_user_operador`, `id_user_rigger`), responde `HTTP 409 INMUTABILIDAD_COMERCIAL_EDP`.
+       - Si el cambio es exclusivamente sobre `liquidacion_personal_dia` y/o `id_user_operador` / `id_user_rigger`:
+         - Valida PIN FES y rol en `tsec_user_roles` (`Admin`, `GSP_APROB` o `controlflota@arriendosanpablo.cl`; excluye `GSP_PROG`) cuando `candado_costos_its === true` (respondiendo `HTTP 403 FORBIDDEN_RRHH_FES` si no está autorizado).
+         - Permite el guardado (`HTTP 200 OK`) sin exigir ITS abierto.
+   - **Eslabón 3 — Persistencia Transaccional y Propagación Condicional al ITS (`PostgreSQL`):**
      - En una misma transacción SQL:
-       1. Actualiza `tedp_reporte_avance.ajustes_analista.liquidacion_personal_dia` registrando sello FES de ajuste RRHH (`codigo_fes_rrhh`, `fecha_ajuste_rrhh`, `usuario_ajuste_rrhh`, delta anterior $\to$ nuevo), **sin tocar columnas comerciales ni regenerar `id_doc_pdf` cuando `candado_comercial_edp === true`**.
-       2. Si existe un ITS abierto para `id_proyecto` (`tits_informe_termino` con `estado_its NOT IN ('CONCLUIDO', 'APROBADO', 'RECIBIDO_CONTABILIDAD')`), sincroniza automáticamente las filas correspondientes de `COSTO_HORA_OPERADOR` y viáticos (`PENSIONES` / alimentación) del día en `tits_costo_operacional` y recalcula los totales de costos y margen en `tits_informe_termino`.
-   - **Eslabón 4 y 5 — Visualización Interna y Documentos PDF:**
-     - El PDF Oficial del Report Diario cara al cliente permanece intacto; el Modal ITS, el PDF del ITS (Sección 3 Contabilidad) y la Perspectiva Contabilidad / Excel RRHH reflejan inmediatamente los nuevos montos de flete y viáticos.
+       1. Actualiza `tedp_reporte_avance.ajustes_analista.liquidacion_personal_dia` y las columnas relacionales `id_user_operador` / `id_user_rigger` (cuando cambien), registrando sello FES de ajuste RRHH (`codigo_fes_rrhh`, `fecha_ajuste_rrhh`, `usuario_ajuste_rrhh`, delta anterior $\to$ nuevo), **sin tocar columnas comerciales ni regenerar `id_doc_pdf` cuando `candado_comercial_edp === true`**.
+       2. Si existe un ITS abierto (`estado_its NOT IN ('CONCLUIDO', 'APROBADO', 'RECIBIDO_CONTABILIDAD')`), sincroniza automáticamente `tits_costo_operacional` (actualizando `id_personal` / `nombre_personal` in-place si cambió operador/rigger) y recalcula totales en `tits_informe_termino`. Si el ITS está concluido, omite la sincronización sin error (`its_sincronizado: false`).
+   - **Eslabón 4 y 5 — Visualización Interna, Excel RRHH y Documentos PDF:**
+     - El PDF Oficial del Report Diario cara al cliente y el EDP permanecen intactos; `PerspectivaContabilidad`, `Horas_Operadores_Revision_Omar_*.xlsx`, `Horas_Operadores_*.xlsx` y `SERVICIOS_*.xlsx` reflejan de inmediato el nuevo operador/rigger, horas y viáticos.
 
 ### 6.3. `INV-15`: Edición Gobernada de `fecha_reporte` en el Visor del Report Diario
 1. **Eslabón 1 — UI (`ModalVisorReport.vue`):**
@@ -358,8 +362,8 @@ Gate: **100% PASA** en DEV antes de desplegar a PROD. Además: build de la PWA c
 
 ---
 
-### 6.15. Candado Granular `candadoCostosIts` por Jornada / ITS Vinculado (`REQ-1256`)
-- En `reportDiarioController.js` (`validarReportDiario`, `getReportsPorProyecto`, `getPendientesAnalista`, `sincronizarLiquidacionReportEnIts`), `candadoCostosIts` se evalúa exclusivamente por `id_reporte_avance` en `tits_jornada_detalle` unido a `tits_informe_termino` con `estado_its IN ('EN_REVISION_OPERACIONES', 'EN_REVISION_CONTABILIDAD', 'CONCLUIDO', 'APROBADO', 'RECIBIDO_CONTABILIDAD')`.
-- Los Reports nuevos no vinculados a un ITS cerrado permanecen desbloqueados para validación FES y liquidación RRHH de Control de Gestión, sincronizándose únicamente contra el ITS abierto editable (`BORRADOR` / `EN_CORRECCION`).
+### 6.15. Candado Granular `candadoCostosIts` por Jornada / ITS Vinculado y Desacople RRHH (`REQ-1256` + `REQ-1268`)
+- En `reportDiarioController.js` (`validarReportDiario`, `getReportsPorProyecto`, `getPendientesAnalista`, `sincronizarLiquidacionReportEnIts`), `candadoCostosIts` se evalúa exclusivamente por `id_reporte_avance` en `tits_jornada_detalle` unido a `tits_informe_termino` con `estado_its IN ('CONCLUIDO', 'APROBADO', 'RECIBIDO_CONTABILIDAD')` (excluyendo estados en revisión como `EN_REVISION_OPERACIONES` y `EN_REVISION_CONTABILIDAD`).
+- Para perfiles autorizados (`Admin` y `GSP_APROB`, más `controlflota@arriendosanpablo.cl`; excluido `GSP_PROG`) certificando con PIN FES (`REQ-1268`), `SOLO_LIQUIDACION_RRHH` permite siempre editar `liquidacion_personal_dia` y corregir `id_user_operador` / `id_user_rigger`, sincronizando al ITS solo si el ITS no está concluido y preservando intactos EDP, PDF oficial y notificaciones al cliente.
 - `getPendientesAnalista` y `slaAuditorService.js` utilizan `LEFT JOIN LATERAL (... ORDER BY id_its DESC LIMIT 1)` para evitar duplicación de OTs ante múltiples ciclos ITS.
 

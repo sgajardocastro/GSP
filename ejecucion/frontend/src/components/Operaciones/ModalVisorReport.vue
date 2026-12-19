@@ -221,12 +221,12 @@
             <span>
               <strong>Candado Comercial EDP Activo:</strong> Este reporte diario se encuentra liquidado en <strong class="text-white font-mono">{{ reportLocal?.numero_edp || 'EDP #' + reportLocal?.id_edp }}</strong>. Sus horas facturables, fecha y PDF al mandante están protegidos.
               <template v-if="soloModoRrhh">
-                <strong class="text-cyan-300 ml-1">La Sección 3 (RRHH / Viáticos) permanece abierta</strong> para ajustes internos hacia el ITS.
+                <strong class="text-cyan-300 ml-1">La Sección 3 (RRHH / Viáticos) y la asignación de Operador/Rigger permanecen abiertas</strong> para ajustes internos con PIN FES.
               </template>
             </span>
           </div>
           <span class="px-2 py-0.5 rounded bg-purple-500/20 text-purple-300 font-mono text-[10px] font-bold border border-purple-500/30 shrink-0">
-            {{ esCostosItsCerrado ? 'Candado EDP + ITS Cerrados' : 'Candado EDP Activo · RRHH Abierto' }}
+            {{ esCostosItsCerrado ? (esAutorizadoRrhhFes ? 'Candado EDP Activo · RRHH Habilitado (FES)' : 'Candado EDP + ITS Cerrados') : 'Candado EDP Activo · RRHH Abierto' }}
           </span>
         </div>
 
@@ -269,7 +269,7 @@
         <div class="lg:col-span-7 flex flex-col gap-3">
           
           <!-- RESUMEN CONTEXTUAL DE PERSONAL Y EQUIPO (1 LÍNEA COMPACTA) -->
-          <div :class="(tieneRigger || modoAjuste) ? 'grid grid-cols-2 sm:grid-cols-4 gap-2 bg-[#080d1a] border border-white/10 rounded-xl p-3' : 'grid grid-cols-1 sm:grid-cols-3 gap-2 bg-[#080d1a] border border-white/10 rounded-xl p-3'">
+          <div :class="(tieneRigger || puedeEditarTripulacionRrhh) ? 'grid grid-cols-2 sm:grid-cols-4 gap-2 bg-[#080d1a] border border-white/10 rounded-xl p-3' : 'grid grid-cols-1 sm:grid-cols-3 gap-2 bg-[#080d1a] border border-white/10 rounded-xl p-3'">
             <div>
               <span class="text-[10px] text-slate-400 font-bold uppercase block">🚚 Grúa Móvil / Patente</span>
               <div v-if="modoAjuste" class="mt-1">
@@ -297,10 +297,11 @@
             </div>
             <div>
               <span class="text-[10px] text-slate-400 font-bold uppercase block">👷 Operador Asignado</span>
-              <div v-if="modoAjuste" class="mt-1">
+              <div v-if="puedeEditarTripulacionRrhh" class="mt-1">
                 <select
                   v-model="formAjustes.id_user_operador"
-                  class="w-full bg-[#0a0f1e] border border-amber-500/50 rounded px-1.5 py-1 text-[11px] text-amber-300 font-bold focus:outline-none truncate"
+                  class="w-full bg-[#0a0f1e] rounded px-1.5 py-1 text-[11px] font-bold focus:outline-none truncate border"
+                  :class="soloModoRrhh ? 'border-cyan-500/50 text-cyan-300' : 'border-amber-500/50 text-amber-300'"
                 >
                   <option :value="null">-- Seleccionar Operador --</option>
                   <option v-for="u in usuariosOperativos" :key="'op-vis-'+u.id_user" :value="Number(u.id_user)">
@@ -320,9 +321,9 @@
                 <span class="text-[10px] text-slate-400">GSP Operaciones</span>
               </template>
             </div>
-            <div v-if="tieneRigger || modoAjuste">
+            <div v-if="tieneRigger || puedeEditarTripulacionRrhh">
               <span class="text-[10px] text-slate-400 font-bold uppercase block">🦺 Rigger / Asistente</span>
-              <div v-if="modoAjuste" class="mt-1">
+              <div v-if="puedeEditarTripulacionRrhh" class="mt-1">
                 <select
                   v-model="formAjustes.id_user_rigger"
                   class="w-full bg-[#0a0f1e] border border-cyan-500/50 rounded px-1.5 py-1 text-[11px] text-cyan-300 font-bold focus:outline-none truncate"
@@ -796,10 +797,16 @@
                   {{ formLiquidacionDia.categoria_label || 'Tabulador' }} · Sugerido ${{ formatMiles(formLiquidacionDia.tarifa_sugerida) }}/hr
                 </span>
                 <span
-                  v-if="esCostosItsCerrado"
+                  v-if="esCostosItsCerrado && !esAutorizadoRrhhFes"
                   class="text-[10px] font-mono font-bold px-2 py-0.5 rounded border bg-purple-500/20 text-purple-300 border-purple-500/40"
                 >
                   🔒 Costos cerrados en ITS Contabilidad
+                </span>
+                <span
+                  v-else-if="esCostosItsCerrado && esAutorizadoRrhhFes"
+                  class="text-[10px] font-mono font-bold px-2 py-0.5 rounded border bg-cyan-500/15 text-cyan-300 border-cyan-500/40"
+                >
+                  🔓 ITS Contabilidad Sellado · RRHH Editable (FES)
                 </span>
                 <span
                   v-else-if="esLiquidadoEdp && !esCostosItsCerrado"
@@ -839,7 +846,7 @@
                 <div>
                   <label class="text-[9.5px] text-slate-400 uppercase font-bold block mb-1">Hrs Faena Pagar</label>
                   <input
-                    v-if="!readonly && !esCostosItsCerrado"
+                    v-if="puedeEditarRrhh"
                     v-model.number="formLiquidacionDia.horas_faena_pagar"
                     @input="onCambioHorasLiq"
                     type="number"
@@ -856,7 +863,7 @@
                 <div>
                   <label class="text-[9.5px] text-slate-400 uppercase font-bold block mb-1">Hrs Flete Pagar</label>
                   <input
-                    v-if="!readonly && !esCostosItsCerrado"
+                    v-if="puedeEditarRrhh"
                     v-model.number="formLiquidacionDia.horas_flete_pagar"
                     @input="onCambioHorasLiq"
                     type="number"
@@ -881,7 +888,7 @@
                 <div>
                   <label class="text-[9.5px] text-slate-400 uppercase font-bold block mb-1">Valor Hora ($/hr)</label>
                   <input
-                    v-if="!readonly && !esCostosItsCerrado"
+                    v-if="puedeEditarRrhh"
                     v-model.number="formLiquidacionDia.precio_unitario"
                     type="number"
                     step="500"
@@ -910,7 +917,7 @@
                     </span>
                   </div>
                   <input
-                    v-if="!readonly && !esCostosItsCerrado"
+                    v-if="puedeEditarRrhh"
                     v-model.number="formLiquidacionDia.monto_viatico_operador"
                     @input="formLiquidacionDia.viatico_manual = true"
                     type="number"
@@ -943,7 +950,7 @@
                 <div>
                   <label class="text-[9.5px] text-slate-400 uppercase font-bold block mb-1">Hrs Jornada Rigger</label>
                   <input
-                    v-if="!readonly && !esCostosItsCerrado"
+                    v-if="puedeEditarRrhh"
                     v-model.number="formLiquidacionDia.horas_totales_rigger"
                     @input="onCambioHorasRiggerLiq"
                     type="number"
@@ -971,7 +978,7 @@
                     </span>
                   </div>
                   <input
-                    v-if="!readonly && !esCostosItsCerrado"
+                    v-if="puedeEditarRrhh"
                     v-model.number="formLiquidacionDia.monto_viatico_rigger"
                     @input="formLiquidacionDia.viatico_rigger_manual = true"
                     type="number"
@@ -1596,7 +1603,7 @@
 
           <!-- BOTÓN DISPARADOR DE VALIDACIÓN / GUARDADO CON PIN FES (Doble Candado INV-14) -->
           <button
-            v-if="!readonly && !(esLiquidadoEdp && esCostosItsCerrado) && (!soloModoRrhh || esLiquidacionPersonalModificada)"
+            v-if="!readonly && (!esLiquidadoEdp || soloModoRrhh) && (!soloModoRrhh || esLiquidacionPersonalModificada)"
             @click="abrirModalPin"
             :disabled="validando"
             type="button"
@@ -1781,7 +1788,9 @@
                   🔓 Solo Liquidación Interna RRHH
                 </div>
                 <p class="text-[11px] text-slate-300 leading-relaxed">
-                  Este Report ya está liquidado en EDP. Solo se certifica la liquidación interna RRHH (Sección 3) sincronizando al ITS sin tocar el EDP ni enviar avisos al cliente.
+                  {{ esCostosItsCerrado
+                    ? 'Este Report tiene EDP emitido y un ITS ya concluido por Contabilidad. Se actualizarán únicamente la liquidación RRHH y/o el Operador/Rigger en el Report (para Excel de Servicios/Remuneraciones) sin alterar el ITS sellado, el EDP ni enviar avisos al cliente.'
+                    : 'Este Report ya está liquidado en EDP. Se certificará la liquidación interna RRHH y/o Operador/Rigger sincronizando al ITS abierto sin tocar el EDP ni enviar avisos al cliente.' }}
                 </p>
               </div>
 
@@ -1836,7 +1845,7 @@
                     class="flex-1 py-2.5 px-4 rounded-xl text-xs font-bold font-mono transition-all flex items-center justify-center gap-2 cursor-pointer shadow-lg disabled:opacity-50 disabled:cursor-not-allowed bg-cyan-600 hover:bg-cyan-500 text-white shadow-cyan-950/50"
                   >
                     <span v-if="validando">⏳ Certificando...</span>
-                    <span v-else>🔐 Firmar y Emitir PDF</span>
+                    <span v-else>{{ soloModoRrhh ? '🔐 Certificar RRHH (FES)' : '🔐 Firmar y Emitir PDF' }}</span>
                   </button>
                 </div>
               </form>
@@ -2174,7 +2183,27 @@ const esLiquidadoEdp = computed(() => {
   return Boolean(reportLocal.value?.id_edp || reportLocal.value?.bloqueado_por_edp)
 })
 
-// Doble Candado Independiente (SPEC-088 INV-14)
+// Doble Candado Independiente (SPEC-088 INV-14 / REQ-1268)
+const esAutorizadoRrhhFes = computed(() => {
+  try {
+    const uStr = localStorage.getItem('user') || localStorage.getItem('usuario') || localStorage.getItem('perfil')
+    if (!uStr) return false
+    const u = JSON.parse(uStr)
+    if (Boolean(u.es_admin) || Boolean(u.isAdmin)) return true
+    const idRol = Number(u.id_rol)
+    // Solo Admin (1) y GSP_APROB (32) + Control de Gestión (Yiara). Excluido GSP_PROG (31).
+    if ([1, 32].includes(idRol)) return true
+    if (String(u.email || '').trim().toLowerCase() === 'controlflota@arriendosanpablo.cl') return true
+    const rolesArr = Array.isArray(u.roles) ? u.roles : []
+    const rolesNorm = [...rolesArr, u.name_rol, u.rol]
+      .filter(Boolean)
+      .map(r => String(typeof r === 'object' ? (r.name_rol || r.rol || '') : r).trim().toUpperCase())
+    return rolesNorm.some(r => ['ADMIN', 'ADMINISTRADOR', 'GSP_ADMIN', 'GSP_APROB'].includes(r))
+  } catch {
+    return false
+  }
+})
+
 const esCostosItsCerrado = computed(() => {
   return Boolean(
     reportLocal.value?.bloqueado_costos_its ||
@@ -2182,8 +2211,16 @@ const esCostosItsCerrado = computed(() => {
   )
 })
 
+const puedeEditarRrhh = computed(() => {
+  return !props.readonly && (!esCostosItsCerrado.value || esAutorizadoRrhhFes.value)
+})
+
 const soloModoRrhh = computed(() => {
-  return esLiquidadoEdp.value && !esCostosItsCerrado.value
+  return esLiquidadoEdp.value && puedeEditarRrhh.value
+})
+
+const puedeEditarTripulacionRrhh = computed(() => {
+  return modoAjuste.value || soloModoRrhh.value
 })
 
 // Trazabilidad de despacho al mandante (SPEC-140 / REQ-1191)
@@ -2705,12 +2742,14 @@ watch(() => props.visible, (val) => {
     }
     if (props.readonly || esLiquidadoEdp.value) {
       modoAjuste.value = false
-    } else {
-      if (props.modoEdicionInicial) {
-        modoAjuste.value = true
-      }
+    } else if (props.modoEdicionInicial) {
+      modoAjuste.value = true
+    }
+    if (!props.readonly) {
       cargarUsuariosOperativos()
-      cargarFlotaEquipos()
+      if (!esLiquidadoEdp.value) {
+        cargarFlotaEquipos()
+      }
     }
     if (reportLocal.value?.id_proyecto) {
       cargarViajesProyectoOT(reportLocal.value.id_proyecto)
@@ -3275,13 +3314,19 @@ const esLiquidacionPersonalModificada = computed(() => {
   const origFlete = Number(baseLiq.horas_flete_pagar ?? 0)
   const origPrecio = Number(baseLiq.precio_unitario ?? 5000)
   const origViaticoOp = Number(baseLiq.monto_viatico_operador ?? 0)
+  const origHorasRig = Number(baseLiq.horas_totales_rigger ?? 0)
   const origViaticoRig = Number(baseLiq.monto_viatico_rigger ?? 0)
   return (
+    esOperadorModificado.value ||
+    esRiggerModificado.value ||
     Math.abs(Number(formLiquidacionDia.value.horas_faena_pagar || 0) - origFaena) > 0.01 ||
     Math.abs(Number(formLiquidacionDia.value.horas_flete_pagar || 0) - origFlete) > 0.01 ||
     Math.abs(Number(formLiquidacionDia.value.precio_unitario || 0) - origPrecio) > 1 ||
     Math.abs(Number(formLiquidacionDia.value.monto_viatico_operador || 0) - origViaticoOp) > 1 ||
-    (tieneRigger.value && Math.abs(Number(formLiquidacionDia.value.monto_viatico_rigger || 0) - origViaticoRig) > 1)
+    (tieneRigger.value && (
+      Math.abs(Number(formLiquidacionDia.value.horas_totales_rigger || 0) - origHorasRig) > 0.01 ||
+      Math.abs(Number(formLiquidacionDia.value.monto_viatico_rigger || 0) - origViaticoRig) > 1
+    ))
   )
 })
 
@@ -3587,7 +3632,13 @@ const ejecutarValidacionConPin = async () => {
         observaciones_cliente: formAjustes.value.observaciones_cliente
       } : null,
       observaciones_cliente: esSoloRrhh ? (reportLocal.value?.observaciones_cliente || '') : formAjustes.value.observaciones_cliente,
+      ...(esSoloRrhh ? {
+        id_user_operador: formAjustes.value.id_user_operador,
+        id_user_rigger: formAjustes.value.id_user_rigger
+      } : {}),
       liquidacion_personal_dia: {
+        id_user_operador: formAjustes.value.id_user_operador,
+        id_user_rigger: formAjustes.value.id_user_rigger,
         regimen: formLiquidacionDia.value.regimen,
         distancia_km: formLiquidacionDia.value.distancia_km,
         categoria_label: formLiquidacionDia.value.categoria_label,
@@ -3624,15 +3675,26 @@ const ejecutarValidacionConPin = async () => {
         if (res.data.data.observaciones_cliente !== undefined) {
           formAjustes.value.observaciones_cliente = res.data.data.observaciones_cliente || ''
         }
+        if (res.data.data.id_user_operador !== undefined) {
+          formAjustes.value.id_user_operador = res.data.data.id_user_operador ? Number(res.data.data.id_user_operador) : null
+        }
+        if (res.data.data.id_user_rigger !== undefined) {
+          formAjustes.value.id_user_rigger = res.data.data.id_user_rigger ? Number(res.data.data.id_user_rigger) : null
+        }
       }
       modoAjuste.value = false
       emit('report-validado', res.data.data || reportLocal.value)
 
       if (esSoloRrhh) {
+        const msgIts = res.data?.its_sincronizado
+          ? '• Sincronización automática con ITS aplicada.'
+          : (res.data?.motivo_its === 'ITS_CONCLUIDO_SELLADO'
+            ? '• El ITS concluido por Contabilidad permaneció sellado e intacto.'
+            : '• Sin ITS abierto asociado.')
         alert(
           `✅ Liquidación interna RRHH actualizada y certificada con PIN FES.\n\n` +
           `• Folio: ${folioReportCanonico.value}\n` +
-          `• Sincronización automática con ITS aplicada.\n` +
+          `${msgIts}\n` +
           `• El Estado de Pago (EDP) y PDF comercial al cliente permanecieron intactos.`
         )
         return

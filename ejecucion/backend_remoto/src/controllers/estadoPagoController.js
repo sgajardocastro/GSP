@@ -6147,10 +6147,10 @@ exports.getPerspectivaContabilidad = async (req, res) => {
         COALESCE(e.horometro_chasis_acumulado, 0) AS equipo_horo_chasis,
         COALESCE(e.odometro_acumulado, 0) AS equipo_odometro,
         0 AS equipo_capacidad_ton,
-        COALESCE(u_op.name_frst || ' ' || u_op.apellido_pat, u_op.email, 'Operador') AS operador_nombre,
+        COALESCE(NULLIF(TRIM(COALESCE(u_op.name_frst, '') || ' ' || COALESCE(u_op.apellido_pat, '')), ''), u_op.email, 'Operador') AS operador_nombre,
         COALESCE(u_op.rut, '') AS operador_rut,
         COALESCE(u_op.email, '') AS operador_email,
-        CASE WHEN ra.id_user_rigger IS NOT NULL THEN COALESCE(u_rig.name_frst || ' ' || u_rig.apellido_pat, u_rig.email, 'Rigger') ELSE NULL END AS rigger_nombre,
+        CASE WHEN ra.id_user_rigger IS NOT NULL THEN COALESCE(NULLIF(TRIM(COALESCE(u_rig.name_frst, '') || ' ' || COALESCE(u_rig.apellido_pat, '')), ''), u_rig.email, 'Rigger') ELSE NULL END AS rigger_nombre,
         COALESCE(u_rig.rut, '') AS rigger_rut,
         COALESCE(u_rig.email, '') AS rigger_email
       FROM tedp_reporte_avance ra

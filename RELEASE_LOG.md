@@ -2,6 +2,38 @@
 
 Este archivo contiene el historial detallado de versiones y mejoras liberadas en los ambientes del Ecosistema GSP (Web, PWA y Backend).
 
+## [Portal Web GSP y Backend API] - Versión 2.0.60 (Frontend) / `2.0.59` (Backend) (DEV & PROD) - Desacople Total de Liquidación RRHH y Edición de Operador/Rigger con PIN FES (`REQ-1268` / `SPEC-088 INV-14`)
+- **Ambiente:** `dev` y `prod`
+- **Fecha:** 2026-12-19
+- **Requerimiento Backlog:** `REQ-1268` — Corrección estructural del incidente reportado por Yiara Mendoza (`REP-GSP-2612-00119-D3`):
+  1. Unificación del estado concluido del ITS únicamente en `('CONCLUIDO', 'APROBADO', 'RECIBIDO_CONTABILIDAD')`, eliminando falsos bloqueos `409 INMUTABILIDAD_COSTOS_ITS` cuando el ITS está en `EN_REVISION_OPERACIONES` o `EN_REVISION_CONTABILIDAD`.
+  2. Habilitación permanente de edición interna RRHH (`liquidacion_personal_dia`: viáticos, horas faena/flete a pagar, valor hora) y corrección de `id_user_operador` / `id_user_rigger` con PIN FES para perfiles autorizados (`Admin` y `GSP_APROB` + `controlflota@arriendosanpablo.cl`; excluido `GSP_PROG`), aun cuando exista EDP emitido o ITS concluido por Contabilidad, sin alterar montos/horas comerciales del EDP ni reenviar correos/WhatsApp al cliente.
+  3. Sincronización condicional al ITS: si el ITS no está concluido por Contabilidad, actualiza `tits_costo_operacional` (incluyendo cambio in-place de `id_personal`/`nombre_personal` ante cambio de operador/rigger); si ya está concluido por Contabilidad, guarda únicamente en `tedp_reporte_avance` manteniendo sellado el ITS.
+- **Especificación Técnica:**
+  - **[Spec Maestra (`.agents/specs/88_jornada_canonica_report_diario_spec.md` §6.2 `INV-14`, §6.15)]**
+  - **[Backend (`reportDiarioController.js`, `estadoPagoController.js`)]**: `validarReportDiario` (`SOLO_LIQUIDACION_RRHH` + RBAC `tsec_user_roles`), `sincronizarLiquidacionReportEnIts` y `COALESCE` seguro de `operador_nombre`/`rigger_nombre` en `getPerspectivaContabilidad`.
+  - **[Frontend (`ModalVisorReport.vue`)]**: `esAutorizadoRrhhFes` (`Admin` / `GSP_APROB`), `puedeEditarRrhh`, `puedeEditarTripulacionRrhh`, selectores de operador/rigger en modo solo RRHH, detección en `esLiquidacionPersonalModificada` y textos claros para ITS abierto vs. concluido.
+
+## [Portal Web GSP y Backend API] - Versión 2.0.59 (Frontend) / `2.0.58` (Backend) (DEV & PROD) - Corrección Estructural RBAC Paso 2 ITS, SoD y Fail-Closed (`REQ-1267` / `SPEC-046 §17`)
+- **Ambiente:** `dev` y `prod`
+- **Fecha:** 2026-12-18
+- **Requerimiento Backlog:** `REQ-1267` — Corrección estructural del incidente de roles en Paso 2 de ITS (`V°B° Jefatura de Operaciones`): retiro de `GSP_PROG (31)` de Paso 2 (compartido con secretarias), asignación de `GSP_APROB (32)` a Yiara Mendoza (`id_user = 65`) en DEV y PROD, exclusión explícita de `SECRETARIA (38)` salvo `ADMIN (1)`, regla de Segregación de Funciones (`SoD`) `firmante_paso_2 !== firmante_paso_1` salvo `ADMIN`, validación JWT en `getFlujoITS` y `firmarFesITS`, y cierre `fail-closed` en `ModalITS.vue`.
+- **Especificación Técnica:**
+  - **[Spec Maestra (`.agents/specs/46_informe_termino_servicio_its_spec.md` §17)]**
+  - **[BD DEV & PROD (`sch_leangsp`, `sch_leangsp_prod`)]**: Asignación `id_rol = 32` (`GSP_APROB`) a `id_user = 65` en `tsec_user_roles`.
+  - **[Backend (`itsController.js`)]**: `evaluarPermisoFirmaPasoITS`, `getFlujoITS` y `firmarFesITS`.
+  - **[Frontend (`ModalITS.vue`)]**: `puedeFirmarPasoActual`, `cargarFlujo` y renderizado de `motivo_bloqueo_firma`.
+
+## [Portal Web GSP y Backend API] - Versión 2.0.58 (Frontend) / `2.0.57` (Backend) (DEV & PROD Light) - Estabilización Multi-Ciclo ITS, Visor PDF por Ciclo y Candado Anti-Vaciado (`REQ-1266` / `SPEC-046 §16.2`)
+- **Ambiente:** `dev` (`HEAD`) y `prod` (build aislado sobre `8f405e8` sin `REQ-1265`)
+- **Fecha:** 2026-12-18
+- **Requerimiento Backlog:** `REQ-1266` — Corrección estructural de 4 bugs ITS: (B1) propagación de `req.query` (`id_its`) en `getPreviewPdf` para mostrar el PDF exacto del ciclo seleccionado, (B2) eliminación de apertura automática de `-002` al concluir Paso 3 FES, (B3) eliminación de aliasing `jornadas = jorRes.rows` y exclusión de `id_reporte_avance` de ciclos cerrados en `getITS`, y (B4) candado anti-vaciado en `ModalITS.vue` (`itsCargadoOk`) y `itsController.guardarITS` (`HTTP 409 GUARDADO_VACIO_BLOQUEADO`), más datafix transversal en `sch_leangsp_prod`.
+- **Especificación Técnica:**
+  - **[Spec Maestra (`.agents/specs/46_informe_termino_servicio_its_spec.md` §16.1-16.2)]**
+  - **[Backend (`itsController.js`)]**: `getPreviewPdf`, `firmarFesITS`, `getITS` y `guardarITS`.
+  - **[Frontend (`ModalITS.vue`)]**: Guard `itsCargadoOk` en `cargarITS`, `guardar`, botones de cabecera y `abrirPrevisualizacionPdf`.
+  - **[BD PROD (`sch_leangsp_prod`)]**: Respaldo `bak_20261218_*`, eliminación de 16 `-002` espurios y fila duplicada `6079` en `id_its=94`, y restauración de cabecera + 11 jornadas (`$5.950.000`) en `LDS-2612-00010` (`id_its=77`).
+
 ## [Portal Web GSP y Backend API] - Versión 2.0.57 (Frontend) / `2.0.56` (Backend) (DEV) - Rebaja Autónoma sin OT en Bodega (`REQ-1265` / `SPEC-017 §5`)
 - **Ambiente:** `dev` (SOLO DEV — rama `dev`)
 - **Fecha:** 2026-12-18

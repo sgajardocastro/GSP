@@ -646,7 +646,9 @@ async function sincronizarLiquidacionReportEnIts(dbClient, {
   id_reporte_avance = null,
   liqFinal,
   nombreValidador = 'Control de Gestión',
-  repMeta = {}
+  repMeta = {},
+  prevOperador = null,
+  prevRigger = null
 }) {
   if (!id_proyecto || !liqFinal) return { synced: false, reason: 'PARAMETROS_INCOMPLETOS' };
 
@@ -693,11 +695,17 @@ async function sincronizarLiquidacionReportEnIts(dbClient, {
 
   const rowsFecha = allRows.filter(r => normalizarFechaIso(r.fecha) === fechaStr);
 
-  // 1. Operador: COSTO_HORA_OPERADOR
-  const opHoraRows = rowsFecha.filter(r =>
+  // 1. Operador: COSTO_HORA_OPERADOR (incluye fallback al operador previo si fue corregido en RRHH/PMO)
+  let opHoraRows = rowsFecha.filter(r =>
     String(r.categoria || '').toUpperCase() === 'COSTO_HORA_OPERADOR' &&
     coincidePersona(r, liqFinal.id_user_operador, liqFinal.operador_nombre, 'OPERADOR')
   );
+  if (opHoraRows.length === 0 && prevOperador && (prevOperador.id_user || prevOperador.nombre)) {
+    opHoraRows = rowsFecha.filter(r =>
+      String(r.categoria || '').toUpperCase() === 'COSTO_HORA_OPERADOR' &&
+      coincidePersona(r, prevOperador.id_user, prevOperador.nombre, 'OPERADOR')
+    );
+  }
   for (const row of opHoraRows) {
     const nuevoConcepto = _buildConceptoCostoConAudit(
       row.concepto_detalle,
@@ -717,13 +725,17 @@ async function sincronizarLiquidacionReportEnIts(dbClient, {
        SET cantidad_unidades = $1,
            precio_unitario = $2,
            monto_total = $3,
-           concepto_detalle = $4
-       WHERE id_costo_item = $5`,
+           concepto_detalle = $4,
+           id_personal = COALESCE($5, id_personal),
+           nombre_personal = COALESCE(NULLIF($6, ''), nombre_personal)
+       WHERE id_costo_item = $7`,
       [
         liqFinal.horas_totales_pagar,
         liqFinal.precio_unitario,
         liqFinal.monto_total_hora_operador,
         nuevoConcepto,
+        liqFinal.id_user_operador || null,
+        liqFinal.operador_nombre || '',
         row.id_costo_item
       ]
     );
@@ -731,12 +743,20 @@ async function sincronizarLiquidacionReportEnIts(dbClient, {
   }
 
   // 2. Operador: Viático Alimentación (ALIMENTACION / VIATICOS_ALIMENTACION / PENSIONES alimentación)
-  const opViatRows = rowsFecha.filter(r => {
+  let opViatRows = rowsFecha.filter(r => {
     const cat = String(r.categoria || '').toUpperCase();
     const esCatViat = cat === 'ALIMENTACION' || cat === 'VIATICOS_ALIMENTACION' ||
       (cat === 'PENSIONES' && /aliment|vi[aá]tico/i.test(String(r.concepto_detalle || '')));
     return esCatViat && coincidePersona(r, liqFinal.id_user_operador, liqFinal.operador_nombre, 'OPERADOR');
   });
+  if (opViatRows.length === 0 && prevOperador && (prevOperador.id_user || prevOperador.nombre)) {
+    opViatRows = rowsFecha.filter(r => {
+      const cat = String(r.categoria || '').toUpperCase();
+      const esCatViat = cat === 'ALIMENTACION' || cat === 'VIATICOS_ALIMENTACION' ||
+        (cat === 'PENSIONES' && /aliment|vi[aá]tico/i.test(String(r.concepto_detalle || '')));
+      return esCatViat && coincidePersona(r, prevOperador.id_user, prevOperador.nombre, 'OPERADOR');
+    });
+  }
   for (const row of opViatRows) {
     const nuevoConcepto = _buildConceptoCostoConAudit(
       row.concepto_detalle,
@@ -753,12 +773,16 @@ async function sincronizarLiquidacionReportEnIts(dbClient, {
       `UPDATE tits_costo_operacional
        SET precio_unitario = $1,
            monto_total = $2,
-           concepto_detalle = $3
-       WHERE id_costo_item = $4`,
+           concepto_detalle = $3,
+           id_personal = COALESCE($4, id_personal),
+           nombre_personal = COALESCE(NULLIF($5, ''), nombre_personal)
+       WHERE id_costo_item = $6`,
       [
         liqFinal.monto_viatico_operador,
         liqFinal.monto_viatico_operador,
         nuevoConcepto,
+        liqFinal.id_user_operador || null,
+        liqFinal.operador_nombre || '',
         row.id_costo_item
       ]
     );
@@ -767,10 +791,16 @@ async function sincronizarLiquidacionReportEnIts(dbClient, {
 
   // 3. Rigger (si existe)
   if (liqFinal.tiene_rigger) {
-    const rigHoraRows = rowsFecha.filter(r =>
+    let rigHoraRows = rowsFecha.filter(r =>
       String(r.categoria || '').toUpperCase() === 'COSTO_HORA_OPERADOR' &&
       coincidePersona(r, liqFinal.id_user_rigger, liqFinal.rigger_nombre, 'RIGGER')
     );
+    if (rigHoraRows.length === 0 && prevRigger && (prevRigger.id_user || prevRigger.nombre)) {
+      rigHoraRows = rowsFecha.filter(r =>
+        String(r.categoria || '').toUpperCase() === 'COSTO_HORA_OPERADOR' &&
+        coincidePersona(r, prevRigger.id_user, prevRigger.nombre, 'RIGGER')
+      );
+    }
     for (const row of rigHoraRows) {
       const nuevoConcepto = _buildConceptoCostoConAudit(
         row.concepto_detalle,
@@ -789,19 +819,29 @@ async function sincronizarLiquidacionReportEnIts(dbClient, {
          SET cantidad_unidades = $1,
              precio_unitario = 0,
              monto_total = 0,
-             concepto_detalle = $2
-         WHERE id_costo_item = $3`,
-        [liqFinal.horas_totales_rigger, nuevoConcepto, row.id_costo_item]
+             concepto_detalle = $2,
+             id_personal = COALESCE($3, id_personal),
+             nombre_personal = COALESCE(NULLIF($4, ''), nombre_personal)
+         WHERE id_costo_item = $5`,
+        [liqFinal.horas_totales_rigger, nuevoConcepto, liqFinal.id_user_rigger || null, liqFinal.rigger_nombre || '', row.id_costo_item]
       );
       updatedRows++;
     }
 
-    const rigViatRows = rowsFecha.filter(r => {
+    let rigViatRows = rowsFecha.filter(r => {
       const cat = String(r.categoria || '').toUpperCase();
       const esCatViat = cat === 'ALIMENTACION' || cat === 'VIATICOS_ALIMENTACION' ||
         (cat === 'PENSIONES' && /aliment|vi[aá]tico/i.test(String(r.concepto_detalle || '')));
       return esCatViat && coincidePersona(r, liqFinal.id_user_rigger, liqFinal.rigger_nombre, 'RIGGER');
     });
+    if (rigViatRows.length === 0 && prevRigger && (prevRigger.id_user || prevRigger.nombre)) {
+      rigViatRows = rowsFecha.filter(r => {
+        const cat = String(r.categoria || '').toUpperCase();
+        const esCatViat = cat === 'ALIMENTACION' || cat === 'VIATICOS_ALIMENTACION' ||
+          (cat === 'PENSIONES' && /aliment|vi[aá]tico/i.test(String(r.concepto_detalle || '')));
+        return esCatViat && coincidePersona(r, prevRigger.id_user, prevRigger.nombre, 'RIGGER');
+      });
+    }
     for (const row of rigViatRows) {
       const nuevoConcepto = _buildConceptoCostoConAudit(
         row.concepto_detalle,
@@ -818,12 +858,16 @@ async function sincronizarLiquidacionReportEnIts(dbClient, {
         `UPDATE tits_costo_operacional
          SET precio_unitario = $1,
              monto_total = $2,
-             concepto_detalle = $3
-         WHERE id_costo_item = $4`,
+             concepto_detalle = $3,
+             id_personal = COALESCE($4, id_personal),
+             nombre_personal = COALESCE(NULLIF($5, ''), nombre_personal)
+         WHERE id_costo_item = $6`,
         [
           liqFinal.monto_viatico_rigger,
           liqFinal.monto_viatico_rigger,
           nuevoConcepto,
+          liqFinal.id_user_rigger || null,
+          liqFinal.rigger_nombre || '',
           row.id_costo_item
         ]
       );
@@ -931,7 +975,7 @@ async function sincronizarLiquidacionReportEnIts(dbClient, {
     );
   }
 
-  return { synced: true, id_its: its.id_its, updated_rows: updatedRows };
+  return { synced: true, id_its: its.id_its, estado_its: estadoIts, updated_rows: updatedRows };
 }
 
 /**
@@ -3936,13 +3980,14 @@ const reportDiarioController = {
          FROM tits_jornada_detalle jd
          INNER JOIN tits_informe_termino i ON jd.id_its = i.id_its
          WHERE jd.id_reporte_avance = $1
-           AND UPPER(COALESCE(i.estado_its, '')) IN ('EN_REVISION_OPERACIONES', 'EN_REVISION_CONTABILIDAD', 'CONCLUIDO', 'APROBADO', 'RECIBIDO_CONTABILIDAD')
+           AND UPPER(COALESCE(i.estado_its, '')) IN ('CONCLUIDO', 'APROBADO', 'RECIBIDO_CONTABILIDAD')
          ORDER BY i.id_its DESC
          LIMIT 1`,
         [Number(id)]
       );
       const itsProyectoRow = itsLockRes.rows[0] || null;
       const estadoItsProyecto = String(itsProyectoRow?.estado_its || '').toUpperCase();
+      // candadoCostosIts = true SOLO cuando el ITS fue sellado por Contabilidad; no bloquea RRHH para perfiles autorizados (REQ-1268)
       const candadoCostosIts = Boolean(itsProyectoRow);
 
       // 4.4 Evaluar si el analista realizó ajustes comerciales o de fecha (INV-15)
@@ -4102,13 +4147,33 @@ const reportDiarioController = {
       const hayAjustesComerciales = Boolean(
         difFechaReporte || difHInicio || difHTermino || difCol || difHoroIni || difHoroFin ||
         difOdoIni || difOdoFin || difHoroSuperIni || difHoroSuperFin || difFolioFisico ||
-        difFact || difOper || difOperador || difRigger || difEquipo || difObsCliente
+        difFact || difOper || difEquipo || difObsCliente
       );
       const reqLiq = req.body.liquidacion_personal_dia || ajustes?.liquidacion_personal_dia || null;
-      const esSoloLiquidacionRrhh = req.body.solo_liquidacion_rrhh === true ||
-        (candadoComercialEdp === true && Boolean(reqLiq) && !hayAjustesComerciales);
 
-      // Bloqueo comercial por EDP si no es únicamente liquidación RRHH
+      // Permitir corregir Operador/Rigger también desde solo_liquidacion_rrhh sin tocar datos comerciales del EDP
+      if (req.body.solo_liquidacion_rrhh === true || (candadoComercialEdp === true && !hayAjustesComerciales)) {
+        const rawOpSolo = reqLiq?.id_user_operador !== undefined ? reqLiq.id_user_operador : req.body.id_user_operador;
+        if (!difOperador && rawOpSolo !== undefined && rawOpSolo !== null && rawOpSolo !== '') {
+          reqOpId = Number(rawOpSolo);
+          difOperador = reqOpId !== nuevoIdOperador;
+        }
+        const tieneRigBody = reqLiq && Object.prototype.hasOwnProperty.call(reqLiq, 'id_user_rigger')
+          ? true
+          : Object.prototype.hasOwnProperty.call(req.body, 'id_user_rigger');
+        if (!difRigger && tieneRigBody) {
+          const rawRigSolo = reqLiq && Object.prototype.hasOwnProperty.call(reqLiq, 'id_user_rigger')
+            ? reqLiq.id_user_rigger
+            : req.body.id_user_rigger;
+          reqRigId = (rawRigSolo !== null && rawRigSolo !== undefined && rawRigSolo !== '') ? Number(rawRigSolo) : null;
+          difRigger = reqRigId !== nuevoIdRigger;
+        }
+      }
+      const hayAjustesTripulacion = Boolean(difOperador || difRigger);
+      const esSoloLiquidacionRrhh = req.body.solo_liquidacion_rrhh === true ||
+        (candadoComercialEdp === true && (Boolean(reqLiq) || hayAjustesTripulacion) && !hayAjustesComerciales);
+
+      // Bloqueo comercial por EDP si intenta modificar campos comerciales del cliente
       if (candadoComercialEdp && !esSoloLiquidacionRrhh) {
         return res.status(409).json({
           success: false,
@@ -4117,7 +4182,7 @@ const reportDiarioController = {
         });
       }
 
-      // Evaluar si hubo cambios en liquidación RRHH para aplicar candado ITS
+      // Evaluar si hubo cambios en liquidación RRHH
       const prevLiqActual = rep.ajustes_analista?.liquidacion_personal_dia || null;
       const cambioLiquidacionRrhh = Boolean(reqLiq) && (
         !prevLiqActual ||
@@ -4130,15 +4195,64 @@ const reportDiarioController = {
         (reqLiq.monto_viatico_rigger !== undefined && Math.abs(Number(reqLiq.monto_viatico_rigger) - Number(prevLiqActual.monto_viatico_rigger || 0)) > 1)
       );
 
-      if (candadoCostosIts && (cambioLiquidacionRrhh || esSoloLiquidacionRrhh)) {
-        return res.status(409).json({
-          success: false,
-          codigo: 'INMUTABILIDAD_COSTOS_ITS',
-          error: 'INMUTABILIDAD_COSTOS_ITS: El Informe de Término de Servicio (ITS) ya fue cerrado por Contabilidad y los costos/viáticos no pueden modificarse.'
-        });
+      // REQ-1268: Perfiles autorizados (Admin y GSP_APROB / Control de Gestión Yiara; excluido GSP_PROG)
+      // pueden modificar liquidación RRHH y Operador/Rigger con PIN FES incluso si el ITS ya fue concluido por Contabilidad.
+      if (candadoCostosIts && (cambioLiquidacionRrhh || hayAjustesTripulacion || esSoloLiquidacionRrhh)) {
+        const rolesValRes = await db.query(
+          `SELECT r.name_rol
+           FROM tsec_user_roles ur
+           JOIN tsec_roles r ON ur.id_rol = r.id_rol
+           WHERE ur.id_user = $1`,
+          [validValidadorId]
+        );
+        const rolesValidador = rolesValRes.rows.map(r => String(r.name_rol || '').trim().toUpperCase());
+        const esAdminVal = rolesValidador.some(r => ['ADMIN', 'ADMINISTRADOR', 'GSP_ADMIN'].includes(r));
+        const esAprobadorCg = rolesValidador.includes('GSP_APROB');
+        const esYiara = String(validadorUser.email || '').trim().toLowerCase() === 'controlflota@arriendosanpablo.cl';
+        if (!esAdminVal && !esAprobadorCg && !esYiara) {
+          return res.status(403).json({
+            success: false,
+            codigo: 'FORBIDDEN_RRHH_FES',
+            error: 'FORBIDDEN_RRHH_FES: Solo Control de Gestión (GSP_APROB) o Administración pueden editar liquidación RRHH y tripulación cuando el ITS ya fue concluido por Contabilidad.'
+          });
+        }
       }
 
-      if (!esSoloLiquidacionRrhh && hayAjustesComerciales) {
+      const prevOperadorMeta = {
+        id_user: rep.id_user_operador ? Number(rep.id_user_operador) : null,
+        nombre: `${rep.op_nombre || ''} ${rep.op_apellido || ''}`.trim() || null
+      };
+      const prevRiggerMeta = {
+        id_user: rep.id_user_rigger ? Number(rep.id_user_rigger) : null,
+        nombre: rep.id_user_rigger ? (`${rep.rig_nombre || ''} ${rep.rig_apellido || ''}`.trim() || null) : null
+      };
+
+      // Resolver Operador y Rigger desde tsec_users tanto en validación completa como en SOLO_LIQUIDACION_RRHH
+      if (difOperador && reqOpId) {
+        const uOpRes = await db.query('SELECT id_user, name_frst, apellido_pat, email FROM tsec_users WHERE id_user = $1', [reqOpId]);
+        if (uOpRes.rows.length > 0) {
+          nuevoIdOperador = uOpRes.rows[0].id_user;
+          nuevoOpNombre = uOpRes.rows[0].name_frst || '';
+          nuevoOpApellido = uOpRes.rows[0].apellido_pat || '';
+          nuevoOpEmail = uOpRes.rows[0].email || '';
+        }
+      }
+      if (difRigger) {
+        if (reqRigId) {
+          const uRigRes = await db.query('SELECT id_user, name_frst, apellido_pat FROM tsec_users WHERE id_user = $1', [reqRigId]);
+          if (uRigRes.rows.length > 0) {
+            nuevoIdRigger = uRigRes.rows[0].id_user;
+            nuevoRigNombre = uRigRes.rows[0].name_frst || '';
+            nuevoRigApellido = uRigRes.rows[0].apellido_pat || '';
+          }
+        } else {
+          nuevoIdRigger = null;
+          nuevoRigNombre = '';
+          nuevoRigApellido = '';
+        }
+      }
+
+      if (!esSoloLiquidacionRrhh && (hayAjustesComerciales || hayAjustesTripulacion)) {
         huboAjustes = true;
 
         const fechaBase = nuevaFechaReporte || origFechaReporte || fechaHoyChile();
@@ -4178,30 +4292,6 @@ const reportDiarioController = {
                 [rep.id_proyecto, nuevoIdEquipo]
               );
             }
-          }
-        }
-
-        if (difOperador && reqOpId) {
-          const uOpRes = await db.query('SELECT id_user, name_frst, apellido_pat, email FROM tsec_users WHERE id_user = $1', [reqOpId]);
-          if (uOpRes.rows.length > 0) {
-            nuevoIdOperador = uOpRes.rows[0].id_user;
-            nuevoOpNombre = uOpRes.rows[0].name_frst || '';
-            nuevoOpApellido = uOpRes.rows[0].apellido_pat || '';
-            nuevoOpEmail = uOpRes.rows[0].email || '';
-          }
-        }
-        if (difRigger) {
-          if (reqRigId) {
-            const uRigRes = await db.query('SELECT id_user, name_frst, apellido_pat FROM tsec_users WHERE id_user = $1', [reqRigId]);
-            if (uRigRes.rows.length > 0) {
-              nuevoIdRigger = uRigRes.rows[0].id_user;
-              nuevoRigNombre = uRigRes.rows[0].name_frst || '';
-              nuevoRigApellido = uRigRes.rows[0].apellido_pat || '';
-            }
-          } else {
-            nuevoIdRigger = null;
-            nuevoRigNombre = '';
-            nuevoRigApellido = '';
           }
         }
 
@@ -4367,7 +4457,7 @@ const reportDiarioController = {
         nombre_validador_rrhh: `${validadorUser.name_frst} ${validadorUser.apellido_pat || ''}`.trim()
       };
 
-      // 4.4.C RAMA SOLO LIQUIDACIÓN RRHH (Report bloqueado en EDP, ITS abierto) — SPEC-088 INV-14
+      // 4.4.C RAMA SOLO LIQUIDACIÓN RRHH (EDP bloqueado o edición exclusiva RRHH/Operador con PIN FES) — SPEC-088 INV-14 / REQ-1268
       if (esSoloLiquidacionRrhh) {
         const codigoFesRrhh = `FES-RRHH-${id}-${Date.now().toString(36).toUpperCase()}`;
         const prevAj = typeof rep.ajustes_analista === 'string'
@@ -4379,36 +4469,48 @@ const reportDiarioController = {
           fecha: new Date().toISOString(),
           id_user_validador: validValidadorId,
           validador: liqFinal.nombre_validador_rrhh,
+          operador_previo: prevOperadorMeta,
+          operador_nuevo: { id_user: nuevoIdOperador, nombre: liqFinal.operador_nombre },
+          rigger_previo: prevRiggerMeta,
+          rigger_nuevo: { id_user: nuevoIdRigger, nombre: liqFinal.rigger_nombre },
+          its_sellado_contabilidad: candadoCostosIts,
           valores_previos: prevAj.liquidacion_personal_dia || null,
           valores_nuevos: liqFinal
         });
         const nuevoAjRrhh = {
           ...prevAj,
-          modificado: Boolean(prevAj.modificado || tarifaModificada || viaticoModificado || viaticoRiggerModificado || cambioLiquidacionRrhh),
+          modificado: Boolean(prevAj.modificado || tarifaModificada || viaticoModificado || viaticoRiggerModificado || cambioLiquidacionRrhh || hayAjustesTripulacion),
           liquidacion_personal_dia: { ...liqFinal, codigo_fes_rrhh: codigoFesRrhh },
           historial_rrhh_fes: histRrhh
         };
 
         const clientRrhh = await db.connect();
         let reportRrhhActualizado = null;
+        let syncItsRes = { synced: false, reason: candadoCostosIts ? 'ITS_CONCLUIDO_SELLADO' : 'SIN_ITS_ABIERTO' };
         try {
           await clientRrhh.query('BEGIN');
           const upRrhhRes = await clientRrhh.query(
             `UPDATE tedp_reporte_avance
-             SET ajustes_analista = $1::jsonb
-             WHERE id_reporte_avance = $2
+             SET ajustes_analista = $1::jsonb,
+                 id_user_operador = $2,
+                 id_user_rigger = $3
+             WHERE id_reporte_avance = $4
              RETURNING *`,
-            [JSON.stringify(nuevoAjRrhh), id]
+            [JSON.stringify(nuevoAjRrhh), nuevoIdOperador, nuevoIdRigger, id]
           );
           reportRrhhActualizado = upRrhhRes.rows[0];
-          await sincronizarLiquidacionReportEnIts(clientRrhh, {
-            id_proyecto: rep.id_proyecto,
-            fecha_reporte: origFechaReporte,
-            id_reporte_avance: Number(id),
-            liqFinal,
-            nombreValidador: liqFinal.nombre_validador_rrhh,
-            repMeta: rep
-          });
+          if (!candadoCostosIts) {
+            syncItsRes = await sincronizarLiquidacionReportEnIts(clientRrhh, {
+              id_proyecto: rep.id_proyecto,
+              fecha_reporte: origFechaReporte,
+              id_reporte_avance: Number(id),
+              liqFinal,
+              nombreValidador: liqFinal.nombre_validador_rrhh,
+              repMeta: rep,
+              prevOperador: prevOperadorMeta,
+              prevRigger: prevRiggerMeta
+            });
+          }
           await clientRrhh.query('COMMIT');
         } catch (rrhhTxErr) {
           await clientRrhh.query('ROLLBACK').catch(() => {});
@@ -4418,13 +4520,21 @@ const reportDiarioController = {
         }
 
         reportRrhhActualizado.folio_report = construirFolioReportCanonico(rep.codi_proyecto, rep.id_proyecto, reportRrhhActualizado.dia_correlativo);
+        reportRrhhActualizado.operador_nombre = liqFinal.operador_nombre;
+        reportRrhhActualizado.rigger_nombre = liqFinal.rigger_nombre;
+        reportRrhhActualizado.estado_its = estadoItsProyecto || null;
+        reportRrhhActualizado.bloqueado_costos_its = candadoCostosIts;
         reportRrhhActualizado.liquidacion_personal_dia = nuevoAjRrhh.liquidacion_personal_dia;
 
         return res.json({
           success: true,
           modo: 'SOLO_LIQUIDACION_RRHH',
           codigo_fes_rrhh: codigoFesRrhh,
-          message: 'Liquidación RRHH/ITS guardada y sellada con PIN FES sin alterar el cobro comercial del EDP.',
+          its_sincronizado: Boolean(syncItsRes?.synced),
+          motivo_its: syncItsRes?.reason || null,
+          message: candadoCostosIts
+            ? 'Liquidación RRHH y tripulación guardadas con PIN FES. El ITS concluido por Contabilidad y el EDP comercial permanecieron intactos.'
+            : 'Liquidación RRHH/ITS guardada y sellada con PIN FES sin alterar el cobro comercial del EDP.',
           data: reportRrhhActualizado
         });
       }
@@ -4636,18 +4746,22 @@ const reportDiarioController = {
       rep.equipo_patente = nuevoEquipoPatente || rep.equipo_patente;
       rep.equipo_modelo = nuevoEquipoModelo || rep.equipo_modelo;
 
-      // Sincronizar liquidación RRHH hacia ITS abierto si existe
-      try {
-        await sincronizarLiquidacionReportEnIts(db, {
-          id_proyecto: rep.id_proyecto,
-          fecha_reporte: nuevaFechaReporte,
-          id_reporte_avance: Number(id),
-          liqFinal,
-          nombreValidador: liqFinal.nombre_validador_rrhh,
-          repMeta: rep
-        });
-      } catch (errItsSync) {
-        console.warn('[ITS-SYNC] Aviso sincronizando liquidación tras validación:', errItsSync.message);
+      // Sincronizar liquidación RRHH hacia ITS abierto si existe (no modifica ITS concluido)
+      if (!candadoCostosIts) {
+        try {
+          await sincronizarLiquidacionReportEnIts(db, {
+            id_proyecto: rep.id_proyecto,
+            fecha_reporte: nuevaFechaReporte,
+            id_reporte_avance: Number(id),
+            liqFinal,
+            nombreValidador: liqFinal.nombre_validador_rrhh,
+            repMeta: rep,
+            prevOperador: prevOperadorMeta,
+            prevRigger: prevRiggerMeta
+          });
+        } catch (errItsSync) {
+          console.warn('[ITS-SYNC] Aviso sincronizando liquidación tras validación:', errItsSync.message);
+        }
       }
 
       reportActualizado.folio_report = construirFolioReportCanonico(rep.codi_proyecto, rep.id_proyecto, reportActualizado.dia_correlativo);
