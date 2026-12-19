@@ -312,7 +312,13 @@
 
 1. **Prohibido ejecutar `git commit` interactivo directo desde shells automatizadas en este workspace:**  
    Este repositorio tiene `core.fsmonitor=true` en `.git/config`, lo que retiene handles/pipes en Windows y deja colgada la sesión indefinidamente al invocar `git commit` (la ruta `Google Drive` es únicamente el nombre de la carpeta local, no la causa del bloqueo).
-2. **Procedimiento Obligatorio (< 2 segundos):**  
-   - Para `git add` / `git status`: pasar siempre `-c core.fsmonitor=false`.  
-   - Para crear el commit: usar Node `spawnSync` con `{ windowsHide: true, timeout: 4000 }` y `-c core.fsmonitor=false -c core.untrackedcache=false` ejecutando `git write-tree` $\rightarrow$ `git commit-tree` $\rightarrow$ `git update-ref refs/heads/<rama>`.
+2. **Procedimiento Obligatorio (< 10 segundos) — Script `.cjs` en `scratch/` (Prohibido `node -e` inline o pipes en PowerShell):**  
+   - **PROHIBIDO** usar `node -e "..."` multilínea o pipes PowerShell para `git commit` / `commit-tree` (PowerShell retiene handles de consola y deja el comando colgado).  
+   - Escribir un archivo `.cjs` en `<Artifact Directory Path>/scratch/fast_commit.cjs` y ejecutar `node "...\fast_commit.cjs"` usando `spawnSync('git', ['-c', 'core.fsmonitor=false', '-c', 'core.untrackedcache=false', ...args], { windowsHide: true, timeout: 15000, encoding: 'utf8', input })`:
+     1. `git add -- <archivos_exactos>`
+     2. `git write-tree`
+     3. `git rev-parse HEAD`
+     4. `git commit-tree <tree> -p <parent>` pasando el mensaje por `opts.input`
+     5. `git update-ref refs/heads/<rama> <commit>`
+     6. `git push origin <rama>`
 
