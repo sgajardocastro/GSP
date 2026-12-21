@@ -1411,15 +1411,46 @@ function conciliarEdpProyectoCanonica({
     }
     const eqIdPrincipal = eqIds.find(id => !reemplazadosIds.has(id)) || eqIds[eqIds.length - 1];
     const setIds = new Set(eqIds);
+    const lineaUidObj = lineasEquipo.find(le => String(le._uid || le.uid_linea_comercial || '').trim() === lUid) || null;
+    const pisoLineaUid = parseNumStrict(lineaUidObj?.pisoMinimo ?? lineaUidObj?.piso_minimo ?? lineaUidObj?.horas_minimas ?? lineaUidObj?.cantidad_horas) ?? 0;
+    const codLineaUid = lineaUidObj ? normalizarUnidadCanon(lineaUidObj.unidad || lineaUidObj.unidad_cobro || '', lineaUidObj) : '';
+    const esLineaHrsDiaUid = codLineaUid === UNIDADES_CANON.HRS_DIA_MIN;
+
     let sumH = 0;
     let sumOp = 0;
     let sumSt = 0;
     let sumDias = 0;
     let tuvoExplicitUid = false;
     const fechasContadas = new Set();
+    const repsPorFechaUid = new Map();
+
     for (const r of reportsActivos) {
       const eid = Number(r.id_equipo || 0);
       if (setIds.has(eid)) {
+        const fIso = extraerFechaIsoRep(r);
+        if (fIso) {
+          if (!repsPorFechaUid.has(fIso)) repsPorFechaUid.set(fIso, []);
+          repsPorFechaUid.get(fIso).push(r);
+        } else {
+          const codRepRel = normalizarUnidadCanon(r.unidad_cobro || '');
+          const esRepNoHorarioRel = esModalidadNoHorariaProyecto || UNIDADES_NO_HORARIAS_CANON.includes(codRepRel);
+          const hFactExpRel = parseNumStrict(r.horas_facturables);
+          if (hFactExpRel !== null) tuvoExplicitUid = true;
+          const hFact = esRepNoHorarioRel ? 0 : Math.max(0, hFactExpRel !== null ? hFactExpRel : (parseNumStrict(r.horas_operadas) ?? 0));
+          const hOp = Math.max(0, parseNumStrict(r.horas_operadas) ?? 0);
+          const hST = esRepNoHorarioRel ? 0 : Math.max(0, parseNumStrict(r.horas_sobretiempo) ?? 0);
+          sumH += hFact;
+          sumOp += hOp;
+          sumSt += hST;
+          sumDias += 1;
+        }
+      }
+    }
+
+    for (const [fIso, repsDia] of repsPorFechaUid.entries()) {
+      fechasContadas.add(fIso);
+      if (repsDia.length === 1) {
+        const r = repsDia[0];
         const codRepRel = normalizarUnidadCanon(r.unidad_cobro || '');
         const esRepNoHorarioRel = esModalidadNoHorariaProyecto || UNIDADES_NO_HORARIAS_CANON.includes(codRepRel);
         const hFactExpRel = parseNumStrict(r.horas_facturables);
@@ -1430,9 +1461,31 @@ function conciliarEdpProyectoCanonica({
         sumH += hFact;
         sumOp += hOp;
         sumSt += hST;
-        const fIso = extraerFechaIsoRep(r);
-        if (fIso) fechasContadas.add(fIso);
-        else sumDias += 1;
+      } else {
+        // Relevo intradía en la misma fecha y línea comercial: consolidar horas reales y aplicar piso mínimo 1 sola vez al día
+        let opDia = 0;
+        let esNoHorarioDia = esModalidadNoHorariaProyecto;
+        let pisoDia = pisoLineaUid;
+        for (const r of repsDia) {
+          const codRepRel = normalizarUnidadCanon(r.unidad_cobro || '');
+          if (UNIDADES_NO_HORARIAS_CANON.includes(codRepRel)) esNoHorarioDia = true;
+          opDia += Math.max(0, parseNumStrict(r.horas_operadas) ?? 0);
+          if (!pisoDia) {
+            const pRep = parseNumStrict(r.horas_minimas);
+            if (pRep && pRep > 0) pisoDia = pRep;
+          }
+        }
+        tuvoExplicitUid = true;
+        if (esNoHorarioDia) {
+          sumOp += opDia;
+        } else {
+          const aplicarPiso = (esLineaHrsDiaUid || pisoDia > 0) ? pisoDia : 0;
+          const factDia = aplicarPiso > 0 ? Math.max(aplicarPiso, opDia) : opDia;
+          const stDia = aplicarPiso > 0 ? Math.max(0, opDia - aplicarPiso) : 0;
+          sumH += factDia;
+          sumOp += opDia;
+          sumSt += stDia;
+        }
       }
     }
     const totalDiasUid = fechasContadas.size > 0 ? fechasContadas.size + sumDias : sumDias;
@@ -1441,14 +1494,20 @@ function conciliarEdpProyectoCanonica({
       : null;
 
     let sumItsH = 0;
-    let sumItsDias = 0;
+    const fechasItsUidSet = new Set();
+    let sumItsSinFecha = 0;
     for (const j of jornadasItsActivas) {
       const jeid = Number(j.id_equipo || 0);
       if (jeid > 0 && setIds.has(jeid)) {
         sumItsH += Number(j.horas_report || 0) || 0;
-        sumItsDias += 1;
+        const jIso = j.fecha instanceof Date
+          ? j.fecha.toISOString().slice(0, 10)
+          : String(j.fecha || '').slice(0, 10);
+        if (jIso) fechasItsUidSet.add(jIso);
+        else sumItsSinFecha += 1;
       }
     }
+    const sumItsDias = fechasItsUidSet.size > 0 ? fechasItsUidSet.size + sumItsSinFecha : sumItsSinFecha;
     const datosIts = (sumItsH > 0 || sumItsDias > 0)
       ? { horas_fact: sumItsH, dias: sumItsDias }
       : null;
@@ -2617,11 +2676,21 @@ async function calcularLiquidacionProyecto(idProyecto, dbPool, options = {}) {
     toIsoDateRental(proyecto.fecha_plan_fin) ||
     fIniRental;
   const diasCalRental = calcularDiasCalendarioUtc(fIniRental, fFinRental);
+  const diasOverrideMotor = (
+    targetEdp?.dias_respaldados_override !== null &&
+    targetEdp?.dias_respaldados_override !== undefined &&
+    String(targetEdp.dias_respaldados_override).trim() !== '' &&
+    !Number.isNaN(Number(targetEdp.dias_respaldados_override))
+  )
+    ? Math.max(0, Math.round(Number(targetEdp.dias_respaldados_override)))
+    : null;
   const diasCobradosOpt = (options.diasArriendoCobrados !== null && options.diasArriendoCobrados !== undefined && Number(options.diasArriendoCobrados) > 0)
     ? Number(options.diasArriendoCobrados)
-    : ((targetEdp?.dias_arriendo_cobrados !== null && targetEdp?.dias_arriendo_cobrados !== undefined && Number(targetEdp.dias_arriendo_cobrados) > 0)
-        ? Number(targetEdp.dias_arriendo_cobrados)
-        : null);
+    : (diasOverrideMotor !== null
+        ? diasOverrideMotor
+        : ((targetEdp?.dias_arriendo_cobrados !== null && targetEdp?.dias_arriendo_cobrados !== undefined && Number(targetEdp.dias_arriendo_cobrados) > 0)
+            ? Number(targetEdp.dias_arriendo_cobrados)
+            : null));
   const diasCobradosEfectivos = diasCobradosOpt !== null ? diasCobradosOpt : diasCalRental;
 
   const conciliacion = conciliarEdpProyectoCanonica({
@@ -2775,7 +2844,7 @@ async function calcularLiquidacionProyecto(idProyecto, dbPool, options = {}) {
       fecha_inicio: fIniRental,
       fecha_fin: fFinRental,
       dias_calendario: diasCalRental,
-      dias_cobrados: diasCobradosEfectivos
+      dias_cobrados: diasOverrideMotor !== null ? diasOverrideMotor : diasCobradosEfectivos
     },
     resumen_financiero: conciliacion.resumen_financiero,
     detalle_jornadas: conciliacion.detalle_jornadas,

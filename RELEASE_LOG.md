@@ -2,6 +2,19 @@
 
 Este archivo contiene el historial detallado de versiones y mejoras liberadas en los ambientes del Ecosistema GSP (Web, PWA y Backend).
 
+## [Portal Web GSP y Backend API] - Versión 2.0.61 (DEV) - Prioridad Absoluta y Sincronización de `JORNADAS RESPALDADAS` (`dias_respaldados_override`) en 3 Modos PDF y Web (`REQ-1270` / `SPEC-038 §21`)
+- **Ambiente:** `dev` (SOLO DEV — rama `dev`, `sch_leangsp`, `lg-gsp-dev`, PM2 ID 10)
+- **Fecha:** 2026-12-21
+- **Requerimiento Backlog:** `REQ-1270` — Corrección estructural de 4 niveles para que el override manual `JORNADAS RESPALDADAS` (`dias_respaldados_override`) prevalezca en Carátula Web, Motor SSOT, Guardado de Fechas/Ajustes y en los 3 modos del PDF Oficial (`RENTAL`, `NO_HORARIO`, `HORARIO`):
+  1. **Backend (`estadoPagoController.js`):** Sincronización transaccional de `dias_liquidados` y `dias_arriendo_cobrados` (en EDPs sin reports) dentro de `actualizarFechasEdp` y `guardarAjustesTesoreria` (con recálculo `Auto` cuando `dias_respaldados_override = null`); prioridad de `dias_respaldados_override` en `construirEdpDataDinamicoParaBorrador` y `regenerarPdfSelladoDesdeCongelado`; y parseo seguro de `dias_liquidados` JSONB (`number` u objeto `{ total_dias }`).
+  2. **Motor SSOT y Resumen (`motorValorizacionService.js`, `reportDiarioController.js`):** Prioridad de `dias_respaldados_override` sobre `periodo_rental.dias_cobrados` en `calcularLiquidacionProyecto`; selección y exposición de `dias_arriendo_cobrados` y `dias_liquidados` en `getResumenEDP`.
+  3. **PDF Oficial (`edpPdfService.js`):** Paridad en los 3 bloques (`RENTAL`, `NO_HORARIO`, `HORARIO`) respetando `dias_respaldados_override` (incluido `0` explícito) y parseo seguro de `dias_liquidados`.
+  4. **Frontend (`ModalCaratulaEDP.vue`):** Priorización de `dias_respaldados_override` en `rentalPeriodoInfo.diasCobrados` y sincronización en memoria tras `guardarFechasEdp`.
+- **Especificación Técnica:**
+  - **[Spec Maestra (`.agents/specs/38_liquidacion_edp_y_facturacion_spec.md` §21 `INV-EDP-29`)]**
+  - **[Backend (`estadoPagoController.js`, `motorValorizacionService.js`, `reportDiarioController.js`, `edpPdfService.js`)]**
+  - **[Frontend (`ModalCaratulaEDP.vue`)]**
+
 ## [Backend API] - Versión 2.0.60 (DEV) - Datos Bancarios Paramétricos por Empresa en Cotización PDF (`REQ-1269` / `SPEC-016 §27`)
 - **Ambiente:** `dev` (SOLO DEV — rama `dev`, `sch_leangsp`, PM2 ID 10)
 - **Fecha:** 2026-12-21

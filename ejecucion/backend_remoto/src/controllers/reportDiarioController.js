@@ -301,9 +301,14 @@ function construirLiquidacionPersonalDiaReport({
     ? regimenExplicito
     : (distanciaKm > 30 ? 'RURAL' : 'URBANO');
 
-  const lineasComerciales = crmV1.lineas_servicio || jf.snapshot_comercial?.lines || jf.lineas_servicio || [];
+  const lineasComerciales = crmV1.lineas_operativas_vigentes || crmV1.lineas_servicio || jf.snapshot_comercial?.lines || jf.lineas_servicio || [];
+  const eqRelParaTarifa = Array.isArray(rep.equipos_relacionales) ? rep.equipos_relacionales : [];
+  const resComTarifa = rep.id_equipo
+    ? resolverPrincipalYModalidadOT(jf, rep.id_equipo, eqRelParaTarifa)
+    : null;
+  const lineasParaTarifa = resComTarifa?.lineaPrincipal ? [resComTarifa.lineaPrincipal] : lineasComerciales;
   const infoTarifa = resolverTarifaPorCotizacion(
-    lineasComerciales,
+    lineasParaTarifa,
     {
       tipo_equipo: rep.equipo_tipo || 'Grúa',
       equipo_modelo: rep.equipo_modelo || '',
@@ -567,8 +572,41 @@ function fechaHoyChile() {
   return new Date().toLocaleDateString('en-CA', { timeZone: 'America/Santiago' });
 }
 
-function construirFolioReportCanonico(codiProyecto, idProyecto, diaCorrelativo) {
-  return `REP-${codiProyecto || ('OT-' + idProyecto)}-D${diaCorrelativo || 1}`;
+function construirFolioReportCanonico(codiProyecto, idProyecto, diaCorrelativo, ordenTramo = null, totalTramosDia = 1) {
+  const base = `REP-${codiProyecto || ('OT-' + idProyecto)}-D${diaCorrelativo || 1}`;
+  if (Number(totalTramosDia) > 1 && Number(ordenTramo) >= 1) {
+    return `${base}-T${Number(ordenTramo)}`;
+  }
+  return base;
+}
+
+function asignarFoliosConTramosIntradia(rows = []) {
+  if (!Array.isArray(rows) || rows.length === 0) return rows;
+  const grupos = new Map();
+  for (const r of rows) {
+    if (!r || String(r.estado_reporte || '').toUpperCase() === 'ANULADO') continue;
+    const fIso = r.fecha_reporte_iso || normalizarFechaIso(r.fecha_reporte) || '';
+    if (!fIso) continue;
+    const key = `${r.id_proyecto || 0}::${fIso}`;
+    if (!grupos.has(key)) grupos.set(key, []);
+    grupos.get(key).push(r);
+  }
+  for (const arr of grupos.values()) {
+    arr.sort((a, b) => {
+      const ta = a.fecha_inicio_servicio ? new Date(a.fecha_inicio_servicio).getTime() : 0;
+      const tb = b.fecha_inicio_servicio ? new Date(b.fecha_inicio_servicio).getTime() : 0;
+      if (ta !== tb) return ta - tb;
+      return Number(a.id_reporte_avance || 0) - Number(b.id_reporte_avance || 0);
+    });
+    const total = arr.length;
+    arr.forEach((r, idx) => {
+      const ord = idx + 1;
+      r.orden_tramo_dia = ord;
+      r.total_tramos_dia = total;
+      r.folio_report = construirFolioReportCanonico(r.codi_proyecto, r.id_proyecto, r.dia_correlativo, ord, total);
+    });
+  }
+  return rows;
 }
 
 function normalizarFechaIso(val) {
@@ -1578,7 +1616,11 @@ const reportDiarioController = {
         ) v ON TRUE
         WHERE re.id_proyecto = $1
           AND COALESCE(re.activo, true) = true
-          AND COALESCE(re.estado_real, 'PROGRAMADO') NOT IN ('CANCELADO', 'REEMPLAZADO')
+          AND COALESCE(re.estado_real, 'PROGRAMADO') != 'CANCELADO'
+          AND (
+            COALESCE(re.estado_real, 'PROGRAMADO') != 'REEMPLAZADO'
+            OR COALESCE((re.json_field->>'es_relevo_maquina')::boolean, false) = true
+          )
         ORDER BY re.id_equipo, re.id_rel_equipo DESC;
       `;
       const eqRes = await db.query(eqSql, [id_proyecto]);
@@ -2270,6 +2312,8 @@ const reportDiarioController = {
           r.obs_validador,
           e.patente AS equipo_patente,
           e.modelo AS equipo_modelo,
+          COALESCE(e.capacidad_maxima, 0) AS equipo_capacidad,
+          COALESCE(e.tipo_equipo, 'Grúa') AS equipo_tipo,
           COALESCE(NULLIF(TRIM(COALESCE(u_op.name_frst, '') || ' ' || COALESCE(u_op.apellido_pat, '')), ''), u_op.email, 'Operador') AS operador_nombre,
           CASE WHEN r.id_user_rigger IS NOT NULL THEN NULLIF(TRIM(COALESCE(u_rig.name_frst, '') || ' ' || COALESCE(u_rig.apellido_pat, '')), '') ELSE NULL END AS rigger_nombre,
           COALESCE(NULLIF(TRIM(COALESCE(u_val.name_frst, '') || ' ' || COALESCE(u_val.apellido_pat, '')), ''), 'Analista GSP') AS validador_nombre,
@@ -2336,13 +2380,14 @@ const reportDiarioController = {
           AND COALESCE(r.estado_reporte, '') != 'ANULADO'
         ORDER BY r.fecha_reporte ASC, r.dia_correlativo ASC;
       `;
-      const [result, viajesRes, catalogoTarifas] = await Promise.all([
+      const [result, viajesRes, catalogoTarifas, eqRelProy] = await Promise.all([
         db.query(sql, [id_proyecto]),
         db.query('SELECT * FROM tequ_log_desplazamiento WHERE id_proyecto = $1 ORDER BY id_log_desplazamiento ASC', [id_proyecto]),
-        obtenerTarifasDesdeBD()
+        obtenerTarifasDesdeBD(),
+        cargarEquiposRelacionalesOT(db, id_proyecto)
       ]);
       const viajesProyecto = viajesRes.rows || [];
-      const rowsEnriquecidos = result.rows.map(r => {
+      const rowsEnriquecidos = asignarFoliosConTramosIntradia(result.rows.map(r => {
         const { proyecto_json, estado_its_proyecto, ...rest } = r;
         const fIso = r.fecha_reporte_iso || (r.fecha_reporte ? new Date(r.fecha_reporte).toISOString().split('T')[0] : '');
         const docsFecha = Array.isArray(proyecto_json?.documentos_por_dia?.[fIso]) ? proyecto_json.documentos_por_dia[fIso] : [];
@@ -2366,13 +2411,13 @@ const reportDiarioController = {
           requiere_revision_pmo: r.estado_reporte === 'CERRADO_POR_DEFECTO' || Boolean(r.ajustes_analista?.requiere_revision_pmo),
           documentos_dia: documentosDia,
           liquidacion_personal_dia: construirLiquidacionPersonalDiaReport({
-            rep: r,
+            rep: { ...r, equipos_relacionales: eqRelProy },
             proyectoJson: proyecto_json,
             viajesProyecto,
             catalogoTarifas
           })
         });
-      });
+      }));
       res.json({ success: true, data: rowsEnriquecidos });
     } catch (err) {
       console.error('Error al obtener reports de proyecto:', err);
@@ -2442,6 +2487,8 @@ const reportDiarioController = {
           COALESCE(p.json_field->'crm_v1'->>'obra_nombre', p.json_field->>'obra_nombre', 'Faena') AS obra_nombre,
           COALESCE(e.patente, 'S/P') AS equipo_patente,
           COALESCE(e.modelo, '') AS equipo_modelo,
+          COALESCE(e.capacidad_maxima, 0) AS equipo_capacidad,
+          COALESCE(e.tipo_equipo, 'Grúa') AS equipo_tipo,
           COALESCE(NULLIF(TRIM(COALESCE(u_op.name_frst, '') || ' ' || COALESCE(u_op.apellido_pat, '')), ''), u_op.email, 'Operador') AS operador_nombre,
           CASE WHEN ra.id_user_rigger IS NOT NULL THEN NULLIF(TRIM(COALESCE(u_rig.name_frst, '') || ' ' || COALESCE(u_rig.apellido_pat, '')), '') ELSE NULL END AS rigger_nombre,
           COALESCE(NULLIF(TRIM(COALESCE(u_val.name_frst, '') || ' ' || COALESCE(u_val.apellido_pat, '')), ''), 'Analista GSP') AS validador_nombre,
@@ -2510,7 +2557,7 @@ const reportDiarioController = {
         }
       }
 
-      const reportsEnriquecidos = repsRes.rows.map(r => {
+      const reportsEnriquecidos = asignarFoliosConTramosIntradia(repsRes.rows.map(r => {
         const { proyecto_json, estado_its_proyecto, ...rest } = r;
         const estadoItsNorm = String(estado_its_proyecto || '').toUpperCase();
         return normalizarFotosReportRow({
@@ -2526,7 +2573,7 @@ const reportDiarioController = {
             catalogoTarifas
           })
         });
-      });
+      }));
 
       // 2. OTs en ejecución o terminadas con su estado de EDP (independiente de ITS) y Liquidación
       const otsQuery = `
@@ -5355,6 +5402,8 @@ const reportDiarioController = {
           e.observaciones,
           COALESCE(e.edicion_manual_lineas, false) AS edicion_manual_lineas,
           e.dias_respaldados_override,
+          e.dias_arriendo_cobrados,
+          e.dias_liquidados,
           ${conColsHorasOverride
             ? 'e.horas_facturables_override, e.horas_sobretiempo_override, e.monto_sobretiempo_override,'
             : 'NULL::numeric AS horas_facturables_override, NULL::numeric AS horas_sobretiempo_override, NULL::numeric AS monto_sobretiempo_override,'}
@@ -5712,6 +5761,7 @@ const reportDiarioController = {
           edicion_manual_lineas: Boolean(edpActivo?.edicion_manual_lineas),
           observaciones: edpActivo?.observaciones || null,
           dias_respaldados_override: edpActivo?.dias_respaldados_override ?? null,
+          dias_arriendo_cobrados: edpActivo?.dias_arriendo_cobrados ?? null,
           horas_facturables_override: edpActivo?.horas_facturables_override ?? null,
           horas_sobretiempo_override: edpActivo?.horas_sobretiempo_override ?? null,
           monto_sobretiempo_override: edpActivo?.monto_sobretiempo_override ?? null,
@@ -6350,10 +6400,17 @@ const reportDiarioController = {
         }
       }
 
-      // Determinar correlativo
+      // Determinar correlativo por equipo (soporta 2 máquinas en el mismo día con dia_correlativo propio)
       let diaCorr = parseInt(dia_correlativo, 10) || 0;
       if (!diaCorr) {
-        const maxD = await db.query('SELECT COALESCE(MAX(dia_correlativo), 0) + 1 as next_d FROM tedp_reporte_avance WHERE id_proyecto = $1', [id_proyecto]);
+        const maxD = await db.query(
+          `SELECT COALESCE(MAX(dia_correlativo), 0) + 1 AS next_d
+           FROM tedp_reporte_avance
+           WHERE id_proyecto = $1
+             AND ($2::int IS NULL OR id_equipo = $2::int)
+             AND COALESCE(estado_reporte, '') != 'ANULADO'`,
+          [id_proyecto, finalEqId]
+        );
         diaCorr = parseInt(maxD.rows[0]?.next_d || 1, 10);
       }
 
@@ -6394,7 +6451,7 @@ const reportDiarioController = {
       const tieneTerminoReal = Boolean(
         tieneDoc ||
         (horometro_termino !== undefined && horometro_termino !== null && String(horometro_termino).trim() !== '') ||
-        (hora_termino && String(hora_termino).trim() !== '' && String(hora_termino).trim() !== '18:00')
+        (hora_termino && String(hora_termino).trim() !== '' && (String(hora_termino).trim() !== '18:00' || Boolean(hora_inicio && String(hora_inicio).trim() !== '08:00')))
       );
 
       const hIni = hora_inicio || '08:00';

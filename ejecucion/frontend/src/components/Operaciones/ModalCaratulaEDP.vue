@@ -3089,12 +3089,19 @@ const rentalPeriodoInfo = computed(() => {
       diasCalc = Math.round((d2 - d1) / 86400000) + 1
     }
   }
-  const diasCobrados = Number(
-    props.edpData?.dias_arriendo_cobrados ??
-    props.edpData?.edp_activo?.dias_arriendo_cobrados ??
-    props.edpData?.periodo_rental?.dias_cobrados ??
-    diasCalc
-  ) || 0
+  const ovrManual = formFechasEdp.value.dias_respaldados_override
+  const ovrEdp = props.edpData?.dias_respaldados_override ?? props.edpData?.edp_activo?.dias_respaldados_override
+  const ovrVal = (ovrManual !== '' && ovrManual !== null && ovrManual !== undefined)
+    ? ovrManual
+    : ((ovrEdp !== '' && ovrEdp !== null && ovrEdp !== undefined) ? ovrEdp : null)
+  const diasCobrados = (ovrVal !== null && !Number.isNaN(Number(ovrVal)))
+    ? Math.max(0, Math.round(Number(ovrVal)))
+    : (Number(
+        props.edpData?.dias_arriendo_cobrados ??
+        props.edpData?.edp_activo?.dias_arriendo_cobrados ??
+        props.edpData?.periodo_rental?.dias_cobrados ??
+        diasCalc
+      ) || 0)
   return {
     desde: fIni ? formatearFecha(fIni) : '---',
     hasta: fFin ? formatearFecha(fFin) : '---',
@@ -3512,6 +3519,12 @@ const guardarFechasEdp = async () => {
         props.edpData.dias_respaldados_override = diasOverridePayload
         props.edpData.horas_facturables_override = hrsFactOvrPayload
         props.edpData.horas_sobretiempo_override = hrsStOvrPayload
+        if (res.data?.data?.dias_arriendo_cobrados !== undefined) {
+          props.edpData.dias_arriendo_cobrados = res.data.data.dias_arriendo_cobrados
+        }
+        if (props.edpData.periodo_rental && diasOverridePayload !== null) {
+          props.edpData.periodo_rental.dias_cobrados = diasOverridePayload
+        }
         if (props.edpData.edp_activo) {
           props.edpData.edp_activo.fecha_emision = formFechasEdp.value.fecha_emision
           props.edpData.edp_activo.fecha_corte_inicio = formFechasEdp.value.fecha_corte_inicio
@@ -3519,6 +3532,9 @@ const guardarFechasEdp = async () => {
           props.edpData.edp_activo.dias_respaldados_override = diasOverridePayload
           props.edpData.edp_activo.horas_facturables_override = hrsFactOvrPayload
           props.edpData.edp_activo.horas_sobretiempo_override = hrsStOvrPayload
+          if (res.data?.data?.dias_arriendo_cobrados !== undefined) {
+            props.edpData.edp_activo.dias_arriendo_cobrados = res.data.data.dias_arriendo_cobrados
+          }
         }
       }
       pdfPreviewTimestampEdp.value = Date.now()

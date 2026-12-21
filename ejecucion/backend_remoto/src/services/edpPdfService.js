@@ -399,6 +399,14 @@ function buildEdpHtml(data) {
   const fechasUnicasReports = new Set(
     reportsComerciales.map(extraerIsoDiaReporte).filter(Boolean)
   );
+  const extraerEnteroDiasPdf = (val) => {
+    if (val === null || val === undefined || val === '') return null;
+    if (typeof val === 'object') {
+      return extraerEnteroDiasPdf(val.total_dias ?? val.dias ?? val.dias_liquidados);
+    }
+    const n = Number(val);
+    return Number.isFinite(n) ? Math.max(0, Math.round(n)) : null;
+  };
   const tieneOverrideDias = edp?.dias_respaldados_override !== null &&
     edp?.dias_respaldados_override !== undefined &&
     String(edp.dias_respaldados_override).trim() !== '' &&
@@ -407,7 +415,15 @@ function buildEdpHtml(data) {
     ? Math.max(0, Math.round(Number(edp.dias_respaldados_override)))
     : (fechasUnicasReports.size > 0
         ? fechasUnicasReports.size
-        : Math.max(reportsComerciales.length, Number(edp?.dias_totales || 0)));
+        : Math.max(reportsComerciales.length, extraerEnteroDiasPdf(edp?.dias_totales) ?? extraerEnteroDiasPdf(edp?.dias_liquidados) ?? 0));
+  const diasRentalLiquidados = tieneOverrideDias
+    ? diasUnicosRespaldados
+    : (extraerEnteroDiasPdf(edp?.dias_arriendo_cobrados) ??
+       extraerEnteroDiasPdf(data?.periodo_rental?.dias_cobrados) ??
+       extraerEnteroDiasPdf(edp?.dias_liquidados) ??
+       extraerEnteroDiasPdf(edp?.dias_totales) ??
+       1);
+  const diasNoHorarioLiquidados = tieneOverrideDias ? diasUnicosRespaldados : (diasUnicosRespaldados || 1);
 
   // Líneas de cobro en la tabla financiera
   const detallesLista = Array.isArray(detalles_adicionales) && detalles_adicionales.length > 0
@@ -873,7 +889,7 @@ function buildEdpHtml(data) {
         <td style="width: 2%;"></td>
         <td class="kpi-card-amber" style="width: 26%;">
           <div class="lbl-mini" style="color: #b45309;">Días Corridos Liquidados</div>
-          <div class="font-black font-mono text-amber" style="font-size: 13.5px;">${Number(edp?.dias_arriendo_cobrados || data?.periodo_rental?.dias_cobrados || edp?.dias_liquidados || edp?.dias_totales || 1)} DÍAS</div>
+          <div class="font-black font-mono text-amber" style="font-size: 13.5px;">${diasRentalLiquidados} ${diasRentalLiquidados === 1 ? 'DÍA' : 'DÍAS'}</div>
         </td>
         <td style="width: 2%;"></td>
         <td class="kpi-card" style="width: 24%; background: #ffffff;">
@@ -888,7 +904,7 @@ function buildEdpHtml(data) {
     <tr>
       <td class="kpi-card" style="width: 28%;">
         <div class="lbl-mini">Días de Servicio en Faena</div>
-        <div class="font-black font-mono text-dark" style="font-size: 14px;">${diasUnicosRespaldados || 1} ${(diasUnicosRespaldados || 1) === 1 ? 'DÍA' : 'DÍAS'}</div>
+        <div class="font-black font-mono text-dark" style="font-size: 14px;">${diasNoHorarioLiquidados} ${diasNoHorarioLiquidados === 1 ? 'DÍA' : 'DÍAS'}</div>
       </td>
       <td style="width: 2%;"></td>
       <td class="kpi-card" style="width: 38%;">

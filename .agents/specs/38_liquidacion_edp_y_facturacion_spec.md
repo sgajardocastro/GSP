@@ -1,7 +1,7 @@
 # 📐 ESPECIFICACIÓN MAESTRA CANÓNICA UNIFICADA (SPEC-038 v3.0): CICLO INTEGRAL DE ESTADOS DE PAGO (EDP), CONCILIACIÓN MULTI-CORTE, DOSSIER PDF Y FACTURACIÓN DTE LAUDUS
 
 - **Documento Maestro:** `38_liquidacion_edp_y_facturacion_spec.md` (`SPEC-038`)
-- **Versión:** `v3.10.0` (Ampliación de Edición Completa en EDP, Subtotal Neto Manual, Recálculo/Override de Totalizadores de Horas desde Líneas Cobradas sin Sobretiempo Rígido y Blindaje Anti-Reversión — `INV-EDP-26` / `REQ-1254` — 14 de Diciembre de 2026)
+- **Versión:** `v3.11.0` (Prioridad Absoluta y Sincronización Bidireccional de `dias_respaldados_override` en Guardado, Motor SSOT, Web y los 3 Modos PDF `RENTAL`/`NO_HORARIO`/`HORARIO` — `INV-EDP-29` — 21 de Diciembre de 2026)
 - **Estado:** **ÚNICA FUENTE DE VERDAD VIGENTE DEL DOMINIO EDP & FACTURACIÓN**
 - **Especificaciones Absorbidas y Depreciadas por este Documento:** `SPEC-013`, `SPEC-027` *(sección EDP)*, `SPEC-040`, `SPEC-057` *(secciones 3.5 y 3.6 EDP/Facturación)*, `SPEC-059`, `SPEC-062`, `SPEC-099` *(sección EDP)*, `SPEC-103`, `SPEC-126`, `SPEC-127`, `SPEC-139`, `SPEC-141`.
 - **Esquemas PostgreSQL:** `sch_leangsp` (`DEV`) / `sch_leangsp_prod` (`PROD`)
@@ -1506,3 +1506,29 @@ COMMIT;
    - **Eslabón 3 (Persistencia PostgreSQL):** `tope_reporte_avance` / `tits_jornada_detalle` vinculados al `id_edp` / `id_its`.
    - **Eslabón 4 (Consola Web):** Sin cambios en `ModalCaratulaEDP.vue` por definición explícita de negocio.
    - **Eslabón 5 (Salida PDF):** `edpPdfService.js` (`buildEdpHtml` + `generarPdfEdpBuffer`) genera Página 1 (Carátula) + Página 2 (Resumen Diario de Horas Firmadas) + Páginas `3+` (Reports individuales oficiales).
+
+
+---
+
+## 21. Prioridad Absoluta y Sincronización Bidireccional de `JORNADAS RESPALDADAS` (`dias_respaldados_override`) en `RENTAL`, `NO_HORARIO` y `HORARIO` (`INV-EDP-29` — 21-Dic-2026)
+
+1. **Invariante de Precedencia Única (0% Fallbacks Tramposos):**
+   - Cuando `tedp_estado_pago.dias_respaldados_override` posee un entero válido (`>= 0`, incluido `0` explícito), **tiene prioridad absoluta** sobre `dias_arriendo_cobrados`, `periodo_rental.dias_cobrados`, `dias_liquidados`, `dias_totales` y el conteo de fechas de reportes en:
+     - Motor SSOT (`motorValorizacionService.calcularLiquidacionProyecto`: `resumen_financiero.dias_totales` y `periodo_rental.dias_cobrados`).
+     - Constructor PDF (`estadoPagoController.construirEdpDataDinamicoParaBorrador` y fallback histórico `regenerarPdfSelladoDesdeCongelado`: `diasArriendoEdpPdf`, `edpConsolidado.dias_arriendo_cobrados`, `edpConsolidado.dias_totales`).
+     - Plantilla PDF Oficial (`edpPdfService.buildEdpHtml`) en los **3 modos KPI** (`RENTAL`, `NO_HORARIO`, `HORARIO`).
+     - Carátula Web (`ModalCaratulaEDP.vue`: `diasArriendoDisplay` y `rentalPeriodoInfo.diasCobrados`).
+   - Todo parseo de `tedp_estado_pago.dias_liquidados` (`jsonb`) debe usar un extractor seguro que soporte tanto números (`5`) como objetos JSON históricos (`{"total_dias": 1, "reportes_ids": [...]}`).
+2. **Contrato de 5 Eslabones E2E (`Cero Cables Sueltos`):**
+   - **Eslabón 1 (Captura UI — `ModalCaratulaEDP.vue`):** El campo `🔢 Jornadas Respaldadas` (`formFechasEdp.dias_respaldados_override`) envía entero `>= 0` o `null` (`Auto`) vía `guardarFechasEdp` (`PUT /operaciones/edp/:id_edp/fechas`) o `guardarAjustesTesoreria` (`POST /operaciones/edp/ajustes-tesoreria`), actualizando en memoria `dias_respaldados_override`, `dias_arriendo_cobrados` y `periodo_rental.dias_cobrados` y reflejando el cambio tanto en `Días de Arriendo` como en `Período de Arriendo Corrido (Rental)`.
+   - **Eslabón 2 (Contrato API — `estadoPagoController.js` & `reportDiarioController.js`):**
+     - `actualizarFechasEdp` y `guardarAjustesTesoreria` sincronizan en la misma transacción:
+       - Si `dias_respaldados_override` es un entero `N >= 0`: persisten `dias_respaldados_override = N`, `dias_liquidados = to_jsonb(N::int)` y, cuando el EDP no tiene reports vinculados (`COUNT(tedp_estado_pago_reporte) = 0`), `dias_arriendo_cobrados = N::numeric`.
+       - Si `dias_respaldados_override === null` (`Auto`): limpian `dias_respaldados_override = NULL` y recalculan `dias_liquidados` y `dias_arriendo_cobrados` desde los días calendario `[fecha_corte_inicio..fecha_corte_fin]` (si `0` reports) o desde las fechas únicas de los reports vinculados (`dias_arriendo_cobrados = NULL`).
+     - `getResumenEDP` selecciona `e.dias_arriendo_cobrados` y `e.dias_liquidados` en `buildEdpsQuery` y expone `dias_arriendo_cobrados` en `data`.
+   - **Eslabón 3 (BD PostgreSQL — `tedp_estado_pago`):** Consistencia 1:1 entre `dias_respaldados_override`, `dias_arriendo_cobrados` y `dias_liquidados`.
+   - **Eslabón 4 (Consola Web):** Cuadratura entre tarjeta `Días de Arriendo` y tarjeta `Días Corridos Cobrados (Rental)`.
+   - **Eslabón 5 (PDF Oficial — `edpPdfService.js`):**
+     - **`RENTAL`:** `Días Corridos Liquidados` imprime `tieneOverrideDias ? diasUnicosRespaldados : (extraerEnteroDias(edp?.dias_arriendo_cobrados) ?? extraerEnteroDias(data?.periodo_rental?.dias_cobrados) ?? extraerEnteroDias(edp?.dias_liquidados) ?? extraerEnteroDias(edp?.dias_totales) ?? 1)` con `DÍA`/`DÍAS`.
+     - **`NO_HORARIO`:** `Días de Servicio en Faena` imprime `tieneOverrideDias ? diasUnicosRespaldados : (diasUnicosRespaldados || 1)` con `DÍA`/`DÍAS` (respetando `0` explícito).
+     - **`HORARIO`:** `Jornadas Respaldadas` imprime `diasUnicosRespaldados` con `DÍA`/`DÍAS`.

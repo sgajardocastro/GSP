@@ -26,6 +26,7 @@ const {
   normalizarUnidad
 } = require('../services/motorValorizacionService');
 const { getModoClasificador, resolverPrincipalYModalidadOT } = require('../services/clasificadorLineasComercialesService');
+const { obtenerTarifasDesdeBD, resolverTarifaPorCotizacion } = require('../services/tarifasOperadorService');
 const { decryptToken, verificarUsuarioJwtRequest } = require('../middleware/authMiddleware');
 const { evaluarPilaresREF } = require('../services/refBibliotecaService');
 const { registrarHitoProceso } = require('../services/biDataWarehouseService');
@@ -48,6 +49,63 @@ function esEdpSelladoFes(edp) {
   if (!edp) return false;
   const est = String(edp.estado_edp || 'BORRADOR').toUpperCase();
   return Boolean(edp.id_user_firma_1) && !['BORRADOR', 'OBSERVADO_CONTABILIDAD', 'ANULADO'].includes(est);
+}
+
+function extraerEnteroDiasEdp(val) {
+  if (val === null || val === undefined || val === '') return null;
+  if (typeof val === 'object') {
+    return extraerEnteroDiasEdp(val.total_dias ?? val.dias ?? val.dias_liquidados);
+  }
+  const n = Number(val);
+  return Number.isFinite(n) ? Math.max(0, Math.round(n)) : null;
+}
+
+function resolverDiasOverrideEdp(edp) {
+  if (!edp || edp.dias_respaldados_override === null || edp.dias_respaldados_override === undefined) return null;
+  if (String(edp.dias_respaldados_override).trim() === '') return null;
+  const n = Number(edp.dias_respaldados_override);
+  return Number.isFinite(n) ? Math.max(0, Math.round(n)) : null;
+}
+
+async function sincronizarDiasEdpTrasEdicion(dbOrClient, idEdp, { hasDiasOverride, diasOverrideVal, fechaIni, fechaFin }) {
+  if (!hasDiasOverride) return null;
+  const repMeta = await dbOrClient.query(
+    `SELECT COUNT(*)::int AS cnt,
+            COUNT(DISTINCT TO_CHAR(r.fecha_reporte, 'YYYY-MM-DD'))::int AS dias_unicos
+     FROM tedp_estado_pago_reporte pr
+     JOIN tedp_reporte_avance r ON r.id_reporte_avance = pr.id_reporte_avance
+     WHERE pr.id_edp = $1
+       AND COALESCE(r.estado_reporte, '') != 'ANULADO'
+       AND COALESCE(r.es_reporte_interno, false) = false;`,
+    [idEdp]
+  );
+  const cntReps = Number(repMeta.rows[0]?.cnt || 0);
+  const diasUnicosReps = Number(repMeta.rows[0]?.dias_unicos || 0);
+
+  if (diasOverrideVal !== null) {
+    const syncRes = await dbOrClient.query(
+      `UPDATE tedp_estado_pago
+       SET dias_liquidados = to_jsonb($1::int),
+           dias_arriendo_cobrados = CASE WHEN $2::int = 0 THEN $1::numeric ELSE dias_arriendo_cobrados END
+       WHERE id_edp = $3
+       RETURNING dias_liquidados, dias_arriendo_cobrados;`,
+      [diasOverrideVal, cntReps, idEdp]
+    );
+    return syncRes.rows[0] || null;
+  }
+
+  const diasAuto = cntReps === 0
+    ? ((fechaIni && fechaFin) ? calcularDiasCalendarioUtc(fechaIni, fechaFin) : 1)
+    : Math.max(diasUnicosReps, 1);
+  const syncRes = await dbOrClient.query(
+    `UPDATE tedp_estado_pago
+     SET dias_liquidados = to_jsonb($1::int),
+         dias_arriendo_cobrados = CASE WHEN $2::int = 0 THEN $1::numeric ELSE NULL END
+     WHERE id_edp = $3
+     RETURNING dias_liquidados, dias_arriendo_cobrados;`,
+    [diasAuto, cntReps, idEdp]
+  );
+  return syncRes.rows[0] || null;
 }
 
 function obtenerAppEnvStorage() {
@@ -324,6 +382,9 @@ async function reconstruirEdpDataDesdeCongelado(idEdp, dbConn, { excluirAnexosOv
     proyecto: { json_field: jf, horas_mes_minimas: Number(parseNumStrict(crmV1.horas_mes_minimas) ?? 0) }
   });
   const hoyIso = new Date().toLocaleDateString('en-CA', { timeZone: 'America/Santiago' });
+  const diasOverrideHist = resolverDiasOverrideEdp(edp);
+  const diasLiqHist = extraerEnteroDiasEdp(edp.dias_liquidados);
+  const diasArriendoHist = extraerEnteroDiasEdp(edp.dias_arriendo_cobrados);
   const edpConsolidadoHist = {
     id_edp: edp.id_edp,
     numero_edp: edp.numero_edp,
@@ -334,14 +395,16 @@ async function reconstruirEdpDataDesdeCongelado(idEdp, dbConn, { excluirAnexosOv
     fecha_emision: edp.fecha_emision_iso || hoyIso,
     fecha_corte_inicio: edp.fecha_corte_inicio_iso || reports[0]?.fecha_reporte_iso || hoyIso,
     fecha_corte_fin: edp.fecha_corte_fin_iso || reports[reports.length - 1]?.fecha_reporte_iso || hoyIso,
-    dias_totales: reports.length > 0 ? reports.length : Math.max(Number(edp.dias_arriendo_cobrados || edp.dias_liquidados || 1), 1),
-    dias_respaldados_override: edp.dias_respaldados_override ?? null,
+    dias_totales: diasOverrideHist !== null
+      ? diasOverrideHist
+      : (reports.length > 0 ? reports.length : Math.max(diasArriendoHist ?? diasLiqHist ?? 1, 1)),
+    dias_respaldados_override: diasOverrideHist,
     edicion_manual_lineas: Boolean(edp.edicion_manual_lineas),
     horas_facturables_override: edp.horas_facturables_override ?? null,
     horas_sobretiempo_override: edp.horas_sobretiempo_override ?? null,
     monto_sobretiempo_override: edp.monto_sobretiempo_override ?? null,
-    dias_arriendo_cobrados: edp.dias_arriendo_cobrados ?? null,
-    dias_liquidados: edp.dias_liquidados ?? null,
+    dias_arriendo_cobrados: diasOverrideHist !== null ? diasOverrideHist : (edp.dias_arriendo_cobrados ?? null),
+    dias_liquidados: diasOverrideHist !== null ? diasOverrideHist : (diasLiqHist ?? edp.dias_liquidados ?? null),
     horas_facturables_totales: resumenOperativoHist.horas_totales_cobradas,
     horas_sobretiempo_totales: resumenOperativoHist.horas_st_cobradas,
     monto_subtotal_base: subtotalBase,
@@ -2108,9 +2171,12 @@ async function construirEdpDataDinamicoParaBorrador({
     const esRentalProyPdf = esProyectoRental(proyecto, snapLines);
     const fCorteIniPdf = edp?.fecha_corte_inicio_iso || normalizarFechaCorteIso(edp?.fecha_corte_inicio) || null;
     const fCorteFinPdf = edp?.fecha_corte_fin_iso || normalizarFechaCorteIso(edp?.fecha_corte_fin) || null;
-    const diasArriendoEdpPdf = (edp?.dias_arriendo_cobrados !== undefined && edp?.dias_arriendo_cobrados !== null)
-      ? Number(edp.dias_arriendo_cobrados)
-      : null;
+    const diasOverridePdf = resolverDiasOverrideEdp(edp);
+    const diasArriendoEdpPdf = diasOverridePdf !== null
+      ? diasOverridePdf
+      : ((edp?.dias_arriendo_cobrados !== undefined && edp?.dias_arriendo_cobrados !== null)
+          ? Number(edp.dias_arriendo_cobrados)
+          : null);
 
     const conciliacion = conciliarEdpProyectoCanonica({
       lineasRaw: snapLines,
@@ -2306,14 +2372,16 @@ async function construirEdpDataDinamicoParaBorrador({
       fecha_emision: edp?.fecha_emision_iso || normalizarFechaCorteIso(edp?.fecha_emision) || hoySantiagoIso,
       fecha_corte_inicio: edp?.fecha_corte_inicio_iso || normalizarFechaCorteIso(edp?.fecha_corte_inicio) || normalizarFechaCorteIso(fInicio) || fInicio,
       fecha_corte_fin: edp?.fecha_corte_fin_iso || normalizarFechaCorteIso(edp?.fecha_corte_fin) || normalizarFechaCorteIso(fFin) || fFin,
-      dias_totales: reports.length > 0 ? reports.length : Math.max(Number(edp?.dias_arriendo_cobrados || edp?.dias_liquidados || 1), 1),
-      dias_respaldados_override: edp?.dias_respaldados_override ?? null,
+      dias_totales: diasOverridePdf !== null
+        ? diasOverridePdf
+        : (reports.length > 0 ? reports.length : Math.max(extraerEnteroDiasEdp(edp?.dias_arriendo_cobrados) ?? extraerEnteroDiasEdp(edp?.dias_liquidados) ?? 1, 1)),
+      dias_respaldados_override: diasOverridePdf,
       edicion_manual_lineas: Boolean(tieneEdicionManual),
       horas_facturables_override: edp?.horas_facturables_override ?? null,
       horas_sobretiempo_override: edp?.horas_sobretiempo_override ?? null,
       monto_sobretiempo_override: edp?.monto_sobretiempo_override ?? null,
-      dias_arriendo_cobrados: edp?.dias_arriendo_cobrados ?? null,
-      dias_liquidados: edp?.dias_liquidados ?? null,
+      dias_arriendo_cobrados: diasOverridePdf !== null ? diasOverridePdf : (edp?.dias_arriendo_cobrados ?? null),
+      dias_liquidados: diasOverridePdf !== null ? diasOverridePdf : (extraerEnteroDiasEdp(edp?.dias_liquidados) ?? edp?.dias_liquidados ?? null),
       horas_facturables_totales: resumenOperativoEdp.horas_totales_cobradas,
       horas_sobretiempo_totales: resumenOperativoEdp.horas_st_cobradas,
       monto_subtotal_base: subtotalBase,
@@ -2701,10 +2769,20 @@ exports.actualizarFechasEdp = async (req, res) => {
       [fEmiIso, fIniIso, fFinIso, idEdp, hasDiasOverride, diasOverrideVal, hasHorasFactOvr, horasFactOvrVal, hasHorasStOvr, horasStOvrVal]
     );
 
+    const syncDias = await sincronizarDiasEdpTrasEdicion(db, idEdp, {
+      hasDiasOverride,
+      diasOverrideVal,
+      fechaIni: finalIni,
+      fechaFin: finalFin
+    });
+
     return res.status(200).json({
       success: true,
       message: 'Fechas de carátula EDP actualizadas exitosamente.',
-      data: updRes.rows[0]
+      data: {
+        ...updRes.rows[0],
+        ...(syncDias ? { dias_liquidados: syncDias.dias_liquidados, dias_arriendo_cobrados: syncDias.dias_arriendo_cobrados } : {})
+      }
     });
   } catch (error) {
     console.error('[EDP_FECHAS] Error actualizando fechas del EDP:', error);
@@ -3065,6 +3143,12 @@ exports.guardarAjustesTesoreria = async (req, res) => {
         hasMontoStOvr, montoStOvrVal
       ]
     );
+    const syncDiasAj = await sincronizarDiasEdpTrasEdicion(client, edpRow.id_edp, {
+      hasDiasOverride,
+      diasOverrideVal,
+      fechaIni: finalIni,
+      fechaFin: finalFin
+    });
     await client.query(
       `UPDATE tpry_proyecto
           SET json_field = COALESCE(json_field, '{}'::jsonb) - 'edp_ajustes_v1'
@@ -3077,6 +3161,10 @@ exports.guardarAjustesTesoreria = async (req, res) => {
     ajusteRegistro.id_edp = edpRow.id_edp;
     ajusteRegistro.numero_edp = edpRow.numero_edp;
     ajusteRegistro.edicion_manual_lineas = nuevoFlagManual;
+    if (syncDiasAj) {
+      ajusteRegistro.dias_liquidados = syncDiasAj.dias_liquidados;
+      ajusteRegistro.dias_arriendo_cobrados = syncDiasAj.dias_arriendo_cobrados;
+    }
 
     res.status(200).json({
       success: true,
@@ -6146,7 +6234,7 @@ exports.getPerspectivaContabilidad = async (req, res) => {
         COALESCE(e.horometro_grua_acumulado, 0) AS equipo_horo_grua,
         COALESCE(e.horometro_chasis_acumulado, 0) AS equipo_horo_chasis,
         COALESCE(e.odometro_acumulado, 0) AS equipo_odometro,
-        0 AS equipo_capacidad_ton,
+        COALESCE(e.capacidad_maxima, 0) AS equipo_capacidad_ton,
         COALESCE(NULLIF(TRIM(COALESCE(u_op.name_frst, '') || ' ' || COALESCE(u_op.apellido_pat, '')), ''), u_op.email, 'Operador') AS operador_nombre,
         COALESCE(u_op.rut, '') AS operador_rut,
         COALESCE(u_op.email, '') AS operador_email,
@@ -6181,7 +6269,12 @@ exports.getPerspectivaContabilidad = async (req, res) => {
         FROM tpry_rel_equipo re
         LEFT JOIN tequ_equipo eq ON re.id_equipo = eq.id_equipo
         WHERE COALESCE(re.activo, true) = true
-          AND COALESCE(re.estado_real, 'PROGRAMADO') NOT IN ('CANCELADO', 'REEMPLAZADO')
+          AND COALESCE(re.estado_real, 'PROGRAMADO') != 'CANCELADO'
+          AND (
+            COALESCE(re.estado_real, 'PROGRAMADO') != 'REEMPLAZADO'
+            OR COALESCE((re.json_field->>'es_relevo_maquina')::boolean, false) = true
+            OR EXISTS (SELECT 1 FROM tedp_reporte_avance ra WHERE ra.id_proyecto = re.id_proyecto AND ra.id_equipo = re.id_equipo AND COALESCE(ra.estado_reporte, '') != 'ANULADO')
+          )
         ORDER BY CASE WHEN re.seccion_asignacion = 'PRINCIPAL' THEN 0 ELSE 1 END, re.id_rel_equipo ASC;
       `);
       for (const row of eqRelAllRes.rows) {
@@ -6262,31 +6355,25 @@ exports.getPerspectivaContabilidad = async (req, res) => {
     // PLAN DE CONTINGENCIA: Desconexión de tabla congelada tpry_linea_servicio para preservar modelo comercial vigente de PROD
     const lineasBdPorProyecto = new Map();
 
-    // 2.b Catálogo de Tarifas Operador (tpar_tarifa_operador) para liquidación de Horas Operadores
-    const tarifasOpRes = await db.query(`
-      SELECT * FROM tpar_tarifa_operador WHERE activo = TRUE ORDER BY id_tarifa ASC;
-    `).catch(() => ({ rows: [] }));
-    const catalogoTarifasOp = tarifasOpRes.rows || [];
+    // 2.b Catálogo Canónico de Tarifas Operador (SSOT: tarifasOperadorService + tpar_tarifa_operador)
+    const catalogoTarifasOp = await obtenerTarifasDesdeBD(db);
 
-    function resolverValorHoraOperadorDesdeLineas(lineas = [], modeloEquipo = '', tipoEquipo = '') {
-      const texto = `${lineas.map(l => `${l.tipo || ''} ${l.subcategoria || ''} ${l.descripcion || ''}`).join(' ')} ${modeloEquipo} ${tipoEquipo}`.toUpperCase();
-      const tonMatch = texto.match(/(\d{2,3})\s*(?:T|TON)/i);
-      const ton = tonMatch ? Number(tonMatch[1]) : 0;
-      if (ton >= 300) return 15000;
-      if (ton >= 200) return 12000;
-      if (ton >= 130) return 10000;
-      if (ton >= 100) return 8000;
-      if (ton >= 80) return 7000;
-      if (ton >= 60) return 6000;
-      if (ton >= 25) return 5000;
-      if (texto.includes('HORQUILLA')) return 3000;
-      if (texto.includes('TRACTO') || texto.includes('CAMA BAJA')) return 7000;
-      if (texto.includes('PLUMA') || texto.includes('MANITOU') || texto.includes('MANIPULADOR')) return 5000;
-      if (catalogoTarifasOp.length > 0) {
-        const found = catalogoTarifasOp.find(t => texto.includes(String(t.nombre_mostrar || '').toUpperCase()));
-        if (found) return Number(found.valor_hora_clp) || 5000;
-      }
-      return 5000;
+    function resolverValorHoraOperadorSSOT(lineas = [], rep = {}, eqRel = []) {
+      const clsEq = rep.id_equipo ? resolverPrincipalYModalidadOT(jfCache(rep), rep.id_equipo, eqRel) : null;
+      const lineasTarget = clsEq?.lineaPrincipal ? [clsEq.lineaPrincipal] : lineas;
+      const resT = resolverTarifaPorCotizacion(
+        lineasTarget,
+        {
+          tipo_equipo: rep.equipo_tipo || 'Grúa',
+          equipo_modelo: rep.equipo_modelo || rep.equipo_nombre || '',
+          capacidad_maxima: rep.equipo_capacidad_ton || 0
+        },
+        catalogoTarifasOp
+      );
+      return Number(resT?.valor_hora || 5000);
+    }
+    function jfCache(rep) {
+      return rep?.proyecto_json || {};
     }
 
     // 2.c Obtener Movimientos de Salida de Bodega (tinv_movimiento + tmnt_ot_repuesto) para Reporte Salidas Bodega
@@ -7447,7 +7534,7 @@ exports.getPerspectivaContabilidad = async (req, res) => {
         const hrsNorm = Math.max(0, Number((hrsMaqPagar - hrsSt).toFixed(1)));
         const valorHoraOpDia = liqRep?.precio_unitario !== undefined && Number(liqRep.precio_unitario) > 0
           ? Number(liqRep.precio_unitario)
-          : resolverValorHoraOperadorDesdeLineas(lineas, rep.equipo_modelo || rep.equipo_nombre, rep.equipo_tipo);
+          : resolverValorHoraOperadorSSOT(lineas, { ...rep, proyecto_json: jf }, eqRelLista);
 
         // Referencia comercial del día según unidadCanon (sin dividir / 9 ni multiplicar canon mensual/diario por horas)
         const clsRepCont = rep.id_equipo ? resolverPrincipalYModalidadOT(jf, rep.id_equipo, eqRelLista) : clsContabilidadOt;
@@ -7478,7 +7565,10 @@ exports.getPerspectivaContabilidad = async (req, res) => {
           totalServicioMaqDia = canonProrrateadoDia;
         } else if ([UNIDADES_CANON.HORA_EFECTIVA, UNIDADES_CANON.HRS_DIA_MIN, UNIDADES_CANON.HRS_MES_MIN].includes(unidadCanonRepCont)) {
           const hfRepRaw = parseNumStrict(rep.horas_facturables);
-          const hrsFacturablesDia = hfRepRaw !== null ? Math.max(0, hfRepRaw) : Math.max(0, parseNumStrict(rep.horas_operadas) ?? 0);
+          const esRelevoIntradiaMismoDia = repsFiltradosPry.filter(x => x.fecha_reporte_fmt && x.fecha_reporte_fmt === rep.fecha_reporte_fmt).length > 1;
+          const hrsFacturablesDia = esRelevoIntradiaMismoDia
+            ? Math.max(0, parseNumStrict(rep.horas_operadas) ?? 0)
+            : (hfRepRaw !== null ? Math.max(0, hfRepRaw) : Math.max(0, parseNumStrict(rep.horas_operadas) ?? 0));
           valorHoraServicioDia = Math.round(valUnitRepCont > 0 ? valUnitRepCont : valorHoraServicioOt);
           totalServicioMaqDia = Math.round(hrsFacturablesDia * valorHoraServicioDia);
         } else {
@@ -7500,7 +7590,20 @@ exports.getPerspectivaContabilidad = async (req, res) => {
           : (viaticoPorReport > 0
               ? viaticoPorReport
               : (hrsTotal >= 8 ? Math.min(18000, 7000 + Math.floor(hrsTotal - 8) * 1000) : 0));
-        const reportFolio = rep.folio_correlativo ? String(rep.folio_correlativo) : String(rep.id_reporte_avance);
+        const repsMismaFechaDia = repsFiltradosPry.filter(x => x.fecha_reporte_fmt && x.fecha_reporte_fmt === rep.fecha_reporte_fmt);
+        let sufijoTramoFolio = '';
+        if (repsMismaFechaDia.length > 1) {
+          const ordenadosDia = [...repsMismaFechaDia].sort((a, b) => {
+            const ta = a.fecha_inicio_servicio ? new Date(a.fecha_inicio_servicio).getTime() : 0;
+            const tb = b.fecha_inicio_servicio ? new Date(b.fecha_inicio_servicio).getTime() : 0;
+            return ta !== tb ? ta - tb : Number(a.id_reporte_avance || 0) - Number(b.id_reporte_avance || 0);
+          });
+          const idxTramo = ordenadosDia.findIndex(x => Number(x.id_reporte_avance) === Number(rep.id_reporte_avance));
+          if (idxTramo >= 0) sufijoTramoFolio = `-T${idxTramo + 1}`;
+        }
+        const reportFolio = rep.folio_correlativo
+          ? `REP-${p.codi_proyecto || ('OT-' + p.id_proyecto)}-D${rep.folio_correlativo}${sufijoTramoFolio}`
+          : String(rep.id_reporte_avance);
 
         // Calcular horas_reales puerta a puerta HH:MM:SS para Planilla SERVICIOS y Viáticos
         let horasRealesStr = '00:00:00';
