@@ -1363,26 +1363,47 @@ Para permitir la validación operativa en el ambiente de desarrollo (`DEV`) junt
 
 ---
 
-## 27. Bloque Canónico de Datos para Transferencia Bancaria en Cotización PDF (`REQ-1208`)
+## 27. Bloque Canónico Paramétrico de Datos para Transferencia Bancaria en Cotización PDF (`REQ-1208` / Actualizado `REQ-1269`)
 
 1. **Ubicación Canónica en el Documento:**
-   - En el motor de compilación HTML-to-PDF (`generarCotizacionVersion` en `proyectoModel.js`), inmediatamente después de la sección de *Exclusiones y Condiciones Especiales* y previo al bloque de cierre confidencial (`footer`), se renderiza de forma obligatoria el recuadro formal de recaudación.
+   - En el motor de compilación HTML-to-PDF (`generarCotizacionVersion` en `proyectoModel.js`), inmediatamente después de la sección de *Exclusiones y Condiciones Especiales* y previo al bloque de cierre confidencial (`footer`), se renderiza el recuadro formal de recaudación utilizando exclusivamente los datos bancarios de la empresa emisora (`tpry_proyecto.id_empresa`).
 
-2. **Diseño y Estructura Bimodal (Scotiabank + Santander):**
-   - Una tabla con borde sólido y tipografía formal de alta legibilidad, compuesta por:
-     - **Cabecera Principal:** `Datos para Transferencia Bancaria` (texto centrado en negrita, mayúsculas).
-     - **Columna 1 (Scotiabank):**
-       - `CUENTA CORRIENTE: 3640004917`
-       - `BANCO: SCOTIABANK`
-       - `RUT: 52.004.162-1`
-       - `NOMBRE: ARRIENDO SAN PABLO EIRL`
-     - **Columna 2 (Santander):**
-       - `CUENTA CORRIENTE: 92158136`
-       - `BANCO: SANTANDER`
-       - `RUT: 52.004.162-1`
-       - `NOMBRE: ARRIENDO SAN PABLO EIRL`
-     - **Fila Inferior de Comprobante:**
-       - `ENVIAR COMPROBANTE A: [email_ejecutivo_comercial] con copia a gerencia@arriendosanpablo.cl`.
+2. **Los 5 Eslabones E2E (`REQ-1269` — Parametrización Multiempresa):**
+   - **Eslabón 1 — Captura / Gobierno de Datos:** Maestro de empresas del holding (`tpar_empresas`, `flag_externo = false`): `7` (Bestmaq), `8` (Logística del Sur), `9` (San Pablo), `11` (Royal Rental).
+   - **Eslabón 2 — Contrato API (`empresasController.updateEmpresa`):** `PUT /api/empresas/:id` aplica merge defensivo sobre `json_field` (`(COALESCE(json_field::jsonb, '{}'::jsonb) || COALESCE($11::jsonb, '{}'::jsonb))::json`) para preservar `puntos_contacto` y `datos_bancarios` ante actualizaciones parciales o `null`.
+   - **Eslabón 3 — Persistencia Relacional PostgreSQL (`tpar_empresas.json_field` — Opción A, sin DDL y sin prefijos de esquema):**
+     - Llave `json_field.datos_bancarios` con estructura:
+       ```json
+       {
+         "email_comprobante_cc": "gerencia@arriendosanpablo.cl",
+         "cuentas": [
+           {
+             "orden": 1,
+             "tipo_cuenta": "CUENTA CORRIENTE",
+             "numero_cuenta": "3640004895",
+             "banco": "SCOTIABANK",
+             "rut": "76.209.534-3",
+             "titular": "SOCIEDAD BESTMAQ LTDA."
+           }
+         ]
+       }
+       ```
+     - Valores oficiales vigentes (fuente: Alfonso Porperello, 02-Dic-2026; sin alterar `razon_social` legal de cabecera):
+       - **`id_empresa = 7` (`BESTMAQ`, RUT `76.209.534-3`, titular `SOCIEDAD BESTMAQ LTDA.`):** Scotiabank `3640004895` y Santander `92182053`.
+       - **`id_empresa = 8` (`LOGISTICA DEL SUR`, RUT `76.218.576-8`, titular `TRANSP, ARRIENDOS INTEGRADOS LOGÍSTICOS DEL SUR LTDA.`):** Scotiabank `3640004887` y Santander `92180883`.
+       - **`id_empresa = 11` (`ROYAL RENTAL`, RUT `78.254.535-3`, titular `ARRIENDO ROYAL RENTAL LTDA.`):** Itau `230812135` (1 sola cuenta).
+       - **`id_empresa = 9` (`SAN PABLO`, RUT `52.004.162-1`, titular `ARRIENDO SAN PABLO EIRL`):** Scotiabank `3640004917` y Santander `92158136`.
+       - `email_comprobante_cc`: `gerencia@arriendosanpablo.cl` para las 4 empresas.
+   - **Eslabón 4 — Visualización Interna / Consola:** La lectura de `GET /api/empresas` expone `json_field.datos_bancarios` de forma directa sin modificar la interfaz web.
+   - **Eslabón 5 — Salida en Documento Oficial PDF (`proyectoModel.generarCotizacionVersion`):**
+     - **Cero hardcode / cero `if/else` por `id_empresa`:** Lee `emisorObjDB.json_field.datos_bancarios` usando `p.id_empresa` (eliminando referencia inexistente `p.id_empresa_emisora`).
+     - **Renderizado dinámico (`1` o `2` columnas por fila):**
+       - **1 cuenta** (ej. Royal Rental): `colspan="2"` ocupando `100%` del ancho sin borde vertical divisor ni celda vacía.
+       - **2 cuentas** (ej. San Pablo, Bestmaq, Logística del Sur): 2 columnas de `50%` con divisor vertical `#1a202c`.
+       - **3+ cuentas:** filas de 2 columnas; si la última queda impar, usa `colspan="2"`.
+     - **Fail-safe estricto:** Si una empresa no tiene cuentas parametrizadas (`cuentas.length === 0`), **NO** hace fallback a Arriendo San Pablo EIRL; omite el bloque de transferencia y registra advertencia en logs.
+     - **Fila inferior de comprobante:** `ENVIAR COMPROBANTE A: [email_ejecutivo_comercial] con copia a [email_comprobante_cc]`.
+     - Todos los campos dinámicos se escapan contra HTML (`&`, `<`, `>`, `"`, `'`).
 
 ---
 
@@ -1879,7 +1900,7 @@ Permite corregir o reasignar la empresa emisora del grupo (GSP, BMQ, LDS, RYL) y
    - La ficha CRM, las tarjetas del tablero Kanban (`Torre.vue`) y la indexación del Gestor Documental (`Documentos.vue`) reflejan inmediatamente el nuevo `codi_proyecto`, el filtro por `navStore.activeEmpresa` y el nuevo Cliente Mandante (`tpar_empresas`).
 
 5. **Eslabón 5 — Salida en Documentos Oficiales PDF (`proyectoModel.generarOTVersion` y Cotización PDF):**
-   - `proyectoModel.generarOTVersion(id_proyecto)` consulta exclusivamente **`p.id_empresa`** (prohibido leer el campo inexistente `p.id_empresa_emisora`) contra `tpar_empresas` y el mapa de emisores (`EMISORES`) para imprimir razón social, RUT, dirección comercial, logo corporativo y cuentas bancarias exactas de la empresa emisora vigente.
+   - `proyectoModel.generarOTVersion(id_proyecto)` consulta exclusivamente **`p.id_empresa`** (prohibido leer el campo inexistente `p.id_empresa_emisora`) contra `tpar_empresas` y el mapa de emisores (`EMISORES`) para imprimir razón social, RUT, dirección comercial y logo corporativo de la empresa emisora vigente. Los datos de transferencia bancaria se imprimen exclusivamente en el PDF de Cotización (`generarCotizacionVersion`) desde `tpar_empresas.json_field.datos_bancarios` (ver **§27**).
 
 ---
 

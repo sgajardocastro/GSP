@@ -1300,7 +1300,7 @@ class ProyectoModel {
       }
 
       // 1b. Obtener detalles de la empresa emisora desde DB (Paramétrico según id_empresa)
-      const idEmisora = Number(p.id_empresa || p.id_empresa_emisora || 9);
+      const idEmisora = Number(p.id_empresa || 9);
       let emisorObjDB = null;
       if (idEmisora) {
         const { rows: emisorRows } = await client.query('SELECT * FROM tpar_empresas WHERE id_empresa = $1', [idEmisora]);
@@ -1591,6 +1591,93 @@ class ProyectoModel {
       }
       */
 
+      const escHtml = (val) => String(val ?? '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+
+      let emisorJsonField = {};
+      if (emisorObjDB && emisorObjDB.json_field) {
+        if (typeof emisorObjDB.json_field === 'string') {
+          try {
+            emisorJsonField = JSON.parse(emisorObjDB.json_field) || {};
+          } catch (eJf) {
+            console.warn(`[generarCotizacionVersion] json_field inválido para id_empresa=${idEmisora}:`, eJf.message);
+            emisorJsonField = {};
+          }
+        } else if (typeof emisorObjDB.json_field === 'object') {
+          emisorJsonField = emisorObjDB.json_field;
+        }
+      }
+
+      const datosBancarios = (emisorJsonField && typeof emisorJsonField.datos_bancarios === 'object' && emisorJsonField.datos_bancarios)
+        ? emisorJsonField.datos_bancarios
+        : null;
+      const cuentasBancarias = (datosBancarios && Array.isArray(datosBancarios.cuentas))
+        ? datosBancarios.cuentas
+            .filter(c => c && String(c.numero_cuenta || '').trim() !== '' && String(c.banco || '').trim() !== '')
+            .sort((a, b) => (Number(a.orden) || 0) - (Number(b.orden) || 0))
+        : [];
+      const emailComprobanteCc = (datosBancarios && String(datosBancarios.email_comprobante_cc || '').trim()) || 'gerencia@arriendosanpablo.cl';
+
+      let bloqueTransferenciaHtml = '';
+      if (cuentasBancarias.length === 0) {
+        console.warn(`[generarCotizacionVersion] Empresa emisora id_empresa=${idEmisora} sin datos_bancarios configurados en tpar_empresas.json_field. Se omite bloque de transferencia.`);
+      } else {
+        const filasCuentasHtml = [];
+        for (let i = 0; i < cuentasBancarias.length; i += 2) {
+          const c1 = cuentasBancarias[i];
+          const c2 = cuentasBancarias[i + 1] || null;
+          const borderTopStyle = i > 0 ? ' border-top: 1px solid #cbd5e1;' : '';
+          const renderCuentaBody = (c) => `
+                    <strong>${escHtml(c.tipo_cuenta || 'CUENTA CORRIENTE')}:</strong> ${escHtml(c.numero_cuenta)}<br>
+                    <strong>BANCO:</strong> ${escHtml(c.banco)}<br>
+                    <strong>RUT:</strong> ${escHtml(c.rut || emisor.rut)}<br>
+                    <strong>NOMBRE:</strong> ${escHtml(c.titular || emisor.nombre)}`;
+
+          if (!c2) {
+            filasCuentasHtml.push(`
+                <tr>
+                  <td colspan="2" style="width: 100%; vertical-align: top; padding: 6px 10px; font-size: 9px; line-height: 1.45; color: #0f172a;${borderTopStyle}">${renderCuentaBody(c1)}
+                  </td>
+                </tr>`);
+          } else {
+            filasCuentasHtml.push(`
+                <tr>
+                  <td style="width: 50%; vertical-align: top; padding: 6px 10px; border-right: 1.5px solid #1a202c; font-size: 9px; line-height: 1.45; color: #0f172a;${borderTopStyle}">${renderCuentaBody(c1)}
+                  </td>
+                  <td style="width: 50%; vertical-align: top; padding: 6px 10px; font-size: 9px; line-height: 1.45; color: #0f172a;${borderTopStyle}">${renderCuentaBody(c2)}
+                  </td>
+                </tr>`);
+          }
+        }
+
+        const correoComprobantePrincipal = escHtml(ejecutivoEmail || emailComprobanteCc);
+        const correoComprobanteCcEsc = escHtml(emailComprobanteCc);
+        bloqueTransferenciaHtml = `
+          <!-- DATOS PARA TRANSFERENCIA BANCARIA (REQ-1208 / REQ-1269) -->
+          <div style="margin-top: 10px; page-break-inside: avoid;">
+            <table style="width: 100%; border-collapse: collapse; border: 1.5px solid #1a202c; font-family: inherit;">
+              <thead>
+                <tr>
+                  <th colspan="2" style="background-color: #f1f5f9; color: #0f172a; font-weight: bold; font-size: 10px; text-transform: uppercase; padding: 5px 8px; border-bottom: 1.5px solid #1a202c; text-align: center; letter-spacing: 0.5px;">
+                    Datos para Transferencia Bancaria
+                  </th>
+                </tr>
+              </thead>
+              <tbody>${filasCuentasHtml.join('')}
+                <tr>
+                  <td colspan="2" style="border-top: 1px solid #cbd5e1; padding: 4px 10px; font-size: 8.5px; color: #334155; line-height: 1.35;">
+                    <strong>ENVIAR COMPROBANTE A:</strong> ${correoComprobantePrincipal} con copia a <strong>${correoComprobanteCcEsc}</strong>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>`;
+      }
+
       // 5. Generar plantilla HTML
       const htmlContent = `
       <!DOCTYPE html>
@@ -1842,39 +1929,7 @@ class ProyectoModel {
             <div class="conditions-box" style="white-space: pre-wrap;">${condicionesHtml}</div>
           ` : ''}
 
-          <!-- DATOS PARA TRANSFERENCIA BANCARIA (REQ-1208) -->
-          <div style="margin-top: 10px; page-break-inside: avoid;">
-            <table style="width: 100%; border-collapse: collapse; border: 1.5px solid #1a202c; font-family: inherit;">
-              <thead>
-                <tr>
-                  <th colspan="2" style="background-color: #f1f5f9; color: #0f172a; font-weight: bold; font-size: 10px; text-transform: uppercase; padding: 5px 8px; border-bottom: 1.5px solid #1a202c; text-align: center; letter-spacing: 0.5px;">
-                    Datos para Transferencia Bancaria
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr>
-                  <td style="width: 50%; vertical-align: top; padding: 6px 10px; border-right: 1.5px solid #1a202c; font-size: 9px; line-height: 1.45; color: #0f172a;">
-                    <strong>CUENTA CORRIENTE:</strong> 3640004917<br>
-                    <strong>BANCO:</strong> SCOTIABANK<br>
-                    <strong>RUT:</strong> 52.004.162-1<br>
-                    <strong>NOMBRE:</strong> ARRIENDO SAN PABLO EIRL
-                  </td>
-                  <td style="width: 50%; vertical-align: top; padding: 6px 10px; font-size: 9px; line-height: 1.45; color: #0f172a;">
-                    <strong>CUENTA CORRIENTE:</strong> 92158136<br>
-                    <strong>BANCO:</strong> SANTANDER<br>
-                    <strong>RUT:</strong> 52.004.162-1<br>
-                    <strong>NOMBRE:</strong> ARRIENDO SAN PABLO EIRL
-                  </td>
-                </tr>
-                <tr>
-                  <td colspan="2" style="border-top: 1px solid #cbd5e1; padding: 4px 10px; font-size: 8.5px; color: #334155; line-height: 1.35;">
-                    <strong>ENVIAR COMPROBANTE A:</strong> ${ejecutivoEmail || 'gerencia@arriendosanpablo.cl'} con copia a <strong>gerencia@arriendosanpablo.cl</strong>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
+          ${bloqueTransferenciaHtml}
           
           <div class="footer">
             Documento de carácter confidencial emitido por el Holding de Empresas de Grúas San Pablo.<br>

@@ -2,6 +2,15 @@
 
 Este archivo contiene el historial detallado de versiones y mejoras liberadas en los ambientes del Ecosistema GSP (Web, PWA y Backend).
 
+## [Backend API] - Versión 2.0.60 (DEV) - Datos Bancarios Paramétricos por Empresa en Cotización PDF (`REQ-1269` / `SPEC-016 §27`)
+- **Ambiente:** `dev` (SOLO DEV — rama `dev`, `sch_leangsp`, PM2 ID 10)
+- **Fecha:** 2026-12-21
+- **Requerimiento Backlog:** `REQ-1269` — Eliminación del bloque bancario hardcodeado de Arriendo San Pablo EIRL en `proyectoModel.generarCotizacionVersion`. Las cuentas corrientes ahora se parametrizan por empresa en `tpar_empresas.json_field.datos_bancarios` (Opción A, sin DDL) para las 4 empresas del holding (`7` Bestmaq, `8` Logística del Sur, `9` San Pablo, `11` Royal Rental), con renderizado dinámico de 1 columna (`colspan="2"` para Royal Rental Itaú `230812135`) o 2 columnas por fila, escape HTML, y fail-safe estricto (omite bloque si no hay cuentas, sin fallback a San Pablo).
+- **Especificación Técnica:**
+  - **[Spec Maestra (`.agents/specs/16_crm_gestor_oportunidades_spec.md` §27, §35.2)]**
+  - **[BD DEV (`sch_leangsp`)]**: Seed idempotente `ejecucion/backend_remoto/src/database/20261221_req1269_tpar_empresas_datos_bancarios.sql` (merge `jsonb` sin pisar `puntos_contacto`).
+  - **[Backend (`proyectoModel.js`, `empresasController.js`)]**: Renderizado dinámico `1..N` cuentas desde `tpar_empresas.json_field.datos_bancarios`, uso estricto de `p.id_empresa`, y merge defensivo de `json_field` en `PUT /api/empresas/:id`.
+
 ## [Portal Web GSP y Backend API] - Versión 2.0.60 (Frontend) / `2.0.59` (Backend) (DEV & PROD) - Desacople Total de Liquidación RRHH y Edición de Operador/Rigger con PIN FES (`REQ-1268` / `SPEC-088 INV-14`)
 - **Ambiente:** `dev` y `prod`
 - **Fecha:** 2026-12-19

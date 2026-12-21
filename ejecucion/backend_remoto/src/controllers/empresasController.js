@@ -116,10 +116,13 @@ exports.updateEmpresa = async (req, res) => {
         region_facturacion = $8,
         comuna_facturacion = $9,
         direccion_facturacion = $10,
-        json_field = $11
+        json_field = (COALESCE(json_field::jsonb, '{}'::jsonb) || COALESCE($11::jsonb, '{}'::jsonb))::json
       WHERE id_empresa = $12
       RETURNING *;
     `;
+    const mergedJsonPayload = (json_field && typeof json_field === 'object')
+      ? JSON.stringify(json_field)
+      : (typeof json_field === 'string' && json_field.trim() ? json_field : null);
     const values = [
       rut_empresa || null,
       razon_social || null,
@@ -131,7 +134,7 @@ exports.updateEmpresa = async (req, res) => {
       region_facturacion || null,
       comuna_facturacion || null,
       direccion_facturacion || null,
-      json_field || null,
+      mergedJsonPayload,
       Number(id)
     ];
 
