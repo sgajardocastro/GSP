@@ -148,9 +148,28 @@ exports.updateEmpresa = async (req, res) => {
 
 exports.deleteEmpresa = async (req, res) => {
   try {
-    const { id } = req.params;
+    const idEmpresa = Number(req.params.id);
+    if (!Number.isInteger(idEmpresa) || idEmpresa <= 0) {
+      return res.status(400).json({ error: "ID de empresa inválido" });
+    }
+
+    const refs = await pool.query(
+      `SELECT
+        (SELECT COUNT(*)::int FROM tpry_proyecto WHERE id_empresa_cliente = $1) AS proyectos,
+        (SELECT COUNT(*)::int FROM tsrv_survey WHERE id_empresa_cliente = $1) AS surveys,
+        (SELECT COUNT(*)::int FROM tequ_equipo WHERE id_empresa = $1) AS equipos,
+        (SELECT COUNT(*)::int FROM tsec_certificados_persona WHERE id_empresa = $1) AS certificados`,
+      [idEmpresa]
+    );
+    const c = refs.rows[0];
+    if (c.proyectos > 0 || c.surveys > 0 || c.equipos > 0 || c.certificados > 0) {
+      return res.status(409).json({
+        error: `No se puede eliminar la empresa porque tiene registros vinculados (proyectos: ${c.proyectos}, visitas/surveys: ${c.surveys}, equipos: ${c.equipos}, certificados: ${c.certificados}).`
+      });
+    }
+
     const query = `DELETE FROM tpar_empresas WHERE id_empresa = $1 RETURNING *;`;
-    const { rows } = await pool.query(query, [Number(id)]);
+    const { rows } = await pool.query(query, [idEmpresa]);
     if (rows.length === 0) {
       return res.status(404).json({ error: "Empresa no encontrada" });
     }

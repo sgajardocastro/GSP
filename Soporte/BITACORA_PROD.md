@@ -78,6 +78,9 @@
 | `SUP-20261217-04` | 17/12 | `GSP-2611-00071` (`133`) + `BMQ-2612-00012`, `00098`, `00166` | Report (`#248`) y Excel horas operador asignaban al Rigger (`Cristóbal Becerra`) como operador en vez de `Víctor Márquez` | `Falla Software` | `Mixta (Código + Datafix)` | `Nuevo` | 17:25 | 17:35 | 10m | 10m | `reportDiarioController.js:1155` tenía `OR id_equipo=$2` anulando filtro de rol; corregido en DEV/PROD + datafix 6 reports (`#248,#676,#525,#533,#583,#673`) | ✅ Resuelto | — |
 | `SUP-20261218-01` | 18/12 | Kanban (`Torre.vue`, `v2.0.56`) | Pantalla en negro al entrar a Seguimiento Comercial ➔ Kanban (`ReferenceError: rolesUsuarioFrescos is not defined`) | `Falla Software` | `Modificación Software` | `Nuevo` | 10:02 | 10:10 | 8m | 8m | Corregido `rolesUsuarioFrescos.value` ➔ `freshUserRoles.value` en `Torre.vue:2438`, compilado y desplegado en DEV y PROD (`v2.0.56`) | ✅ Resuelto | — |
 | `SUP-20261218-02` | 18/12 | CRM — Visita a Terreno (`GestorOportunidades.vue`, `PanelVisitaManual.vue`) | Botón `+ CARGAR VISITA ESCANEADA` no respondía al clic en OTs en Operaciones y desbordaba su contenedor | `Falla Software` | `Modificación Software` | `Nuevo` | 10:39 | 10:49 | 10m | 10m | Movido `<PanelVisitaManual>` fuera de `<fieldset :disabled="isBloqueadoComercial ...">` en `GestorOportunidades.vue` y removido `shrink-0` en `PanelVisitaManual.vue`, compilado y desplegado en PROD y DEV (`v2.0.56`) | ✅ Resuelto | — |
+| `SUP-20261221-01` | 21/12 | `GSP-2611-00095` (`170`, `EDP #94`) — `LASAM LTDA` | Yiara eliminó RUT erróneo (`77227180-3`, `id_empresa=4880`) y desapareció todo el negocio en `EN_CONTABILIDAD` | `Falla Software` | `Mixta (Código + Datafix)` | `Nuevo` | 11:28 | 11:41 | 10m | 13m | Negocio intacto en BD; reasignado `4880 ➔ 3298` (`LASAM LTDA`, `77227180-8`) en `tpry_proyecto`, `tsrv_survey` y `tpar_contactos` + limpiado `id_doc_pdf_edp` en `EDP #94` + candado `HTTP 409` en `empresasController.js` (DEV/PROD) | ✅ Resuelto | — |
+| `SUP-20261218-03` | 18/12 | ITS Multi-Ciclo (`GSP-2611-00004`, `GSP-2611-00089`, `LDS-2612-00010` + 15 OTs) | PDF `-001` mostraba `-002` vacío tras firma Contabilidad (`REQ-1256`); pérdida previa en `id_its=77` | `Falla Software` | `Mixta (Código + Datafix)` | `Nuevo` | 17:26 | 17:55 | 29m | 29m | `REQ-1266` (`v2.0.58 FE / v2.0.57 BE`): fix `getPreviewPdf` (`query: req.query`), fin auto-apertura `-002`, fix aliasing `jorRes.rows` + exclusión cerrados y candado anti-vaciado; datafix PROD (`16` `-002` limpiados, `6079` en `94`, restaurado `id_its=77` `11` jor/`$5.95M`) + deploy DEV/PROD | ✅ Resuelto | — |
+| `SUP-20261218-04` | 18/12 | ITS Paso 2 (`BMQ-2612-00003` / Secretarias) | Botones Aprobar/Devolver y PIN FES de Paso 2 visibles para secretarias (`31` compartido) | `Falla Software` | `Mixta (Código + Datafix)` | `Nuevo` | 18:11 | 18:30 | 19m | 19m | `REQ-1267` (`SPEC-046 §17`): retirado `31` (`GSP_PROG`) de Paso 2, asignado `32` (`GSP_APROB`) a Yiara (`65`) en DEV/PROD, exclusión `38` (`SECRETARIA`), regla SoD Paso 1 ≠ Paso 2 salvo `ADMIN` y JWT en `itsController.js` (`PM2 ID 10` DEV / `PM2 ID 13` PROD `v2.0.58`, sin nuevo deploy web PROD) | ✅ Resuelto | — |
 
 ---
 
@@ -85,18 +88,18 @@
 
 > *Nota: Los 7 casos heredados de la bitácora previa sin timestamp exacto (`30/11`, `01/12` iniciales, `09/12` `00132` y `15/12` `311`) se contabilizan en cantidad y clasificación, pero no suman minutos en el acumulado de tiempos.*
 
-### 1. Distribución por Origen y Tipo de Resolución (Total: 53 casos)
+### 1. Distribución por Origen y Tipo de Resolución (Total: 54 casos)
 | Dimensión | Categoría | Cantidad | % |
 | :--- | :--- | :---: | :---: |
-| **Origen** | `Falla Software` | 41 | 77.4% |
-| **Origen** | `Datos / Operación` | 5 | 9.4% |
-| **Origen** | `Error Usuario` | 5 | 9.4% |
-| **Origen** | `Requerimiento` | 2 | 3.8% |
-| **Resolución** | `Modificación Software` | 19 | 35.8% |
-| **Resolución** | `Datafix` | 17 | 32.1% |
-| **Resolución** | `Mixta (Código + Datafix)` | 15 | 28.3% |
-| **Resolución** | `Soporte / Guía` | 2 | 3.8% |
+| **Origen** | `Falla Software` | 42 | 77.8% |
+| **Origen** | `Datos / Operación` | 5 | 9.3% |
+| **Origen** | `Error Usuario` | 5 | 9.3% |
+| **Origen** | `Requerimiento` | 2 | 3.7% |
+| **Resolución** | `Modificación Software` | 19 | 35.2% |
+| **Resolución** | `Datafix` | 17 | 31.5% |
+| **Resolución** | `Mixta (Código + Datafix)` | 16 | 29.6% |
+| **Resolución** | `Soporte / Guía` | 2 | 3.7% |
 
-### 2. Acumulado de Tiempos Medidos (46 casos con timestamp)
-* **Tiempo Efectivo Total:** **1,041 min** (**17.4 hrs**)
-* **Tiempo Total Transcurrido (Lead Time):** **2,480 min** (**41.3 hrs**)
+### 2. Acumulado de Tiempos Medidos (47 casos con timestamp)
+* **Tiempo Efectivo Total:** **1,051 min** (**17.5 hrs**)
+* **Tiempo Total Transcurrido (Lead Time):** **2,493 min** (**41.6 hrs**)
