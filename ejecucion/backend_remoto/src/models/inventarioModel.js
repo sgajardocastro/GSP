@@ -1468,9 +1468,25 @@ class InventarioModel {
     try {
       await client.query('BEGIN');
 
-      const idProducto = Number(data.id_producto);
-      const idUbicacion = Number(data.id_ubicacion);
-      const cantidad = Number(data.cantidad);
+      const rawLineas = Array.isArray(data.lineas) && data.lineas.length
+        ? data.lineas
+        : [{
+            id_producto: data.id_producto,
+            id_ubicacion: data.id_ubicacion,
+            cantidad: data.cantidad,
+            categoria_consumo: data.categoria_consumo
+          }];
+
+      // Orden determinista por (id_producto, id_ubicacion) para evitar deadlocks en FOR UPDATE OF s
+      const lineasOrdenadas = rawLineas
+        .map(l => ({
+          id_producto: Number(l.id_producto),
+          id_ubicacion: Number(l.id_ubicacion),
+          cantidad: Number(l.cantidad),
+          categoria_consumo: String(l.categoria_consumo || data.categoria_consumo || '').trim().toUpperCase()
+        }))
+        .sort((a, b) => (a.id_producto - b.id_producto) || (a.id_ubicacion - b.id_ubicacion));
+
       const idDocAutorizacion = data.id_doc_autorizacion ? Number(data.id_doc_autorizacion) : null;
 
       let respaldoNombre = null;
@@ -1492,52 +1508,59 @@ class InventarioModel {
         respaldoMimetype = docRows[0].mimetype || null;
       }
 
-      const { rows: prodRows } = await client.query(`
-        SELECT id_producto, sku, nombre, COALESCE(unidad_medida_base, 'UN') AS uom, costo_pmp_vigente
-        FROM tinv_producto
-        WHERE id_producto = $1 AND id_empresa = $2
-        LIMIT 1;
-      `, [idProducto, empresaId]);
-      if (!prodRows.length) {
-        const err = new Error('El producto seleccionado no existe para esta empresa.');
-        err.statusCode = 422;
-        err.code = 'PRODUCTO_NO_ENCONTRADO';
-        throw err;
+      // Validar todos los productos y bloquear todas las posiciones de stock antes de mutar
+      const lineasValidadas = [];
+      for (const lin of lineasOrdenadas) {
+        const { rows: prodRows } = await client.query(`
+          SELECT id_producto, sku, nombre, COALESCE(unidad_medida_base, 'UN') AS uom, costo_pmp_vigente
+          FROM tinv_producto
+          WHERE id_producto = $1 AND id_empresa = $2
+          LIMIT 1;
+        `, [lin.id_producto, empresaId]);
+        if (!prodRows.length) {
+          const err = new Error(`El producto ID ${lin.id_producto} no existe para esta empresa.`);
+          err.statusCode = 422;
+          err.code = 'PRODUCTO_NO_ENCONTRADO';
+          throw err;
+        }
+        const prod = prodRows[0];
+        const pmp = Number(prod.costo_pmp_vigente || 0);
+
+        const { rows: stRows } = await client.query(`
+          SELECT s.id_stock, s.cantidad_fisica, COALESCE(s.cantidad_reservada, 0) AS cantidad_reservada,
+                 u.id_bodega, u.codigo AS ubicacion_codigo
+          FROM tinv_stock s
+          JOIN tinv_ubicacion u ON u.id_ubicacion = s.id_ubicacion
+          WHERE s.id_empresa = $1
+            AND s.id_producto = $2
+            AND s.id_ubicacion = $3
+            AND s.estado_stock = 'LIBRE'
+          FOR UPDATE OF s;
+        `, [empresaId, lin.id_producto, lin.id_ubicacion]);
+
+        const stockAnt = stRows.length ? Number(stRows[0].cantidad_fisica) : 0;
+        const reservado = stRows.length ? Number(stRows[0].cantidad_reservada || 0) : 0;
+        const disponible = Math.max(0, stockAnt - reservado);
+
+        if (!stRows.length || stockAnt < lin.cantidad || disponible < lin.cantidad) {
+          const err = new Error(
+            `STOCK_INSUFICIENTE: [${prod.sku || 'S/SKU'}] ${prod.nombre} — Disponible libre: ${disponible}, solicitado: ${lin.cantidad}.`
+          );
+          err.statusCode = 422;
+          err.code = 'STOCK_INSUFICIENTE';
+          throw err;
+        }
+
+        const st = stRows[0];
+        lineasValidadas.push({
+          ...lin,
+          prod,
+          pmp,
+          st,
+          stockAnt,
+          stockPost: stockAnt - lin.cantidad
+        });
       }
-      const prod = prodRows[0];
-      const pmp = Number(prod.costo_pmp_vigente || 0);
-
-      const { rows: stRows } = await client.query(`
-        SELECT s.id_stock, s.cantidad_fisica, COALESCE(s.cantidad_reservada, 0) AS cantidad_reservada,
-               u.id_bodega, u.codigo AS ubicacion_codigo
-        FROM tinv_stock s
-        JOIN tinv_ubicacion u ON u.id_ubicacion = s.id_ubicacion
-        WHERE s.id_empresa = $1
-          AND s.id_producto = $2
-          AND s.id_ubicacion = $3
-          AND s.estado_stock = 'LIBRE'
-        FOR UPDATE OF s;
-      `, [empresaId, idProducto, idUbicacion]);
-
-      const stockAnt = stRows.length ? Number(stRows[0].cantidad_fisica) : 0;
-      const reservado = stRows.length ? Number(stRows[0].cantidad_reservada || 0) : 0;
-      const disponible = Math.max(0, stockAnt - reservado);
-
-      if (!stRows.length || stockAnt < cantidad || disponible < cantidad) {
-        const err = new Error(`STOCK_INSUFICIENTE: Disponible libre en casillero: ${disponible}, solicitado rebajar: ${cantidad}.`);
-        err.statusCode = 422;
-        err.code = 'STOCK_INSUFICIENTE';
-        throw err;
-      }
-
-      const st = stRows[0];
-      const stockPost = stockAnt - cantidad;
-
-      await client.query(`
-        UPDATE tinv_stock
-        SET cantidad_fisica = $1, updated_at = NOW()
-        WHERE id_stock = $2;
-      `, [stockPost, st.id_stock]);
 
       const { rows: seqRows } = await client.query(`
         SELECT TO_CHAR(CURRENT_DATE, 'YYMM') AS yymm,
@@ -1555,49 +1578,71 @@ class InventarioModel {
         nombreEjecutor = (usrRows[0]?.nombre_completo || usrRows[0]?.email || 'Usuario Bodega').trim();
       }
 
-      const { rows: movRows } = await client.query(`
-        INSERT INTO tinv_movimiento (
-          id_empresa, id_bodega, id_producto, tipo_movimiento,
-          documento_tipo, documento_folio, id_ubicacion,
-          cantidad, costo_unitario_pmp, stock_anterior, stock_posterior,
-          id_usuario, usuario_registro, observaciones,
-          categoria_consumo, receptor_area_persona,
-          autorizado_por_nombre, autorizado_por_correo,
-          fecha_autorizacion, id_doc_autorizacion
-        ) VALUES (
-          $1, $2, $3, 'SALIDA_AUTONOMA',
-          'REBAJA_SIN_OT', $4, $5,
-          $6, $7, $8, $9,
-          $10, $11, $12,
-          $13, $14,
-          $15, $16,
-          COALESCE($17::date, CURRENT_DATE), $18
-        ) RETURNING *;
-      `, [
-        empresaId, st.id_bodega, idProducto,
-        folio, idUbicacion,
-        -Math.abs(cantidad), pmp, stockAnt, stockPost,
-        userId, nombreEjecutor, data.observaciones,
-        data.categoria_consumo, data.receptor_area_persona,
-        data.autorizado_por_nombre, data.autorizado_por_correo || null,
-        data.fecha_autorizacion || null, idDocAutorizacion
-      ]);
+      const itemsCreados = [];
+      let valorTotalLote = 0;
+
+      for (const item of lineasValidadas) {
+        await client.query(`
+          UPDATE tinv_stock
+          SET cantidad_fisica = $1, updated_at = NOW()
+          WHERE id_stock = $2;
+        `, [item.stockPost, item.st.id_stock]);
+
+        const { rows: movRows } = await client.query(`
+          INSERT INTO tinv_movimiento (
+            id_empresa, id_bodega, id_producto, tipo_movimiento,
+            documento_tipo, documento_folio, id_ubicacion,
+            cantidad, costo_unitario_pmp, stock_anterior, stock_posterior,
+            id_usuario, usuario_registro, observaciones,
+            categoria_consumo, receptor_area_persona,
+            autorizado_por_nombre, autorizado_por_correo,
+            fecha_autorizacion, id_doc_autorizacion
+          ) VALUES (
+            $1, $2, $3, 'SALIDA_AUTONOMA',
+            'REBAJA_SIN_OT', $4, $5,
+            $6, $7, $8, $9,
+            $10, $11, $12,
+            $13, $14,
+            $15, $16,
+            COALESCE($17::date, CURRENT_DATE), $18
+          ) RETURNING *;
+        `, [
+          empresaId, item.st.id_bodega, item.id_producto,
+          folio, item.id_ubicacion,
+          -Math.abs(item.cantidad), item.pmp, item.stockAnt, item.stockPost,
+          userId, nombreEjecutor, data.observaciones,
+          item.categoria_consumo, data.receptor_area_persona,
+          data.autorizado_por_nombre, data.autorizado_por_correo || null,
+          data.fecha_autorizacion || null, idDocAutorizacion
+        ]);
+
+        const mov = movRows[0];
+        const valorLinea = Math.round(Math.abs(item.cantidad) * item.pmp);
+        valorTotalLote += valorLinea;
+
+        itemsCreados.push({
+          ...mov,
+          id: mov.id_movimiento,
+          sku: item.prod.sku,
+          producto_nombre: item.prod.nombre,
+          uom: item.prod.uom,
+          ubicacion_codigo: item.st.ubicacion_codigo,
+          cantidad_rebajada: Math.abs(item.cantidad),
+          valor_total: valorLinea,
+          usuario_nombre: nombreEjecutor,
+          respaldo_nombre: respaldoNombre,
+          respaldo_mimetype: respaldoMimetype,
+          url_respaldo: idDocAutorizacion ? `/api/archivo/ver/${idDocAutorizacion}` : null
+        });
+      }
 
       await client.query('COMMIT');
-      const mov = movRows[0];
       return {
-        ...mov,
-        id: mov.id_movimiento,
-        sku: prod.sku,
-        producto_nombre: prod.nombre,
-        uom: prod.uom,
-        ubicacion_codigo: st.ubicacion_codigo,
-        cantidad_rebajada: Math.abs(cantidad),
-        valor_total: Math.round(Math.abs(cantidad) * pmp),
-        usuario_nombre: nombreEjecutor,
-        respaldo_nombre: respaldoNombre,
-        respaldo_mimetype: respaldoMimetype,
-        url_respaldo: idDocAutorizacion ? `/api/archivo/ver/${idDocAutorizacion}` : null
+        ...itemsCreados[0],
+        documento_folio: folio,
+        total_lineas: itemsCreados.length,
+        valor_total_lote: valorTotalLote,
+        items: itemsCreados
       };
     } catch (err) {
       await client.query('ROLLBACK');

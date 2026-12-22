@@ -327,10 +327,7 @@ class InventarioController {
       if (!userJwt) return;
 
       const body = req.body || {};
-      const idProducto = parseInt(body.id_producto, 10);
-      const idUbicacion = parseInt(body.id_ubicacion, 10);
-      const cantidad = Number(body.cantidad);
-      const categoriaConsumo = String(body.categoria_consumo || '').trim().toUpperCase();
+      const categoriaGlobal = String(body.categoria_consumo || '').trim().toUpperCase();
       const receptorAreaPersona = String(body.receptor_area_persona || '').trim();
       const autorizadoPorNombre = String(body.autorizado_por_nombre || '').trim();
       const autorizadoPorCorreo = body.autorizado_por_correo ? String(body.autorizado_por_correo).trim() : '';
@@ -341,18 +338,60 @@ class InventarioController {
         ? parseInt(rawDocId, 10)
         : null;
 
-      if (!Number.isInteger(idProducto) || idProducto <= 0) {
-        return res.status(422).json({ success: false, code: 'ID_PRODUCTO_OBLIGATORIO', error: 'Debe seleccionar un producto válido.' });
+      // Normalizar payload batch (lineas[]) o unitario legacy ({ id_producto, id_ubicacion, cantidad })
+      let rawLineas = [];
+      if (Array.isArray(body.lineas)) {
+        rawLineas = body.lineas;
+      } else if (body.id_producto !== undefined || body.id_ubicacion !== undefined || body.cantidad !== undefined) {
+        rawLineas = [{
+          id_producto: body.id_producto,
+          id_ubicacion: body.id_ubicacion,
+          cantidad: body.cantidad,
+          categoria_consumo: categoriaGlobal
+        }];
       }
-      if (!Number.isInteger(idUbicacion) || idUbicacion <= 0) {
-        return res.status(422).json({ success: false, code: 'ID_UBICACION_OBLIGATORIO', error: 'Debe seleccionar un casillero/ubicación válido.' });
+
+      if (!rawLineas.length) {
+        return res.status(422).json({ success: false, code: 'LINEAS_OBLIGATORIAS', error: 'Debe agregar al menos un producto/SKU para rebajar.' });
       }
-      if (!Number.isFinite(cantidad) || cantidad <= 0) {
-        return res.status(422).json({ success: false, code: 'CANTIDAD_INVALIDA', error: 'La cantidad a rebajar debe ser mayor a 0.' });
+      if (rawLineas.length > 50) {
+        return res.status(422).json({ success: false, code: 'MAX_LINEAS_EXCEDIDO', error: 'Máximo 50 ítems por operación de Rebaja sin OT.' });
       }
-      if (!CATEGORIAS_CONSUMO_VALIDAS.has(categoriaConsumo)) {
-        return res.status(422).json({ success: false, code: 'CATEGORIA_CONSUMO_INVALIDA', error: 'Categoría de consumo inválida (use INSUMO_LIMPIEZA o EPP_TRANSITORIO).' });
+
+      const lineasNormalizadas = [];
+      const paresVistos = new Set();
+      for (let idx = 0; idx < rawLineas.length; idx++) {
+        const lin = rawLineas[idx] || {};
+        const idProducto = parseInt(lin.id_producto, 10);
+        const idUbicacion = parseInt(lin.id_ubicacion, 10);
+        const cantidad = Number(lin.cantidad);
+        const catLinea = String(lin.categoria_consumo || categoriaGlobal || '').trim().toUpperCase();
+
+        if (!Number.isInteger(idProducto) || idProducto <= 0) {
+          return res.status(422).json({ success: false, code: 'ID_PRODUCTO_OBLIGATORIO', error: `Línea #${idx + 1}: debe seleccionar un producto válido.` });
+        }
+        if (!Number.isInteger(idUbicacion) || idUbicacion <= 0) {
+          return res.status(422).json({ success: false, code: 'ID_UBICACION_OBLIGATORIO', error: `Línea #${idx + 1}: debe seleccionar un casillero/ubicación válido.` });
+        }
+        if (!Number.isFinite(cantidad) || cantidad <= 0) {
+          return res.status(422).json({ success: false, code: 'CANTIDAD_INVALIDA', error: `Línea #${idx + 1}: la cantidad a rebajar debe ser mayor a 0.` });
+        }
+        if (!CATEGORIAS_CONSUMO_VALIDAS.has(catLinea)) {
+          return res.status(422).json({ success: false, code: 'CATEGORIA_CONSUMO_INVALIDA', error: `Línea #${idx + 1}: categoría inválida (use INSUMO_LIMPIEZA o EPP_TRANSITORIO).` });
+        }
+        const pairKey = `${idProducto}:${idUbicacion}`;
+        if (paresVistos.has(pairKey)) {
+          return res.status(422).json({ success: false, code: 'LINEAS_DUPLICADAS_EN_LOTE', error: 'No puede repetir el mismo producto y casillero dentro del mismo lote; ajuste la cantidad en la línea existente.' });
+        }
+        paresVistos.add(pairKey);
+        lineasNormalizadas.push({
+          id_producto: idProducto,
+          id_ubicacion: idUbicacion,
+          cantidad,
+          categoria_consumo: catLinea
+        });
       }
+
       if (receptorAreaPersona.length < 2 || receptorAreaPersona.length > 150) {
         return res.status(422).json({ success: false, code: 'RECEPTOR_OBLIGATORIO', error: 'Debe indicar quién retira o el área destino (2 a 150 caracteres).' });
       }
@@ -374,10 +413,8 @@ class InventarioController {
 
       const empresaId = this._getEmpresaId(req);
       const result = await inventarioModel.crearRebajaSinOt(empresaId, userJwt.id_user, userJwt.nombre_usuario, {
-        id_producto: idProducto,
-        id_ubicacion: idUbicacion,
-        cantidad,
-        categoria_consumo: categoriaConsumo,
+        lineas: lineasNormalizadas,
+        categoria_consumo: categoriaGlobal || lineasNormalizadas[0].categoria_consumo,
         receptor_area_persona: receptorAreaPersona,
         autorizado_por_nombre: autorizadoPorNombre,
         autorizado_por_correo: autorizadoPorCorreo || null,
@@ -386,10 +423,13 @@ class InventarioController {
         id_doc_autorizacion: idDocAutorizacion
       });
 
+      const nLineas = Number(result.total_lineas || 1);
       return res.status(201).json({
         success: true,
         data: result,
-        message: `Rebaja autónoma ${result.documento_folio} registrada exitosamente.`
+        message: nLineas > 1
+          ? `Rebaja autónoma ${result.documento_folio} (${nLineas} ítems) registrada exitosamente.`
+          : `Rebaja autónoma ${result.documento_folio} registrada exitosamente.`
       });
     } catch (err) {
       console.error('Error en InventarioController.crearRebajaSinOt:', err);

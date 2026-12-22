@@ -95,8 +95,8 @@ Módulo dedicado en Bodega para rebajar stock libre sin requerir una Orden de Tr
 1. **Eslabón 1 — Captura en UI (`DespachoConsumoView.vue`, `/inventario/despacho`):**
    - Tercera pestaña dedicada **`Rebaja sin OT`** (junto a `Salida a OT` y `Devolución a Bodega`, sin tocar ni mezclar la lógica de imputación a OT).
    - **RBAC:** Acceso exclusivo para roles **`GSP_BODEGA`** y **`ADMIN` / `ADMINISTRADOR`**.
-   - **Campos del formulario / modal:**
-     - Existencia (`id_producto` × `id_ubicacion` con stock `LIBRE > 0`) y `cantidad` (> 0 y ≤ disponible).
+   - **Campos del formulario / modal (soporte Batch Multi-SKU):**
+     - **Lista/Tabla de Ítems a Rebajar (`1..50` líneas por envío):** buscador reactivo por SKU/nombre + casillero (`id_ubicacion` con stock `LIBRE > 0`) + `cantidad` (> 0 y ≤ disponible) con botón `+ Agregar a la Lista`, tabla editable inline de ítems agregados, subtotal PMP por línea y totalizador del retiro (evitando pares duplicados `id_producto × id_ubicacion` en el mismo lote).
      - `categoria_consumo`: `INSUMO_LIMPIEZA` (*Insumo General / Limpieza*) | `EPP_TRANSITORIO` (*EPP — Transitorio previo a Prevencionista*).
      - `receptor_area_persona` *(obligatorio)*: persona que retira o área destino.
      - `autorizado_por_nombre` *(obligatorio)* y `autorizado_por_correo` *(opcional/recomendado)* + `fecha_autorizacion` *(default fecha actual)*.
@@ -105,7 +105,7 @@ Módulo dedicado en Bodega para rebajar stock libre sin requerir una Orden de Tr
 
 2. **Eslabón 2 — Contrato API (`/api/inventario/rebajas-sin-ot`):**
    - `GET /api/inventario/rebajas-sin-ot` — Lista el historial de rebajas sin OT filtrable por texto/categoría/fechas, exponiendo `id_doc_autorizacion` y `/api/archivo/ver/:id_doc_autorizacion`.
-   - `POST /api/inventario/rebajas-sin-ot` — Registra atómicamente la rebaja (`tipo_movimiento = 'SALIDA_AUTONOMA'`, `documento_tipo = 'REBAJA_SIN_OT'`, folio `RSO-YYMM-XXXX`) validando RBAC (`GSP_BODEGA` / `ADMIN`), stock `LIBRE` con `FOR UPDATE OF s`, rechazo `HTTP 422` ante Base64 o datos obligatorios faltantes.
+   - `POST /api/inventario/rebajas-sin-ot` — Registra atómicamente en una sola transacción (`BEGIN ... COMMIT`) el lote `lineas: [{ id_producto, id_ubicacion, cantidad, categoria_consumo? }]` (con retrocompatibilidad para payload unitario `{ id_producto, id_ubicacion, cantidad }`), generando un único folio correlativo `RSO-YYMM-XXXX` compartido por todas las líneas del retiro (`tipo_movimiento = 'SALIDA_AUTONOMA'`, `documento_tipo = 'REBAJA_SIN_OT'`), validando RBAC (`GSP_BODEGA` / `ADMIN` / `ADMINISTRADOR`), stock `LIBRE` con `FOR UPDATE OF s` ordenado determinísticamente por `(id_producto, id_ubicacion)` y rechazo `HTTP 422` ante Base64, líneas duplicadas o datos obligatorios faltantes.
 
 3. **Eslabón 3 — Persistencia Relacional PostgreSQL (`tinv_movimiento`):**
    - Columnas agregadas en `tinv_movimiento`:
@@ -123,3 +123,70 @@ Módulo dedicado en Bodega para rebajar stock libre sin requerir una Orden de Tr
 
 5. **Eslabón 5 — Respaldo Documental (`LG-Storage`):**
    - Descarga/visualización directa del correo o captura de autorización en 1 clic mediante `/api/archivo/ver/:id_doc_autorizacion` (`tfmg_file`).
+
+---
+
+### 5.1. Ampliación Batch Multi-SKU (`REQ-1272` — Retiro Conjunto en `Rebaja sin OT`)
+
+Para agilizar retiros semanales o conjuntos de múltiples insumos/EPPs sin romper la atomicidad del Kardex ni la lógica de `Salida a OT`:
+
+1. **Aislamiento de Dominio:**
+   - Aplica exclusivamente a la 3ª pestaña **`Rebaja sin OT`** de `DespachoConsumoView.vue` (`/inventario/despacho`) y al endpoint `/api/inventario/rebajas-sin-ot`. No altera `Salida a OT` (`tmnt_ot*`), `Devolución a Bodega` ni `BAJA_INVENTARIO`.
+
+2. **Flujo UI del Carrito Multi-SKU (`DespachoConsumoView.vue`):**
+   - **Selección y Agregado:** El usuario busca por SKU/nombre entre productos con `stock_disponible ?? stock_fisico > 0`, selecciona un casillero con `disponible = cantidad_fisica - cantidad_reservada > 0`, ingresa `cantidad` (`> 0` y `<= disponible`) y presiona **`+ Agregar a la Lista`**.
+   - **Acumulación sin Duplicados:** Si el mismo par `(id_producto, id_ubicacion)` ya está en el carrito, suma la cantidad validando que el acumulado no supere `disponible` (en caso contrario muestra toast de error y bloquea el agregado).
+   - **Tabla Editable del Lote (`Ítems en esta Rebaja (N)`):** Muestra `SKU / Producto`, `Casillero`, `Disponible`, `Cantidad` editable inline (`> 0` y `<= disponible`), `Subtotal PMP` y acción `Quitar ✕`, más totalizador **`Total Lote PMP`**.
+   - **Cabecera Compartida y Envío:** `categoria_consumo` (`INSUMO_LIMPIEZA` | `EPP_TRANSITORIO`), `receptor_area_persona` *, `autorizado_por_nombre` *, `autorizado_por_correo` *(opcional)*, `fecha_autorizacion` * *(default hoy)*, respaldo opcional `LG-Storage` (`id_doc_autorizacion`) y `observaciones` *. El botón **`Confirmar Rebaja sin OT (N ítem/s)`** envía un único `POST /api/inventario/rebajas-sin-ot`.
+
+3. **Contrato API de Entrada (`POST /api/inventario/rebajas-sin-ot`):**
+   - **Payload Batch Canónico (`1..50` ítems):**
+     ```json
+     {
+       "lineas": [
+         { "id_producto": 101, "id_ubicacion": 3, "cantidad": 2, "categoria_consumo": "INSUMO_LIMPIEZA" },
+         { "id_producto": 205, "id_ubicacion": 4, "cantidad": 5, "categoria_consumo": "INSUMO_LIMPIEZA" }
+       ],
+       "categoria_consumo": "INSUMO_LIMPIEZA",
+       "receptor_area_persona": "Juan Pérez / Taller Central",
+       "autorizado_por_nombre": "Alfonso Porperrello",
+       "autorizado_por_correo": "aporperello@arriendosanpablo.cl",
+       "fecha_autorizacion": "2026-12-22",
+       "id_doc_autorizacion": 3668,
+       "observaciones": "Entrega semanal de insumos de aseo y guantes"
+     }
+     ```
+   - **Retrocompatibilidad Unitaria:** Si `body.lineas` no viene informado pero llegan `id_producto`, `id_ubicacion` y `cantidad` en raíz, el controlador normaliza automáticamente a un arreglo `lineas` de 1 elemento.
+
+4. **Catálogo Cerrado de Rechazos `HTTP 422` (y Auth `401`/`403`):**
+   - `401` (`TOKEN_FALTANTE` / `TOKEN_NO_DESCIFRABLE` / `TOKEN_EXPIRADO` / `TOKEN_FIRMA_INVALIDA` / `USUARIO_INACTIVO` / `USUARIO_NO_EXISTE`) vía `verifyToken` + `verificarUsuarioJwtRequest`.
+   - `403 ROL_NO_AUTORIZADO` si el usuario en `tsec_user_roles` no posee al menos uno de `GSP_BODEGA`, `ADMIN` o `ADMINISTRADOR`.
+   - `422 BASE64_PROHIBIDO_LG_STORAGE` si cualquier campo contiene `data:<mime>;base64,`.
+   - `422 LINEAS_OBLIGATORIAS` (0 ítems) / `422 MAX_LINEAS_EXCEDIDO` (> 50 ítems).
+   - `422 ID_PRODUCTO_OBLIGATORIO` / `422 ID_UBICACION_OBLIGATORIO` / `422 CANTIDAD_INVALIDA` / `422 CATEGORIA_CONSUMO_INVALIDA`.
+   - `422 LINEAS_DUPLICADAS_EN_LOTE` si se repite el mismo par `(id_producto, id_ubicacion)` dentro de `lineas[]`.
+   - `422 RECEPTOR_OBLIGATORIO` / `422 AUTORIZADO_POR_OBLIGATORIO` / `422 CORREO_AUTORIZADOR_INVALIDO` / `422 FECHA_AUTORIZACION_INVALIDA` / `422 OBSERVACIONES_OBLIGATORIO` / `422 ID_DOC_AUTORIZACION_INVALIDO`.
+   - `422 DOC_AUTORIZACION_NO_EXISTE` (FK `tfmg_file` inexistente) / `422 PRODUCTO_NO_ENCONTRADO` / `422 STOCK_INSUFICIENTE`.
+
+5. **Atomicidad Transaccional y Contrato de Salida (`HTTP 201`):**
+   - Toda la operación corre en una sola transacción `BEGIN ... COMMIT`.
+   - Las líneas se ordenan determinísticamente por `(id_producto ASC, id_ubicacion ASC)` antes de bloquear `tinv_stock` (`estado_stock = 'LIBRE' FOR UPDATE OF s`) para prevenir deadlocks.
+   - Se valida el stock de **todas** las líneas antes de ejecutar cualquier `UPDATE`/`INSERT`; si falla una línea, `ROLLBACK` total sin rebajas parciales.
+   - Se consume **una sola vez** `nextval('seq_tinv_rebaja_sin_ot_folio')` generando un folio único `RSO-YYMM-XXXX` compartido por todos los asientos `SALIDA_AUTONOMA` / `REBAJA_SIN_OT` del lote en `tinv_movimiento` (sin requerir nueva DDL).
+   - **Respuesta `HTTP 201`:**
+     ```json
+     {
+       "success": true,
+       "data": {
+         "documento_folio": "RSO-2612-0002",
+         "total_lineas": 2,
+         "valor_total_lote": 18500,
+         "items": [ { "id": 34, "sku": "...", "cantidad_rebajada": 2, "valor_total": 6500, "...": "..." } ]
+       },
+       "message": "Rebaja autónoma RSO-2612-0002 (2 ítems) registrada exitosamente."
+     }
+     ```
+     *(Incluye además los campos del primer ítem en la raíz de `data` para retrocompatibilidad).*
+
+6. **Bitácora, Kardex (`ProductosView.vue`) y Reverso:**
+   - En `GET /api/inventario/rebajas-sin-ot` y `GET /api/inventario/kardex`, cada ítem del lote queda individualizado por producto/casillero compartiendo el `documento_folio` `RSO-YYMM-XXXX`, con sus metadatos de receptor, autorizador y enlace `/api/archivo/ver/:id_doc_autorizacion`, siendo reversible individualmente mediante `reversarMovimiento`.

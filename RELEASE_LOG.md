@@ -2,6 +2,14 @@
 
 Este archivo contiene el historial detallado de versiones y mejoras liberadas en los ambientes del Ecosistema GSP (Web, PWA y Backend).
 
+## [Portal Web GSP y Backend API] - Versión 2.0.63 (DEV & PROD) - Rebaja Autónoma sin OT Batch Multi-SKU (`REQ-1272` / `SPEC-017 §5`)
+- **Ambiente:** `dev` y `prod`
+- **Fecha:** 2026-12-22
+- **Requerimiento Backlog:** `REQ-1272` — Ampliación del módulo `Rebaja sin OT` para permitir seleccionar e ingresar múltiples SKUs con sus cantidades en una lista/carrito dentro de la misma operación, generando un único folio correlativo `RSO-YYMM-XXXX` en transacción atómica:
+  - **[Spec Maestra (`.agents/specs/17_wms_inventario_spec.md` §5)]**: Contrato batch `lineas[]` (`1..50` ítems) con retrocompatibilidad unitaria.
+  - **[Backend (`inventarioController.js`, `inventarioModel.js`)]**: Validación de pares únicos `(id_producto, id_ubicacion)` en lote, bloqueo pesimista ordenado `FOR UPDATE OF s` sobre `tinv_stock` y registro atómico multi-asiento en `tinv_movimiento` bajo un único folio `RSO-YYMM-XXXX`.
+  - **[Frontend (`DespachoConsumoView.vue`)]**: Carrito multi-SKU con `+ Agregar a la Lista`, tabla editable inline de cantidades, totalizador PMP del lote y envío batch en `Modal Rebaja Autónoma sin OT`.
+
 ## [Portal Web GSP y Backend API] - Versión 2.0.62 (DEV & PROD) - Relevo de Máquina + Operador en Terreno, Matriz PMO y Tarifa Diferenciada RRHH (`REQ-1271` / `SPEC-022 §14`, `SPEC-088`, `SPEC-105`)
 - **Ambiente:** `dev` y `prod`
 - **Fecha:** 2026-12-21

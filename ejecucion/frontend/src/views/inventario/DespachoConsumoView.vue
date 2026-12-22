@@ -1119,30 +1119,96 @@
             </select>
           </div>
 
-          <div class="grid grid-cols-2 gap-3">
-            <div>
-              <label class="text-[11px] font-bold text-slate-300 uppercase font-mono block mb-1">Cantidad a Rebajar *</label>
-              <input
-                v-model.number="rebajaForm.cantidad"
-                type="number"
-                :step="esUnidadDiscreta(productoRebajaSeleccionado.uom) ? '1' : '0.1'"
-                :min="esUnidadDiscreta(productoRebajaSeleccionado.uom) ? '1' : '0.1'"
-                :max="maxRebajaDisponible"
-                class="w-full bg-slate-900 border border-slate-800 rounded-xl p-2.5 text-center text-sm font-black text-white focus:outline-none focus:border-emerald-500 font-mono"
-              />
-              <span class="text-[10px] text-slate-400 mt-0.5 block">
-                Máximo disponible: {{ maxRebajaDisponible }} {{ productoRebajaSeleccionado.uom || 'UN' }}
-              </span>
-            </div>
-            <div>
-              <label class="text-[11px] font-bold text-slate-300 uppercase font-mono block mb-1">Valorización PMP</label>
-              <div class="w-full bg-slate-900 border border-slate-800 rounded-xl p-2.5 text-center text-sm font-black text-emerald-400 font-mono">
-                {{ formatCurrency((Number(rebajaForm.cantidad) || 0) * (Number(productoRebajaSeleccionado.pmp) || 0)) }}
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-3 items-end">
+              <div>
+                <label class="text-[11px] font-bold text-slate-300 uppercase font-mono block mb-1">Cantidad a Agregar *</label>
+                <input
+                  v-model.number="rebajaForm.cantidad"
+                  type="number"
+                  :step="esUnidadDiscreta(productoRebajaSeleccionado.uom) ? '1' : '0.1'"
+                  :min="esUnidadDiscreta(productoRebajaSeleccionado.uom) ? '1' : '0.1'"
+                  :max="maxRebajaDisponible"
+                  class="w-full bg-slate-900 border border-slate-800 rounded-xl p-2.5 text-center text-sm font-black text-white focus:outline-none focus:border-emerald-500 font-mono"
+                />
+                <span class="text-[10px] text-slate-400 mt-0.5 block">
+                  Máximo disponible: {{ maxRebajaDisponible }} {{ productoRebajaSeleccionado.uom || 'UN' }}
+                </span>
               </div>
-              <span class="text-[10px] text-slate-400 mt-0.5 block">Costo unitario PMP: {{ formatCurrency(productoRebajaSeleccionado.pmp) }}</span>
+              <div>
+                <label class="text-[11px] font-bold text-slate-300 uppercase font-mono block mb-1">Subtotal Ítem PMP</label>
+                <div class="w-full bg-slate-900 border border-slate-800 rounded-xl p-2.5 text-center text-sm font-black text-emerald-400 font-mono">
+                  {{ formatCurrency((Number(rebajaForm.cantidad) || 0) * (Number(productoRebajaSeleccionado.pmp) || 0)) }}
+                </div>
+                <span class="text-[10px] text-slate-400 mt-0.5 block">PMP unitario: {{ formatCurrency(productoRebajaSeleccionado.pmp) }}</span>
+              </div>
+              <div>
+                <button
+                  type="button"
+                  @click="agregarItemRebaja"
+                  :disabled="!puedeAgregarItemRebaja"
+                  class="w-full bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 disabled:cursor-not-allowed text-slate-950 font-black px-4 py-2.5 rounded-xl text-xs uppercase tracking-wider flex items-center justify-center gap-1.5 transition-all"
+                >
+                  <Plus class="w-4 h-4" />
+                  <span>Agregar a la Lista</span>
+                </button>
+              </div>
             </div>
           </div>
-        </div>
+
+          <!-- Lista / Carrito Multi-SKU -->
+          <div class="rounded-2xl border border-slate-800 bg-slate-950/60 overflow-hidden">
+            <div class="px-3.5 py-2.5 border-b border-slate-800 flex items-center justify-between bg-slate-950">
+              <span class="text-[11px] font-bold text-white uppercase font-mono">
+                Ítems en esta Rebaja ({{ rebajaItems.length }})
+              </span>
+              <span class="text-xs font-mono font-black text-emerald-400">
+                Total Lote PMP: {{ formatCurrency(totalPmpLoteRebaja) }}
+              </span>
+            </div>
+            <div v-if="rebajaItems.length > 0" class="overflow-x-auto max-h-48">
+              <table class="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr class="text-[10px] text-slate-400 uppercase font-mono border-b border-slate-800">
+                    <th class="p-2.5">SKU / Producto</th>
+                    <th class="p-2.5">Casillero</th>
+                    <th class="p-2.5 text-center">Disp.</th>
+                    <th class="p-2.5 text-center">Cantidad</th>
+                    <th class="p-2.5 text-right">Subtotal PMP</th>
+                    <th class="p-2.5 text-center">Quitar</th>
+                  </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-800/60 font-mono">
+                  <tr v-for="(item, idx) in rebajaItems" :key="`${item.id_producto}-${item.id_ubicacion}`" class="hover:bg-slate-900/60">
+                    <td class="p-2.5 font-sans">
+                      <div class="font-bold text-white text-[11px]">{{ item.nombre }}</div>
+                      <div class="text-[10px] text-emerald-400 font-mono">{{ item.sku }}</div>
+                    </td>
+                    <td class="p-2.5 text-amber-300 font-bold text-[11px] whitespace-nowrap">📍 {{ item.codigo_ubicacion }}</td>
+                    <td class="p-2.5 text-center text-slate-400 text-[11px] whitespace-nowrap">{{ formatCantidad(item.disponible, item.uom) }}</td>
+                    <td class="p-2.5 text-center">
+                      <input
+                        v-model.number="item.cantidad"
+                        type="number"
+                        :step="esUnidadDiscreta(item.uom) ? '1' : '0.1'"
+                        :min="esUnidadDiscreta(item.uom) ? '1' : '0.1'"
+                        :max="item.disponible"
+                        class="w-20 bg-slate-900 border border-slate-700 rounded-lg p-1 text-center text-xs font-black text-white focus:border-emerald-500 outline-none"
+                      />
+                    </td>
+                    <td class="p-2.5 text-right text-emerald-400 font-bold whitespace-nowrap">
+                      {{ formatCurrency((Number(item.cantidad) || 0) * (Number(item.pmp) || 0)) }}
+                    </td>
+                    <td class="p-2.5 text-center">
+                      <button type="button" @click="quitarItemRebaja(idx)" class="text-rose-400 hover:text-rose-300 font-bold px-2 py-1">✕</button>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <div v-else class="p-4 text-center text-xs text-slate-400">
+              Busque un producto arriba, seleccione el casillero y presione <strong>"Agregar a la Lista"</strong> para incluir uno o más SKUs en este retiro.
+            </div>
+          </div>
 
         <!-- Categoría y Receptor -->
         <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -1268,7 +1334,7 @@
             class="bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 disabled:cursor-not-allowed text-slate-950 font-black px-5 py-2.5 rounded-xl text-xs uppercase tracking-wider shadow-lg shadow-emerald-500/20 flex items-center gap-2 transition-all"
           >
             <FileCheck2 class="w-4 h-4" />
-            <span>{{ guardandoRebaja ? 'Registrando...' : 'Confirmar Rebaja sin OT' }}</span>
+            <span>{{ guardandoRebaja ? 'Registrando...' : `Confirmar Rebaja sin OT (${rebajaItems.length} ítem${rebajaItems.length === 1 ? '' : 's'})` }}</span>
           </button>
         </div>
       </div>
@@ -1361,6 +1427,7 @@ const productoRebajaSeleccionado = ref(null)
 const ubicacionesRebaja = ref([])
 const guardandoRebaja = ref(false)
 const subiendoRespaldo = ref(false)
+const rebajaItems = ref([])
 const rebajaForm = ref({
   id_producto: '',
   id_ubicacion: '',
@@ -1623,14 +1690,27 @@ const maxRebajaDisponible = computed(() => {
   return Number(ub?.cantidad_disponible || 0)
 })
 
-const formularioRebajaValido = computed(() => {
-  const correo = String(rebajaForm.value.autorizado_por_correo || '').trim()
-  const correoValido = !correo || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(correo)
+const puedeAgregarItemRebaja = computed(() => {
   return Boolean(
     productoRebajaSeleccionado.value &&
     rebajaForm.value.id_ubicacion &&
     Number(rebajaForm.value.cantidad) > 0 &&
-    Number(rebajaForm.value.cantidad) <= maxRebajaDisponible.value &&
+    Number(rebajaForm.value.cantidad) <= maxRebajaDisponible.value
+  )
+})
+
+const totalPmpLoteRebaja = computed(() => {
+  return rebajaItems.value.reduce((acc, item) => acc + (Number(item.cantidad) || 0) * (Number(item.pmp) || 0), 0)
+})
+
+const formularioRebajaValido = computed(() => {
+  const correo = String(rebajaForm.value.autorizado_por_correo || '').trim()
+  const correoValido = !correo || /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(correo)
+  const itemsValidos = rebajaItems.value.length > 0 && rebajaItems.value.every(
+    it => Number(it.cantidad) > 0 && Number(it.cantidad) <= Number(it.disponible || 0)
+  )
+  return Boolean(
+    itemsValidos &&
     ['INSUMO_LIMPIEZA', 'EPP_TRANSITORIO'].includes(rebajaForm.value.categoria_consumo) &&
     String(rebajaForm.value.receptor_area_persona || '').trim().length >= 2 &&
     String(rebajaForm.value.autorizado_por_nombre || '').trim().length >= 2 &&
@@ -1910,6 +1990,7 @@ const abrirModalRebajaSinOt = () => {
   searchProdRebaja.value = ''
   productoRebajaSeleccionado.value = null
   ubicacionesRebaja.value = []
+  rebajaItems.value = []
   rebajaForm.value = {
     id_producto: '',
     id_ubicacion: '',
@@ -2023,14 +2104,60 @@ const limpiarRespaldoRebaja = () => {
   rebajaForm.value.respaldo_nombre = ''
 }
 
+const agregarItemRebaja = () => {
+  if (!puedeAgregarItemRebaja.value) return
+  const prod = productoRebajaSeleccionado.value
+  const ub = ubicacionesRebaja.value.find(u => Number(u.id_ubicacion) === Number(rebajaForm.value.id_ubicacion))
+  if (!prod || !ub) return
+
+  const cant = Number(rebajaForm.value.cantidad)
+  const existente = rebajaItems.value.find(
+    it => Number(it.id_producto) === Number(prod.id) && Number(it.id_ubicacion) === Number(ub.id_ubicacion)
+  )
+  if (existente) {
+    const nuevaCant = existente.cantidad + cant
+    if (nuevaCant > existente.disponible) {
+      mostrarToast(`Cantidad acumulada (${nuevaCant}) supera el disponible en ${ub.codigo_ubicacion} (${existente.disponible}).`, 'error')
+      return
+    }
+    existente.cantidad = nuevaCant
+  } else {
+    rebajaItems.value.push({
+      id_producto: Number(prod.id),
+      sku: prod.sku || 'S/SKU',
+      nombre: prod.nombre,
+      uom: prod.uom || 'UN',
+      pmp: Number(prod.pmp || 0),
+      id_ubicacion: Number(ub.id_ubicacion),
+      codigo_ubicacion: ub.codigo_ubicacion,
+      disponible: Number(ub.cantidad_disponible || 0),
+      cantidad: cant
+    })
+  }
+
+  productoRebajaSeleccionado.value = null
+  searchProdRebaja.value = ''
+  ubicacionesRebaja.value = []
+  rebajaForm.value.id_producto = ''
+  rebajaForm.value.id_ubicacion = ''
+  rebajaForm.value.cantidad = 1
+}
+
+const quitarItemRebaja = (idx) => {
+  rebajaItems.value.splice(idx, 1)
+}
+
 const ejecutarRebajaSinOt = async () => {
   if (!formularioRebajaValido.value) return
   guardandoRebaja.value = true
   try {
     const payload = {
-      id_producto: rebajaForm.value.id_producto,
-      id_ubicacion: rebajaForm.value.id_ubicacion,
-      cantidad: rebajaForm.value.cantidad,
+      lineas: rebajaItems.value.map(it => ({
+        id_producto: it.id_producto,
+        id_ubicacion: it.id_ubicacion,
+        cantidad: Number(it.cantidad),
+        categoria_consumo: rebajaForm.value.categoria_consumo
+      })),
       categoria_consumo: rebajaForm.value.categoria_consumo,
       receptor_area_persona: rebajaForm.value.receptor_area_persona.trim(),
       autorizado_por_nombre: rebajaForm.value.autorizado_por_nombre.trim(),
@@ -2042,7 +2169,8 @@ const ejecutarRebajaSinOt = async () => {
 
     const { data } = await apiAxios.post('/inventario/rebajas-sin-ot', payload)
     const folio = data?.data?.documento_folio || 'RSO'
-    mostrarToast(`Rebaja sin OT ${folio} registrada exitosamente.`)
+    const nLineas = data?.data?.total_lineas || rebajaItems.value.length
+    mostrarToast(`Rebaja sin OT ${folio} (${nLineas} ítem${nLineas === 1 ? '' : 's'}) registrada exitosamente.`)
     showRebajaModal.value = false
     await cargarDatos()
   } catch (err) {
