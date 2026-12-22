@@ -275,6 +275,43 @@ function formatTime(dateStr, def = '08:00') {
   }
 }
 
+function formatearRutChileno(raw) {
+  const clean = String(raw || '').replace(/[^0-9kK]/g, '').toUpperCase();
+  if (clean.length < 2) return raw || '52.004.162-1';
+  const body = clean.slice(0, -1);
+  const dv = clean.slice(-1);
+  return body.replace(/\B(?=(\d{3})+(?!\d))/g, '.') + '-' + dv;
+}
+
+async function resolverEmpresaEmisoraReport(params, reportResuelto, dbConn) {
+  const proy = params?.proyecto || {};
+  let idEmpresa = Number(proy.id_empresa || reportResuelto?.id_empresa || 0) || null;
+  const idProy = Number(reportResuelto?.id_proyecto || proy.id_proyecto || 0) || null;
+  if (!idEmpresa && idProy && dbConn) {
+    try {
+      const pRes = await dbConn.query('SELECT id_empresa FROM tpry_proyecto WHERE id_proyecto = $1', [idProy]);
+      idEmpresa = Number(pRes.rows[0]?.id_empresa || 0) || null;
+    } catch (_) {}
+  }
+  if (!idEmpresa) idEmpresa = 9;
+  let empRow = null;
+  if (dbConn) {
+    try {
+      const eRes = await dbConn.query(
+        'SELECT id_empresa, name_empresa, razon_social, rut_empresa, giro, direccion, direccion_facturacion, logo_empresa FROM tpar_empresas WHERE id_empresa = $1',
+        [idEmpresa]
+      );
+      empRow = eRes.rows[0] || null;
+    } catch (_) {}
+  }
+  const razon = empRow?.razon_social || proy.empresa_razon_social || empRow?.name_empresa || 'LUIS OMAR GHISELLINI JARA ARRENDAMIENTO DE MAQUINARIAS Y VEHICULOS MOTORIZADOS EN GENERAL E.I.R.L.';
+  const rut = formatearRutChileno(empRow?.rut_empresa || proy.empresa_rut || '52004162-1');
+  const direccion = empRow?.direccion || empRow?.direccion_facturacion || proy.empresa_direccion || 'BOTROLHUE KM 9.5 HIJUELA 24 CAMINO LABRANZA';
+  const giro = empRow?.giro || proy.empresa_giro || 'ARRIENDO DE MAQUINARIAS';
+  const logoFile = empRow?.logo_empresa || proy.empresa_logo || 'logo-sanpablo.png';
+  return { id_empresa: idEmpresa, razon_social: razon, rut, direccion, giro, logo_file: logoFile };
+}
+
 function formatDateTimeCL(dateStr) {
   if (!dateStr) return 'N/A';
   try {
@@ -499,12 +536,23 @@ function buildReportDiarioHtml(data) {
   const obsClienteRaw = report.observaciones_cliente || report.obs_cliente || report.ajustes_analista?.observaciones_cliente || report.ajustes_analista?.valores_ajustados?.observaciones_cliente || '';
   const obsCliente = typeof obsClienteRaw === 'string' ? obsClienteRaw.trim() : '';
 
-  // Buscar logo de GSP
+  const empInfo = data.empresaInfo || {};
+  const empRazonSocial = empInfo.razon_social || proyecto?.empresa_razon_social || 'LUIS OMAR GHISELLINI JARA ARRENDAMIENTO DE MAQUINARIAS Y VEHICULOS MOTORIZADOS EN GENERAL E.I.R.L.';
+  const empRut = empInfo.rut || proyecto?.empresa_rut || '52.004.162-1';
+  const empDireccion = empInfo.direccion || proyecto?.empresa_direccion || 'BOTROLHUE KM 9.5 HIJUELA 24 CAMINO LABRANZA';
+  const empGiro = empInfo.giro || proyecto?.empresa_giro || 'ARRIENDO DE MAQUINARIAS';
+  const empLogoFile = empInfo.logo_file || proyecto?.empresa_logo || 'logo-sanpablo.png';
+
+  // Buscar logo corporativo dinámico según empresa emisora
   let logoBase64 = '';
   try {
     const candidatePaths = [
+      path.join(__dirname, '../../public', empLogoFile),
+      path.join('/var/www/html/lg-gsp-prod', empLogoFile),
+      path.join('/var/www/html/lg-gsp-dev', empLogoFile),
+      path.join(__dirname, '../../../frontend/public', empLogoFile),
+      path.join(__dirname, '../../public/logo-sanpablo.png'),
       path.join(__dirname, '../../../frontend/public/logo-sanpablo.png'),
-      path.join(__dirname, '../../../frontend/public/logo_gsp.png'),
       path.join(process.cwd(), '../frontend/public/logo-sanpablo.png')
     ];
     for (const p of candidatePaths) {
@@ -821,13 +869,13 @@ function buildReportDiarioHtml(data) {
     <table class="header-table">
       <tr>
         <td class="logo-col">
-          ${logoBase64 ? `<img src="${logoBase64}" class="logo-img" alt="Grúas San Pablo" />` : '<div style="font-weight:900; font-size:18px; color:#d97706;">GRÚAS SAN PABLO</div>'}
+          ${logoBase64 ? `<img src="${logoBase64}" class="logo-img" alt="${empRazonSocial}" />` : `<div style="font-weight:900; font-size:14px; color:#d97706;">${empRazonSocial}</div>`}
         </td>
         <td class="company-col">
-          <div class="company-name">Arriendo de Grúas San Pablo SpA</div>
-          <div class="company-sub">RUT: 76.209.534-3 • Panamericana Norte #1020, Temuco</div>
-          <div class="company-sub">Servicios de Izaje Industrial, Grúas Telescópicas & Transportes Especiales</div>
-          <div class="company-sub">Fono: +56 9 8414 1422 • contacto@arriendosanpablo.cl • www.arriendosanpablo.cl</div>
+          <div class="company-name">${empRazonSocial}</div>
+          <div class="company-sub">RUT: ${empRut} • ${empDireccion}</div>
+          <div class="company-sub">Giro: ${empGiro}</div>
+          <div class="company-sub">Temuco, Chile • Fono: +56 9 9443 7725</div>
         </td>
         <td class="folio-col">
           <div class="badge-doc">Report Diario Digital</div>
@@ -964,7 +1012,7 @@ function buildReportDiarioHtml(data) {
 
     <!-- 8. PIE DE PÁGINA Y TRAZABILIDAD -->
     <div class="footer-legal">
-      Este documento es una copia oficial generada y archivada en el Dossier Operacional del Proyecto ${codiOT} en la plataforma LeanGlobal / Grúas San Pablo S.A.<br>
+      Este documento es una copia oficial generada y archivada en el Dossier Operacional del Proyecto ${codiOT} en la plataforma LeanGlobal / ${empRazonSocial}.<br>
       Verificación de validez y descarga oficial en: <strong>${validacionUrl || ((process.env.APP_ENV === 'prod') ? 'https://servidor.leanglobal.cl/lg-gsp-prod/validador-doc' : 'https://servidor.leanglobal.cl/lg-gsp-dev/validador-doc')}</strong>
     </div>
 
@@ -1134,7 +1182,8 @@ async function generarPdfReportDiario(params = {}) {
       equiposRelacionales = [];
     }
   }
-  const dataConFirma = { ...params, report: reportResuelto, reporte: reportResuelto, equiposRelacionales: equiposRelacionales || [], excluirAnexos };
+  const empresaInfo = await resolverEmpresaEmisoraReport(params, reportResuelto, dbConn);
+  const dataConFirma = { ...params, report: reportResuelto, reporte: reportResuelto, empresaInfo, equiposRelacionales: equiposRelacionales || [], excluirAnexos };
   const { anexosImagenes, anexosPdfs } = excluirAnexos
     ? { anexosImagenes: [], anexosPdfs: [] }
     : await resolverAnexosDelReporte(dataConFirma);
