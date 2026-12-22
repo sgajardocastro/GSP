@@ -319,7 +319,7 @@ function buildReportDiarioHtml(data) {
 
   const codiOT = report.codi_proyecto || proyecto?.codi_proyecto || `GSP-OT-${report.id_proyecto}`;
   const diaNum = report.dia_correlativo || 1;
-  const folioCanonico = `REP-${codiOT}-D${diaNum}`;
+  const folioCanonico = report.folio_report || `REP-${codiOT}-D${diaNum}`;
   const fechaServicio = formatDateCL(report.fecha_reporte || new Date());
   const horaInicio = formatTime(report.fecha_inicio_servicio, '08:00');
   const horaTermino = formatTime(report.fecha_termino_servicio, '18:00');

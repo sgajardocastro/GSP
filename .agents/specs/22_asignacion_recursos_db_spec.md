@@ -441,3 +441,39 @@ Cuando Operaciones o Patio decide sustituir una máquina o trabajador por averí
 3. **Presentación Unificada Kanban y Cardex 3D (`Torre.vue`):**
    - `getFechaInicioProyecto(p)` y `getFechaFinProyecto(p)` priorizan el rango relacional de `equipos_asignados` cuando `Number(p.id_proyecto_estado) >= 5`, y en caso contrario siguen `p.fecha_plan_ini/fin`, `crm_v1.fecha_hora_inicio/termino`, `crm_v1.fecha_tentativa`, `lineas_operativas_vigentes`/`lineas_servicio` y `ejecucion_v1.fecha_salida_plan/fin_plan`.
    - `getFichaOperativa(p)` nunca usa `p.fecha_creacion` como fecha de ejecución (muestra `'Por definir'` si no hay fecha planificada/comercial) y expone `fechaEjecRango`, `fechaVenta`, `equipo`, `operador` y `rigger` para el renderizado íntegro del modo Cardex 3D.
+
+---
+
+## 14. Relevo de Máquina + Operador (Intradía o Multidía) sobre Misma Línea Comercial y Principio Comercial Mandante (21-Dic-2026)
+
+1. **Principio Comercial Mandante (Inviolable):**
+   - **Lo que manda es lo que se vende en la cotización vigente (`crm_v1.lineas_operativas_vigentes` / `lineas_servicio`), NO lo que se asigna en Operaciones.**
+   - Esta regla gobierna de forma absoluta tanto el **cobro al cliente** (ITS ingresos, EDP, Facturación DTE y PDF mandante) como la **tarifa horaria comprometida del operador en RRHH** (`tarifasOperadorService.resolverTarifaPorCotizacion` sobre la línea comercial vendida `uid_linea_comercial`).
+   - En un relevo de máquina (ej. caso testigo `GSP-2612-00177`, venta `GRUA 50 TON` `$80.000/hr`, piso 8 hrs = `$640.000` neto; mañana `VCTR.81-9` 50T con `HUMBERTO CONTRERAS` y relevo ~15:00 hrs `TLXF.37-9` 70T con `HECTOR BELTRAN`):
+     - La segunda máquina hereda el **mismo `uid_linea_comercial`** de la máquina saliente, sin crear una segunda línea comercial ni alterar tarifa ni piso mínimo vendido.
+     - Ambas máquinas y ambos operadores permanecen visibles en la OT, en Torre de Control / Matriz PMO, en Reports Diarios y en RRHH, con su respectiva franja horaria y equipo físico real, manteniendo la tarifa de pago al operador gobernada por la línea vendida (`50 TON` = `$5.000/hr` para ambos, salvo ajuste manual auditado con PIN FES por Control de Gestión según `SPEC-088 INV-14`).
+
+2. **Los 5 Eslabones E2E Obligatorios:**
+   - **Eslabón 1 — Captura en UI (`GestorOportunidades.vue` — Sub-tab 5 `Preparación de Salida` / Excepciones de Flota, con acceso rápido desde Sub-tab 2):**
+     - Conforme al Artículo 6 §3 de `AGENTS.md`, Sub-tab 5 incorpora el panel/modal **Registrar Relevo de Máquina + Operador** sobre una máquina principal existente (con enlace directo desde Sub-tab 2 cuando la OT aún no sale a terreno).
+     - Campos obligatorios: máquina saliente (`id_rel_equipo_origen`), fecha y hora exacta de corte (`fecha_corte` + `hora_corte`, soportando relevo en el **mismo día calendario**), máquina entrante (`id_equipo_entrante`, sin bloquear si posee distinta capacidad nominal), operador entrante (`id_user_operador_entrante`), rigger (opcional) y motivo (`RELEVO_MAQUINA`, `REEMPLAZO_FALLA`, `DISPONIBILIDAD`).
+     - Despliega aviso informativo permanente: *"Cobro al cliente y tarifa comercial protegidos según cotización vigente"*.
+   - **Eslabón 2 — Contrato API (`POST /api/proyectos/:id/asignaciones/relevo-equipo` y `GET /api/proyectos/:id/asignaciones/resumen` en `asignacionRecursosController.js`):**
+     - `POST /api/proyectos/:id/asignaciones/relevo-equipo` ejecuta en transacción SQL atómica:
+       1. Marca la fila saliente en `tpry_rel_equipo` como `estado_real = 'REEMPLAZADO'`, recortando `fecha_plan_fin` al timestamp exacto `T_corte` (`America/Santiago`), **sin eliminarla físicamente** (aun si todavía no tiene report digital) y **sin forzar salto a día siguiente (`+1 día`)** cuando el corte es intradía.
+       2. Inserta la nueva fila en `tpry_rel_equipo` con `estado_real = 'PROGRAMADO'`, `seccion_asignacion = 'PRINCIPAL'`, `genera_report_diario = true`, **mismo `uid_linea_comercial`**, `fecha_plan_ini = T_corte`, `fecha_plan_fin = fecha_fin_original`, `id_rel_equipo_origen = saliente.id_rel_equipo`, `motivo_asignacion = motivo`, `es_relevo_maquina = true`.
+       3. Marca al operador saliente en `tpry_rel_persona` como `estado_real = 'REEMPLAZADO'` recortando `fecha_plan_fin = T_corte` (preservando su `id_equipo` saliente) e inserta al operador entrante en `tpry_rel_persona` vinculado al `id_equipo` entrante con `fecha_plan_ini = T_corte`, `orden_turno = 1`.
+       4. Conserva intactos los viajes efectivos en `tequ_log_desplazamiento` de la máquina saliente.
+     - `GET /api/proyectos/:id/asignaciones/resumen` retorna `equipos_principales` activos y el arreglo/trazabilidad de relevos (`equipos_relevo_historial` / marca `es_relevo_maquina`, `estado_real`, `franja_horaria`, `operador_asignado_id`, `operador_titular_nombre`) para que ambas máquinas y operadores sean visibles en la OT sin resucitar `CANCELADO`.
+   - **Eslabón 3 — Persistencia Relacional PostgreSQL (`tpry_rel_equipo`, `tpry_rel_persona`, sin prefijos de esquema):**
+     - Columnas aditivas en `tpry_rel_equipo`:
+       - `id_rel_equipo_origen INT NULL REFERENCES tpry_rel_equipo(id_rel_equipo) ON DELETE SET NULL`
+       - `motivo_asignacion VARCHAR(40) NOT NULL DEFAULT 'TITULAR'` (`'TITULAR' | 'RELEVO_MAQUINA' | 'REEMPLAZO_FALLA'`)
+       - `es_relevo_maquina BOOLEAN NOT NULL DEFAULT false`
+     - `tpry_rel_equipo.fecha_plan_ini` / `fecha_plan_fin` y `tpry_rel_persona.fecha_plan_ini` / `fecha_plan_fin` preservan hora exacta (`TIMESTAMPTZ`) para soportar dos tramos secuenciales en el mismo día calendario (`08:00–15:00` y `15:00–18:00`).
+     - Invariante de `uid_linea_comercial`: toda cadena de relevo comparte exactamente el mismo `uid_linea_comercial`.
+   - **Eslabón 4 — Visualización Interna Consola Web (`Torre.vue`, `ControlOperativoVivo.vue`, `GestorOportunidades.vue`):**
+     - `proyectoModel.getProyectos` / `getProyectoById` y `controlVivoController.getControlVivo` incluyen filas `REEMPLAZADO` que pertenezcan a una cadena de relevo (`es_relevo_maquina = true` o referenciadas por `id_rel_equipo_origen` o con report/viaje efectivo), excluyendo únicamente `CANCELADO`.
+     - En `Torre.vue` (Kanban / Matriz PMO) y `ControlOperativoVivo.vue` (tarjeta PMO), se muestran ambas patentes y ambos operadores con sus franjas horarias y distintivo de relevo (`Tramo 1 · Reemplazado` / `Tramo 2 · Relevo Activo`).
+   - **Eslabón 5 — Salida Documental (PDF OT y Reportes Asociados):**
+     - El PDF oficial de OT mantiene intacta la especificación comercial vendida (`GRUA 50 TON`) y muestra en la sección de Flota & Tripulación la trazabilidad de relevos (máquina saliente + operador saliente + horario de corte → máquina entrante + operador entrante).

@@ -1088,7 +1088,7 @@ const guardarAsignacionOperativa = async (req, res) => {
 async function _obtenerResumenAsignacionesInterno(idPry, dbClient) {
     const client = dbClient || pool;
 
-    const [eqRes, perRes, tripsRes, repRes, proyRes] = await Promise.all([
+    const [eqRes, perRes, eqRelevoRes, perRelevoRes, tripsRes, repRes, proyRes] = await Promise.all([
         client.query(`
             SELECT re.*, e.patente, e.modelo, e.tipo_equipo, e.marca,
                    COALESCE(NULLIF(TRIM(COALESCE(e.marca, '') || ' ' || COALESCE(e.modelo, '')), ''), e.modelo, e.tipo_equipo, 'Equipo') AS equipo_nombre
@@ -1107,6 +1107,31 @@ async function _obtenerResumenAsignacionesInterno(idPry, dbClient) {
               AND COALESCE(rp.estado_real, 'PROGRAMADO') NOT IN ('CANCELADO', 'REEMPLAZADO')
               AND COALESCE(rp.activo, true) = true
             ORDER BY rp.orden_turno ASC, rp.id_rel_persona ASC
+        `, [idPry]),
+        client.query(`
+            SELECT re.*, e.patente, e.modelo, e.tipo_equipo, e.marca,
+                   to_char(re.fecha_plan_ini AT TIME ZONE 'America/Santiago', 'HH24:MI') AS hora_ini_cl,
+                   to_char(re.fecha_plan_fin AT TIME ZONE 'America/Santiago', 'HH24:MI') AS hora_fin_cl,
+                   COALESCE(NULLIF(TRIM(COALESCE(e.marca, '') || ' ' || COALESCE(e.modelo, '')), ''), e.modelo, e.tipo_equipo, 'Equipo') AS equipo_nombre
+            FROM tpry_rel_equipo re
+            JOIN tequ_equipo e ON re.id_equipo = e.id_equipo
+            WHERE re.id_proyecto = $1
+              AND COALESCE(re.estado_real, 'PROGRAMADO') != 'CANCELADO'
+              AND COALESCE(re.activo, true) = true
+              AND (
+                COALESCE((re.json_field->>'es_relevo_maquina')::boolean, false) = true
+                OR COALESCE(re.estado_real, 'PROGRAMADO') != 'REEMPLAZADO'
+              )
+            ORDER BY re.fecha_plan_ini ASC, re.id_rel_equipo ASC
+        `, [idPry]),
+        client.query(`
+            SELECT rp.*, u.name_frst, u.apellido_pat, u.email, u.name_frst || ' ' || u.apellido_pat as nombre_completo
+            FROM tpry_rel_persona rp
+            JOIN tsec_users u ON rp.id_user = u.id_user
+            WHERE rp.id_proyecto = $1
+              AND COALESCE(rp.estado_real, 'PROGRAMADO') != 'CANCELADO'
+              AND COALESCE(rp.activo, true) = true
+            ORDER BY rp.fecha_plan_ini ASC, rp.orden_turno ASC, rp.id_rel_persona ASC
         `, [idPry]),
         client.query(`SELECT DISTINCT id_equipo, id_user_chofer, estado_trayecto FROM tequ_log_desplazamiento WHERE id_proyecto = $1`, [idPry]),
         client.query(`SELECT DISTINCT id_equipo, id_user_operador, id_user_rigger FROM tedp_reporte_avance WHERE id_proyecto = $1`, [idPry]),
@@ -1344,6 +1369,34 @@ async function _obtenerResumenAsignacionesInterno(idPry, dbClient) {
 
     const esProyRental = esProyectoRental({ json_field: jsonField });
 
+    const relevoEqRows = (eqRelevoRes.rows || []).filter(e => String(e.seccion_asignacion || 'PRINCIPAL').toUpperCase() === 'PRINCIPAL');
+    const hayCadenaRelevo = relevoEqRows.length > 1 || relevoEqRows.some(e => Boolean(e.es_relevo_maquina || e.json_field?.es_relevo_maquina || e.estado_real === 'REEMPLAZADO'));
+    const relevos_maquina = hayCadenaRelevo
+        ? relevoEqRows.map(re => {
+            const perRel = (perRelevoRes.rows || []).filter(p => Number(p.id_equipo) === Number(re.id_equipo));
+            const opRel = perRel.find(p => String(p.rol_asignado || '').toUpperCase().includes('OPERADOR')) || perRel[0] || null;
+            const jfRe = (re.json_field && typeof re.json_field === 'object') ? re.json_field : {};
+            return {
+                id_rel_equipo: re.id_rel_equipo,
+                id_equipo: re.id_equipo,
+                patente: re.patente,
+                modelo: re.modelo,
+                tipo_equipo: re.tipo_equipo,
+                estado_real: re.estado_real || 'PROGRAMADO',
+                es_relevo_maquina: Boolean(re.es_relevo_maquina || jfRe.es_relevo_maquina),
+                motivo_asignacion: re.motivo_asignacion || jfRe.motivo_asignacion || 'TITULAR',
+                id_rel_equipo_origen: re.id_rel_equipo_origen || jfRe.id_rel_equipo_origen || null,
+                uid_linea_comercial: re.uid_linea_comercial || null,
+                fecha_plan_ini: formatFechaYMD(re.fecha_plan_ini),
+                fecha_plan_fin: formatFechaYMD(re.fecha_plan_fin),
+                hora_ini_cl: re.hora_ini_cl || '08:00',
+                hora_fin_cl: re.hora_fin_cl || '18:00',
+                operador_asignado_id: opRel?.id_user || null,
+                operador_titular_nombre: opRel?.nombre_completo || null
+            };
+        })
+        : [];
+
     return {
         id_proyecto: idPry,
         es_rental: esProyRental,
@@ -1351,10 +1404,218 @@ async function _obtenerResumenAsignacionesInterno(idPry, dbClient) {
         equipos_principales,
         equipos_auxiliares,
         especialistas,
+        relevos_maquina,
         total_equipos: equipos.length,
         total_personas: personas.length
     };
 }
+
+// POST /api/proyectos/:id/asignaciones/relevo-equipo (SPEC-022 §14: Relevo Intradía o Multidía Máquina + Operador)
+const registrarRelevoEquipo = async (req, res) => {
+    const client = await pool.connect();
+    try {
+        const idPry = parseInt(req.params.id, 10);
+        if (!idPry) return res.status(400).json({ error: 'ID de proyecto inválido.' });
+
+        const {
+            id_rel_equipo_origen,
+            id_equipo_entrante,
+            id_user_operador_entrante,
+            id_user_rigger_entrante,
+            fecha_corte,
+            hora_corte,
+            motivo_asignacion = 'RELEVO_MAQUINA',
+            observaciones = null
+        } = req.body || {};
+
+        const relOrigenId = parseInt(id_rel_equipo_origen, 10);
+        const eqEntranteId = parseInt(id_equipo_entrante, 10);
+        const opEntranteId = id_user_operador_entrante ? parseInt(id_user_operador_entrante, 10) : null;
+        const rigEntranteId = id_user_rigger_entrante ? parseInt(id_user_rigger_entrante, 10) : null;
+        const fechaCorteStr = String(fecha_corte || '').trim();
+        const horaCorteStr = String(hora_corte || '').trim().slice(0, 5);
+
+        if (!relOrigenId || !eqEntranteId || !/^\d{4}-\d{2}-\d{2}$/.test(fechaCorteStr) || !/^\d{2}:\d{2}$/.test(horaCorteStr)) {
+            return res.status(400).json({ error: 'id_rel_equipo_origen, id_equipo_entrante, fecha_corte (YYYY-MM-DD) y hora_corte (HH:MM) son obligatorios.' });
+        }
+
+        const userId = (req.user && req.user.id_user) || 1;
+        const corteTs = `${fechaCorteStr} ${horaCorteStr}:00`;
+        const motivoNorm = String(motivo_asignacion || 'RELEVO_MAQUINA').trim().toUpperCase().slice(0, 40);
+
+        await client.query('BEGIN');
+
+        const origenRes = await client.query(
+            `SELECT re.*, e.patente, e.modelo, e.tipo_equipo
+             FROM tpry_rel_equipo re
+             JOIN tequ_equipo e ON re.id_equipo = e.id_equipo
+             WHERE re.id_rel_equipo = $1 AND re.id_proyecto = $2`,
+            [relOrigenId, idPry]
+        );
+        if (origenRes.rows.length === 0) {
+            await client.query('ROLLBACK');
+            return res.status(404).json({ error: 'Asignación de equipo saliente no encontrada en este proyecto.' });
+        }
+        const saliente = origenRes.rows[0];
+        if (Number(saliente.id_equipo) === eqEntranteId) {
+            await client.query('ROLLBACK');
+            return res.status(400).json({ error: 'El equipo entrante debe ser distinto al equipo saliente.' });
+        }
+
+        const eqEntRes = await client.query(`SELECT id_equipo, patente, modelo, tipo_equipo FROM tequ_equipo WHERE id_equipo = $1`, [eqEntranteId]);
+        if (eqEntRes.rows.length === 0) {
+            await client.query('ROLLBACK');
+            return res.status(404).json({ error: 'Equipo entrante no encontrado.' });
+        }
+
+        if (opEntranteId) {
+            const opChk = await client.query(`SELECT activo FROM tsec_users WHERE id_user = $1`, [opEntranteId]);
+            if (opChk.rows.length === 0 || opChk.rows[0].activo === false) {
+                await client.query('ROLLBACK');
+                return res.status(400).json({ error: 'El operador entrante no existe o está inactivo.' });
+            }
+        }
+
+        const colCheck = await client.query(
+            `SELECT column_name FROM information_schema.columns
+             WHERE table_schema = current_schema() AND table_name = 'tpry_rel_equipo'
+               AND column_name IN ('id_rel_equipo_origen', 'motivo_asignacion', 'es_relevo_maquina')`
+        );
+        const colsSet = new Set(colCheck.rows.map(r => r.column_name));
+        const hasRelCols = colsSet.has('id_rel_equipo_origen') && colsSet.has('motivo_asignacion') && colsSet.has('es_relevo_maquina');
+
+        const salienteJf = (saliente.json_field && typeof saliente.json_field === 'object' && !Array.isArray(saliente.json_field)) ? saliente.json_field : {};
+        const salienteJfUpd = {
+            ...salienteJf,
+            es_relevo_maquina: true,
+            motivo_asignacion: salienteJf.motivo_asignacion || 'TITULAR',
+            hora_corte_relevo: corteTs
+        };
+
+        // 1. Marcar equipo saliente como REEMPLAZADO cortando exactamente en T_corte (soporte intradía)
+        if (hasRelCols) {
+            await client.query(
+                `UPDATE tpry_rel_equipo
+                 SET estado_real = 'REEMPLAZADO',
+                     fecha_plan_fin = ($2::timestamp AT TIME ZONE 'America/Santiago'),
+                     es_relevo_maquina = true,
+                     json_field = $3::jsonb,
+                     fecha_actualizacion = NOW()
+                 WHERE id_rel_equipo = $1`,
+                [relOrigenId, corteTs, JSON.stringify(salienteJfUpd)]
+            );
+        } else {
+            await client.query(
+                `UPDATE tpry_rel_equipo
+                 SET estado_real = 'REEMPLAZADO',
+                     fecha_plan_fin = ($2::timestamp AT TIME ZONE 'America/Santiago'),
+                     json_field = $3::jsonb,
+                     fecha_actualizacion = NOW()
+                 WHERE id_rel_equipo = $1`,
+                [relOrigenId, corteTs, JSON.stringify(salienteJfUpd)]
+            );
+        }
+
+        // 2. Insertar equipo entrante heredando exactamente el mismo uid_linea_comercial
+        const finOriginalTs = saliente.fecha_plan_fin || null;
+        const entranteJf = {
+            es_relevo_maquina: true,
+            motivo_asignacion: motivoNorm,
+            id_rel_equipo_origen: relOrigenId
+        };
+        let nuevoRelEqId;
+        if (hasRelCols) {
+            const insEq = await client.query(
+                `INSERT INTO tpry_rel_equipo (
+                    id_proyecto, id_equipo, rol_equipo, seccion_asignacion, genera_report_diario,
+                    fecha_plan_ini, fecha_plan_fin, estado_real, id_user_creacion, uid_linea_comercial, rol_nodo,
+                    id_rel_equipo_origen, motivo_asignacion, es_relevo_maquina, observaciones, json_field, activo
+                 ) VALUES (
+                    $1, $2, $3, 'PRINCIPAL', true,
+                    ($4::timestamp AT TIME ZONE 'America/Santiago'),
+                    GREATEST(COALESCE($5::timestamptz, ($4::timestamp AT TIME ZONE 'America/Santiago') + INTERVAL '3 hours'), ($4::timestamp AT TIME ZONE 'America/Santiago') + INTERVAL '1 hour'),
+                    'PROGRAMADO', $6, $7, COALESCE($8, 'RAIZ'),
+                    $9, $10, true, $11, $12::jsonb, true
+                 ) RETURNING id_rel_equipo, fecha_plan_fin`,
+                [idPry, eqEntranteId, saliente.rol_equipo || 'Grúa Principal', corteTs, finOriginalTs, userId, saliente.uid_linea_comercial || null, saliente.rol_nodo || 'RAIZ', relOrigenId, motivoNorm, observaciones, JSON.stringify(entranteJf)]
+            );
+            nuevoRelEqId = insEq.rows[0].id_rel_equipo;
+        } else {
+            const insEq = await client.query(
+                `INSERT INTO tpry_rel_equipo (
+                    id_proyecto, id_equipo, rol_equipo, seccion_asignacion, genera_report_diario,
+                    fecha_plan_ini, fecha_plan_fin, estado_real, id_user_creacion, uid_linea_comercial, rol_nodo,
+                    observaciones, json_field, activo
+                 ) VALUES (
+                    $1, $2, $3, 'PRINCIPAL', true,
+                    ($4::timestamp AT TIME ZONE 'America/Santiago'),
+                    GREATEST(COALESCE($5::timestamptz, ($4::timestamp AT TIME ZONE 'America/Santiago') + INTERVAL '3 hours'), ($4::timestamp AT TIME ZONE 'America/Santiago') + INTERVAL '1 hour'),
+                    'PROGRAMADO', $6, $7, COALESCE($8, 'RAIZ'),
+                    $9, $10::jsonb, true
+                 ) RETURNING id_rel_equipo, fecha_plan_fin`,
+                [idPry, eqEntranteId, saliente.rol_equipo || 'Grúa Principal', corteTs, finOriginalTs, userId, saliente.uid_linea_comercial || null, saliente.rol_nodo || 'RAIZ', observaciones, JSON.stringify(entranteJf)]
+            );
+            nuevoRelEqId = insEq.rows[0].id_rel_equipo;
+        }
+
+        // 3. Recortar operador saliente a T_corte en estado REEMPLAZADO e insertar operador entrante en eqEntranteId
+        await client.query(
+            `UPDATE tpry_rel_persona
+             SET estado_real = 'REEMPLAZADO',
+                 fecha_plan_fin = ($3::timestamp AT TIME ZONE 'America/Santiago'),
+                 fecha_actualizacion = NOW()
+             WHERE id_proyecto = $1 AND id_equipo = $2
+               AND COALESCE(estado_real, 'PROGRAMADO') NOT IN ('CANCELADO', 'REEMPLAZADO')
+               AND UPPER(COALESCE(rol_asignado, '')) LIKE '%OPERADOR%'`,
+            [idPry, saliente.id_equipo, corteTs]
+        );
+
+        if (opEntranteId) {
+            await client.query(
+                `INSERT INTO tpry_rel_persona (
+                    id_proyecto, id_user, id_equipo, rol_asignado, orden_turno,
+                    fecha_plan_ini, fecha_plan_fin, estado_real, id_user_creacion, json_field, activo
+                 ) VALUES (
+                    $1, $2, $3, 'Operador Grúa', 1,
+                    ($4::timestamp AT TIME ZONE 'America/Santiago'),
+                    GREATEST(COALESCE($5::timestamptz, ($4::timestamp AT TIME ZONE 'America/Santiago') + INTERVAL '3 hours'), ($4::timestamp AT TIME ZONE 'America/Santiago') + INTERVAL '1 hour'),
+                    'PROGRAMADO', $6, $7::jsonb, true
+                 )`,
+                [idPry, opEntranteId, eqEntranteId, corteTs, finOriginalTs, userId, JSON.stringify({ id_rel_equipo: nuevoRelEqId, es_relevo_maquina: true })]
+            );
+        }
+
+        if (rigEntranteId) {
+            await client.query(
+                `INSERT INTO tpry_rel_persona (
+                    id_proyecto, id_user, id_equipo, rol_asignado, orden_turno,
+                    fecha_plan_ini, fecha_plan_fin, estado_real, id_user_creacion, json_field, activo
+                 ) VALUES (
+                    $1, $2, $3, 'Rigger', 1,
+                    ($4::timestamp AT TIME ZONE 'America/Santiago'),
+                    GREATEST(COALESCE($5::timestamptz, ($4::timestamp AT TIME ZONE 'America/Santiago') + INTERVAL '3 hours'), ($4::timestamp AT TIME ZONE 'America/Santiago') + INTERVAL '1 hour'),
+                    'PROGRAMADO', $6, $7::jsonb, true
+                 )`,
+                [idPry, rigEntranteId, eqEntranteId, corteTs, finOriginalTs, userId, JSON.stringify({ id_rel_equipo: nuevoRelEqId, es_relevo_maquina: true })]
+            );
+        }
+
+        await client.query('COMMIT');
+        const resumen = await _obtenerResumenAsignacionesInterno(idPry, client);
+        return res.status(200).json({
+            success: true,
+            message: 'Relevo de máquina y operador registrado exitosamente.',
+            id_rel_equipo_entrante: nuevoRelEqId,
+            data: resumen
+        });
+    } catch (error) {
+        await client.query('ROLLBACK').catch(() => {});
+        console.error('Error al registrar relevo de equipo:', error);
+        return res.status(500).json({ error: `Error interno al registrar relevo de equipo: ${error.message}` });
+    } finally {
+        client.release();
+    }
+};
 
 // GET /api/proyectos/:id/asignaciones/resumen (ENRIQUECIDO Y ESTRUCTURADO)
 const getResumenAsignacionesProyecto = async (req, res) => {
@@ -1379,5 +1640,6 @@ module.exports = {
     crearAsignacionEquipo,
     eliminarAsignacionEquipo,
     guardarAsignacionOperativa,
+    registrarRelevoEquipo,
     getResumenAsignacionesProyecto
 };

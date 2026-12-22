@@ -794,7 +794,7 @@
 
               <div class="flex items-center gap-2 flex-wrap">
                 <span class="text-[10px] font-mono text-slate-300 bg-white/5 px-2 py-0.5 rounded border border-white/10">
-                  {{ formLiquidacionDia.categoria_label || 'Tabulador' }} · Sugerido ${{ formatMiles(formLiquidacionDia.tarifa_sugerida) }}/hr
+                  Tarifa Comprometida Comercialmente ({{ formLiquidacionDia.categoria_label || 'Tabulador' }}) · Sugerido ${{ formatMiles(formLiquidacionDia.tarifa_sugerida) }}/hr
                 </span>
                 <span
                   v-if="esCostosItsCerrado && !esAutorizadoRrhhFes"

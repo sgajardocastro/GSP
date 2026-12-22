@@ -17,6 +17,7 @@ router.delete('/personas/:id_rel_persona', asignacionRecursosController.eliminar
 router.get('/equipos', asignacionRecursosController.getAsignacionesEquipo);
 router.post('/equipos', asignacionRecursosController.crearAsignacionEquipo);
 router.delete('/equipos/:id_rel_equipo', asignacionRecursosController.eliminarAsignacionEquipo);
+router.post('/relevo-equipo', asignacionRecursosController.registrarRelevoEquipo);
 
 // Resumen Enriquecido Canónico
 router.get('/resumen', asignacionRecursosController.getResumenAsignacionesProyecto);

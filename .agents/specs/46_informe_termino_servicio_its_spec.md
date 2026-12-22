@@ -6,7 +6,7 @@
 **Subpestaña Asociada:** Subpestaña 7: `7. Valorización, ITS & Facturación` (Paso 1 del Pipeline Canónico)  
 **Fase de Dominio:** Fases 5 & 6 - Cierre Técnico, Liquidación Interna de Costos y Determinación de Margen (`id_proyecto_estado = 6` exclusivamente al concluir Paso 3 FES, ref. `REQ-1206`)  
 **Estado:** `CANÓNICO VIGENTE`  
-**Última Actualización:** 11 de Diciembre de 2026 (`DEV-17` / `REQ-1242`: Reversión Controlada y Auditable de ITS `CONCLUIDO` ➔ `EN_CORRECCION` con Desacople EDP, RBAC Estricto `SOLO ADMIN`, PIN FES y Notificación `SOLO CORREO` — `INV-ITS-REV-01..05`; `REQ-1207`; `REQ-1206`)  
+**Última Actualización:** 18 de Diciembre de 2026 (`REQ-1267`: Corrección RBAC Paso 2 ITS — retiro de `GSP_PROG (31)` de Paso 2, asignación de `GSP_APROB (32)` a Control de Gestión / Yiara Mendoza, exclusión de `SECRETARIA (38)`, Segregación de Funciones `SoD` Paso 1 ≠ Paso 2 salvo `ADMIN`, cierre `fail-closed` y validación JWT en `getFlujoITS`/`firmarFesITS`; `REQ-1266`; `DEV-17` / `REQ-1242`)  
 
 ---
 
@@ -829,9 +829,16 @@ Verificar que ningún registro con pensiones a cargo del mandante tenga inflado 
    - **Reapertura (`6 / Biblioteca -> 5`):** Habilitada para Control de Gestión (`GSP_PROG`), Jefatura de Operaciones (`GSP_APROB`) y `ADMIN`, desarchivando (`archivado_biblioteca = false`) y retornando la OT a `Estado 5` aunque existan ITS `CONCLUIDO`.
 3. **Modalidades, Rango de Fechas y Ciclos Sucesivos:**
    - Columnas en `tits_informe_termino`: `modalidad_cierre IN ('PARCIAL', 'MENSUAL', 'PARCIAL_MENSUAL', 'DEFINITIVO')`, `ciclo_correlativo INT`, `periodo_inicio DATE`, `periodo_fin DATE`, `es_consolidado_mensual BOOLEAN`.
-   - Al concluir Paso 3 FES de un ITS `PARCIAL` o `MENSUAL`, se abre automáticamente el siguiente ciclo en `BORRADOR` (`-002`, `-003`...) sin duplicar jornadas ni costos de ciclos ya cerrados.
+   - Al concluir Paso 3 FES de un ITS, el ciclo queda sellado como `CONCLUIDO`. **No se crea automáticamente** ningún ciclo `-002`/`-003` en blanco; los ciclos sucesivos se abren **exclusivamente** a petición explícita mediante `+ Nuevo Ciclo ITS` (`POST /api/operaciones/its/:id_proyecto/nuevo-ciclo`), sin duplicar jornadas ni costos de ciclos ya cerrados.
 4. **Botón `🔄 Recalcular / Incorporar Nuevos Reports` e Inmutabilidad de Firmados:**
    - Disponible exclusivamente en ciclos `BORRADOR` / `EN_CORRECCION` (`POST /api/operaciones/its/:id_proyecto/recalcular`). Incorpora nuevos `tedp_reporte_avance` del período, homologa unidades de cobro en el borrador y recalcula totales sin alterar documentos ya firmados ni glosas manuales previas.
+
+### 16.2. Estabilización Multi-Ciclo, Visor PDF por Ciclo y Candado Anti-Vaciado (`REQ-1266` — 18-Dic-2026)
+1. **Visor PDF Determinista por `id_its` (`getPreviewPdf`):** `GET /api/operaciones/its/preview-pdf/:id_proyecto` (y alias `/pdf`) propaga obligatoriamente `req.query` (`id_its`) hacia `getITS`, garantizando que al seleccionar un ciclo concluido (`-001`) el visor PDF renderice ese ciclo exacto y sus 3 sellos FES.
+2. **Aislamiento de Hidratación sin Aliasing (`getITS`):** La detección de jornadas vacías (`sinJornadasPersistidas = jorRes.rows.length === 0`) usa un booleano inmutable y copia `[...jorRes.rows]` para evitar mutar `jorRes.rows.length` en el bucle de `reportsRows`. En multi-ciclo (`modalidad_cierre !== 'MENSUAL'`), se excluyen `id_reporte_avance` ya liquidados en otros ciclos cerrados/en revisión.
+3. **Candado Anti-Vaciado (`ModalITS.vue` + `guardarITS`):**
+   - Frontend bloquea `Guardar Avances`, `Guardar y Pasar a EDP`, `Guardar y Salir` y el autoguardado en `abrirPrevisualizacionPdf` mientras `cargando || !itsCargadoOk`.
+   - Backend (`guardarITS`) rechaza con `HTTP 409 GUARDADO_VACIO_BLOQUEADO` si `!cabecera.id_its` resuelve un borrador previo con datos (`prev_jor > 0 || prev_cos > 0`) o si un guardado intenta vaciar simultáneamente jornadas y costos sin `confirmar_vaciado: true`.
 
 ---
 
@@ -852,16 +859,21 @@ Verificar que ningún registro con pensiones a cargo del mandante tenga inflado 
      - **`Horas Report` (`tramo_operador = 'REPORT'`):** Horas efectivas/pagables provenientes de los reports diarios `tedp_reporte_avance` del período.
    - El usuario tiene potestad total para editar horas, valor hora, patente, `Detalle / Observación`, agregar nuevas líneas o eliminar cualquiera de ellas; al guardar (`costos_guardados_usuario = true`), las ediciones y eliminaciones prevalecen.
    - Se mantiene compatibilidad de lectura con ITS históricos que contengan filas diarias previas.
-4. **Firma y Rechazo con Observaciones en Paso 2 (`EN_REVISION_OPERACIONES`) para Control de Gestión (Yiara Mendoza):**
-   - En `getFlujoITS` y `firmarFesITS`, el Paso 2 (`orden === 2`) habilita a `ADMIN` (`1`), rol `10`, `GSP_APROB` (`32`) y **`GSP_PROG` (`31` — Control de Gestión / Yiara Mendoza)**, manteniendo excluido a `SECRETARIA` (`38`) del Paso 2.
+4. **Firma y Rechazo con Observaciones en Paso 2 (`EN_REVISION_OPERACIONES`) — RBAC Estricto, SoD y Fail-Closed (`REQ-1267`, corrige `REQ-1260`):**
+   - **Roles Habilitados por Paso:**
+     - **Paso 1 (`orden === 1`, Elaboración):** Abierto a Analista / Control de Gestión / Secretaría autenticada.
+     - **Paso 2 (`orden === 2`, V°B° Jefatura de Operaciones):** Habilita **exclusivamente** `ADMIN` (`id_rol = 1`) y `GSP_APROB` (`id_rol = 32`, asignado a Jefatura de Operaciones y a Yiara Mendoza `id_user = 65`). Se **retira `GSP_PROG` (`31`)** (compartido con secretarias como `Karen Carrasco`, `Marcela Trujillo` y `María Vera`) y el rol inexistente `10`. Adicionalmente, cualquier usuario con rol `SECRETARIA` (`38`) que no posea `ADMIN` (`1`) queda excluido explícitamente de Paso 2.
+     - **Paso 3 (`orden === 3`, Contabilidad):** Habilita exclusivamente `ADMIN` (`1`) y `GSP_CONTA` (`33`).
+   - **Regla de Segregación de Funciones (`INV-ITS-SOD-01`):** En Paso 2 (`orden === 2`), el firmante debe ser distinto del usuario que elaboró/firmó el Paso 1 (`id_user !== its.id_user_elaborado` y `id_user !== paso1.id_user`), **salvo `ADMIN` (`id_rol = 1`)**. Si coincide, `getFlujoITS` devuelve `puede_firmar: false` con `motivo_bloqueo_firma` descriptivo y `firmarFesITS` rechaza con `HTTP 403` (`code: 'SOD_MISMO_FIRMANTE'`).
+   - **Cierre `Fail-Closed` y Autenticación JWT (`INV-ITS-AUTH-01`):** `getFlujoITS` y `firmarFesITS` resuelven al usuario mediante `verificarUsuarioJwtRequest(req, client)` (eliminando el fallback `req.body.id_user || 1`). Si la consulta de flujo falla o no resuelve usuario en `orden > 1`, tanto backend como `ModalITS.vue` retornan `puede_firmar = false`.
    - Al reenviar desde Paso 1 hacia Paso 2 tras un rechazo previo, cualquier paso posterior (`orden > 2`) que hubiese quedado en `'RECHAZADO'` de un ciclo anterior se restablece a `'EN ESPERA'`.
 5. **Paridad Panel `Revisión Ejecutiva` en `ModalITS.vue`:**
    - El panel lateral derecho lee `its.total_ingresos_facturables` y `its.margen_porcentaje` (erradicando `its.total_venta_neta` e `its.margen_operacional_porcentaje`) y preserva totales fidedignos al PDF en `EN_REVISION_OPERACIONES`, `EN_REVISION_CONTABILIDAD` y `CONCLUIDO`.
 
 ### 17.2. Contrato E2E de 5 Eslabones
-1. **Eslabón 1 — Captura UI (`ModalITS.vue`):** Selector `<optgroup>` de patentes, inputs editables `concepto_detalle` en todas las pestañas de costos, tabla segmentada de `Costo Valor Hora Operador` (`Flete / Traslado` | `Horas Report`) con edición/eliminación/alta/re-propuesta, y botones FES Paso 2 visibles para `GSP_PROG` (`id_rol = 31`).
-2. **Eslabón 2 — Contrato API (`itsController.js` & `reportDiarioController.js`):** `GET /operaciones/its/:id_proyecto` retorna `flota_equipos` y `costo_hora_operador` segmentado; `POST /operaciones/its/guardar` preserva `concepto_detalle` limpio + tag `<!--AUDIT:...-->` y líneas editadas/eliminadas; `GET /operaciones/its/flujo/:id_proyecto` y `POST /operaciones/its/firmar-fes` validan `id_rol IN (1, 10, 31, 32)` en Paso 2.
-3. **Eslabón 3 — Persistencia PostgreSQL (`tits_costo_operacional`, `tflw_flow_steps`):** Sin nuevas columnas obligatorias (usa `patente`, `concepto_detalle` con metadata `tramo_operador` en `<!--AUDIT:{...}-->`, `cantidad_unidades`, `precio_unitario`, `monto_total`). Cero esquemas hardcodeados.
+1. **Eslabón 1 — Captura UI (`ModalITS.vue`):** Selector `<optgroup>` de patentes, inputs editables `concepto_detalle` en todas las pestañas de costos, tabla segmentada de `Costo Valor Hora Operador` (`Flete / Traslado` | `Horas Report`) con edición/eliminación/alta/re-propuesta, botones FES Paso 2 visibles únicamente cuando `puede_firmar === true` (respetando RBAC `1, 32` y SoD), mensaje claro de `motivo_bloqueo_firma` cuando aplica, y fallbacks `puede_firmar = false`.
+2. **Eslabón 2 — Contrato API (`itsController.js` & `reportDiarioController.js`):** `GET /operaciones/its/:id_proyecto` retorna `flota_equipos` y `costo_hora_operador` segmentado; `POST /operaciones/its/guardar` preserva `concepto_detalle` limpio + tag `<!--AUDIT:...-->` y líneas editadas/eliminadas; `GET /operaciones/its/flujo/:id_proyecto` y `POST /operaciones/its/firmar-fes` autentican vía JWT (`verificarUsuarioJwtRequest`), validan `id_rol IN (1, 32)` sin `38` en Paso 2, `id_rol IN (1, 33)` en Paso 3, y aplican SoD (`firmante_paso_2 !== firmante_paso_1` salvo `ADMIN`).
+3. **Eslabón 3 — Persistencia PostgreSQL (`tsec_user_roles`, `tits_costo_operacional`, `tflw_flow_steps`):** Asignación de `id_rol = 32` (`GSP_APROB`) a `id_user = 65` (Yiara Mendoza) en `sch_leangsp` y `sch_leangsp_prod`; metadata `tramo_operador` en `<!--AUDIT:{...}-->`. Cero esquemas hardcodeados.
 4. **Eslabón 4 — Consola Web (`ModalITS.vue`):** Panel `Revisión Ejecutiva` cuadrando 100% con el visor PDF izquierdo para Jorge, Yiara y Maritza, y stepper sin falsos badges rojos de ciclos previos.
 5. **Eslabón 5 — Salida PDF (`itsPdfService.js`):** Bloques `Combustible`, `Movilización`, `Pensiones` y `Costo Valor Hora Operador` reflejando `Detalle / Observación`, referencias COPEC/boleta y el desglose `Flete / Traslado` vs. `Horas Report`.
 

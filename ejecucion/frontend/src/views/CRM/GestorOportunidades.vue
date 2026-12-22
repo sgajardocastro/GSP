@@ -1562,6 +1562,15 @@
                             >
                               + Relevo
                             </button>
+                            <button
+                              v-if="line.id_rel_equipo"
+                              type="button"
+                              @click.stop="cambiarYPersistirSubTab('preparacion_salida')"
+                              class="px-1.5 py-0.5 bg-indigo-500/15 hover:bg-indigo-500/30 text-indigo-300 border border-indigo-500/40 rounded text-[9px] font-bold uppercase tracking-wider flex-shrink-0 cursor-pointer"
+                              title="Registrar relevo o cambio de máquina + operador en Excepciones de Flota (Sub-tab 5)"
+                            >
+                              🔄 Relevo Máq
+                            </button>
                           </div>
                           <!-- Relevos adicionales (Turno 2+) sobre el mismo equipo -->
                           <template v-if="Array.isArray(line.turnos_operadores) && line.turnos_operadores.length > 1">
@@ -2471,6 +2480,119 @@
           origen-carga="CONTROL_FLOTA"
           @actualizado="() => { siteVisit.visita_terreno = true; fetchVisitasTerreno() }"
         />
+
+        <!-- PANEL EXCEPCIONES DE FLOTA: RELEVO DE MÁQUINA + OPERADOR (SPEC-022 §14) -->
+        <div class="bg-[#0a0f1e] border border-indigo-500/30 rounded-2xl p-4 shadow-xl space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h4 class="text-xs font-black text-indigo-300 uppercase tracking-wider flex items-center gap-2">
+                <span>🔄</span>
+                <span>Excepciones de Flota — Relevo de Máquina + Operador</span>
+              </h4>
+              <p class="text-[11px] text-slate-400 mt-0.5">
+                Registra un relevo intradía o multidía sin borrar la máquina saliente. <strong class="text-amber-300">Lo que manda es lo vendido en cotización</strong> (cobro cliente y tarifa comercial RRHH protegidos).
+              </p>
+            </div>
+            <button
+              type="button"
+              @click="abrirModalRelevoMaquina"
+              class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold border border-indigo-400/50 cursor-pointer shadow"
+            >
+              + Registrar Relevo de Máquina
+            </button>
+          </div>
+          <div v-if="relevosMaquina.length > 0" class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+            <div
+              v-for="rel in relevosMaquina"
+              :key="'rel-maq-' + rel.id_rel_equipo"
+              class="bg-[#050810] border rounded-xl p-3 text-xs flex items-center justify-between gap-2"
+              :class="rel.estado_real === 'REEMPLAZADO' ? 'border-amber-500/30' : 'border-emerald-500/40'"
+            >
+              <div class="min-w-0">
+                <div class="font-mono font-bold text-white truncate">
+                  {{ rel.patente }} · {{ rel.modelo }}
+                </div>
+                <div class="text-[11px] text-slate-300 truncate mt-0.5">
+                  👷 {{ rel.operador_titular_nombre || 'Sin operador' }} · ⏱️ {{ rel.fecha_plan_ini }} ({{ rel.hora_ini_cl }}–{{ rel.hora_fin_cl }})
+                </div>
+              </div>
+              <span
+                class="px-2 py-0.5 rounded text-[10px] font-mono font-bold uppercase shrink-0 border"
+                :class="rel.estado_real === 'REEMPLAZADO' ? 'bg-amber-500/15 text-amber-300 border-amber-500/40' : 'bg-emerald-500/15 text-emerald-300 border-emerald-500/40'"
+              >
+                {{ rel.estado_real === 'REEMPLAZADO' ? 'Reemplazado' : 'Activo' }}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <!-- MODAL RELEVO DE MÁQUINA + OPERADOR -->
+        <Teleport to="body">
+          <div v-if="showModalRelevoMaquina" class="fixed inset-0 z-[120] flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
+            <div class="bg-[#0b1021] border border-indigo-500/50 rounded-2xl w-full max-w-lg p-5 space-y-4 shadow-2xl">
+              <div class="flex items-center justify-between border-b border-white/10 pb-3">
+                <h3 class="text-sm font-black text-white uppercase tracking-wider font-mono">🔄 Registrar Relevo de Máquina + Operador</h3>
+                <button type="button" @click="showModalRelevoMaquina = false" class="text-slate-400 hover:text-white text-lg font-bold cursor-pointer">✕</button>
+              </div>
+              <div class="bg-amber-500/10 border border-amber-500/30 rounded-lg p-2.5 text-[11px] text-amber-200">
+                🛡️ <strong>Principio Comercial Mandante:</strong> El cobro al cliente y la tarifa comercial de RRHH se mantienen gobernados por la cotización vigente, aunque la máquina de relevo tenga distinta capacidad.
+              </div>
+              <div class="space-y-3 text-xs">
+                <div>
+                  <label class="block text-[11px] font-bold text-slate-300 uppercase mb-1">Máquina Saliente *</label>
+                  <select v-model="formRelevoMaquina.id_rel_equipo_origen" class="w-full bg-[#050810] border border-white/20 rounded-lg px-3 py-2 text-xs text-white">
+                    <option :value="null">-- Seleccionar máquina activa a relevar --</option>
+                    <option v-for="l in linesEquiposPrincipales.filter(x => x.id_rel_equipo)" :key="'orig-' + l.id_rel_equipo" :value="l.id_rel_equipo">
+                      {{ getNombreEquipoAsignado(l.equipo_asignado_id) }} ({{ l.subcategoria || l.tipo }})
+                    </option>
+                  </select>
+                </div>
+                <div class="grid grid-cols-2 gap-3">
+                  <div>
+                    <label class="block text-[11px] font-bold text-slate-300 uppercase mb-1">Fecha Corte *</label>
+                    <input v-model="formRelevoMaquina.fecha_corte" type="date" class="w-full bg-[#050810] border border-white/20 rounded-lg px-3 py-2 text-xs text-white [color-scheme:dark]" />
+                  </div>
+                  <div>
+                    <label class="block text-[11px] font-bold text-slate-300 uppercase mb-1">Hora Corte (Intradía) *</label>
+                    <input v-model="formRelevoMaquina.hora_corte" type="time" class="w-full bg-[#050810] border border-white/20 rounded-lg px-3 py-2 text-xs text-white [color-scheme:dark]" />
+                  </div>
+                </div>
+                <div>
+                  <label class="block text-[11px] font-bold text-slate-300 uppercase mb-1">Máquina Entrante *</label>
+                  <select v-model="formRelevoMaquina.id_equipo_entrante" class="w-full bg-[#050810] border border-white/20 rounded-lg px-3 py-2 text-xs text-white">
+                    <option :value="null">-- Seleccionar máquina entrante de la flota --</option>
+                    <option v-for="eq in listaEquiposMaster" :key="'ent-' + eq.id_equipo" :value="eq.id_equipo">
+                      {{ eq.patente }} - {{ eq.modelo || eq.nombre_equipo }} [{{ eq.nombre_subcategoria || eq.tipo }}]
+                    </option>
+                  </select>
+                </div>
+                <div>
+                  <label class="block text-[11px] font-bold text-slate-300 uppercase mb-1">Operador Entrante *</label>
+                  <select v-model="formRelevoMaquina.id_user_operador_entrante" class="w-full bg-[#050810] border border-white/20 rounded-lg px-3 py-2 text-xs text-white">
+                    <option :value="null">-- Seleccionar operador entrante --</option>
+                    <option v-for="u in usuarios" :key="'op-ent-' + u.id_user" :value="u.id_user">
+                      {{ u.nombre_user || u.name_user || `${u.name_frst || ''} ${u.apellido_pat || ''}`.trim() }}
+                    </option>
+                  </select>
+                </div>
+                <div>
+                  <label class="block text-[11px] font-bold text-slate-300 uppercase mb-1">Motivo del Relevo</label>
+                  <select v-model="formRelevoMaquina.motivo_asignacion" class="w-full bg-[#050810] border border-white/20 rounded-lg px-3 py-2 text-xs text-white">
+                    <option value="RELEVO_MAQUINA">Relevo Operativo de Máquina</option>
+                    <option value="REEMPLAZO_FALLA">Reemplazo por Falla Mecánica</option>
+                    <option value="DISPONIBILIDAD">Ajuste por Disponibilidad de Flota</option>
+                  </select>
+                </div>
+              </div>
+              <div class="flex justify-end gap-2 pt-2 border-t border-white/10">
+                <button type="button" @click="showModalRelevoMaquina = false" class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold cursor-pointer">Cancelar</button>
+                <button type="button" @click="confirmarRelevoMaquina" :disabled="guardandoRelevoMaquina" class="px-4 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold cursor-pointer disabled:opacity-50">
+                  {{ guardandoRelevoMaquina ? '⏳ Guardando...' : '✓ Confirmar Relevo' }}
+                </button>
+              </div>
+            </div>
+          </div>
+        </Teleport>
 
         <!-- GRILLA DE 2 COLUMNAS PARALELAS SIMÉTRICAS -->
         <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
@@ -16465,6 +16587,7 @@ const cargarDatosCotizacion = async () => {
           const resResumen = await apiAxios.get(`/proyectos/${targetId}/asignaciones/resumen`).catch(() => null)
           if (resResumen && resResumen.data) {
             const resumen = resResumen.data
+            relevosMaquina.value = Array.isArray(resumen.relevos_maquina) ? resumen.relevos_maquina : []
             // A. Equipos Principales y Tripulaciones Directas (Operador Titular, Rigger y Turnos)
             if (Array.isArray(resumen.equipos_principales) && resumen.equipos_principales.length > 0) {
               const claimedLineRefs = new Set()
@@ -18010,8 +18133,66 @@ const confirmarAnulacionReportKanban = async () => {
   }
 }
 
+const relevosMaquina = ref([])
+const showModalRelevoMaquina = ref(false)
+const guardandoRelevoMaquina = ref(false)
+const formRelevoMaquina = ref({
+  id_rel_equipo_origen: null,
+  id_equipo_entrante: null,
+  id_user_operador_entrante: null,
+  fecha_corte: '',
+  hora_corte: '15:00',
+  motivo_asignacion: 'RELEVO_MAQUINA'
+})
+
+const abrirModalRelevoMaquina = () => {
+  const primeraLinea = (linesEquiposPrincipales.value || []).find(l => l.id_rel_equipo)
+  formRelevoMaquina.value = {
+    id_rel_equipo_origen: primeraLinea?.id_rel_equipo || null,
+    id_equipo_entrante: null,
+    id_user_operador_entrante: null,
+    fecha_corte: primeraLinea?.fecha_plan_ini || operacionesAssignment.value?.fecha_salida_plan || new Date().toISOString().slice(0, 10),
+    hora_corte: '15:00',
+    motivo_asignacion: 'RELEVO_MAQUINA'
+  }
+  showModalRelevoMaquina.value = true
+}
+
+const confirmarRelevoMaquina = async () => {
+  const targetId = props.proyectoId || currentProyectoId.value || opportunity.value?.id_proyecto
+  if (!targetId) return
+  if (!formRelevoMaquina.value.id_rel_equipo_origen || !formRelevoMaquina.value.id_equipo_entrante || !formRelevoMaquina.value.fecha_corte || !formRelevoMaquina.value.hora_corte) {
+    alert('Completa máquina saliente, máquina entrante, fecha y hora de corte.')
+    return
+  }
+  guardandoRelevoMaquina.value = true
+  try {
+    const res = await apiAxios.post(`/proyectos/${targetId}/asignaciones/relevo-equipo`, formRelevoMaquina.value)
+    if (res?.data?.data) {
+      relevosMaquina.value = Array.isArray(res.data.data.relevos_maquina) ? res.data.data.relevos_maquina : []
+    }
+    showModalRelevoMaquina.value = false
+    await cargarDatosProyecto(targetId)
+    alert('✅ Relevo de máquina y operador registrado exitosamente.')
+  } catch (err) {
+    alert('❌ Error registrando relevo: ' + (err?.response?.data?.error || err.message))
+  } finally {
+    guardandoRelevoMaquina.value = false
+  }
+}
+
 const listaEquiposUnicosReports = computed(() => {
   const map = new Map()
+  ;(relevosMaquina.value || []).forEach(rel => {
+    const idKey = Number(rel?.id_equipo)
+    if (idKey && !map.has(idKey)) {
+      map.set(idKey, {
+        id_equipo: idKey,
+        patente: rel.patente || 'S/P',
+        modelo: rel.modelo || 'Grúa'
+      })
+    }
+  })
   ;(equiposAsignadosLista.value || []).forEach(eqId => {
     const eqObj = typeof getEquipoObj === 'function' ? getEquipoObj(eqId) : null
     const idKey = Number(eqObj?.id_equipo || eqId)

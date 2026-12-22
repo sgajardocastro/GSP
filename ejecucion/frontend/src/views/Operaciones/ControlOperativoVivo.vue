@@ -330,6 +330,14 @@
                 <span>{{ eq.es_equipo_faena ? '🚜' : '🚛' }}</span>
                 <span class="truncate max-w-[85px]">{{ eq.patente || eq.modelo }}</span>
                 <span
+                  v-if="eq.es_relevo_maquina"
+                  class="px-1 py-0 rounded text-[8.5px] font-bold uppercase"
+                  :class="eq.estado_real === 'REEMPLAZADO' ? 'bg-amber-500/20 text-amber-300' : 'bg-emerald-500/20 text-emerald-300'"
+                  :title="eq.hora_ini_cl && eq.hora_fin_cl ? `Tramo ${eq.hora_ini_cl}–${eq.hora_fin_cl}` : 'Relevo de máquina'"
+                >
+                  {{ eq.estado_real === 'REEMPLAZADO' ? '🔄 Saliente' : '🔄 Relevo' }}
+                </span>
+                <span
                   v-if="getEtiquetaTramoCorta(eq)"
                   class="px-1 py-0 rounded text-[8.5px] font-bold uppercase"
                   :class="eq.modalidad_traslado === 'SOLO_IDA' ? 'bg-amber-500/20 text-amber-300' : (eq.modalidad_traslado === 'SOLO_RETORNO' ? 'bg-cyan-500/20 text-cyan-300' : 'bg-blue-500/20 text-blue-300')"

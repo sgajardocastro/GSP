@@ -539,7 +539,10 @@ function construirPropuestaPersonalDiaria({
 
       const esRigger = pers.rol_personal === 'RIGGER';
       const liqRep = mov.liquidacion_report || null;
-      const tarifaSug = esRigger ? 0 : (liqRep?.tarifa_sugerida || tarifaComercialOperador);
+      const infoTarifaMov = (!esRigger && mov.id_equipo && Array.isArray(mov.lineas_comerciales_equipo) && mov.lineas_comerciales_equipo.length > 0)
+        ? resolverTarifaPorCotizacion(mov.lineas_comerciales_equipo, mov, catalogoTarifas)
+        : infoTarifaComercial;
+      const tarifaSug = esRigger ? 0 : (liqRep?.tarifa_sugerida || infoTarifaMov.valor_hora);
 
       // Buscar si ya existía fila guardada para esta fecha + persona + rol
       const matchPrevHora = prevHoraValidos.find(p =>
@@ -907,6 +910,75 @@ function construirPropuestaPersonalSegmentada({
  * Controlador para la liquidación relacional del Informe de Término de Servicio (ITS)
  * Gobernado por Spec 46 (.agents/specs/46_informe_termino_servicio_its_spec.md)
  */
+// REQ-1267: Evaluación centralizada de RBAC, exclusión de SECRETARIA (38) y Segregación de Funciones (SoD) en ITS
+async function evaluarPermisoFirmaPasoITS(conn, { idUser, orden, its, paso1UserId }) {
+  const uid = Number(idUser || 0);
+  if (!uid) {
+    return {
+      permitido: false,
+      code: 'NO_AUTENTICADO',
+      motivo: 'Autenticación requerida para firmar o devolver este paso del ITS.'
+    };
+  }
+  if (Number(orden) === 1) {
+    return { permitido: true, code: null, motivo: null };
+  }
+
+  const rolRes = await conn.query(
+    `SELECT ur.id_rol
+     FROM tsec_user_roles ur
+     WHERE ur.id_user = $1;`,
+    [uid]
+  );
+  const rolesIds = rolRes.rows.map(r => Number(r.id_rol));
+  const esAdmin = rolesIds.includes(1);
+  const esSecretaria = rolesIds.includes(38) && !esAdmin;
+
+  if (Number(orden) === 2) {
+    if (esSecretaria) {
+      return {
+        permitido: false,
+        code: 'ROL_SECRETARIA_EXCLUIDO',
+        motivo: 'Su perfil de Secretaría no está autorizado para aprobar o devolver el Paso 2 (V°B° Jefatura de Operaciones).'
+      };
+    }
+    if (!esAdmin && !rolesIds.includes(32)) {
+      return {
+        permitido: false,
+        code: 'ROL_NO_AUTORIZADO_PASO',
+        motivo: 'Su perfil no tiene rol de Jefatura de Operaciones / Aprobador ITS (GSP_APROB) para firmar o devolver el Paso 2.'
+      };
+    }
+    const idElab = Number(its?.id_user_elaborado || 0);
+    const idPaso1 = Number(paso1UserId || 0);
+    if (!esAdmin && ((idElab > 0 && uid === idElab) || (idPaso1 > 0 && uid === idPaso1))) {
+      return {
+        permitido: false,
+        code: 'SOD_MISMO_FIRMANTE',
+        motivo: 'Segregación de funciones (SoD): quien elaboró o firmó el Paso 1 no puede aprobar ni devolver el Paso 2.'
+      };
+    }
+    return { permitido: true, code: null, motivo: null };
+  }
+
+  if (Number(orden) === 3) {
+    if (!esAdmin && !rolesIds.includes(33)) {
+      return {
+        permitido: false,
+        code: 'ROL_NO_AUTORIZADO_PASO',
+        motivo: 'Su perfil no tiene autorización de Contabilidad (GSP_CONTA) para firmar o devolver el Paso 3.'
+      };
+    }
+    return { permitido: true, code: null, motivo: null };
+  }
+
+  return {
+    permitido: false,
+    code: 'PASO_INVALIDO',
+    motivo: `Paso ${orden} no habilitado para firma.`
+  };
+}
+
 const itsController = {
   // 1. Obtener contexto completo del ITS (Cabecera, Jornadas y Costos 8 categorías)
   async getITS(req, res) {
@@ -1239,7 +1311,11 @@ const itsController = {
         FROM tpry_rel_equipo re
         JOIN tequ_equipo e ON re.id_equipo = e.id_equipo
         WHERE re.id_proyecto = $1
-          AND COALESCE(re.estado_real, 'PROGRAMADO') NOT IN ('CANCELADO', 'REEMPLAZADO');
+          AND COALESCE(re.estado_real, 'PROGRAMADO') != 'CANCELADO'
+          AND (
+            COALESCE(re.estado_real, 'PROGRAMADO') != 'REEMPLAZADO'
+            OR COALESCE((re.json_field->>'es_relevo_maquina')::boolean, false) = true
+          );
       `, [id_proyecto]);
 
       const perAsigRes = await pool.query(`
@@ -1665,7 +1741,21 @@ const itsController = {
           WHERE jd.id_its = $1
           ORDER BY jd.orden ASC, jd.fecha ASC, jd.id_jornada ASC;
         `, [its.id_its, its.valor_hora_pactado || valorHoraPactado]);
-        jornadas = jorRes.rows;
+        const sinJornadasPersistidas = jorRes.rows.length === 0;
+        jornadas = [...jorRes.rows];
+        const lockedReportIdsCiclos = new Set();
+        if (itsCiclosList.length > 1 && String(its.modalidad_cierre || '').toUpperCase() !== 'MENSUAL') {
+          const lockedCiclosRes = await pool.query(`
+            SELECT DISTINCT jd.id_reporte_avance
+            FROM tits_jornada_detalle jd
+            JOIN tits_informe_termino i ON jd.id_its = i.id_its
+            WHERE i.id_proyecto = $1
+              AND i.id_its <> $2
+              AND jd.id_reporte_avance IS NOT NULL
+              AND UPPER(COALESCE(i.estado_its, '')) IN ('EN_REVISION_OPERACIONES', 'EN_REVISION_CONTABILIDAD', 'CONCLUIDO', 'APROBADO', 'RECIBIDO_CONTABILIDAD')
+          `, [id_proyecto, its.id_its]);
+          lockedCiclosRes.rows.forEach(r => lockedReportIdsCiclos.add(Number(r.id_reporte_avance)));
+        }
 
         // Enriquecer respaldos de firma de terreno (cliente_firma_canvas_base64) cuando id_reporte_avance quedó nulo en tits_jornada_detalle
         if (Array.isArray(repRes.rows) && repRes.rows.length > 0) {
@@ -1875,6 +1965,7 @@ const itsController = {
           }
 
           reportsRows.forEach((r, idx) => {
+            if (lockedReportIdsCiclos.has(Number(r.id_reporte_avance))) return;
             const existing = jornadas.find(j => j.id_reporte_avance && parseInt(j.id_reporte_avance) === parseInt(r.id_reporte_avance));
             const movMatch = movimientosDiarios.find(m => m.id_reporte_avance && Number(m.id_reporte_avance) === Number(r.id_reporte_avance)) || movimientosDiarios[idx];
             const tieneDoc = Boolean(r.id_doc_pdf || r.ajustes_analista?.evidencia_fisica_adjunta);
@@ -1934,7 +2025,7 @@ const itsController = {
                 existing.url_comprobante = `/api/v1/storage/view/${r.id_doc_pdf}`;
               }
               if (tipoResp) existing.tipo_respaldo = tipoResp;
-            } else if (!its || !its.id_its || (jorRes && jorRes.rows && jorRes.rows.length === 0)) {
+            } else if (!its || !its.id_its || sinJornadasPersistidas) {
               // Incorporar reporte que ingresó a terreno solo en creación inicial del ITS (evita resucitar filas eliminadas por el usuario)
               let tipoServicioFila = 'Hora';
               const lEqNew = resolverLineaEquipoComercial(r.id_equipo, r.tipo_equipo, r.equipo_modelo);
@@ -2066,7 +2157,7 @@ const itsController = {
           }
 
           // Incorporar registros de viaje (Control de Flota) solo en creación inicial del ITS (evita resucitar eliminados)
-          if (!its || !its.id_its || (jorRes && jorRes.rows && jorRes.rows.length === 0)) {
+          if ((!its || !its.id_its || sinJornadasPersistidas) && lockedReportIdsCiclos.size === 0) {
             const patentesEnJornadas = new Set(jornadas.map(j => (j.patente || '').replace(/[^A-Z0-9]/gi, '').toUpperCase()));
             viajesRows.forEach(v => {
               if (esAccesorioSinMotor(v)) return; // Excluir semirremolques/ramplas accesorios sin motor
@@ -2208,7 +2299,7 @@ const itsController = {
           // SPEC-128: El traslado comercial no se divide en mitades sintéticas. Se presenta como fila única de traslado pactado
           const tieneFleteIda = jornadas.some(j => j.tipo_servicio && (j.tipo_servicio.toLowerCase().includes('traslado') || j.tipo_servicio.toLowerCase().includes('flete')));
 
-          if (!yaGuardadoEnBD && !tieneFleteIda && valorFletePactado > 0 && tieneViajeIdaReal && (!its || !its.id_its || (jorRes && jorRes.rows && jorRes.rows.length === 0))) {
+          if (!yaGuardadoEnBD && !tieneFleteIda && valorFletePactado > 0 && tieneViajeIdaReal && (!its || !its.id_its || sinJornadasPersistidas) && lockedReportIdsCiclos.size === 0) {
             const montoTraslado = Math.round(valorFletePactado);
             const movIda = movimientosDiarios[0];
             const fechaIda = movIda?.fecha || repRes.rows[0]?.fecha_reporte_fmt || new Date().toISOString().slice(0, 10);
@@ -2239,7 +2330,10 @@ const itsController = {
           }
 
           // 4. Consolidar día a día Hora Operador (Operador + Rigger) y Viático Alimentación según SPEC-078
-          if (movimientosDiarios.length > 0) {
+          const movsPendientesPersonal = lockedReportIdsCiclos.size > 0
+            ? movimientosDiarios.filter(m => !m.id_reporte_avance || !lockedReportIdsCiclos.has(Number(m.id_reporte_avance)))
+            : movimientosDiarios;
+          if (movsPendientesPersonal.length > 0) {
             const yaGuardoCostosUsuario = Boolean(
               its.categorias_sin_costo?.costos_guardados_usuario ||
               (cosRes.rows && cosRes.rows.some(r => ['ALIMENTACION', 'VIATICOS_ALIMENTACION', 'COSTO_HORA_OPERADOR'].includes(r.categoria?.toUpperCase())))
@@ -2247,7 +2341,7 @@ const itsController = {
 
             if (!yaGuardoCostosUsuario) {
               const propPersonal = construirPropuestaPersonalDiaria({
-                movimientosDiarios,
+                movimientosDiarios: movsPendientesPersonal,
                 lineasComerciales: lineas,
                 catalogoTarifas,
                 tipoContexto,
@@ -3339,6 +3433,7 @@ const itsController = {
       await client.query('BEGIN');
 
       // 2.1 Upsert en tits_informe_termino (multi-ciclo REQ-1256)
+      const cabeceraSinIdIts = !cabecera.id_its;
       let idIts = cabecera.id_its ? Number(cabecera.id_its) : null;
       if (!idIts) {
         const existCheck = await client.query(`
@@ -3405,6 +3500,28 @@ const itsController = {
             success: false,
             code: 'ITS_CONCLUIDO_INMUTABLE',
             message: 'El ITS se encuentra cerrado con sus 3 firmas FES. Para modificarlo, un Administrador debe ejecutar primero la Reversión Controlada FES.'
+          });
+        }
+
+        // Candado anti-vaciado (REQ-1266): impedir sobrescritura con estado inicial vacío
+        const prevCountsRes = await client.query(`
+          SELECT
+            (SELECT COUNT(*)::int FROM tits_jornada_detalle WHERE id_its = $1) AS prev_jor,
+            (SELECT COUNT(*)::int FROM tits_costo_operacional WHERE id_its = $1) AS prev_cos
+        `, [idIts]);
+        const prevJor = Number(prevCountsRes.rows[0]?.prev_jor || 0);
+        const prevCos = Number(prevCountsRes.rows[0]?.prev_cos || 0);
+        const incomingJor = Array.isArray(jornadas) ? jornadas.length : 0;
+        const incomingCos = costos && typeof costos === 'object'
+          ? Object.values(costos).reduce((acc, arr) => acc + (Array.isArray(arr) ? arr.length : 0), 0)
+          : 0;
+        const confirmarVaciado = req.body?.confirmar_vaciado === true;
+        if (!confirmarVaciado && ((cabeceraSinIdIts && (prevJor > 0 || prevCos > 0)) || ((prevJor > 1 || prevCos > 0) && incomingJor === 0 && incomingCos === 0))) {
+          await client.query('ROLLBACK');
+          return res.status(409).json({
+            success: false,
+            code: 'GUARDADO_VACIO_BLOQUEADO',
+            message: 'Se bloqueó un guardado en blanco sobre un ITS con datos previos. Recargue el ITS antes de guardar.'
           });
         }
 
@@ -3799,7 +3916,7 @@ const itsController = {
         status(c) { this.statusCode = c; return this; },
         json(data) { itsData = data; return this; }
       };
-      await itsController.getITS({ params: { id_proyecto } }, mockRes);
+      await itsController.getITS({ params: { id_proyecto }, query: req.query || {} }, mockRes);
 
       if (!itsData || !itsData.success) {
         return res.status(404).json({ success: false, message: 'No se encontraron datos para generar PDF de ITS' });
@@ -4984,7 +5101,8 @@ const itsController = {
   async getFlujoITS(req, res) {
     try {
       const { id_proyecto } = req.params;
-      const id_user_query = req.query.id_user ? parseInt(req.query.id_user) : null;
+      const authUser = await verificarUsuarioJwtRequest(req, pool);
+      const id_user_resuelto = authUser?.id_user || null;
       if (!id_proyecto) {
         return res.status(400).json({ success: false, message: 'id_proyecto es requerido' });
       }
@@ -5026,7 +5144,8 @@ const itsController = {
               { orden: 2, nombre_paso: '2. V°B° Jefatura de Operaciones', estado: 'EN ESPERA', rol_nom: 'Jefe de Operaciones' },
               { orden: 3, nombre_paso: '3. Recepción Conforme Contabilidad', estado: 'EN ESPERA', rol_nom: 'Contabilidad y Finanzas' }
             ],
-            puede_firmar: true,
+            puede_firmar: Boolean(id_user_resuelto),
+            motivo_bloqueo_firma: id_user_resuelto ? null : 'Sesión no autenticada para firmar.',
             motivos_rechazo: motivosRes.rows
           }
         });
@@ -5095,25 +5214,20 @@ const itsController = {
         pasos = pasosRes.rows;
       }
 
-      // Determinar si el usuario solicitante puede firmar el paso pendiente
+      // Determinar si el usuario autenticado puede firmar el paso pendiente (fail-closed)
       let puedeFirmar = false;
+      let motivoBloqueoFirma = null;
       const pasoPendiente = pasos.find(p => p.estado === 'PENDIENTE');
-      if (pasoPendiente && id_user_query) {
-        if (pasoPendiente.orden === 1) {
-          // REQ-1122: Elaboración (Paso 1) habilitada para Analista / Operaciones / Secretaria autenticada
-          puedeFirmar = true;
-        } else {
-          // REQ-1260: Paso 2 habilita Admin (1), Coord/legacy (10), Control de Gestión / Yiara (31 = GSP_PROG) y Jefatura Ops (32 = GSP_APROB)
-          const rolesPermitidos = pasoPendiente.orden === 2 ? [1, 10, 31, 32] : [1, 10, 33];
-          const rolCheck = await pool.query(`
-            SELECT ur.id_rol 
-            FROM tsec_user_roles ur 
-            WHERE ur.id_user = $1 AND ur.id_rol = ANY($2::int[]);
-          `, [id_user_query, rolesPermitidos]);
-          puedeFirmar = rolCheck.rows.length > 0;
-        }
-      } else if (pasoPendiente && !id_user_query) {
-        puedeFirmar = true; // Fallback interactivo
+      const paso1 = pasos.find(p => Number(p.orden) === 1);
+      if (pasoPendiente) {
+        const evalPerm = await evaluarPermisoFirmaPasoITS(pool, {
+          idUser: id_user_resuelto,
+          orden: pasoPendiente.orden,
+          its,
+          paso1UserId: paso1?.id_user || null
+        });
+        puedeFirmar = evalPerm.permitido;
+        motivoBloqueoFirma = evalPerm.motivo;
       }
 
       const motivosRes = await pool.query(`
@@ -5189,6 +5303,7 @@ const itsController = {
           estado_its: its?.estado_its || 'BORRADOR',
           pasos,
           puede_firmar: puedeFirmar,
+          motivo_bloqueo_firma: motivoBloqueoFirma,
           motivos_rechazo: motivosRes.rows,
           historial_reversas: historialReversas,
           resumen_edp_reversa: resumenEdpReversa
@@ -5204,9 +5319,18 @@ const itsController = {
   async firmarFesITS(req, res) {
     const client = await pool.connect();
     try {
+      const authUser = await verificarUsuarioJwtRequest(req, client);
+      if (!authUser) {
+        return res.status(401).json({
+          success: false,
+          code: 'NO_AUTENTICADO',
+          message: 'Autenticación JWT requerida para firmar o devolver el ITS.'
+        });
+      }
+
       const { id_proyecto, aprueba_rechaza, id_motivo_rechazo, observaciones } = req.body;
       let id_its = req.body.id_its;
-      let id_user = req.body.id_user || 1;
+      const id_user = authUser.id_user;
       const pass_fes = req.body.pass_hash_fes || req.body.pass_fes;
 
       if (!id_its && id_proyecto) {
@@ -5311,21 +5435,29 @@ const itsController = {
       const pasoActual = pasoPendRes.rows[0];
       const orden = pasoActual.flow_tmpl_step_orden;
 
-      // REQ-1260: Validación simétrica de rol en servidor para Pasos 2 y 3 (Paso 2 incluye GSP_PROG = 31 / Yiara)
-      if (orden > 1) {
-        const rolesPermitidosPaso = orden === 2 ? [1, 10, 31, 32] : [1, 10, 33];
-        const rolPermitidoRes = await client.query(`
-          SELECT ur.id_rol FROM tsec_user_roles ur
-          WHERE ur.id_user = $1 AND ur.id_rol = ANY($2::int[])
-          LIMIT 1;
-        `, [id_user, rolesPermitidosPaso]);
-        if (rolPermitidoRes.rows.length === 0) {
-          await client.query('ROLLBACK');
-          return res.status(403).json({
-            success: false,
-            message: `Su perfil no tiene autorización para firmar o devolver el Paso ${orden} de este ITS.`
-          });
-        }
+      // REQ-1267: Validación simétrica en servidor (RBAC estricto [1, 32] / [1, 33], exclusión SECRETARIA 38 y SoD Paso 1 != Paso 2)
+      const paso1Res = await client.query(`
+        SELECT st.id_user, f.id_user AS id_user_fes
+        FROM tflw_flow_steps st
+        LEFT JOIN tfes_signatures f ON st.id_fes = f.id_fes
+        WHERE st.id_flow = $1 AND st.flow_tmpl_step_orden = 1
+        LIMIT 1;
+      `, [idFlow]);
+      const paso1UserId = paso1Res.rows[0]?.id_user_fes || paso1Res.rows[0]?.id_user || null;
+
+      const evalPerm = await evaluarPermisoFirmaPasoITS(client, {
+        idUser: id_user,
+        orden,
+        its,
+        paso1UserId
+      });
+      if (!evalPerm.permitido) {
+        await client.query('ROLLBACK');
+        return res.status(403).json({
+          success: false,
+          code: evalPerm.code,
+          message: evalPerm.motivo
+        });
       }
 
       const uuidValidacion = crypto.randomUUID();
@@ -5589,49 +5721,7 @@ const itsController = {
             id_proyecto
           ]);
 
-          // Si el ITS concluido es PARCIAL / MENSUAL / PARCIAL_MENSUAL, abrir automáticamente el siguiente ciclo en BORRADOR (-002, -003...)
-          if (modalidadIts !== 'DEFINITIVO') {
-            await client.query('SAVEPOINT sp_next_ciclo_its');
-            try {
-              const openCheck = await client.query(`
-                SELECT id_its FROM tits_informe_termino
-                WHERE id_proyecto = $1
-                  AND UPPER(COALESCE(estado_its, '')) IN ('BORRADOR', 'EN_CORRECCION', 'EN_REVISION_OPERACIONES', 'EN_REVISION_CONTABILIDAD')
-                LIMIT 1
-              `, [id_proyecto]);
-              if (openCheck.rows.length === 0) {
-                const [cntRes, proyCodRes] = await Promise.all([
-                  client.query(`SELECT COUNT(*)::int AS total FROM tits_informe_termino WHERE id_proyecto = $1`, [id_proyecto]),
-                  client.query(`SELECT codi_proyecto FROM tpry_proyecto WHERE id_proyecto = $1`, [id_proyecto])
-                ]);
-                const nextNum = Number(cntRes.rows[0]?.total || 1) + 1;
-                const codOt = proyCodRes.rows[0]?.codi_proyecto || id_proyecto;
-                const nextFolio = `ITS-${codOt}-${String(nextNum).padStart(3, '0')}`;
-                await client.query(`
-                  INSERT INTO tits_informe_termino (
-                    id_proyecto, folio_its, version, tipo_contexto,
-                    horas_minimas_pactadas, valor_hora_pactado, valor_flete_pactado,
-                    plantilla_tipo, estado_its, modalidad_cierre, ciclo_correlativo
-                  ) VALUES (
-                    $1, $2, 1, $3, $4, $5, $6, $7, 'BORRADOR', 'PARCIAL_MENSUAL', $8
-                  );
-                `, [
-                  id_proyecto,
-                  nextFolio,
-                  its.tipo_contexto || 'URBANO',
-                  its.horas_minimas_pactadas || 8,
-                  its.valor_hora_pactado || 0,
-                  its.valor_flete_pactado || 0,
-                  its.plantilla_tipo || 'URBANO',
-                  nextNum
-                ]);
-              }
-              await client.query('RELEASE SAVEPOINT sp_next_ciclo_its');
-            } catch (eNext) {
-              await client.query('ROLLBACK TO SAVEPOINT sp_next_ciclo_its').catch(() => {});
-              console.warn('[ITS] Aviso creando siguiente ciclo ITS en borrador:', eNext.message);
-            }
-          }
+          // REQ-1266: No abrir automáticamente ciclo -002 al concluir Paso 3; el usuario lo abre explícitamente con "+ Nuevo Ciclo ITS".
 
           // Notificar únicamente a los 4 roles canónicos definidos:
           // 1. Analista elaborador (its.id_user_elaborado)

@@ -86,7 +86,7 @@
             <button 
               type="button"
               @click="guardar(false)" 
-              :disabled="guardando"
+              :disabled="guardando || cargando || !itsCargadoOk"
               class="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold border border-white/15 flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
               title="Guardar cambios en la web sin compilar PDF"
             >
@@ -98,7 +98,7 @@
               v-if="embedded"
               type="button"
               @click="guardarYPasarEDP" 
-              :disabled="guardando"
+              :disabled="guardando || cargando || !itsCargadoOk"
               class="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-lg shadow-emerald-900/30 flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
             >
               <span>➔</span>
@@ -109,7 +109,7 @@
               v-else
               type="button"
               @click="guardar(true)" 
-              :disabled="guardando"
+              :disabled="guardando || cargando || !itsCargadoOk"
               class="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-lg shadow-emerald-900/30 flex items-center gap-1.5 transition-colors cursor-pointer disabled:opacity-50"
               title="Guardar cambios en la web y salir"
             >
@@ -432,8 +432,8 @@
                 <span>❌</span> <span>Devolver con Observaciones</span>
               </button>
             </div>
-            <div v-else class="pt-3 border-t border-white/10 text-center text-xs font-mono text-slate-500">
-              🔒 Modo Inspección: Usted no cuenta con rol de firma asignado para este paso.
+            <div v-else class="pt-3 border-t border-white/10 text-center text-xs font-mono text-slate-400">
+              🔒 {{ flujoData?.motivo_bloqueo_firma || 'Modo Inspección: Usted no cuenta con rol de firma asignado para este paso.' }}
             </div>
 
             <!-- DEV-17: Acción Reversar ITS a Corrección + Historial de Reversiones (SOLO ADMIN) -->
@@ -2224,7 +2224,7 @@
               <span class="text-2xl">🔒</span>
               <h4 class="text-xs font-bold text-white uppercase">Paso Actual no Disponible para Firma</h4>
               <p class="text-[11px] text-slate-400">
-                {{ pasoPendienteActual ? `Pendiente de firma por ${pasoPendienteActual.rol_autorizado || 'el rol asignado'}.` : 'El ITS se encuentra formalizado o en un estado no editable.' }}
+                {{ flujoData?.motivo_bloqueo_firma || (pasoPendienteActual ? `Pendiente de firma por ${pasoPendienteActual.rol_autorizado || pasoPendienteActual.rol_nom || 'el rol asignado'}.` : 'El ITS se encuentra formalizado o en un estado no editable.') }}
               </p>
               <button
                 v-if="itsPuedeReversarse"
@@ -2464,6 +2464,7 @@ const flujoData = ref({
   motivos_rechazo: [],
   id_flow_step_pendiente: null,
   puede_firmar: false,
+  motivo_bloqueo_firma: null,
   historial_reversas: [],
   resumen_edp_reversa: { tiene_edp_activo: false, edps_activos: [], bloqueado_por_dte: false }
 });
@@ -2951,12 +2952,12 @@ const esModoRevisionEjecutiva = computed(() => {
 });
 
 const puedeFirmarPasoActual = computed(() => {
-  if (!flujoData.value.pasos || flujoData.value.pasos.length === 0) return true;
+  if (!flujoData.value.pasos || flujoData.value.pasos.length === 0) return false;
   if (!pasoPendienteActual.value) return false;
   if (flujoData.value.puede_firmar !== undefined && flujoData.value.puede_firmar !== null) {
     return flujoData.value.puede_firmar === true;
   }
-  return true; // Si hay un paso PENDIENTE, habilitar el botón de firma FES
+  return false; // Fail-closed: nunca habilitar botones sin confirmación explícita del backend
 });
 
 const motivosRechazoList = ref([]);
@@ -3056,11 +3057,16 @@ const normalizarFolioReportIts = (j, idx = 0) => {
   return num || (j?.id_reporte_avance ? `REP-${ot}-D${dia}` : '');
 };
 
+const itsCargadoOk = ref(false);
+const errorCargaIts = ref('');
+
 const cargarITS = async (idItsTarget = null) => {
   const id = resolvedIdProyecto.value;
   if (!id) return;
   try {
     cargando.value = true;
+    itsCargadoOk.value = false;
+    errorCargaIts.value = '';
     const idTarget = idItsTarget || idItsSeleccionado.value;
     const qs = idTarget ? `?id_its=${idTarget}` : '';
     const res = await api.get(`/operaciones/its/${id}${qs}`);
@@ -3363,10 +3369,15 @@ const cargarITS = async (idItsTarget = null) => {
       // Recalcular pensiones según condiciones comerciales
       (costos.value.pensiones || []).forEach(it => recalcularPension(it));
       recalcularTotales();
+      itsCargadoOk.value = true;
       await cargarFlujo();
+    } else {
+      errorCargaIts.value = res.data?.message || 'No se pudo cargar el ITS.';
     }
   } catch (error) {
     console.error('Error al cargar ITS:', error);
+    itsCargadoOk.value = false;
+    errorCargaIts.value = error.response?.data?.message || error.message || 'Error al cargar ITS.';
   } finally {
     cargando.value = false;
   }
@@ -3418,6 +3429,10 @@ const onJornadaCeldaInput = (j) => {
 };
 
 const guardar = async (cerrarModal = false) => {
+  if (cargando.value || !itsCargadoOk.value) {
+    alert(errorCargaIts.value || 'El ITS aún está cargando o falló su carga. Recargue antes de guardar.');
+    return;
+  }
   try {
     guardando.value = true;
     alertaGuardadoExito.value = '';
@@ -3570,13 +3585,14 @@ const cargarFlujo = async () => {
   if (!id) return;
   try {
     const qIts = its.value?.id_its ? `&id_its=${its.value.id_its}` : '';
-    const res = await api.get(`/operaciones/its/flujo/${id}?id_user=${usuarioActual.value?.id_user || 1}${qIts}`);
+    const res = await api.get(`/operaciones/its/flujo/${id}?id_user=${usuarioActual.value?.id_user || ''}${qIts}`);
     if (res.data && res.data.success && res.data.data) {
       if (Array.isArray(res.data.data.pasos) && res.data.data.pasos.length > 0) {
         flujoData.value = {
           ...flujoData.value,
           ...res.data.data,
-          puede_firmar: res.data.data.puede_firmar !== undefined ? res.data.data.puede_firmar : true
+          puede_firmar: res.data.data.puede_firmar === true,
+          motivo_bloqueo_firma: res.data.data.motivo_bloqueo_firma || null
         };
         if (res.data.data.motivos_rechazo?.length) {
           motivosRechazoList.value = res.data.data.motivos_rechazo;
@@ -3620,7 +3636,8 @@ const cargarFlujo = async () => {
           observaciones: s.flow_step_obs,
           fecha_firma: s.fecha_event
         }));
-        flujoData.value.puede_firmar = true;
+        flujoData.value.puede_firmar = false;
+        flujoData.value.motivo_bloqueo_firma = 'No fue posible validar permisos de firma con el servidor.';
         return;
       }
     } catch (eSteps) {
@@ -3635,7 +3652,8 @@ const cargarFlujo = async () => {
     { orden: 2, nombre_paso: '2. V°B° Jefatura de Operaciones', estado: est === 'EN_REVISION_OPERACIONES' ? 'PENDIENTE' : (est === 'EN_REVISION_CONTABILIDAD' || est === 'CONCLUIDO' ? 'APROBADO' : 'EN ESPERA'), rol_nom: 'Jefe de Operaciones' },
     { orden: 3, nombre_paso: '3. Recepción Conforme Contabilidad', estado: est === 'EN_REVISION_CONTABILIDAD' ? 'PENDIENTE' : (est === 'CONCLUIDO' ? 'APROBADO' : 'EN ESPERA'), rol_nom: 'Contabilidad y Finanzas' }
   ];
-  flujoData.value.puede_firmar = true;
+  flujoData.value.puede_firmar = false;
+  flujoData.value.motivo_bloqueo_firma = 'No fue posible validar permisos de firma con el servidor.';
 };
 
 const sha256PureJsFallback = (ascii) => {
@@ -3739,7 +3757,7 @@ const abrirPrevisualizacionPdf = async (decision = 'APRUEBA', obsInicial = '', r
     ? decision
     : 'APRUEBA';
   try {
-    if (!props.readonly && !esModoRevisionEjecutiva.value && refrescarPdf) {
+    if (itsCargadoOk.value && !cargando.value && !props.readonly && !esModoRevisionEjecutiva.value && refrescarPdf) {
       await guardar(false);
     }
   } catch (e) {
@@ -3818,7 +3836,7 @@ const confirmarFirmaFes = async () => {
     const payload = {
       id_proyecto: resolvedIdProyecto.value,
       id_its: its.value.id_its,
-      id_user: usuarioActual.value?.id_user || 1,
+      id_user: usuarioActual.value?.id_user || null,
       id_flow_step: pasoPendienteActual.value?.id_flow_step || pasoPendienteActual.value?.id_flow_stp,
       aprueba_rechaza: formFes.value.aprueba_rechaza,
       id_motivo_rechazo: formFes.value.id_motivo_rechazo,

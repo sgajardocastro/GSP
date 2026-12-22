@@ -2,6 +2,14 @@
 
 Este archivo contiene el historial detallado de versiones y mejoras liberadas en los ambientes del Ecosistema GSP (Web, PWA y Backend).
 
+## [Portal Web GSP y Backend API] - Versión 2.0.62 (DEV & PROD) - Relevo de Máquina + Operador en Terreno, Matriz PMO y Tarifa Diferenciada RRHH (`REQ-1271` / `SPEC-022 §14`, `SPEC-088`, `SPEC-105`)
+- **Ambiente:** `dev` y `prod`
+- **Fecha:** 2026-12-21
+- **Requerimiento Backlog:** `REQ-1271` — Soporte integral de relevo físico de máquina + operador en faena (ej. `GSP-2612-00177` 50 TON Humberto Concha → 70 TON Héctor Rueda):
+  1. **Principio Comercial Mandante (`SPEC-022 §14`):** En cobro al cliente (ITS ingresos / EDP / Facturación) manda siempre lo vendido en cotización (`50 TON`), sin alterar tarifas ni cantidades pactadas al cliente.
+  2. **Backend (`asignacionRecursosController.js`, `asignacionRecursosRoutes.js`, `controlVivoController.js`, `itsController.js`, `proyectoModel.js`, `reportDiarioPdfService.js`):** Registro de relevo de máquina en `tpry_rel_equipo` (`id_rel_equipo_origen`, `motivo_asignacion`, `es_relevo_maquina`) manteniendo visibles ambas máquinas y operadores para Reportes, Control Vivo, Matriz PMO y RRHH, con tarifa diferenciada por máquina física real operada en relevos.
+  3. **Frontend (`GestorOportunidades.vue`, `ControlOperativoVivo.vue`, `ModalVisorReport.vue`, `ModalITS.vue`):** Flujo UI de relevo máquina + operador, visibilidad dual en Matriz PMO / Control Vivo y selector de pareja máquina-operador en reportes.
+
 ## [Portal Web GSP y Backend API] - Versión 2.0.61 (DEV) - Prioridad Absoluta y Sincronización de `JORNADAS RESPALDADAS` (`dias_respaldados_override`) en 3 Modos PDF y Web (`REQ-1270` / `SPEC-038 §21`)
 - **Ambiente:** `dev` (SOLO DEV — rama `dev`, `sch_leangsp`, `lg-gsp-dev`, PM2 ID 10)
 - **Fecha:** 2026-12-21

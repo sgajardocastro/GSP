@@ -367,3 +367,35 @@ Gate: **100% PASA** en DEV antes de desplegar a PROD. Además: build de la PWA c
 - Para perfiles autorizados (`Admin` y `GSP_APROB`, más `controlflota@arriendosanpablo.cl`; excluido `GSP_PROG`) certificando con PIN FES (`REQ-1268`), `SOLO_LIQUIDACION_RRHH` permite siempre editar `liquidacion_personal_dia` y corregir `id_user_operador` / `id_user_rigger`, sincronizando al ITS solo si el ITS no está concluido y preservando intactos EDP, PDF oficial y notificaciones al cliente.
 - `getPendientesAnalista` y `slaAuditorService.js` utilizan `LEFT JOIN LATERAL (... ORDER BY id_its DESC LIMIT 1)` para evitar duplicación de OTs ante múltiples ciclos ITS.
 
+---
+
+### 6.16. Relevo Intradía de Máquina + Operador, Folio Desambiguado (`-T1`/`-T2`) y Prevalencia del Principio Comercial Mandante (21-Dic-2026)
+
+1. **Principio Comercial Mandante (Inviolable en Report Diario y RRHH):**
+   - **Lo que manda es lo que se vende en la cotización vigente (`crm_v1.lineas_operativas_vigentes` / `lineas_servicio`), NO lo que se asigna en Operaciones.**
+   - En todo Report Diario —incluyendo relevos intradía o multidía con máquinas de distinta capacidad nominal (ej. venta `GRUA 50 TON`, relevo con `GRUA 70 TON`)— tanto la **valorización comercial al cliente** (tarifa horaria, modalidad y piso mínimo único diario consolidado por `uid_linea_comercial`) como la **tarifa horaria sugerida al operador (`tarifasOperadorService.resolverTarifaPorCotizacion`)** se rigen estrictamente por la **línea comercial vendida** (`50 TON` = `$5.000/hr` para ambos operadores, salvo ajuste manual explícito y auditado con PIN FES en Sección 3 según `INV-14`).
+   - Cada operador liquida exclusivamente sus **horas reales trabajadas** en su respectivo Report Diario (`horas_operadas` / `horas_faena_pagar`), nunca el piso mínimo comercial del otro tramo.
+
+2. **Folio Canónico Desambiguado en Relevo Intradía (`INV-13` — Opción A):**
+   - Cuando en una misma OT y fecha calendario existe un único Report activo, el folio canónico se mantiene intacto: `REP-{codi_proyecto}-D{dia_correlativo}`.
+   - Cuando en una misma OT y fecha calendario coexisten **2 o más Reports activos de máquinas distintas** por relevo intradía (ej. `VCTR.81-9` en mañana y `TLXF.37-9` en tarde del `17-12-2026`), se ordenan cronológicamente por `fecha_inicio_servicio ASC, id_reporte_avance ASC` y reciben sufijo de tramo determinista:
+     $$\text{folio\_report} = \text{REP-}\{\text{codi\_proyecto}\}\text{-D}\{\text{dia\_correlativo}\}\text{-T}\{\text{orden\_tramo}\}$$
+     *(Ejemplo: `REP-GSP-2612-00177-D1-T1` para Humberto Contreras / `VCTR.81-9` y `REP-GSP-2612-00177-D1-T2` para Héctor Beltrán / `TLXF.37-9`).*
+
+3. **Los 5 Eslabones E2E Obligatorios:**
+   - **Eslabón 1 — Captura en UI (`GestorOportunidades.vue` Sub-tab 6, `ModalVisorReport.vue` y PWA `ReportDiarioIzaje.vue`):**
+     - El modal `Regularizar Reporte Diario Físico` y la PWA permiten seleccionar cualquiera de las máquinas con vigencia en la `fecha_reporte` (incluyendo la máquina `REEMPLAZADO` cuyo tramo cubra esa fecha), sugiriendo automáticamente el operador asignado a ese `id_equipo` específico.
+     - En `ModalVisorReport.vue` Sección 3, se muestra explícitamente el criterio `Tarifa Comprometida Comercialmente (Cotizado: GRUA 50 TON → $5.000/hr)` junto a la patente y modelo físico operado en ese report.
+   - **Eslabón 2 — Contrato API (`reportDiarioController.js`, `tarifasOperadorService.js`, `motorValorizacionService.js`):**
+     - `getReportsPorProyecto`, `getPendientesAnalista`, `getReportContexto`, `regularizarReporteManual` y `validarReportDiario` exponen `folio_report` con sufijo `-T1`/`-T2` cuando hay >1 report activo en la misma fecha, y seleccionan `e.capacidad_maxima AS equipo_capacidad` únicamente como metadato informativo / fallback extremo si no existiera línea comercial.
+     - `construirLiquidacionPersonalDiaReport` invoca `resolverTarifaPorCotizacion` pasando la línea comercial resuelta por `uid_linea_comercial` (Prioridad 1 SSOT), asegurando que **lo vendido mande** incluso en OTs multimáquina o con relevo.
+     - En consolidación comercial (`motorValorizacionService.conciliarEdpProyectoCanonica`), ambos reports del mismo `uid_linea_comercial` y misma fecha se suman en un único día calendario (`fechasContadas` deduplicado en reports y en `datosIts`), aplicando **un único piso mínimo diario** ($\max(\text{piso}, h_{T1} + h_{T2})$), prohibiéndose duplicar el piso mínimo a `16 hrs` por existir 2 reports en el mismo día.
+   - **Eslabón 3 — Persistencia Relacional PostgreSQL (`tedp_reporte_avance`, sin prefijos de esquema):**
+     - Cada tramo de relevo se persiste como fila independiente en `tedp_reporte_avance` con su propio `id_equipo`, `id_user_operador`, `fecha_inicio_servicio`, `fecha_termino_servicio` y `horas_operadas`, respetando el índice único `uq_tedp_proyecto_dia_equipo (id_proyecto, dia_correlativo, id_equipo) WHERE estado_reporte <> 'ANULADO'`.
+     - `tits_jornada_detalle.numero_report` almacena el folio desambiguado `REP-...-D1-T1` / `REP-...-D1-T2` cuando aplica.
+   - **Eslabón 4 — Visualización Interna Consola Web (`GestorOportunidades.vue` Sub-tab 6, `ControlOperativoVivo.vue`, `Torre.vue`):**
+     - Sub-tab 6 y Control en Vivo despliegan ambos reports del día en filas/tarjetas diferenciadas mostrando patente, operador, franja horaria y folio `-T1`/`-T2`.
+   - **Eslabón 5 — Salida Documental PDF Oficial (`reportDiarioPdfService.js`, `itsPdfService.js`, `edpPdfService.js`):**
+     - Cada PDF de Report Diario imprime su folio desambiguado (`REP-...-D1-T1` / `REP-...-D1-T2`), la patente real y el operador real de ese tramo.
+     - Los PDFs de ITS Ingresos y EDP liquidan el servicio estrictamente bajo la línea comercial vendida (`GRUA 50 TON`, `$80.000/hr`, piso único diario).
+

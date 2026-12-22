@@ -333,11 +333,18 @@ const controlVivoController = {
           ? pool.query(`
               SELECT re.*,
                      to_char(re.fecha_plan_ini AT TIME ZONE 'America/Santiago', 'YYYY-MM-DD') AS fecha_ini_cl,
-                     to_char(re.fecha_plan_fin AT TIME ZONE 'America/Santiago', 'YYYY-MM-DD') AS fecha_fin_cl
+                     to_char(re.fecha_plan_fin AT TIME ZONE 'America/Santiago', 'YYYY-MM-DD') AS fecha_fin_cl,
+                     to_char(re.fecha_plan_ini AT TIME ZONE 'America/Santiago', 'HH24:MI') AS hora_ini_cl,
+                     to_char(re.fecha_plan_fin AT TIME ZONE 'America/Santiago', 'HH24:MI') AS hora_fin_cl
               FROM tpry_rel_equipo re
               WHERE re.id_proyecto = ANY($1)
                 AND COALESCE(re.activo, true) = true
-                AND COALESCE(re.estado_real, 'PROGRAMADO') NOT IN ('CANCELADO', 'REEMPLAZADO')
+                AND COALESCE(re.estado_real, 'PROGRAMADO') != 'CANCELADO'
+                AND (
+                  COALESCE(re.estado_real, 'PROGRAMADO') != 'REEMPLAZADO'
+                  OR COALESCE((re.json_field->>'es_relevo_maquina')::boolean, false) = true
+                  OR EXISTS (SELECT 1 FROM tedp_reporte_avance ra WHERE ra.id_proyecto = re.id_proyecto AND ra.id_equipo = re.id_equipo AND COALESCE(ra.estado_reporte, '') != 'ANULADO')
+                )
               ORDER BY CASE WHEN re.seccion_asignacion = 'PRINCIPAL' THEN 0 ELSE 1 END, re.fecha_plan_ini ASC NULLS LAST, re.id_rel_equipo ASC
             `, [pIds])
           : { rows: [] },
@@ -350,7 +357,7 @@ const controlVivoController = {
               FROM tpry_rel_persona
               WHERE id_proyecto = ANY($1)
                 AND COALESCE(activo, true) = true
-                AND COALESCE(estado_real, 'PROGRAMADO') NOT IN ('CANCELADO', 'REEMPLAZADO')
+                AND COALESCE(estado_real, 'PROGRAMADO') != 'CANCELADO'
               ORDER BY orden_turno ASC NULLS LAST, id_rel_persona DESC
             `, [pIds])
           : { rows: [] },
@@ -666,6 +673,11 @@ const controlVivoController = {
                 ? (re.rol_equipo || 'Vehículo Traslado Auxiliar')
                 : (lineRef?.subcategoria || lineRef?.tipo || re.rol_equipo || 'Equipo Asignado'),
               genera_report_diario: seccionAsig === 'TRASLADO_AUXILIAR' ? false : (re.genera_report_diario !== false),
+              es_relevo_maquina: Boolean(re.es_relevo_maquina || re.json_field?.es_relevo_maquina),
+              estado_real: re.estado_real || 'PROGRAMADO',
+              motivo_asignacion: re.motivo_asignacion || re.json_field?.motivo_asignacion || 'TITULAR',
+              hora_ini_cl: re.hora_ini_cl || null,
+              hora_fin_cl: re.hora_fin_cl || null,
               operador: uObj?.nombre || '',
               telefono_operador: uObj?.telefono || ''
             });
@@ -1481,6 +1493,11 @@ const controlVivoController = {
             fecha_ini_tramo: eq.fecha_ini_tramo,
             fecha_fin_tramo: eq.fecha_fin_tramo,
             horas_plan: eq.horas_plan,
+            es_relevo_maquina: Boolean(eq.es_relevo_maquina),
+            estado_real: eq.estado_real || 'PROGRAMADO',
+            motivo_asignacion: eq.motivo_asignacion || 'TITULAR',
+            hora_ini_cl: eq.hora_ini_cl || null,
+            hora_fin_cl: eq.hora_fin_cl || null,
             patente: eq.patente,
             modelo: eq.modelo,
             tipo_equipo: eq.tipo_equipo,

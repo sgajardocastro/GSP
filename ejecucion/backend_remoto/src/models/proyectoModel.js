@@ -91,6 +91,9 @@ class ProyectoModel {
             'seccion_asignacion', re.seccion_asignacion,
             'genera_report_diario', re.genera_report_diario,
             'estado_real', re.estado_real,
+            'es_relevo_maquina', COALESCE((re.json_field->>'es_relevo_maquina')::boolean, false),
+            'motivo_asignacion', COALESCE(re.json_field->>'motivo_asignacion', 'TITULAR'),
+            'uid_linea_comercial', re.uid_linea_comercial,
             'fecha_plan_ini', re.fecha_plan_ini,
             'fecha_plan_fin', re.fecha_plan_fin,
             'patente', e.patente,
@@ -177,6 +180,9 @@ class ProyectoModel {
             'seccion_asignacion', re.seccion_asignacion,
             'genera_report_diario', re.genera_report_diario,
             'estado_real', re.estado_real,
+            'es_relevo_maquina', COALESCE((re.json_field->>'es_relevo_maquina')::boolean, false),
+            'motivo_asignacion', COALESCE(re.json_field->>'motivo_asignacion', 'TITULAR'),
+            'uid_linea_comercial', re.uid_linea_comercial,
             'fecha_plan_ini', re.fecha_plan_ini,
             'fecha_plan_fin', re.fecha_plan_fin,
             'patente', e.patente,
@@ -2178,12 +2184,17 @@ class ProyectoModel {
       try {
         const eqRelRes = await client.query(`
           SELECT re.id_rel_equipo, re.id_equipo, re.rol_equipo, re.fecha_plan_ini, re.fecha_plan_fin,
+                 re.estado_real, re.json_field,
                  e.patente, e.modelo, e.marca, COALESCE(e.tipo_equipo, 'Grúa Móvil') AS tipo_equipo,
                  e.codigo_interno
           FROM tpry_rel_equipo re
           INNER JOIN tequ_equipo e ON re.id_equipo = e.id_equipo
           WHERE re.id_proyecto = $1
-            AND COALESCE(re.estado_real, 'PROGRAMADO') NOT IN ('CANCELADO', 'REEMPLAZADO')
+            AND COALESCE(re.estado_real, 'PROGRAMADO') != 'CANCELADO'
+            AND (
+              COALESCE(re.estado_real, 'PROGRAMADO') != 'REEMPLAZADO'
+              OR COALESCE((re.json_field->>'es_relevo_maquina')::boolean, false) = true
+            )
           ORDER BY re.fecha_plan_ini ASC, re.id_rel_equipo ASC
         `, [id_proyecto]);
         equiposAsignadosBD = eqRelRes.rows || [];
@@ -2201,7 +2212,7 @@ class ProyectoModel {
                  u.name_frst, u.apellido_pat, u.rut as rut_user, u.email, u.movil as fono
           FROM tpry_rel_persona rp
           INNER JOIN tsec_users u ON rp.id_user = u.id_user
-          WHERE rp.id_proyecto = $1 AND COALESCE(rp.estado_real, 'PROGRAMADO') NOT IN ('CANCELADO', 'REEMPLAZADO')
+          WHERE rp.id_proyecto = $1 AND COALESCE(rp.estado_real, 'PROGRAMADO') != 'CANCELADO'
           ORDER BY COALESCE(rp.orden_turno, 1) ASC, rp.fecha_plan_ini ASC, rp.id_rel_persona ASC
         `, [id_proyecto]);
         personasRelOT = perRelPreRes.rows || [];
