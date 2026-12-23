@@ -399,3 +399,46 @@ Gate: **100% PASA** en DEV antes de desplegar a PROD. Además: build de la PWA c
      - Cada PDF de Report Diario imprime su folio desambiguado (`REP-...-D1-T1` / `REP-...-D1-T2`), la patente real y el operador real de ese tramo.
      - Los PDFs de ITS Ingresos y EDP liquidan el servicio estrictamente bajo la línea comercial vendida (`GRUA 50 TON`, `$80.000/hr`, piso único diario).
 
+---
+
+### 6.17. Unicidad por Fecha en Regularización Manual, Renumeración Cronológica Segura ante EDP y Aislamiento de Fecha en Visor Control en Vivo (`SUP-20261223-02` / `REQ-1273` — Fase 1)
+
+1. **Propósito Operacional:**
+   - Erradicar la duplicación de registros en una misma fecha (`CERRADO_POR_DEFECTO` + `REGULARIZADO_MANUAL`), el desorden de rótulos `Día 1..N` al cargar jornadas fuera de orden cronológico y el redireccionamiento erróneo del visor en Control en Vivo hacia reportes de días anteriores cuando el día clicado aún no tiene fila en `tedp_reporte_avance`.
+2. **Los 5 Eslabones E2E Obligatorios (`SUP-20261223-02`):**
+   - **Eslabón 1 — Captura en UI (`ControlOperativoVivo.vue`):**
+     - En `abrirVisorReportDirecto(s, jornadaParam)`, cuando `fechaTarget` viene informada, `buscarReportDelDia` exige coincidencia estricta por `(fechaTarget, eqId)` (validando también `jornada.id_reporte_avance` contra esa fecha y equipo).
+     - Queda estrictamente prohibido hacer fallback a `byFechaAny`, `byDia`, `lista.length === 1`, `byEqOnly` o `lista[0]`. Si la fecha seleccionada no posee report activo en BD para ese equipo, se inicializa un borrador limpio con `fecha_reporte = fechaTarget` en zona horaria `'America/Santiago'` (`INV-7`), y cuando el report existe se preserva su `rep.dia_correlativo` real.
+   - **Eslabón 2 — Contrato API (`reportDiarioController.js`):**
+     - `POST /api/operaciones/report/regularizar-manual` evalúa su compuerta anti-duplicados por `(id_proyecto, COALESCE(id_equipo, 0), fecha_reporte::date)` (adoptando y actualizando registros existentes de esa misma fecha si no están bloqueados por EDP) y corrige la referencia a columna inexistente `anulado` por `COALESCE(estado_reporte, '') != 'ANULADO'`.
+     - `regularizarReporteManual` (`INSERT` y `UPDATE`), `ejecutarRolloverJornadasProyecto` (Regla C tras insertar `CERRADO_POR_DEFECTO`) y `validarReportDiario` ejecutan el helper compartido `reenumerarCronologicoProyectoEquipo`.
+   - **Eslabón 3 — Persistencia Relacional PostgreSQL (`tedp_reporte_avance`, `tits_jornada_detalle`, sin prefijos de esquema):**
+     - `reenumerarCronologicoProyectoEquipo` protege la inmutabilidad contable: jamás modifica `dia_correlativo` ni `id_doc_pdf` de filas bloqueadas en un EDP activo (`id_edp IS NOT NULL` o vínculo en `tedp_estado_pago_reporte` de un EDP `<> 'ANULADO'`).
+     - Desaloja temporalmente a `-id_reporte_avance` únicamente las filas libres sin EDP que cambian de correlativo (evitando colisión con `uq_tedp_proyecto_dia_equipo`), les asigna la secuencia ascendente `1..N` (`ORDER BY fecha_reporte::date ASC, id_reporte_avance ASC`) saltando correlativos ocupados por filas con EDP, y sincroniza `tits_jornada_detalle.fecha` y `numero_report` en ITS abiertos (`estado_its NOT IN ('CONCLUIDO', 'APROBADO', 'RECIBIDO_CONTABILIDAD')`).
+   - **Eslabón 4 — Visualización Interna Consola Web:**
+     - `ControlOperativoVivo.vue`, `GestorOportunidades.vue` Sub-tab 6 y `ModalVisorReport.vue` despliegan `Día 1..N` ordenado por calendario real sin cruzar fechas entre cápsulas del Ribbon.
+   - **Eslabón 5 — Salida Documental PDF Oficial (`reportDiarioPdfService.js`):**
+     - Al cambiar `dia_correlativo` de un report libre, se invalida `id_doc_pdf = NULL` exclusivamente sobre las filas libres modificadas para recompilar el folio `REP-{codi_proyecto}-D{dia_correlativo}` actualizado, manteniendo intactos los PDFs ya sellados en EDP.
+
+---
+
+### 6.18. Separación Canónica de Dominios: Report Diario Comercial (`tedp_reporte_avance`) vs. Bitácora Multi-Viaje y Madrugada RRHH (`tequ_log_desplazamiento`) (`REQ-1273` — Fase 2)
+
+1. **Principio de Separación Estricta de Dominios (Cero Hacks `0.00h`):**
+   - **`tedp_reporte_avance` = Exclusivamente Operación en Faena Comercial (`genera_report_diario = true`):** Queda terminantemente prohibido inyectar filas `FLT-*` desde `viajeController.procesarHandoffTraslado`, crear reports con `horas_facturables = 0.00` o extender artificialmente las fechas u `horas_minimas` de la OT para registrar horas de conductores, viajes múltiples en el día o traslados de madrugada.
+   - **`tequ_log_desplazamiento` = SSOT Única de Viajes, Traslados y Horas de Conductor (`1..N` por equipo × OT × día):** Soporta múltiples viajes independientes del mismo equipo a la misma obra en una misma fecha, retornos/salidas en fechas desacopladas de la grúa, horarios de madrugada (`00:00–06:00` / cruce de medianoche) y estructura multipunto (`id_viaje_padre`, `orden_tramo`, `origen_*`, `destino_*`, `client_uuid`) alineada con `pwa-v2`.
+2. **Los 5 Eslabones E2E Obligatorios (`REQ-1273` — Fase 2 en Dominio 3):**
+   - **Eslabón 1 — Captura en UI (`ControlOperativoVivo.vue` + `ModalViajeTramoRrhh.vue`):**
+     - Cada equipo de la OT dispone en Control en Vivo de la acción `+ Viaje / Traslado` y chips por cada tramo `viajes_dia` del día seleccionado para registrar, editar, anular o validar con PIN FES `1..N` viajes sin tocar `tedp_reporte_avance`.
+   - **Eslabón 2 — Contrato API (`viajeController.js`, `reportDiarioController.js`, `controlVivoController.js`):**
+     - `procesarHandoffTraslado` retira la inserción en `tedp_reporte_avance` (`FLT-*`) y `tits_jornada_detalle`, manteniendo el cumplimiento comercial del ítem `TRASLADO` en `tpry_proyecto.json_field` y la pre-carga opcional de horómetro inicial en jornada abierta.
+     - `guardarReportDiario` no sobreescribe registros `WEB_PMO` ni `PWA_V2` de `tequ_log_desplazamiento`.
+     - `GET /api/operaciones/control-vivo` expone `viajes_dia` en cada slot de `franja_multidia` y amplía el Ribbon a las `fecha_operativa` con viajes activos marcando `solo_traslado_logistico: true` cuando caen fuera del rango de faena de la grúa (cero falsas alertas rojas de report faltante).
+   - **Eslabón 3 — Persistencia Relacional PostgreSQL (`tequ_log_desplazamiento` + extensión 1:1 `tequ_log_desplazamiento_rrhh` vs `tedp_reporte_avance`):**
+     - `tedp_reporte_avance` conserva intacto `uq_tedp_proyecto_dia_equipo`; `tequ_log_desplazamiento` junto a su extensión relacional 1:1 `tequ_log_desplazamiento_rrhh` (`PK/FK id_log_desplazamiento`, propietario `usr_leangsp`) almacena cada viaje con `orden_tramo` incremental, `fecha_operativa`, `es_madrugada_nocturno`, `horas_viaje_pagar`, `validado_rrhh` y `codigo_fes_rrhh` (ver `SPEC-105 §14`).
+   - **Eslabón 4 — Visualización Interna Consola Web (`ControlOperativoVivo.vue`):**
+     - Los días exclusivos de traslado o con múltiples viajes muestran sus chips `VIA-{id}` (`HH:MM–HH:MM`, badge madrugada y check FES) separados del Report Diario de la grúa.
+   - **Eslabón 5 — Salida Documental PDF Oficial (`reportDiarioPdfService.js`, `edpPdfService.js`):**
+     - Ningún viaje ni hora de madrugada de `tequ_log_desplazamiento` genera PDF de Report Diario falso ni altera las horas facturables del EDP al mandante.
+
+

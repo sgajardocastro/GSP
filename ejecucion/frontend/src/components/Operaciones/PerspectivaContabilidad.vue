@@ -1257,12 +1257,30 @@
               </td>
               <td class="py-2.5 px-2.5 text-center font-mono">
                 <button
+                  v-if="d.id_log_desplazamiento && !d.id_reporte"
+                  @click="abrirModalViajeRrhhDesdeContabilidad(d)"
+                  class="px-2 py-0.5 rounded bg-indigo-500/20 hover:bg-indigo-600 text-indigo-200 hover:text-white border border-indigo-400/40 text-[10px] cursor-pointer"
+                  title="Ver / Editar / Validar FES del Viaje o Traslado Independiente RRHH"
+                >
+                  {{ d.report_nro || `VIA-${d.id_log_desplazamiento}` }} ✎
+                </button>
+                <button
+                  v-else-if="d.id_reporte"
                   @click="abrirPdfReportIndividual(d.id_reporte)"
                   class="px-2 py-0.5 rounded bg-cyan-500/15 hover:bg-cyan-600 text-cyan-300 hover:text-white border border-cyan-500/30 text-[10px] cursor-pointer"
                   title="Ver PDF del Report Diario"
                 >
                   #{{ d.report_nro || d.id_reporte }} ↗
                 </button>
+                <span v-else class="text-slate-500 text-[10px]">{{ d.report_nro || '—' }}</span>
+                <div v-if="d.es_madrugada_nocturno" class="mt-0.5">
+                  <span class="px-1.5 py-0.2 rounded bg-purple-500/25 text-purple-200 border border-purple-400/40 text-[9px]" title="Traslado nocturno / madrugada (00:00-06:00 America/Santiago)">
+                    🌙 Madrugada
+                  </span>
+                </div>
+                <div v-if="d.hora_inicio || d.hora_termino" class="text-[9px] text-slate-400 mt-0.5">
+                  {{ d.hora_inicio || '--:--' }}–{{ d.hora_termino || '--:--' }}
+                </div>
                 <div v-if="d.folio_fisico" class="mt-0.5">
                   <span class="px-1.5 py-0.2 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30 text-[9px]" title="Folio físico en papel">
                     Fís: {{ d.folio_fisico }}
@@ -2642,6 +2660,19 @@
       </div>
     </div>
 
+    <!-- REQ-1273: Modal Viaje / Traslado Independiente RRHH -->
+    <ModalViajeTramoRrhh
+      v-if="modalViajeRrhhAbierto && viajeRrhhContext"
+      v-model="modalViajeRrhhAbierto"
+      :id-proyecto="viajeRrhhContext.id_proyecto"
+      :codi-proyecto="viajeRrhhContext.codi_proyecto"
+      :viaje-inicial="viajeRrhhContext.viaje_inicial"
+      :fecha-sugerida="viajeRrhhContext.fecha_sugerida"
+      :id-equipo-sugerido="viajeRrhhContext.id_equipo_sugerido"
+      :id-user-sugerido="viajeRrhhContext.id_user_sugerido"
+      @saved="cargarDatos"
+    />
+
   </div>
 </template>
 
@@ -2650,6 +2681,7 @@ import { ref, computed, watch, onMounted } from 'vue';
 import * as XLSX from 'xlsx';
 import api from '../../services/api';
 import { navStore } from '../../stores/navStore';
+import ModalViajeTramoRrhh from './ModalViajeTramoRrhh.vue';
 
 const emit = defineEmits(['abrir-edp', 'abrir-its', 'notificar']);
 
@@ -4404,7 +4436,9 @@ function exportarExcelFormatoOmarRRHH() {
         d.factura_nro || '',
         (d.report_validado ?? d.its_validado) ? 'SÍ' : 'NO',
         '',
-        '',
+        d.es_madrugada_nocturno
+          ? `[MADRUGADA ${d.hora_inicio || '--:--'}-${d.hora_termino || '--:--'}] ${d.obs_rrhh || ''}`.trim()
+          : (d.obs_rrhh || ''),
         d.folio_fisico || ''
       ]);
     }
@@ -4950,6 +4984,38 @@ watch(
     cargarDatos();
   }
 );
+
+const modalViajeRrhhAbierto = ref(false);
+const viajeRrhhContext = ref(null);
+
+function abrirModalViajeRrhhDesdeContabilidad(d) {
+  viajeRrhhContext.value = {
+    id_proyecto: d.id_proyecto,
+    codi_proyecto: d.orden || d.codi_proyecto || `OT-${d.id_proyecto}`,
+    viaje_inicial: {
+      id_log_desplazamiento: d.id_log_desplazamiento,
+      id_equipo: d.id_equipo,
+      id_user_chofer: d.id_user_chofer,
+      fecha_operativa: d.fecha,
+      hora_salida_fmt: d.hora_inicio || '',
+      hora_llegada_fmt: d.hora_termino || '',
+      colacion_minutos: Number(d.colacion_minutos || 0),
+      horas_viaje_pagar: Number(d.horas_flete ?? d.horas ?? 0),
+      tarifa_hora_chofer_ref: Number(d.valor_hora_operador || 7000),
+      viatico_clp: Number(d.valor_viatico ?? d.viatico_estimado_clp ?? 0),
+      folio_fisico: d.folio_fisico || '',
+      id_doc_respaldo: d.id_doc_respaldo || null,
+      obs_rrhh: d.obs_rrhh || '',
+      validado_rrhh: Boolean(d.validado_rrhh),
+      codigo_fes_rrhh: d.codigo_fes || null,
+      es_madrugada_nocturno: Boolean(d.es_madrugada_nocturno)
+    },
+    fecha_sugerida: d.fecha || '',
+    id_equipo_sugerido: d.id_equipo || null,
+    id_user_sugerido: d.id_user_chofer || null
+  };
+  modalViajeRrhhAbierto.value = true;
+}
 
 onMounted(() => {
   cargarDatos();

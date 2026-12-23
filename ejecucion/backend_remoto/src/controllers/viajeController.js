@@ -1,5 +1,72 @@
+const crypto = require('crypto');
 const viajeModel = require('../models/viajeModel');
 const estadoPagoModel = require('../models/estadoPagoModel');
+
+function contieneBase64Prohibido(obj, depth = 0) {
+  if (!obj || depth > 4) return false;
+  if (typeof obj === 'string') {
+    const s = obj.trim();
+    return s.startsWith('data:image/') || s.startsWith('data:application/pdf;base64') || s.startsWith('data:octet-stream;base64');
+  }
+  if (Array.isArray(obj)) return obj.some(item => contieneBase64Prohibido(item, depth + 1));
+  if (typeof obj === 'object') return Object.values(obj).some(val => contieneBase64Prohibido(val, depth + 1));
+  return false;
+}
+
+async function verificarPinFesRrhhViaje(dbConn, { id_user_validador, pin, pin_hash }) {
+  const uid = Number(id_user_validador || 0);
+  if (!uid) {
+    return { ok: false, status: 400, error: 'id_user_validador es requerido para firmar con PIN FES.' };
+  }
+  const pinRaw = pin ? String(pin).trim() : '';
+  const hashIn = pin_hash ? String(pin_hash).trim() : '';
+  if (!pinRaw && !hashIn) {
+    return { ok: false, status: 400, error: 'El PIN de 4 dígitos para Firma Electrónica Simple (FES) es obligatorio.' };
+  }
+
+  const uRes = await dbConn.query(
+    `SELECT u.id_user, u.name_frst, u.apellido_pat, u.email, u.pass_hash_fes,
+            COALESCE(ARRAY_AGG(UPPER(r.name_rol)) FILTER (WHERE r.name_rol IS NOT NULL), '{}') AS roles
+     FROM tsec_users u
+     LEFT JOIN tsec_user_roles ur ON ur.id_user = u.id_user
+     LEFT JOIN tsec_roles r ON r.id_rol = ur.id_rol AND COALESCE(r.activo, true) = true
+     WHERE u.id_user = $1
+     GROUP BY u.id_user`,
+    [uid]
+  );
+  if (uRes.rows.length === 0) {
+    return { ok: false, status: 404, error: 'Usuario validador no encontrado.' };
+  }
+  const user = uRes.rows[0];
+  const roles = Array.isArray(user.roles) ? user.roles : [];
+  const emailLower = String(user.email || '').trim().toLowerCase();
+  const autorizadoRbac =
+    roles.includes('ADMIN') ||
+    roles.includes('GSP_APROB') ||
+    emailLower === 'controlflota@arriendosanpablo.cl';
+
+  if (!autorizadoRbac) {
+    return {
+      ok: false,
+      status: 403,
+      code: 'FORBIDDEN_RRHH_FES',
+      error: 'FORBIDDEN_RRHH_FES: Su perfil no está autorizado para certificar horas de viaje RRHH con PIN FES (requiere GSP_APROB o Admin).'
+    };
+  }
+  if (!user.pass_hash_fes) {
+    return { ok: false, status: 400, error: 'El usuario no tiene un PIN FES enrolado en su cuenta.' };
+  }
+  const computedHash = hashIn || crypto.createHash('sha256').update(pinRaw.toLowerCase()).digest('hex');
+  if (computedHash.toLowerCase() !== String(user.pass_hash_fes).toLowerCase()) {
+    return { ok: false, status: 401, error: 'PIN de Firma Electrónica Simple (FES) incorrecto.' };
+  }
+  return {
+    ok: true,
+    user,
+    id_user_validador: user.id_user,
+    nombre_validador: `${user.name_frst || ''} ${user.apellido_pat || ''}`.trim() || user.email
+  };
+}
 
 const viajeController = {
   // 1. Obtener datos del viaje por token (Público / PWA)
@@ -314,94 +381,9 @@ const viajeController = {
       console.log(`[Handoff Traslado] Ítem TRASLADO marcado como CUMPLIDO en OT ${proyecto.codi_proyecto}`);
     }
 
-    // 9.2 Inyectar automáticamente en Report Diario (tedp_reporte_avance)
-    const tokenReport = `FLT-${token}`;
-    const repCheck = await db.query(
-      'SELECT id_reporte_avance FROM tedp_reporte_avance WHERE token_report = $1 OR id_log_desplazamiento = $2 LIMIT 1',
-      [tokenReport, actualizado.id_log_desplazamiento]
-    );
-
-    let idReporteFlete = null;
-    if (repCheck.rows.length === 0) {
-      const fIni = actualizado.fecha_salida_patio || new Date().toISOString();
-      const fFin = actualizado.fecha_llegada_faena || new Date().toISOString();
-      const diffMs = new Date(fFin) - new Date(fIni);
-      const horasCarretera = Math.max(0.1, Number((diffMs / 3600000).toFixed(1)));
-
-      const insertRepSql = `
-        INSERT INTO tedp_reporte_avance (
-          id_proyecto, id_equipo, id_user_operador, id_log_desplazamiento,
-          dia_correlativo, fecha_reporte, fecha_inicio_servicio, fecha_termino_servicio,
-          horas_operadas, horas_minimas, horas_facturables,
-          horometro_inicio, horometro_termino, odometro_inicio, odometro_termino,
-          observacion_trabajo, cliente_nombre, cliente_cargo,
-          estado_reporte, estado_jornada, token_report, incluye_flete_independiente
-        ) VALUES (
-          $1, $2, $3, $4,
-          1, CURRENT_DATE, $5, $6,
-          $7, 0, 0,
-          $8, $9, $10, $11,
-          'FLETE / TRASLADO CARRETERA (CUMPLIDO AUTOMÁTICO DESDE CONVOY)',
-          'Control Conductor', 'Flete Carretero',
-          'VALIDADO_ANALISTA', 'FINALIZADA', $12, true
-        ) RETURNING id_reporte_avance;
-      `;
-      const repIns = await db.query(insertRepSql, [
-        idPry,
-        actualizado.id_equipo || null,
-        actualizado.id_user_chofer || 55,
-        actualizado.id_log_desplazamiento,
-        fIni,
-        fFin,
-        horasCarretera,
-        actualizado.horometro_inicial || null,
-        actualizado.horometro_final || null,
-        actualizado.km_inicial || null,
-        actualizado.km_final || null,
-        tokenReport
-      ]);
-      idReporteFlete = repIns.rows[0]?.id_reporte_avance;
-      console.log(`[Handoff Traslado] Report Diario de Flete inyectado ID: ${idReporteFlete}`);
-    } else {
-      idReporteFlete = repCheck.rows[0].id_reporte_avance;
-    }
-
-    // 9.3 Sincronizar en Liquidación ITS (tits_jornada_detalle) si existe un ciclo ITS editable
-    const itsRes = await db.query(`
-      SELECT id_its FROM tits_informe_termino
-      WHERE id_proyecto = $1
-        AND UPPER(COALESCE(estado_its, 'BORRADOR')) IN ('BORRADOR', 'EN_CORRECCION')
-      ORDER BY id_its DESC LIMIT 1
-    `, [idPry]);
-    if (itsRes.rows.length > 0) {
-      const idIts = itsRes.rows[0].id_its;
-      const jorCheck = await db.query(
-        'SELECT id_jornada FROM tits_jornada_detalle WHERE id_its = $1 AND (numero_report = $2 OR tipo_servicio ILIKE \'%Flete%\') LIMIT 1',
-        [idIts, tokenReport]
-      );
-      if (jorCheck.rows.length === 0) {
-        const horaSal = actualizado.fecha_salida_patio ? new Date(actualizado.fecha_salida_patio).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit', hour12: false }) : '06:40';
-        const horaLleg = actualizado.fecha_llegada_faena ? new Date(actualizado.fecha_llegada_faena).toLocaleTimeString('es-CL', { hour: '2-digit', minute: '2-digit', hour12: false }) : '08:30';
-        const diffH = Math.max(0.1, Number(((new Date(actualizado.fecha_llegada_faena || Date.now()) - new Date(actualizado.fecha_salida_patio || Date.now())) / 3600000).toFixed(1)));
-
-        await db.query(`
-          INSERT INTO tits_jornada_detalle (
-            id_its, id_reporte_avance, fecha, numero_ot, id_equipo, patente,
-            tipo_servicio, hora_salida, hora_llegada, hora_termino, hora_retorno,
-            colacion_minutos, horas_reales, horas_report, numero_report, es_oculta, vb_conciliado, orden
-          ) VALUES (
-            $1, $2, CURRENT_DATE, $3, $4, $5,
-            'Flete Solo Ida', $6, $7, $7, $7,
-            0, $8, 1, $9, false, true, 0
-          );
-        `, [
-          idIts, idReporteFlete, proyecto.codi_proyecto || `OT-${idPry}`,
-          actualizado.id_equipo || null, actualizado.patente || 'S/P',
-          horaSal, horaLleg, diffH, tokenReport
-        ]);
-        console.log(`[Handoff Traslado] Flete Solo Ida inyectado en ITS ID: ${idIts}`);
-      }
-    }
+    // SPEC-088 §6.18 / SPEC-105 §14 (REQ-1273):
+    // Se retira la inyección automática de filas 'FLT-*' en tedp_reporte_avance y tits_jornada_detalle.
+    // Los viajes viven exclusivamente en tequ_log_desplazamiento (+ tequ_log_desplazamiento_rrhh) sin contaminar los Reports comerciales de faena.
 
     // 9.4 Pre-inicializar Horómetro Inicial de Grúa en Report Diario de Faena (Spec 49)
     if (actualizado.tipo_trayecto !== 'RETORNO' && actualizado.horometro_grua_inicial && actualizado.id_equipo) {
@@ -423,6 +405,174 @@ const viajeController = {
       } catch (errRep) {
         console.warn('[Handoff Traslado] Advertencia pre-cargando horómetro de grúa:', errRep.message);
       }
+    }
+  },
+
+  // 10. SPEC-105 §14 / SPEC-088 §6.18 (REQ-1273): Registrar nuevo viaje/tramo independiente (1..N mismo equipo/día, madrugada, retorno)
+  async crearViajeTramoPmo(req, res) {
+    try {
+      if (contieneBase64Prohibido(req.body)) {
+        return res.status(422).json({
+          success: false,
+          error: 'LG_STORAGE_VIOLATION: Está prohibido enviar archivos o imágenes en Base64. Suba el archivo a /api/v1/storage/upload y envíe id_doc_respaldo.'
+        });
+      }
+      const { id_proyecto, folio_fisico, pin, pass_fes, pin_hash, pass_hash_fes, id_user_validador } = req.body || {};
+      if (!id_proyecto) {
+        return res.status(400).json({ success: false, error: 'id_proyecto es requerido' });
+      }
+      if (folio_fisico && String(folio_fisico).trim().length > 7) {
+        return res.status(400).json({ success: false, error: 'El Folio Físico no puede exceder los 7 caracteres.' });
+      }
+
+      let validacionFes = null;
+      if (pin || pass_fes || pin_hash || pass_hash_fes) {
+        const db = require('../config/dbConfig');
+        const checkFes = await verificarPinFesRrhhViaje(db, {
+          id_user_validador: id_user_validador || req.user?.id_user,
+          pin: pin || pass_fes,
+          pin_hash: pin_hash || pass_hash_fes
+        });
+        if (!checkFes.ok) {
+          return res.status(checkFes.status).json({ success: false, code: checkFes.code, error: checkFes.error });
+        }
+        validacionFes = { validado: true, id_user_validador: checkFes.id_user_validador };
+      }
+
+      const out = await viajeModel.crearViajeTramoPmo({
+        ...req.body,
+        validacion_fes: validacionFes
+      });
+
+      return res.status(out.idempotent ? 200 : 201).json({
+        success: true,
+        idempotent: out.idempotent,
+        message: validacionFes?.validado
+          ? 'Viaje registrado y certificado con PIN FES para RRHH.'
+          : 'Viaje registrado exitosamente.',
+        data: out.viaje
+      });
+    } catch (err) {
+      console.error('[crearViajeTramoPmo] Error:', err);
+      return res.status(500).json({ success: false, error: err.message });
+    }
+  },
+
+  // 11. Editar viaje/tramo existente (y opcionalmente certificar con PIN FES en el mismo paso)
+  async actualizarViajeTramoPmo(req, res) {
+    try {
+      if (contieneBase64Prohibido(req.body)) {
+        return res.status(422).json({
+          success: false,
+          error: 'LG_STORAGE_VIOLATION: Está prohibido enviar archivos o imágenes en Base64. Suba el archivo a /api/v1/storage/upload y envíe id_doc_respaldo.'
+        });
+      }
+      const idLog = Number(req.params.id_log || req.params.id_log_desplazamiento);
+      if (!idLog) {
+        return res.status(400).json({ success: false, error: 'id_log numérico es requerido' });
+      }
+      const { folio_fisico, pin, pass_fes, pin_hash, pass_hash_fes, id_user_validador } = req.body || {};
+      if (folio_fisico && String(folio_fisico).trim().length > 7) {
+        return res.status(400).json({ success: false, error: 'El Folio Físico no puede exceder los 7 caracteres.' });
+      }
+
+      let validacionFes = null;
+      if (pin || pass_fes || pin_hash || pass_hash_fes) {
+        const db = require('../config/dbConfig');
+        const checkFes = await verificarPinFesRrhhViaje(db, {
+          id_user_validador: id_user_validador || req.user?.id_user,
+          pin: pin || pass_fes,
+          pin_hash: pin_hash || pass_hash_fes
+        });
+        if (!checkFes.ok) {
+          return res.status(checkFes.status).json({ success: false, code: checkFes.code, error: checkFes.error });
+        }
+        validacionFes = { validado: true, id_user_validador: checkFes.id_user_validador };
+      }
+
+      const actualizado = await viajeModel.actualizarViajeTramoPmo(idLog, {
+        ...req.body,
+        validacion_fes: validacionFes
+      });
+      if (!actualizado) {
+        return res.status(404).json({ success: false, error: 'Viaje no encontrado' });
+      }
+      return res.status(200).json({
+        success: true,
+        message: validacionFes?.validado
+          ? 'Viaje actualizado y validado con PIN FES para RRHH.'
+          : 'Viaje actualizado exitosamente.',
+        data: actualizado
+      });
+    } catch (err) {
+      console.error('[actualizarViajeTramoPmo] Error:', err);
+      return res.status(500).json({ success: false, error: err.message });
+    }
+  },
+
+  // 12. Validar viaje con PIN FES para liquidación RRHH (SPEC-105 §14)
+  async validarViajeRrhhFes(req, res) {
+    try {
+      const idLog = Number(req.params.id_log || req.params.id_log_desplazamiento);
+      if (!idLog) {
+        return res.status(400).json({ success: false, error: 'id_log numérico es requerido' });
+      }
+      const { pin, pass_fes, pin_hash, pass_hash_fes, id_user_validador, folio_fisico } = req.body || {};
+      if (folio_fisico && String(folio_fisico).trim().length > 7) {
+        return res.status(400).json({ success: false, error: 'El Folio Físico no puede exceder los 7 caracteres.' });
+      }
+
+      const db = require('../config/dbConfig');
+      const checkFes = await verificarPinFesRrhhViaje(db, {
+        id_user_validador: id_user_validador || req.user?.id_user,
+        pin: pin || pass_fes,
+        pin_hash: pin_hash || pass_hash_fes
+      });
+      if (!checkFes.ok) {
+        return res.status(checkFes.status).json({ success: false, code: checkFes.code, error: checkFes.error });
+      }
+
+      const validado = await viajeModel.marcarValidacionRrhhViaje(idLog, {
+        ...req.body,
+        id_user_validador: checkFes.id_user_validador
+      });
+      if (!validado) {
+        return res.status(404).json({ success: false, error: 'Viaje no encontrado' });
+      }
+      return res.status(200).json({
+        success: true,
+        message: `Viaje #${idLog} certificado con PIN FES (${validado.codigo_fes_rrhh}) para RRHH.`,
+        data: validado
+      });
+    } catch (err) {
+      console.error('[validarViajeRrhhFes] Error:', err);
+      return res.status(500).json({ success: false, error: err.message });
+    }
+  },
+
+  // 13. Anular viaje/tramo de forma lógica y auditada
+  async anularViajeTramoPmo(req, res) {
+    try {
+      const idLog = Number(req.params.id_log || req.params.id_log_desplazamiento);
+      if (!idLog) {
+        return res.status(400).json({ success: false, error: 'id_log numérico es requerido' });
+      }
+      const { id_user, motivo } = req.body || {};
+      const anulado = await viajeModel.anularViajeTramoPmo(idLog, {
+        id_user: id_user || req.user?.id_user || null,
+        motivo: motivo || 'Anulado por Control de Gestión PMO'
+      });
+      if (!anulado) {
+        return res.status(404).json({ success: false, error: 'Viaje no encontrado' });
+      }
+      return res.status(200).json({
+        success: true,
+        message: `Viaje #${idLog} anulado correctamente.`,
+        data: anulado
+      });
+    } catch (err) {
+      console.error('[anularViajeTramoPmo] Error:', err);
+      return res.status(500).json({ success: false, error: err.message });
     }
   }
 };

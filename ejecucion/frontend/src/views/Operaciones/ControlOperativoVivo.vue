@@ -739,6 +739,48 @@
               </div>
             </div>
 
+            <!-- REQ-1273: Viajes / Traslados Independientes RRHH (1..N por equipo/día, madrugada, sin contaminar EDP) -->
+            <div class="mt-2 pt-2 border-t border-white/10">
+              <div class="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                <span class="text-[9.5px] font-mono font-bold uppercase text-indigo-300">
+                  🚚 Viajes / Traslados RRHH — D{{ getDiaSeleccionado(s) }} ({{ (getJornadaSeleccionada(s)?.viajes_dia || []).length }})
+                </span>
+                <button
+                  type="button"
+                  @click.stop="abrirModalViajeRrhh(s, null)"
+                  class="px-2 py-0.5 rounded bg-indigo-500/20 hover:bg-indigo-500/35 text-indigo-200 border border-indigo-400/40 text-[9.5px] font-mono font-bold cursor-pointer"
+                  title="Registrar viaje o traslado independiente para RRHH (soporta múltiples viajes el mismo día y madrugada)"
+                >
+                  + Viaje / Traslado
+                </button>
+              </div>
+              <div v-if="(getJornadaSeleccionada(s)?.viajes_dia || []).length > 0" class="flex flex-wrap gap-1.5">
+                <button
+                  v-for="v in getJornadaSeleccionada(s).viajes_dia"
+                  :key="v.id_log_desplazamiento"
+                  type="button"
+                  @click.stop="abrirModalViajeRrhh(s, v)"
+                  class="flex items-center gap-1.5 px-2 py-1 rounded-md border text-[10px] font-mono cursor-pointer transition-colors"
+                  :class="v.validado_rrhh
+                    ? 'bg-emerald-950/40 border-emerald-500/40 text-emerald-200 hover:bg-emerald-900/50'
+                    : (v.es_madrugada_nocturno
+                        ? 'bg-purple-950/40 border-purple-500/40 text-purple-200 hover:bg-purple-900/50'
+                        : 'bg-indigo-950/40 border-indigo-500/35 text-indigo-200 hover:bg-indigo-900/50')"
+                  :title="`Editar/Validar viaje #${v.id_log_desplazamiento}${v.obs_rrhh ? ' — ' + v.obs_rrhh : ''}`"
+                >
+                  <span class="font-bold">VIA-{{ v.id_viaje_padre || v.id_log_desplazamiento }}<template v-if="Number(v.orden_tramo || 1) > 1">-T{{ v.orden_tramo }}</template></span>
+                  <span v-if="v.patente" class="text-cyan-300">{{ v.patente }}</span>
+                  <span v-if="v.hora_salida_fmt || v.hora_llegada_fmt" class="text-slate-300">{{ v.hora_salida_fmt || '--:--' }}–{{ v.hora_llegada_fmt || '--:--' }}</span>
+                  <span class="font-bold text-amber-300">{{ Number(v.horas_viaje_pagar ?? v.horas_viaje_reales ?? 0).toFixed(2) }}h</span>
+                  <span v-if="v.es_madrugada_nocturno" class="px-1 rounded bg-purple-500/30 text-purple-100 text-[8.5px]">🌙 Madrugada</span>
+                  <span v-if="v.validado_rrhh" class="text-emerald-300" title="Validado FES RRHH">✅</span>
+                </button>
+              </div>
+              <div v-else class="text-[9.5px] font-mono text-slate-500 italic">
+                Sin viajes/traslados independientes registrados para esta fecha.
+              </div>
+            </div>
+
             <!-- REQ-1120: Observaciones de Validación del Report Diario (visible para RRHH/Operaciones y editable en PMO) -->
             <div class="mt-2 pt-2 border-t border-white/10">
               <div
@@ -1311,6 +1353,20 @@
       @report-validado="onReportValidadoEnVivo"
     />
 
+    <!-- 6.b REQ-1273: Modal Viaje / Traslado Independiente RRHH (1..N tramos / madrugada) -->
+    <ModalViajeTramoRrhh
+      v-if="modalViajeRrhhAbierto && viajeRrhhContext"
+      v-model="modalViajeRrhhAbierto"
+      :id-proyecto="viajeRrhhContext.id_proyecto"
+      :codi-proyecto="viajeRrhhContext.codi_proyecto"
+      :equipos-ot="viajeRrhhContext.equipos_ot"
+      :personas-ot="viajeRrhhContext.personas_ot"
+      :viaje-inicial="viajeRrhhContext.viaje_inicial"
+      :fecha-sugerida="viajeRrhhContext.fecha_sugerida"
+      :id-equipo-sugerido="viajeRrhhContext.id_equipo_sugerido"
+      @saved="cargarDatos"
+    />
+
     <!-- 7. REQ-1099: Modal Transversal para Adjuntar Cualquier Documento o Foto al Día de Servicio -->
     <div
       v-if="modalAdjuntarDocDiaAbierto && ctxAdjuntarDocDia"
@@ -1460,6 +1516,7 @@ import ModalITS from '@/components/Operaciones/ModalITS.vue'
 import ModalCaratulaEDP from '@/components/Operaciones/ModalCaratulaEDP.vue'
 import ModalMapaViaje from '@/components/Operaciones/ModalMapaViaje.vue'
 import ModalVisorReport from '@/components/Operaciones/ModalVisorReport.vue'
+import ModalViajeTramoRrhh from '@/components/Operaciones/ModalViajeTramoRrhh.vue'
 import PanelVisitaManual from '@/components/CRM/PanelVisitaManual.vue'
 
 const emit = defineEmits(['abrir-proyecto', 'ver-report'])
@@ -2441,33 +2498,38 @@ const abrirVisorReportDirecto = async (s, jornadaParam = null) => {
   const fechaTarget = jornada?.fecha || null
   const diaSel = jornada?.dia || getDiaSeleccionado(s)
 
+  const hoyChileIso = () => new Date().toLocaleDateString('en-CA', { timeZone: 'America/Santiago' })
+  const normFechaRep = (r) => r?.fecha_reporte_iso || (r?.fecha_reporte ? String(r.fecha_reporte).slice(0, 10) : '')
+  const matchEquipoRep = (r) => !eqId || !r?.id_equipo || Number(r.id_equipo) === Number(eqId)
+
   const buscarReportDelDia = (lista) => {
     if (!Array.isArray(lista) || lista.length === 0) return null
-    if (jornada?.id_reporte_avance) {
-      const byId = lista.find(r => Number(r.id_reporte_avance) === Number(jornada.id_reporte_avance))
-      if (byId) return byId
-    }
+
+    // SPEC-088 §6.17: Cuando fechaTarget está definida, coincidencia ESTRICTA por (fechaTarget, eqId).
+    // Prohibido caer en byFechaAny, byDia, lista.length===1, byEqOnly o lista[0].
     if (fechaTarget) {
       const fTargetNorm = String(fechaTarget).slice(0, 10)
-      const byFechaEq = lista.find(r => {
-        const fRep = r.fecha_reporte_iso || (r.fecha_reporte ? String(r.fecha_reporte).slice(0, 10) : '')
-        const matchEq = !eqId || !r.id_equipo || Number(r.id_equipo) === Number(eqId)
-        return fRep === fTargetNorm && matchEq
-      })
-      if (byFechaEq) return byFechaEq
-
-      const byFechaAny = lista.find(r => {
-        const fRep = r.fecha_reporte_iso || (r.fecha_reporte ? String(r.fecha_reporte).slice(0, 10) : '')
-        return fRep === fTargetNorm
-      })
-      if (byFechaAny) return byFechaAny
+      if (jornada?.id_reporte_avance) {
+        const byIdExact = lista.find(r =>
+          Number(r.id_reporte_avance) === Number(jornada.id_reporte_avance) &&
+          normFechaRep(r) === fTargetNorm &&
+          matchEquipoRep(r)
+        )
+        if (byIdExact) return byIdExact
+      }
+      return lista.find(r => normFechaRep(r) === fTargetNorm && matchEquipoRep(r)) || null
     }
-    const byDia = lista.find(r => Number(r.dia_correlativo) === Number(diaSel))
-    if (byDia) return byDia
-    if (lista.length === 1) return lista[0]
-    const byEqOnly = lista.find(r => !eqId || !r.id_equipo || Number(r.id_equipo) === Number(eqId))
-    if (byEqOnly) return byEqOnly
-    return lista[0] || null
+
+    // Solo cuando NO viene fechaTarget informada:
+    if (jornada?.id_reporte_avance) {
+      const byId = lista.find(r => Number(r.id_reporte_avance) === Number(jornada.id_reporte_avance) && matchEquipoRep(r))
+      if (byId) return byId
+    }
+    if (diaSel) {
+      const byDia = lista.find(r => Number(r.dia_correlativo) === Number(diaSel) && matchEquipoRep(r))
+      if (byDia) return byDia
+    }
+    return null
   }
 
   cargandoReport.value = true
@@ -2509,10 +2571,11 @@ const abrirVisorReportDirecto = async (s, jornadaParam = null) => {
       }
     }
 
-    // Si no existiera reporte previo en BD, generar borrador contextual para permitir editarlo y validarlo de inmediato
+    // Si no existiera reporte previo en BD para fechaTarget, generar borrador limpio de esa fecha exacta
     if (!rep) {
       const actIni = jornada?.actividades?.find(a => a.clave === 'REPORT_INICIO' && a.hora_real)
       const actFin = jornada?.actividades?.find(a => a.clave === 'REPORT_TERMINO' && a.hora_real)
+      const fBase = fechaTarget || hoyChileIso()
       rep = {
         id_reporte_avance: null,
         id_proyecto: s.id_proyecto,
@@ -2523,9 +2586,9 @@ const abrirVisorReportDirecto = async (s, jornadaParam = null) => {
         equipo_modelo: eq?.modelo || '',
         operador_nombre: jornada?.operador || eq?.operador || s.operador || '',
         dia_correlativo: diaSel || 1,
-        fecha_reporte: fechaTarget || new Date().toISOString().slice(0, 10),
-        fecha_inicio_servicio: actIni?.hora_real ? `${fechaTarget || new Date().toISOString().slice(0, 10)}T${actIni.hora_real}:00` : null,
-        fecha_termino_servicio: actFin?.hora_real ? `${fechaTarget || new Date().toISOString().slice(0, 10)}T${actFin.hora_real}:00` : null,
+        fecha_reporte: fBase,
+        fecha_inicio_servicio: actIni?.hora_real ? `${fBase}T${actIni.hora_real}:00` : null,
+        fecha_termino_servicio: actFin?.hora_real ? `${fBase}T${actFin.hora_real}:00` : null,
         hora_inicio: actIni?.hora_real || '08:00',
         hora_termino: actFin?.hora_real || '18:00',
         horas_colacion: 1.0,
@@ -2535,9 +2598,12 @@ const abrirVisorReportDirecto = async (s, jornadaParam = null) => {
     }
 
     if (rep) {
+      const diaEfectivo = rep.id_reporte_avance
+        ? (rep.dia_correlativo || diaSel || 1)
+        : (diaSel || rep.dia_correlativo || 1)
       reportSeleccionadoVisor.value = {
         ...rep,
-        dia_correlativo: diaSel || rep.dia_correlativo || 1,
+        dia_correlativo: diaEfectivo,
         codi_proyecto: rep.codi_proyecto || s.codigo_ot,
         obra_nombre: rep.obra_nombre || s.obra,
         documentos_dia: rep.documentos_dia?.length ? rep.documentos_dia : (jornada?.documentos_dia || [])
@@ -2756,6 +2822,27 @@ onMounted(() => {
     }
   }, 1000)
 })
+
+// REQ-1273: Modal Viaje / Traslado Independiente RRHH
+const modalViajeRrhhAbierto = ref(false)
+const viajeRrhhContext = ref(null)
+
+function abrirModalViajeRrhh(s, viaje = null) {
+  const jSel = getJornadaSeleccionada(s)
+  const fechaSug = viaje?.fecha_operativa
+    ? String(viaje.fecha_operativa).slice(0, 10)
+    : (jSel?.fecha || hoyChileIso())
+  viajeRrhhContext.value = {
+    id_proyecto: s.id_proyecto,
+    codi_proyecto: s.codi_proyecto || `OT-${s.id_proyecto}`,
+    equipos_ot: s.equipos_asignados || s.equipos || [],
+    personas_ot: s.personal_asignado || s.personas || [],
+    viaje_inicial: viaje || null,
+    fecha_sugerida: fechaSug,
+    id_equipo_sugerido: viaje?.id_equipo || s.id_equipo || null
+  }
+  modalViajeRrhhAbierto.value = true
+}
 
 onUnmounted(() => {
   if (timerReloj) clearInterval(timerReloj)

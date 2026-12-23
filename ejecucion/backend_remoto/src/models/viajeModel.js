@@ -68,6 +68,72 @@ function inferirTipoTrayectoDesdeLineas(lineas, idEquipo) {
   return 'IDA';
 }
 
+function resolverOffsetChileIso(fechaIso = '') {
+  try {
+    const refDate = /^\d{4}-\d{2}-\d{2}$/.test(String(fechaIso))
+      ? new Date(`${fechaIso}T12:00:00Z`)
+      : new Date();
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'America/Santiago',
+      timeZoneName: 'shortOffset'
+    }).formatToParts(refDate);
+    const tz = parts.find(p => p.type === 'timeZoneName')?.value || 'GMT-3';
+    const m = tz.match(/GMT([+-])(\d{1,2})(?::(\d{2}))?/i);
+    if (m) {
+      const sign = m[1];
+      const hh = String(m[2]).padStart(2, '0');
+      const mm = String(m[3] || '00').padStart(2, '0');
+      return `${sign}${hh}:${mm}`;
+    }
+  } catch (_) {}
+  return '-03:00';
+}
+
+function sumarDiasYmd(fechaIso, dias = 1) {
+  const [y, m, d] = String(fechaIso).split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + dias));
+  return dt.toISOString().slice(0, 10);
+}
+
+function construirIntervaloViajeChile({ fecha_operativa, hora_salida, hora_llegada, colacion_minutos = 0 }) {
+  const fOp = /^\d{4}-\d{2}-\d{2}$/.test(String(fecha_operativa || '').trim())
+    ? String(fecha_operativa).trim()
+    : new Date().toLocaleDateString('en-CA', { timeZone: 'America/Santiago' });
+  const hSal = /^\d{2}:\d{2}/.test(String(hora_salida || '').trim()) ? String(hora_salida).trim().slice(0, 5) : '08:00';
+  const hLleg = /^\d{2}:\d{2}/.test(String(hora_llegada || '').trim()) ? String(hora_llegada).trim().slice(0, 5) : hSal;
+
+  const [sH, sM] = hSal.split(':').map(Number);
+  const [lH, lM] = hLleg.split(':').map(Number);
+  const salMin = sH * 60 + sM;
+  const llegMin = lH * 60 + lM;
+  const cruzaMedianoche = llegMin < salMin;
+  const fLleg = cruzaMedianoche ? sumarDiasYmd(fOp, 1) : fOp;
+
+  const offSal = resolverOffsetChileIso(fOp);
+  const offLleg = resolverOffsetChileIso(fLleg);
+  const tsSalida = new Date(`${fOp}T${hSal}:00${offSal}`);
+  const tsLlegada = new Date(`${fLleg}T${hLleg}:00${offLleg}`);
+
+  const colMin = (colacion_minutos !== undefined && colacion_minutos !== null && !Number.isNaN(Number(colacion_minutos)))
+    ? Math.max(0, Math.round(Number(colacion_minutos)))
+    : 0;
+  const diffMs = Math.max(0, tsLlegada.getTime() - tsSalida.getTime() - colMin * 60000);
+  const horasReales = Number((diffMs / 3600000).toFixed(2));
+  const esMadrugada = Boolean(cruzaMedianoche || salMin < 360 || (llegMin > 0 && llegMin <= 360));
+
+  return {
+    fecha_operativa: fOp,
+    hora_salida: hSal,
+    hora_llegada: hLleg,
+    cruza_medianoche: cruzaMedianoche,
+    ts_salida_iso: tsSalida.toISOString(),
+    ts_llegada_iso: tsLlegada.toISOString(),
+    colacion_minutos: colMin,
+    horas_viaje_reales: horasReales,
+    es_madrugada_nocturno: esMadrugada
+  };
+}
+
 const viajeModel = {
   // 1.3 Resolver dinámicamente el proyecto y equipo a partir del token (sin importar formato)
   async resolverContextoPorToken(token) {
@@ -773,7 +839,7 @@ const viajeModel = {
   },
 
   // 6. Crear o Asignar Viaje desde CRM
-  async crearOObtenerViaje({ id_proyecto, id_equipo, id_user_chofer, patente, tipo_trayecto, token_viaje, fecha_programada }) {
+  async crearOObtenerViaje({ id_proyecto, id_equipo, id_user_chofer, patente, tipo_trayecto, token_viaje, fecha_programada, forzar_nuevo_tramo = false }) {
     let choferFinal = id_user_chofer || null;
     if (!choferFinal && id_proyecto) {
       try {
@@ -825,7 +891,9 @@ const viajeModel = {
       ORDER BY id_log_desplazamiento DESC
       LIMIT 1;
     `;
-    const checkRes = await db.query(checkSql, [token, id_proyecto || null, id_equipo || null, tipoTrayectoFinal]);
+    const checkRes = forzar_nuevo_tramo
+      ? { rows: [] }
+      : await db.query(checkSql, [token, id_proyecto || null, id_equipo || null, tipoTrayectoFinal]);
     if (checkRes.rows.length > 0) {
       const updateSql = `
         UPDATE tequ_log_desplazamiento
@@ -865,21 +933,53 @@ const viajeModel = {
     return res.rows[0];
   },
 
-  // 7. Listar viajes por proyecto (Para el CRM)
+  // 7. Listar viajes por proyecto (Para el CRM y Control en Vivo — incluye extensión RRHH 1:1)
   async getViajesPorProyecto(id_proyecto) {
     const sql = `
       SELECT 
         v.*,
         COALESCE(v.patente, e.patente, 'S/P') AS patente,
-        COALESCE(u.name_frst || ' ' || u.apellido_pat, 'Sin Conductor') AS chofer_nombre,
+        COALESCE(NULLIF(TRIM(COALESCE(u.name_frst, '') || ' ' || COALESCE(u.apellido_pat, '')), ''), 'Sin Conductor') AS chofer_nombre,
         u.email AS chofer_email,
         e.tipo_equipo,
         e.modelo,
         e.marca,
         COALESCE(rig.rigger_nombre, '') AS rigger_nombre,
         COALESCE(comb.total_litros, 0) AS total_litros,
-        COALESCE(comb.total_gasto, 0) AS total_gasto
+        COALESCE(comb.total_gasto, 0) AS total_gasto,
+        ext.id_rel_equipo,
+        COALESCE(ext.origen_registro, 'PWA_V1') AS origen_registro,
+        ext.client_uuid,
+        ext.id_viaje_padre,
+        COALESCE(ext.orden_tramo, 1) AS orden_tramo,
+        ext.origen_tipo,
+        ext.origen_nombre,
+        ext.destino_tipo,
+        ext.destino_nombre,
+        COALESCE(
+          to_char(ext.fecha_operativa, 'YYYY-MM-DD'),
+          to_char(COALESCE(ext.fecha_salida_efectiva, v.fecha_salida_patio, v.fecha_salida_faena, v.fecha_llegada_faena, v.fecha_llegada_patio, v.fecha_programada, v.fecha_registro) AT TIME ZONE 'America/Santiago', 'YYYY-MM-DD')
+        ) AS fecha_operativa_iso,
+        ext.fecha_salida_efectiva,
+        ext.fecha_llegada_efectiva,
+        to_char(COALESCE(ext.fecha_salida_efectiva, v.fecha_salida_patio, v.fecha_salida_faena) AT TIME ZONE 'America/Santiago', 'HH24:MI') AS hora_salida_cl,
+        to_char(COALESCE(ext.fecha_llegada_efectiva, v.fecha_llegada_faena, v.fecha_llegada_patio) AT TIME ZONE 'America/Santiago', 'HH24:MI') AS hora_llegada_cl,
+        COALESCE(ext.colacion_minutos, 0) AS colacion_minutos,
+        ext.horas_viaje_reales,
+        ext.horas_viaje_pagar,
+        ext.valor_hora_chofer,
+        ext.viatico_monto_clp,
+        COALESCE(ext.es_madrugada_nocturno, false) AS es_madrugada_nocturno,
+        ext.folio_fisico,
+        ext.id_doc_respaldo,
+        ext.obs_rrhh,
+        COALESCE(ext.validado_rrhh, false) AS validado_rrhh,
+        ext.id_user_validador_rrhh,
+        ext.fecha_validacion_rrhh,
+        ext.codigo_fes_rrhh,
+        COALESCE(ext.anulado, false) AS anulado
       FROM tequ_log_desplazamiento v
+      LEFT JOIN tequ_log_desplazamiento_rrhh ext ON ext.id_log_desplazamiento = v.id_log_desplazamiento
       LEFT JOIN tsec_users u ON v.id_user_chofer = u.id_user
       LEFT JOIN tequ_equipo e ON v.id_equipo = e.id_equipo
       LEFT JOIN LATERAL (
@@ -900,7 +1000,11 @@ const viajeModel = {
         GROUP BY id_log_desplazamiento
       ) comb ON v.id_log_desplazamiento = comb.id_log_desplazamiento
       WHERE v.id_proyecto = $1
-      ORDER BY v.id_log_desplazamiento DESC;
+        AND COALESCE(ext.anulado, false) = false
+        AND COALESCE(v.estado_trayecto, '') <> 'ANULADO'
+      ORDER BY COALESCE(ext.fecha_operativa, (COALESCE(ext.fecha_salida_efectiva, v.fecha_salida_patio, v.fecha_salida_faena, v.fecha_registro) AT TIME ZONE 'America/Santiago')::date) ASC,
+               COALESCE(ext.orden_tramo, 1) ASC,
+               v.id_log_desplazamiento ASC;
     `;
     const res = await db.query(sql, [id_proyecto]);
     return res.rows.map(normalizarFotosViajeRow);
@@ -1029,20 +1133,24 @@ const viajeModel = {
   },
 
   // 9. Crear o Asignar Viaje de Retorno al emitir el último Report Diario (REQ-988)
-  async crearViajeRetorno({ id_proyecto, id_equipo, id_user_chofer, patente }) {
+  async crearViajeRetorno({ id_proyecto, id_equipo, id_user_chofer, patente, forzar_nuevo_tramo = false }) {
     if (!id_proyecto) throw new Error('id_proyecto es requerido para viaje de retorno');
 
-    // Verificar si ya existe un viaje de retorno para este proyecto y equipo
-    const checkSql = `
-      SELECT * FROM tequ_log_desplazamiento 
-      WHERE id_proyecto = $1 
-        AND (id_equipo = $2 OR $2 IS NULL)
-        AND (tipo_trayecto IN ('RETORNO', 'IDA_Y_VUELTA') OR fecha_llegada_patio IS NOT NULL)
-      ORDER BY id_log_desplazamiento DESC LIMIT 1;
-    `;
-    const checkRes = await db.query(checkSql, [id_proyecto, id_equipo || null]);
-    if (checkRes.rows.length > 0) {
-      return checkRes.rows[0];
+    if (!forzar_nuevo_tramo) {
+      const checkSql = `
+        SELECT d.* FROM tequ_log_desplazamiento d
+        LEFT JOIN tequ_log_desplazamiento_rrhh ext ON ext.id_log_desplazamiento = d.id_log_desplazamiento
+        WHERE d.id_proyecto = $1 
+          AND (d.id_equipo = $2 OR $2 IS NULL)
+          AND COALESCE(ext.anulado, false) = false
+          AND COALESCE(d.estado_trayecto, '') <> 'ANULADO'
+          AND (d.tipo_trayecto IN ('RETORNO', 'IDA_Y_VUELTA') OR d.fecha_llegada_patio IS NOT NULL)
+        ORDER BY d.id_log_desplazamiento DESC LIMIT 1;
+      `;
+      const checkRes = await db.query(checkSql, [id_proyecto, id_equipo || null]);
+      if (checkRes.rows.length > 0) {
+        return checkRes.rows[0];
+      }
     }
 
     let pat = patente || 'S/P';
@@ -1059,8 +1167,568 @@ const viajeModel = {
       ) VALUES ($1, $2, $3, $4, 'RETORNO', 'ASIGNADO', $5, '[]'::jsonb, CURRENT_TIMESTAMP)
       RETURNING *;
     `;
-    const res = await db.query(insertSql, [id_proyecto, id_equipo || null, id_user_chofer || 55, pat, token]);
+    const res = await db.query(insertSql, [id_proyecto, id_equipo || null, id_user_chofer || null, pat, token]);
     return res.rows[0];
+  },
+
+  // 10. SPEC-105 §14 / SPEC-088 §6.18 (REQ-1273): Obtener tarifa base SSOT para Chofer de Transporte
+  async obtenerTarifaBaseChoferTracto(conn = db) {
+    try {
+      const r = await conn.query(
+        `SELECT valor_hora FROM tpar_tarifa_operador
+         WHERE activo = true AND UPPER(categoria_equipo) LIKE '%TRACTOCAMION%'
+         ORDER BY id_tarifa_operador ASC LIMIT 1`
+      );
+      if (r.rows.length > 0 && Number(r.rows[0].valor_hora) > 0) {
+        return Math.round(Number(r.rows[0].valor_hora));
+      }
+    } catch (_) {}
+    return 7000;
+  },
+
+  // 11. Crear tramo de viaje independiente (1..N mismo equipo/día, madrugada, retorno desacoplado o multipunto)
+  async crearViajeTramoPmo(payload = {}) {
+    const {
+      id_proyecto,
+      id_equipo = null,
+      id_rel_equipo = null,
+      id_user_chofer = null,
+      patente = null,
+      tipo_trayecto = 'IDA',
+      origen_registro = 'WEB_PMO',
+      client_uuid = null,
+      id_viaje_padre = null,
+      orden_tramo = null,
+      origen_tipo = null,
+      origen_nombre = null,
+      destino_tipo = null,
+      destino_nombre = null,
+      fecha_operativa,
+      hora_salida,
+      hora_llegada,
+      colacion_minutos = 0,
+      horas_viaje_pagar = null,
+      valor_hora_chofer = null,
+      viatico_monto_clp = null,
+      folio_fisico = null,
+      id_doc_respaldo = null,
+      obs_rrhh = null,
+      km_inicial = null,
+      km_final = null,
+      horometro_inicial = null,
+      horometro_final = null,
+      validacion_fes = null
+    } = payload;
+
+    if (!id_proyecto) throw new Error('id_proyecto es requerido');
+
+    const client = await db.connect();
+    try {
+      await client.query('BEGIN');
+
+      if (client_uuid) {
+        const dup = await client.query(
+          `SELECT d.*, ext.orden_tramo, ext.fecha_operativa, ext.horas_viaje_reales, ext.horas_viaje_pagar,
+                  ext.valor_hora_chofer, ext.viatico_monto_clp, ext.es_madrugada_nocturno,
+                  ext.validado_rrhh, ext.codigo_fes_rrhh, ext.folio_fisico, ext.id_doc_respaldo, ext.obs_rrhh
+           FROM tequ_log_desplazamiento_rrhh ext
+           JOIN tequ_log_desplazamiento d ON d.id_log_desplazamiento = ext.id_log_desplazamiento
+           WHERE ext.client_uuid = $1 LIMIT 1`,
+          [String(client_uuid).trim()]
+        );
+        if (dup.rows.length > 0) {
+          await client.query('COMMIT');
+          return { viaje: dup.rows[0], idempotent: true };
+        }
+      }
+
+      const intervalo = construirIntervaloViajeChile({
+        fecha_operativa,
+        hora_salida,
+        hora_llegada,
+        colacion_minutos
+      });
+
+      let patFinal = patente || null;
+      if (!patFinal && id_equipo) {
+        const eqRes = await client.query('SELECT patente FROM tequ_equipo WHERE id_equipo = $1', [id_equipo]);
+        if (eqRes.rows[0]?.patente) patFinal = eqRes.rows[0].patente;
+      }
+
+      const tipoUpper = ['IDA', 'RETORNO', 'IDA_Y_VUELTA', 'INTERNO_OBRAS'].includes(String(tipo_trayecto || '').toUpperCase())
+        ? String(tipo_trayecto).toUpperCase()
+        : 'IDA';
+
+      let ordenTramoFinal = orden_tramo ? Number(orden_tramo) : 0;
+      if (!ordenTramoFinal) {
+        const ordRes = await client.query(
+          `SELECT COALESCE(MAX(COALESCE(ext.orden_tramo, 1)), 0) + 1 AS next_tramo
+           FROM tequ_log_desplazamiento d
+           LEFT JOIN tequ_log_desplazamiento_rrhh ext ON ext.id_log_desplazamiento = d.id_log_desplazamiento
+           WHERE d.id_proyecto = $1
+             AND COALESCE(d.id_equipo, 0) = COALESCE($2::int, 0)
+             AND COALESCE(ext.fecha_operativa, (COALESCE(d.fecha_salida_patio, d.fecha_salida_faena, d.fecha_registro) AT TIME ZONE 'America/Santiago')::date) = $3::date
+             AND COALESCE(ext.anulado, false) = false
+             AND COALESCE(d.estado_trayecto, '') <> 'ANULADO'`,
+          [id_proyecto, id_equipo ? Number(id_equipo) : null, intervalo.fecha_operativa]
+        );
+        ordenTramoFinal = Number(ordRes.rows[0]?.next_tramo || 1);
+      }
+
+      const tarifaBase = await viajeModel.obtenerTarifaBaseChoferTracto(client);
+      const hrsPagarFinal = (horas_viaje_pagar !== null && horas_viaje_pagar !== undefined && String(horas_viaje_pagar).trim() !== '')
+        ? Math.max(0, Number(Number(horas_viaje_pagar).toFixed(2)))
+        : intervalo.horas_viaje_reales;
+      const valHoraFinal = (valor_hora_chofer !== null && valor_hora_chofer !== undefined && String(valor_hora_chofer).trim() !== '')
+        ? Math.max(0, Math.round(Number(valor_hora_chofer)))
+        : tarifaBase;
+      const viaticoFinal = (viatico_monto_clp !== null && viatico_monto_clp !== undefined && String(viatico_monto_clp).trim() !== '')
+        ? Math.max(0, Math.round(Number(viatico_monto_clp)))
+        : (hrsPagarFinal > 0 ? 15000 : 0);
+
+      const esRetorno = tipoUpper === 'RETORNO';
+      const tokenViaje = `vj_pmo_${id_proyecto}_${id_equipo || 0}_t${ordenTramoFinal}_${crypto.randomBytes(4).toString('hex')}`;
+
+      const insDesp = await client.query(
+        `INSERT INTO tequ_log_desplazamiento (
+           id_proyecto, id_equipo, id_user_chofer, patente, tipo_trayecto, estado_trayecto, token_viaje,
+           fecha_programada,
+           fecha_salida_patio, fecha_llegada_faena,
+           fecha_salida_faena, fecha_llegada_patio,
+           km_inicial, km_final, horometro_inicial, horometro_final,
+           obs_termino, pings_ruta
+         ) VALUES (
+           $1, $2, $3, $4, $5, 'FINALIZADO', $6,
+           $7::timestamptz,
+           CASE WHEN $9::boolean THEN NULL ELSE $7::timestamptz END,
+           CASE WHEN $9::boolean THEN NULL ELSE $8::timestamptz END,
+           CASE WHEN $9::boolean THEN $7::timestamptz ELSE NULL END,
+           CASE WHEN $9::boolean THEN $8::timestamptz ELSE NULL END,
+           $10, $11, $12, $13,
+           $14, '[]'::jsonb
+         ) RETURNING *`,
+        [
+          id_proyecto,
+          id_equipo ? Number(id_equipo) : null,
+          id_user_chofer ? Number(id_user_chofer) : null,
+          patFinal || 'S/P',
+          tipoUpper,
+          tokenViaje,
+          intervalo.ts_salida_iso,
+          intervalo.ts_llegada_iso,
+          esRetorno,
+          km_inicial !== null && km_inicial !== '' ? Number(km_inicial) : null,
+          km_final !== null && km_final !== '' ? Number(km_final) : null,
+          horometro_inicial !== null && horometro_inicial !== '' ? Number(horometro_inicial) : null,
+          horometro_final !== null && horometro_final !== '' ? Number(horometro_final) : null,
+          obs_rrhh || `Tramo #${ordenTramoFinal} (${tipoUpper}) registrado desde Control Operativo`
+        ]
+      );
+
+      const idLog = insDesp.rows[0].id_log_desplazamiento;
+      const codigoFesFinal = validacion_fes?.validado
+        ? `FES-VIA-${idLog}-${Date.now().toString(36).toUpperCase()}`
+        : null;
+      const folioClean = folio_fisico ? String(folio_fisico).trim().toUpperCase().slice(0, 7) : null;
+
+      const insExt = await client.query(
+        `INSERT INTO tequ_log_desplazamiento_rrhh (
+           id_log_desplazamiento, id_proyecto, id_rel_equipo, origen_registro, client_uuid,
+           id_viaje_padre, orden_tramo, origen_tipo, origen_nombre, destino_tipo, destino_nombre,
+           fecha_operativa, fecha_salida_efectiva, fecha_llegada_efectiva,
+           colacion_minutos, horas_viaje_reales, es_madrugada_nocturno,
+           folio_fisico, id_doc_respaldo, horas_viaje_pagar, valor_hora_chofer, viatico_monto_clp,
+           obs_rrhh, validado_rrhh, id_user_validador_rrhh, fecha_validacion_rrhh, codigo_fes_rrhh
+         ) VALUES (
+           $1, $2, $3, $4, $5,
+           $6, $7, $8, $9, $10, $11,
+           $12::date, $13::timestamptz, $14::timestamptz,
+           $15, $16, $17,
+           $18, $19, $20, $21, $22,
+           $23, $24, $25, $26, $27
+         ) RETURNING *`,
+        [
+          idLog,
+          id_proyecto,
+          id_rel_equipo ? Number(id_rel_equipo) : null,
+          origen_registro || 'WEB_PMO',
+          client_uuid ? String(client_uuid).trim() : null,
+          id_viaje_padre ? Number(id_viaje_padre) : null,
+          ordenTramoFinal,
+          origen_tipo || null,
+          origen_nombre || null,
+          destino_tipo || null,
+          destino_nombre || null,
+          intervalo.fecha_operativa,
+          intervalo.ts_salida_iso,
+          intervalo.ts_llegada_iso,
+          intervalo.colacion_minutos,
+          intervalo.horas_viaje_reales,
+          intervalo.es_madrugada_nocturno,
+          folioClean || null,
+          id_doc_respaldo ? Number(id_doc_respaldo) : null,
+          hrsPagarFinal,
+          valHoraFinal,
+          viaticoFinal,
+          obs_rrhh || null,
+          Boolean(validacion_fes?.validado),
+          validacion_fes?.validado ? Number(validacion_fes.id_user_validador) : null,
+          validacion_fes?.validado ? new Date().toISOString() : null,
+          codigoFesFinal
+        ]
+      );
+
+      await client.query('COMMIT');
+      return {
+        viaje: {
+          ...insDesp.rows[0],
+          ...insExt.rows[0],
+          fecha_operativa_iso: intervalo.fecha_operativa,
+          hora_salida_cl: intervalo.hora_salida,
+          hora_llegada_cl: intervalo.hora_llegada
+        },
+        idempotent: false
+      };
+    } catch (e) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw e;
+    } finally {
+      client.release();
+    }
+  },
+
+  // 12. Actualizar tramo de viaje existente y su extensión RRHH
+  async actualizarViajeTramoPmo(id_log_desplazamiento, payload = {}) {
+    if (!id_log_desplazamiento) throw new Error('id_log_desplazamiento es requerido');
+    const client = await db.connect();
+    try {
+      await client.query('BEGIN');
+      const curRes = await client.query(
+        `SELECT d.*,
+                ext.id_rel_equipo, ext.origen_registro, ext.id_viaje_padre, ext.orden_tramo,
+                ext.origen_tipo, ext.origen_nombre, ext.destino_tipo, ext.destino_nombre,
+                to_char(ext.fecha_operativa, 'YYYY-MM-DD') AS fecha_op_iso,
+                to_char(COALESCE(ext.fecha_salida_efectiva, d.fecha_salida_patio, d.fecha_salida_faena) AT TIME ZONE 'America/Santiago', 'HH24:MI') AS h_sal_cl,
+                to_char(COALESCE(ext.fecha_llegada_efectiva, d.fecha_llegada_faena, d.fecha_llegada_patio) AT TIME ZONE 'America/Santiago', 'HH24:MI') AS h_lleg_cl,
+                ext.colacion_minutos, ext.horas_viaje_reales, ext.horas_viaje_pagar,
+                ext.valor_hora_chofer, ext.viatico_monto_clp, ext.folio_fisico, ext.id_doc_respaldo,
+                ext.obs_rrhh, ext.validado_rrhh, ext.id_user_validador_rrhh, ext.fecha_validacion_rrhh, ext.codigo_fes_rrhh
+         FROM tequ_log_desplazamiento d
+         LEFT JOIN tequ_log_desplazamiento_rrhh ext ON ext.id_log_desplazamiento = d.id_log_desplazamiento
+         WHERE d.id_log_desplazamiento = $1
+         FOR UPDATE OF d`,
+        [id_log_desplazamiento]
+      );
+      if (curRes.rows.length === 0) {
+        await client.query('ROLLBACK');
+        return null;
+      }
+      const cur = curRes.rows[0];
+
+      const fOp = payload.fecha_operativa || cur.fecha_op_iso || new Date().toLocaleDateString('en-CA', { timeZone: 'America/Santiago' });
+      const hSal = payload.hora_salida || cur.h_sal_cl || '08:00';
+      const hLleg = payload.hora_llegada || cur.h_lleg_cl || hSal;
+      const colMin = payload.colacion_minutos !== undefined ? payload.colacion_minutos : (cur.colacion_minutos ?? 0);
+
+      const intervalo = construirIntervaloViajeChile({
+        fecha_operativa: fOp,
+        hora_salida: hSal,
+        hora_llegada: hLleg,
+        colacion_minutos: colMin
+      });
+
+      const idEq = payload.id_equipo !== undefined ? (payload.id_equipo ? Number(payload.id_equipo) : null) : cur.id_equipo;
+      const idChof = payload.id_user_chofer !== undefined ? (payload.id_user_chofer ? Number(payload.id_user_chofer) : null) : cur.id_user_chofer;
+      let patFinal = payload.patente || cur.patente || 'S/P';
+      if (idEq && Number(idEq) !== Number(cur.id_equipo)) {
+        const eqRes = await client.query('SELECT patente FROM tequ_equipo WHERE id_equipo = $1', [idEq]);
+        if (eqRes.rows[0]?.patente) patFinal = eqRes.rows[0].patente;
+      }
+
+      const tipoUpper = payload.tipo_trayecto
+        ? (['IDA', 'RETORNO', 'IDA_Y_VUELTA', 'INTERNO_OBRAS'].includes(String(payload.tipo_trayecto).toUpperCase())
+            ? String(payload.tipo_trayecto).toUpperCase()
+            : (cur.tipo_trayecto || 'IDA'))
+        : (cur.tipo_trayecto || 'IDA');
+      const esRetorno = tipoUpper === 'RETORNO';
+
+      const upDesp = await client.query(
+        `UPDATE tequ_log_desplazamiento
+         SET id_equipo = $1,
+             id_user_chofer = $2,
+             patente = $3,
+             tipo_trayecto = $4,
+             fecha_salida_patio = CASE WHEN $7::boolean THEN NULL ELSE $5::timestamptz END,
+             fecha_llegada_faena = CASE WHEN $7::boolean THEN NULL ELSE $6::timestamptz END,
+             fecha_salida_faena = CASE WHEN $7::boolean THEN $5::timestamptz ELSE NULL END,
+             fecha_llegada_patio = CASE WHEN $7::boolean THEN $6::timestamptz ELSE NULL END,
+             obs_termino = COALESCE($8, obs_termino)
+         WHERE id_log_desplazamiento = $9
+         RETURNING *`,
+        [
+          idEq,
+          idChof,
+          patFinal,
+          tipoUpper,
+          intervalo.ts_salida_iso,
+          intervalo.ts_llegada_iso,
+          esRetorno,
+          payload.obs_rrhh !== undefined ? payload.obs_rrhh : null,
+          id_log_desplazamiento
+        ]
+      );
+
+      const tarifaBase = await viajeModel.obtenerTarifaBaseChoferTracto(client);
+      const hrsPagar = (payload.horas_viaje_pagar !== undefined && payload.horas_viaje_pagar !== null && String(payload.horas_viaje_pagar).trim() !== '')
+        ? Math.max(0, Number(Number(payload.horas_viaje_pagar).toFixed(2)))
+        : intervalo.horas_viaje_reales;
+      const valHora = (payload.valor_hora_chofer !== undefined && payload.valor_hora_chofer !== null && String(payload.valor_hora_chofer).trim() !== '')
+        ? Math.max(0, Math.round(Number(payload.valor_hora_chofer)))
+        : (cur.valor_hora_chofer ?? tarifaBase);
+      const viatico = (payload.viatico_monto_clp !== undefined && payload.viatico_monto_clp !== null && String(payload.viatico_monto_clp).trim() !== '')
+        ? Math.max(0, Math.round(Number(payload.viatico_monto_clp)))
+        : (cur.viatico_monto_clp ?? (hrsPagar > 0 ? 15000 : 0));
+      const folioClean = payload.folio_fisico !== undefined
+        ? (payload.folio_fisico ? String(payload.folio_fisico).trim().toUpperCase().slice(0, 7) : null)
+        : (cur.folio_fisico || null);
+      const idDocResp = payload.id_doc_respaldo !== undefined
+        ? (payload.id_doc_respaldo ? Number(payload.id_doc_respaldo) : null)
+        : (cur.id_doc_respaldo || null);
+
+      const valFes = payload.validacion_fes;
+      const validadoRrhhFinal = valFes?.validado ? true : Boolean(cur.validado_rrhh);
+      const valUserFinal = valFes?.validado ? Number(valFes.id_user_validador) : (cur.id_user_validador_rrhh || null);
+      const valFechaFinal = valFes?.validado ? new Date().toISOString() : (cur.fecha_validacion_rrhh || null);
+      const codigoFesFinal = valFes?.validado
+        ? `FES-VIA-${id_log_desplazamiento}-${Date.now().toString(36).toUpperCase()}`
+        : (cur.codigo_fes_rrhh || null);
+
+      const upExt = await client.query(
+        `INSERT INTO tequ_log_desplazamiento_rrhh (
+           id_log_desplazamiento, id_proyecto, id_rel_equipo, origen_registro,
+           id_viaje_padre, orden_tramo, origen_tipo, origen_nombre, destino_tipo, destino_nombre,
+           fecha_operativa, fecha_salida_efectiva, fecha_llegada_efectiva,
+           colacion_minutos, horas_viaje_reales, es_madrugada_nocturno,
+           folio_fisico, id_doc_respaldo, horas_viaje_pagar, valor_hora_chofer, viatico_monto_clp,
+           obs_rrhh, validado_rrhh, id_user_validador_rrhh, fecha_validacion_rrhh, codigo_fes_rrhh, updated_at
+         ) VALUES (
+           $1, $2, $3, $4,
+           $5, $6, $7, $8, $9, $10,
+           $11::date, $12::timestamptz, $13::timestamptz,
+           $14, $15, $16,
+           $17, $18, $19, $20, $21,
+           $22, $23, $24, $25, $26, NOW()
+         )
+         ON CONFLICT (id_log_desplazamiento) DO UPDATE SET
+           id_rel_equipo = EXCLUDED.id_rel_equipo,
+           orden_tramo = EXCLUDED.orden_tramo,
+           origen_tipo = COALESCE(EXCLUDED.origen_tipo, tequ_log_desplazamiento_rrhh.origen_tipo),
+           origen_nombre = COALESCE(EXCLUDED.origen_nombre, tequ_log_desplazamiento_rrhh.origen_nombre),
+           destino_tipo = COALESCE(EXCLUDED.destino_tipo, tequ_log_desplazamiento_rrhh.destino_tipo),
+           destino_nombre = COALESCE(EXCLUDED.destino_nombre, tequ_log_desplazamiento_rrhh.destino_nombre),
+           fecha_operativa = EXCLUDED.fecha_operativa,
+           fecha_salida_efectiva = EXCLUDED.fecha_salida_efectiva,
+           fecha_llegada_efectiva = EXCLUDED.fecha_llegada_efectiva,
+           colacion_minutos = EXCLUDED.colacion_minutos,
+           horas_viaje_reales = EXCLUDED.horas_viaje_reales,
+           es_madrugada_nocturno = EXCLUDED.es_madrugada_nocturno,
+           folio_fisico = EXCLUDED.folio_fisico,
+           id_doc_respaldo = EXCLUDED.id_doc_respaldo,
+           horas_viaje_pagar = EXCLUDED.horas_viaje_pagar,
+           valor_hora_chofer = EXCLUDED.valor_hora_chofer,
+           viatico_monto_clp = EXCLUDED.viatico_monto_clp,
+           obs_rrhh = EXCLUDED.obs_rrhh,
+           validado_rrhh = EXCLUDED.validado_rrhh,
+           id_user_validador_rrhh = EXCLUDED.id_user_validador_rrhh,
+           fecha_validacion_rrhh = EXCLUDED.fecha_validacion_rrhh,
+           codigo_fes_rrhh = EXCLUDED.codigo_fes_rrhh,
+           updated_at = NOW()
+         RETURNING *`,
+        [
+          id_log_desplazamiento,
+          cur.id_proyecto,
+          payload.id_rel_equipo !== undefined ? (payload.id_rel_equipo ? Number(payload.id_rel_equipo) : null) : (cur.id_rel_equipo || null),
+          cur.origen_registro || 'WEB_PMO',
+          payload.id_viaje_padre !== undefined ? (payload.id_viaje_padre ? Number(payload.id_viaje_padre) : null) : (cur.id_viaje_padre || null),
+          payload.orden_tramo ? Number(payload.orden_tramo) : Number(cur.orden_tramo || 1),
+          payload.origen_tipo ?? cur.origen_tipo ?? null,
+          payload.origen_nombre ?? cur.origen_nombre ?? null,
+          payload.destino_tipo ?? cur.destino_tipo ?? null,
+          payload.destino_nombre ?? cur.destino_nombre ?? null,
+          intervalo.fecha_operativa,
+          intervalo.ts_salida_iso,
+          intervalo.ts_llegada_iso,
+          intervalo.colacion_minutos,
+          intervalo.horas_viaje_reales,
+          intervalo.es_madrugada_nocturno,
+          folioClean,
+          idDocResp,
+          hrsPagar,
+          valHora,
+          viatico,
+          payload.obs_rrhh !== undefined ? payload.obs_rrhh : (cur.obs_rrhh || null),
+          validadoRrhhFinal,
+          valUserFinal,
+          valFechaFinal,
+          codigoFesFinal
+        ]
+      );
+
+      await client.query('COMMIT');
+      return {
+        ...upDesp.rows[0],
+        ...upExt.rows[0],
+        fecha_operativa_iso: intervalo.fecha_operativa,
+        hora_salida_cl: intervalo.hora_salida,
+        hora_llegada_cl: intervalo.hora_llegada
+      };
+    } catch (e) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw e;
+    } finally {
+      client.release();
+    }
+  },
+
+  // 13. Certificar/Validar viaje para RRHH con firma PIN FES
+  async marcarValidacionRrhhViaje(id_log_desplazamiento, {
+    id_user_validador,
+    horas_viaje_pagar,
+    valor_hora_chofer,
+    viatico_monto_clp,
+    folio_fisico,
+    obs_rrhh
+  } = {}) {
+    const client = await db.connect();
+    try {
+      await client.query('BEGIN');
+      const baseRes = await client.query(
+        `SELECT d.*, ext.horas_viaje_reales, ext.horas_viaje_pagar AS ext_hrs_pagar,
+                ext.valor_hora_chofer AS ext_val_hora, ext.viatico_monto_clp AS ext_viatico,
+                ext.folio_fisico AS ext_folio, ext.obs_rrhh AS ext_obs,
+                ext.fecha_operativa AS ext_fecha_op
+         FROM tequ_log_desplazamiento d
+         LEFT JOIN tequ_log_desplazamiento_rrhh ext ON ext.id_log_desplazamiento = d.id_log_desplazamiento
+         WHERE d.id_log_desplazamiento = $1`,
+        [id_log_desplazamiento]
+      );
+      if (baseRes.rows.length === 0) {
+        await client.query('ROLLBACK');
+        return null;
+      }
+      const b = baseRes.rows[0];
+      const tarifaBase = await viajeModel.obtenerTarifaBaseChoferTracto(client);
+
+      let hrsRealesCalc = b.horas_viaje_reales !== null && b.horas_viaje_reales !== undefined ? Number(b.horas_viaje_reales) : 0;
+      if (hrsRealesCalc <= 0) {
+        const sTs = b.fecha_salida_patio || b.fecha_salida_faena;
+        const lTs = b.fecha_llegada_faena || b.fecha_llegada_patio;
+        if (sTs && lTs) {
+          hrsRealesCalc = Math.max(0, Number(((new Date(lTs) - new Date(sTs)) / 3600000).toFixed(2)));
+        }
+      }
+
+      const hrsFinal = (horas_viaje_pagar !== undefined && horas_viaje_pagar !== null && String(horas_viaje_pagar).trim() !== '')
+        ? Math.max(0, Number(Number(horas_viaje_pagar).toFixed(2)))
+        : (b.ext_hrs_pagar !== null && b.ext_hrs_pagar !== undefined ? Number(b.ext_hrs_pagar) : hrsRealesCalc);
+      const valHoraFinal = (valor_hora_chofer !== undefined && valor_hora_chofer !== null && String(valor_hora_chofer).trim() !== '')
+        ? Math.max(0, Math.round(Number(valor_hora_chofer)))
+        : (b.ext_val_hora ?? tarifaBase);
+      const viaticoFinal = (viatico_monto_clp !== undefined && viatico_monto_clp !== null && String(viatico_monto_clp).trim() !== '')
+        ? Math.max(0, Math.round(Number(viatico_monto_clp)))
+        : (b.ext_viatico ?? (hrsFinal > 0 ? 15000 : 0));
+      const folioFinal = folio_fisico !== undefined
+        ? (folio_fisico ? String(folio_fisico).trim().toUpperCase().slice(0, 7) : null)
+        : (b.ext_folio || null);
+      const obsFinal = obs_rrhh !== undefined ? obs_rrhh : (b.ext_obs || null);
+      const codigoFes = `FES-VIA-${id_log_desplazamiento}-${Date.now().toString(36).toUpperCase()}`;
+
+      const upExt = await client.query(
+        `INSERT INTO tequ_log_desplazamiento_rrhh (
+           id_log_desplazamiento, id_proyecto, fecha_operativa,
+           horas_viaje_reales, horas_viaje_pagar, valor_hora_chofer, viatico_monto_clp,
+           folio_fisico, obs_rrhh,
+           validado_rrhh, id_user_validador_rrhh, fecha_validacion_rrhh, codigo_fes_rrhh, updated_at
+         ) VALUES (
+           $1, $2, COALESCE($3::date, (COALESCE($4::timestamptz, CURRENT_TIMESTAMP) AT TIME ZONE 'America/Santiago')::date),
+           $5, $6, $7, $8,
+           $9, $10,
+           true, $11, NOW(), $12, NOW()
+         )
+         ON CONFLICT (id_log_desplazamiento) DO UPDATE SET
+           horas_viaje_pagar = EXCLUDED.horas_viaje_pagar,
+           valor_hora_chofer = EXCLUDED.valor_hora_chofer,
+           viatico_monto_clp = EXCLUDED.viatico_monto_clp,
+           folio_fisico = EXCLUDED.folio_fisico,
+           obs_rrhh = EXCLUDED.obs_rrhh,
+           validado_rrhh = true,
+           id_user_validador_rrhh = EXCLUDED.id_user_validador_rrhh,
+           fecha_validacion_rrhh = NOW(),
+           codigo_fes_rrhh = EXCLUDED.codigo_fes_rrhh,
+           updated_at = NOW()
+         RETURNING *`,
+        [
+          id_log_desplazamiento,
+          b.id_proyecto,
+          b.ext_fecha_op || null,
+          b.fecha_salida_patio || b.fecha_salida_faena || b.fecha_registro || null,
+          hrsRealesCalc,
+          hrsFinal,
+          valHoraFinal,
+          viaticoFinal,
+          folioFinal,
+          obsFinal,
+          id_user_validador,
+          codigoFes
+        ]
+      );
+
+      await client.query('COMMIT');
+      return { ...b, ...upExt.rows[0] };
+    } catch (e) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw e;
+    } finally {
+      client.release();
+    }
+  },
+
+  // 14. Anulación lógica auditada de un viaje / tramo
+  async anularViajeTramoPmo(id_log_desplazamiento, { id_user = null, motivo = 'Anulado por Control de Gestión' } = {}) {
+    const client = await db.connect();
+    try {
+      await client.query('BEGIN');
+      const obsCol = await viajeModel.resolverColumnaObservacionViaje(client);
+      const traza = `[${new Date().toISOString()}] ANULADO_PMO: ${motivo}${id_user ? ` (Usuario #${id_user})` : ''}`;
+      const upDesp = await client.query(
+        `UPDATE tequ_log_desplazamiento
+         SET estado_trayecto = 'ANULADO',
+             ${obsCol} = CASE WHEN COALESCE(${obsCol}, '') = '' THEN $2 ELSE ${obsCol} || E'\n' || $2 END
+         WHERE id_log_desplazamiento = $1
+         RETURNING *`,
+        [id_log_desplazamiento, traza]
+      );
+      if (upDesp.rows.length === 0) {
+        await client.query('ROLLBACK');
+        return null;
+      }
+      await client.query(
+        `INSERT INTO tequ_log_desplazamiento_rrhh (id_log_desplazamiento, id_proyecto, anulado, motivo_anulacion, updated_at)
+         VALUES ($1, $2, true, $3, NOW())
+         ON CONFLICT (id_log_desplazamiento) DO UPDATE SET
+           anulado = true,
+           motivo_anulacion = EXCLUDED.motivo_anulacion,
+           updated_at = NOW()`,
+        [id_log_desplazamiento, upDesp.rows[0].id_proyecto, motivo]
+      );
+      await client.query('COMMIT');
+      return upDesp.rows[0];
+    } catch (e) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw e;
+    } finally {
+      client.release();
+    }
   }
 };
 

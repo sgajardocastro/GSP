@@ -695,3 +695,45 @@ Al solicitar la eliminación de un anexo de contrato:
      - **Escenario B (Noviembre: `fecha_desde=2026-11-01&fecha_hasta=2026-11-30`):** `GSP-2611-00061` debe retornar `saldo_pendiente_facturar: 0`, `semaforo_contable: 'FACTURADO'`, `edp_en_periodo: true`, `dte_en_periodo: false`.
      - **Escenario C (Histórico / Todos los Periodos: sin `fecha_desde`/`fecha_hasta`):** `GSP-2611-00061` debe retornar exactamente el mismo estado contable `FACTURADO` con `saldo_pendiente_facturar: 0`.
      - **Escenario D (Enero 2027: `fecha_desde=2027-01-01&fecha_hasta=2027-01-31`):** `GSP-2611-00061` **NO** debe aparecer en `data.procesos`.
+
+---
+
+## 14. Motor Unificado de Múltiples Viajes por Equipo/Día, Traslados Desacoplados, Horas de Madrugada, Firma FES RRHH y Preparación Multipunto `pwa-v2` (`REQ-1273` — 23-Dic-2026)
+
+### 14.1. Problema Operativo Resuelto (Caso Origen: Servicio `186` Somicervic — Grúa `VYRK.90-2` + Camión `KDYS.90-1`)
+1. Un mismo camión o equipo puede ejecutar **2 o más viajes independientes hacia la misma faena en una misma fecha calendario**.
+2. Los camiones de apoyo y las grúas pueden trasladarse o retornar en **fechas distintas** y en **horarios de madrugada (`00:00–06:00` o cruzando medianoche)** sin requerir extender fechas/horas mínimas comerciales de la OT ni crear reports ficticios con `0.00h` facturables.
+3. En `estadoPagoController.getPerspectivaContabilidad`, se corrigen 6 defectos históricos del bloque de choferes (`L8124–L8375`):
+   - Eliminación del descarte global `if (yaRegistradoEnReps) continue;` cuando un trabajador operó máquina en un report y además realizó un viaje independiente en otro tramo/fecha.
+   - Inclusión de viajes `RETORNO` (`fecha_salida_faena` → `fecha_llegada_patio`) y viajes registrados desde Consola PMO (`fecha_salida_efectiva` → `fecha_llegada_efectiva`) que antes se descartaban por exigir `fecha_salida_patio != null`.
+   - Eliminación de la clonación diaria de `horas_plan` en rangos `IDA_VUELTA` multi-día sin telemetría.
+   - Parametrización SSOT de la tarifa base `'TRACTOCAMION / CAMA BAJA'` (`$7.000/hr`) en `tpar_tarifa_operador` (editable por viaje con PIN FES) y viático sugerido (`$15.000` cuando `horas_viaje_pagar > 0`).
+   - Exigencia real de validación FES (`validado_fes = Boolean(v.validado_rrhh)` y `codigo_fes = v.codigo_fes_rrhh`) para el filtro `Solo Validados Firma Yiara`, erradicando el `validado_fes: true` hardcodeado sin firma.
+   - Separación de `id_reporte: null` vs `id_log_desplazamiento` para evitar que el clic sobre un viaje en `PerspectivaContabilidad.vue` abra el PDF de un Report Diario ajeno con el mismo ID numérico.
+
+### 14.2. Los 5 Eslabones E2E Obligatorios (`REQ-1273`)
+
+1. **Eslabón 1 — Captura y Validación en UI (`ModalViajeTramoRrhh.vue`, `ControlOperativoVivo.vue` y `PerspectivaContabilidad.vue`):**
+   - Modal compartido `ModalViajeTramoRrhh.vue` accesible desde `+ Viaje / Traslado` y chips `VIA-{id}` en `ControlOperativoVivo.vue`, y al hacer clic sobre cualquier folio `VIA-...` en Submenú `2. Horas Operadores` de `PerspectivaContabilidad.vue`.
+   - Captura equipo/patente, conductor, `tipo_trayecto` (`IDA`, `RETORNO`, `IDA_Y_VUELTA`, `INTERNO_OBRAS`), `fecha_operativa` (fecha local `America/Santiago` de inicio del viaje), `hora_salida`, `hora_llegada` (con cruce automático `+1 día` si `hora_llegada < hora_salida`), `colacion_minutos` (respetando `0`), `horas_viaje_pagar`, `valor_hora_chofer`, `viatico_monto_clp`, `folio_fisico` (`VARCHAR(7)`), respaldo opcional en `LG-Storage` (`id_doc_respaldo`, prohibido Base64) y `obs_rrhh`.
+   - Validación RRHH con **PIN FES** restringida a roles autorizados (`Admin`, `GSP_APROB` o `controlflota@arriendosanpablo.cl`; excluido `GSP_PROG`), idéntica a `SPEC-088 INV-14`.
+
+2. **Eslabón 2 — Contrato API (`viajeRoutes.js`, `viajeController.js`, `estadoPagoController.js`):**
+   - `POST /api/operaciones/viaje/registrar-tramo` (alias `/api/viajes/tramo`): crea un nuevo tramo en `tequ_log_desplazamiento` sin colapsar viajes previos del mismo día/equipo; rechaza con `HTTP 422` cualquier payload con cadenas Base64; permite guardar como pendiente o validado con PIN FES en 1 paso.
+   - `PUT /api/operaciones/viaje/:id_log/tramo`: actualiza datos operativos/RRHH del viaje.
+   - `POST /api/operaciones/viaje/:id_log/validar-rrhh`: certifica con PIN FES (`tsec_users.pass_hash_fes` SHA-256) y RBAC (`HTTP 403 FORBIDDEN_RRHH_FES` si no autorizado), emitiendo sello `FES-VIA-{id_log}-{ts36}`.
+   - `POST /api/operaciones/viaje/:id_log/anular`: baja lógica auditada (`anulado = true`, `estado_trayecto = 'ANULADO'`, `motivo_anulacion`).
+   - `GET /api/operaciones/edp/perspectiva-contabilidad`: expone en `detalleJornadasPersonal`, `hojaViaticos` y `hojaServicios` todos los viajes activos no anulados con `id_reporte: null`, `id_log_desplazamiento`, `report_nro` (`VIA-{id}` o `VIA-{padre||id}-T{n}` si hay múltiples viajes en el mismo día/equipo), `es_madrugada_nocturno`, `folio_fisico`, `id_doc_respaldo`, `validado_fes` real y `codigo_fes`.
+
+3. **Eslabón 3 — Persistencia Relacional PostgreSQL (`tequ_log_desplazamiento`, `tequ_log_desplazamiento_rrhh` y `tpar_tarifa_operador`, sin prefijos de esquema):**
+   - Extensión relacional 1:1 `tequ_log_desplazamiento_rrhh` (`id_log_desplazamiento BIGINT PRIMARY KEY REFERENCES tequ_log_desplazamiento ON DELETE CASCADE`, compatible con privilegios `usr_leangsp` sin superusuario): `id_proyecto`, `id_rel_equipo`, `origen_registro`, `client_uuid` (índice único parcial `WHERE client_uuid IS NOT NULL`), `id_viaje_padre` (self-FK a `tequ_log_desplazamiento` para multipunto `pwa-v2`), `orden_tramo`, `origen_tipo`, `origen_nombre`, `destino_tipo`, `destino_nombre`, `fecha_operativa`, `fecha_salida_efectiva`, `fecha_llegada_efectiva`, `colacion_minutos`, `horas_viaje_reales`, `es_madrugada_nocturno`, `folio_fisico`, `id_doc_respaldo`, `horas_viaje_pagar`, `valor_hora_chofer`, `viatico_monto_clp`, `obs_rrhh`, `validado_rrhh`, `id_user_validador_rrhh`, `fecha_validacion_rrhh`, `codigo_fes_rrhh`, `anulado`, `motivo_anulacion`.
+   - Registro paramétrico en `tpar_tarifa_operador`: `'TRACTOCAMION / CAMA BAJA'` (`toneladas = 0.00`, `valor_hora = 7000.00`, `activo = true`).
+
+4. **Eslabón 4 — Visualización Interna en Consola Web (`PerspectivaContabilidad.vue` y `ControlOperativoVivo.vue`):**
+   - En Submenú `2. Horas Operadores`, cada viaje independiente figura con su patente, conductor, franja `HH:MM–HH:MM`, badge `Madrugada` cuando `es_madrugada_nocturno === true`, badge `Fís: {folio_fisico}` cuando exista, estado real `✓ Validados Firma Yiara` / `⏳ Pendientes Validar` y apertura directa de `ModalViajeTramoRrhh.vue` al pulsar `VIA-...`.
+   - En Submenú `1. Procesos`, los viajes de `tequ_log_desplazamiento` no alteran `Comprometido`, `Devengado`, `Emitido en EDP` ni `Saldo por Facturar`.
+
+5. **Eslabón 5 — Salidas Documentales y Exportaciones Excel RRHH (`Horas_Operadores_Revision_Omar_*.xlsx`, `Horas_Operadores_*.xlsx`, `SERVICIOS_*.xlsx`):**
+   - En `Horas_Operadores_Revision_Omar_*.xlsx`: preserva intactas las 17 columnas `A..Q` y la fórmula interactiva `=I{row}*E{row}` en Columna `L`, listando cada viaje en orden cronológico con su folio `VIA-...`, anotando `[MADRUGADA HH:MM-HH:MM]` + `obs_rrhh` en Columna `P` (`Obs. Revisión`) cuando `es_madrugada_nocturno === true` y `folio_fisico` en Columna `Q`.
+   - Los PDFs comerciales cara al cliente (`Report Diario`, `ITS Ingresos`, `EDP`) permanecen `100%` aislados de estos registros internos de logística/RRHH.
+

@@ -609,6 +609,126 @@ function asignarFoliosConTramosIntradia(rows = []) {
   return rows;
 }
 
+/**
+ * SPEC-088 §6.17 (SUP-20261223-02 / REQ-1273): Renumeración cronológica segura 1..N por (id_proyecto, COALESCE(id_equipo, 0)).
+ * Inmutabilidad Contable: jamás modifica dia_correlativo ni id_doc_pdf de reports asociados a un EDP no anulado.
+ */
+async function reenumerarCronologicoProyectoEquipo(dbConn, { id_proyecto, id_equipo = null, codi_proyecto = null } = {}) {
+  if (!id_proyecto) return { updated: [], skipped_edp_locked: 0 };
+  const ownClient = typeof dbConn.release !== 'function';
+  const client = ownClient ? await dbConn.connect() : dbConn;
+  try {
+    if (ownClient) await client.query('BEGIN');
+
+    let codi = codi_proyecto;
+    if (!codi) {
+      const pRes = await client.query('SELECT codi_proyecto FROM tpry_proyecto WHERE id_proyecto = $1', [id_proyecto]);
+      codi = pRes.rows[0]?.codi_proyecto || `OT-${id_proyecto}`;
+    }
+
+    const rowsRes = await client.query(
+      `SELECT r.id_reporte_avance,
+              COALESCE(r.id_equipo, 0) AS eq_key,
+              r.dia_correlativo,
+              to_char(r.fecha_reporte::date, 'YYYY-MM-DD') AS fecha_iso,
+              (
+                r.id_edp IS NOT NULL
+                OR EXISTS (
+                  SELECT 1
+                  FROM tedp_estado_pago_reporte epr
+                  JOIN tedp_estado_pago ep ON ep.id_edp = epr.id_edp
+                  WHERE epr.id_reporte_avance = r.id_reporte_avance
+                    AND COALESCE(ep.estado_edp, '') <> 'ANULADO'
+                )
+              ) AS bloqueado_edp
+       FROM tedp_reporte_avance r
+       WHERE r.id_proyecto = $1
+         AND ($2::int IS NULL OR COALESCE(r.id_equipo, 0) = COALESCE($2::int, 0))
+         AND COALESCE(r.estado_reporte, '') <> 'ANULADO'
+         AND (r.token_report IS NULL OR r.token_report NOT LIKE 'FLT-%')
+       ORDER BY COALESCE(r.id_equipo, 0) ASC, r.fecha_reporte::date ASC, r.id_reporte_avance ASC
+       FOR UPDATE OF r`,
+      [id_proyecto, id_equipo !== undefined && id_equipo !== null ? Number(id_equipo) : null]
+    );
+
+    const porEquipo = new Map();
+    for (const r of rowsRes.rows) {
+      const k = Number(r.eq_key || 0);
+      if (!porEquipo.has(k)) porEquipo.set(k, []);
+      porEquipo.get(k).push(r);
+    }
+
+    const cambios = [];
+    let skippedEdp = 0;
+
+    for (const lista of porEquipo.values()) {
+      const ocupadosEdp = new Set();
+      for (const r of lista) {
+        if (r.bloqueado_edp) {
+          skippedEdp++;
+          ocupadosEdp.add(Number(r.dia_correlativo));
+        }
+      }
+
+      let cursor = 1;
+      for (const r of lista) {
+        if (r.bloqueado_edp) continue;
+        while (ocupadosEdp.has(cursor)) cursor++;
+        const nuevoDia = cursor;
+        cursor++;
+        if (Number(r.dia_correlativo) !== nuevoDia) {
+          cambios.push({
+            id_reporte_avance: Number(r.id_reporte_avance),
+            dia_anterior: Number(r.dia_correlativo),
+            nuevo_correlativo: nuevoDia,
+            fecha_reporte_iso: r.fecha_iso
+          });
+        }
+      }
+    }
+
+    if (cambios.length > 0) {
+      const idsCambios = cambios.map(c => c.id_reporte_avance);
+      await client.query(
+        `UPDATE tedp_reporte_avance
+         SET dia_correlativo = -id_reporte_avance
+         WHERE id_reporte_avance = ANY($1::bigint[])`,
+        [idsCambios]
+      );
+
+      for (const c of cambios) {
+        await client.query(
+          `UPDATE tedp_reporte_avance
+           SET dia_correlativo = $1,
+               id_doc_pdf = NULL
+           WHERE id_reporte_avance = $2`,
+          [c.nuevo_correlativo, c.id_reporte_avance]
+        );
+        const folioRen = construirFolioReportCanonico(codi, id_proyecto, c.nuevo_correlativo);
+        await client.query(
+          `UPDATE tits_jornada_detalle jd
+           SET fecha = $1::date,
+               numero_report = $2
+           FROM tits_informe_termino i
+           WHERE jd.id_its = i.id_its
+             AND i.id_proyecto = $3
+             AND UPPER(COALESCE(i.estado_its, 'BORRADOR')) NOT IN ('CONCLUIDO', 'APROBADO', 'RECIBIDO_CONTABILIDAD')
+             AND jd.id_reporte_avance = $4`,
+          [c.fecha_reporte_iso, folioRen, id_proyecto, c.id_reporte_avance]
+        );
+      }
+    }
+
+    if (ownClient) await client.query('COMMIT');
+    return { updated: cambios, skipped_edp_locked: skippedEdp };
+  } catch (err) {
+    if (ownClient) await client.query('ROLLBACK').catch(() => {});
+    throw err;
+  } finally {
+    if (ownClient) client.release();
+  }
+}
+
 function normalizarFechaIso(val) {
   if (!val) return '';
   if (typeof val === 'string') {
@@ -1292,6 +1412,17 @@ async function ejecutarRolloverJornadasProyecto(dbClient, id_proyecto) {
       } catch (errInsAuto) {
         console.warn(`[ROLLOVER-OMITIDO] OT ${id_proyecto} eq ${idEq} fecha ${fDia}:`, errInsAuto.message);
       }
+    }
+  }
+
+  if (diasOmitidosInsertados > 0) {
+    try {
+      await reenumerarCronologicoProyectoEquipo(dbClient, {
+        id_proyecto,
+        codi_proyecto: proy.codi_proyecto
+      });
+    } catch (errReenumRoll) {
+      console.warn(`[ROLLOVER-REENUM] OT ${id_proyecto}:`, errReenumRoll.message);
     }
   }
 
@@ -3335,11 +3466,15 @@ const reportDiarioController = {
           const tsSalidaFaena = (req.body.hora_salida_faena || hora_termino) ? `${fechaBase} ${req.body.hora_salida_faena || hora_termino}:00` : null;
           const tsLlegadaPatio = req.body.hora_llegada_patio ? `${fechaBase} ${req.body.hora_llegada_patio}:00` : null;
           const exViaje = await db.query(
-            `SELECT id_log_desplazamiento FROM tequ_log_desplazamiento
-             WHERE id_proyecto = $1
-               AND TO_CHAR(COALESCE(fecha_salida_patio, fecha_llegada_faena, fecha_programada, fecha_registro) AT TIME ZONE 'America/Santiago', 'YYYY-MM-DD') = $2
-               AND ($3::int IS NULL OR id_equipo = $3)
-             ORDER BY id_log_desplazamiento ASC LIMIT 1`,
+            `SELECT d.id_log_desplazamiento
+             FROM tequ_log_desplazamiento d
+             LEFT JOIN tequ_log_desplazamiento_rrhh ext ON ext.id_log_desplazamiento = d.id_log_desplazamiento
+             WHERE d.id_proyecto = $1
+               AND TO_CHAR(COALESCE(d.fecha_salida_patio, d.fecha_llegada_faena, d.fecha_programada, d.fecha_registro) AT TIME ZONE 'America/Santiago', 'YYYY-MM-DD') = $2
+               AND ($3::int IS NULL OR d.id_equipo = $3)
+               AND COALESCE(ext.origen_registro, 'PWA_V1') NOT IN ('WEB_PMO', 'PWA_V2')
+               AND COALESCE(ext.anulado, false) = false
+             ORDER BY d.id_log_desplazamiento ASC LIMIT 1`,
             [id_proyecto, fechaBase, id_equipo || null]
           );
           if (exViaje.rows.length > 0) {
@@ -4681,7 +4816,7 @@ const reportDiarioController = {
           horas_minimas = CASE WHEN $18 = 'VALOR_FIJO' THEN 0.00 WHEN ${debeRestaurarModalidad ? 'true' : 'false'} THEN ${Number(pisoContractualOT || 0).toFixed(2)} ELSE horas_minimas END,
           unidad_cobro = CASE WHEN $18 = 'VALOR_FIJO' THEN 'VALOR_FIJO' WHEN ${debeRestaurarModalidad ? 'true' : 'false'} THEN $18 ELSE unidad_cobro END,
           fecha_reporte = COALESCE($20::date, fecha_reporte),
-          dia_correlativo = CASE WHEN $21::boolean THEN -id_reporte_avance ELSE dia_correlativo END
+          dia_correlativo = CASE WHEN $21::boolean THEN dia_correlativo ELSE dia_correlativo END
         WHERE id_reporte_avance = $19
         RETURNING *;
       `;
@@ -4729,63 +4864,19 @@ const reportDiarioController = {
         ).catch(() => {});
       }
 
-      // 4.5.B Reenumeración segura 1..N si cambió fecha_reporte o equipo (SPEC-088 INV-15)
+      // 4.5.B Reenumeración segura 1..N si cambió fecha_reporte o equipo (SPEC-088 INV-15 / §6.17)
       if (requiereReenum) {
-        const clientReenum = await db.connect();
-        try {
-          await clientReenum.query('BEGIN');
-          await clientReenum.query(`
-            UPDATE tedp_reporte_avance
-            SET dia_correlativo = -id_reporte_avance
-            WHERE id_proyecto = $1
-              AND COALESCE(estado_reporte, '') != 'ANULADO'
-              AND (token_report IS NULL OR token_report NOT LIKE 'FLT-%')
-          `, [rep.id_proyecto]);
-
-          const reenumRes = await clientReenum.query(`
-            WITH renum AS (
-              SELECT id_reporte_avance,
-                     ROW_NUMBER() OVER (
-                       PARTITION BY COALESCE(id_equipo, 0)
-                       ORDER BY fecha_reporte::date ASC, id_reporte_avance ASC
-                     ) AS nuevo_correlativo
-              FROM tedp_reporte_avance
-              WHERE id_proyecto = $1
-                AND COALESCE(estado_reporte, '') != 'ANULADO'
-                AND (token_report IS NULL OR token_report NOT LIKE 'FLT-%')
-            )
-            UPDATE tedp_reporte_avance r
-            SET dia_correlativo = renum.nuevo_correlativo
-            FROM renum
-            WHERE r.id_reporte_avance = renum.id_reporte_avance
-            RETURNING r.id_reporte_avance, r.dia_correlativo, to_char(r.fecha_reporte, 'YYYY-MM-DD') AS fecha_reporte_iso
-          `, [rep.id_proyecto]);
-
-          for (const rRen of reenumRes.rows) {
-            const folioRen = construirFolioReportCanonico(rep.codi_proyecto, rep.id_proyecto, rRen.dia_correlativo);
-            await clientReenum.query(`
-              UPDATE tits_jornada_detalle jd
-              SET fecha = $1::date,
-                  numero_report = $2
-              FROM tits_informe_termino i
-              WHERE jd.id_its = i.id_its
-                AND i.id_proyecto = $3
-                AND UPPER(COALESCE(i.estado_its, 'BORRADOR')) NOT IN ('CONCLUIDO', 'APROBADO', 'RECIBIDO_CONTABILIDAD')
-                AND jd.id_reporte_avance = $4
-            `, [rRen.fecha_reporte_iso, folioRen, rep.id_proyecto, rRen.id_reporte_avance]);
-          }
-          await clientReenum.query('COMMIT');
-
-          const matchSelf = reenumRes.rows.find(x => Number(x.id_reporte_avance) === Number(id));
-          if (matchSelf) {
-            reportActualizado.dia_correlativo = matchSelf.dia_correlativo;
-            rep.dia_correlativo = matchSelf.dia_correlativo;
-          }
-        } catch (reenumErr) {
-          await clientReenum.query('ROLLBACK').catch(() => {});
-          throw reenumErr;
-        } finally {
-          clientReenum.release();
+        await reenumerarCronologicoProyectoEquipo(db, {
+          id_proyecto: rep.id_proyecto,
+          codi_proyecto: rep.codi_proyecto
+        });
+        const selfDiaRes = await db.query(
+          'SELECT dia_correlativo FROM tedp_reporte_avance WHERE id_reporte_avance = $1',
+          [id]
+        );
+        if (selfDiaRes.rows[0]) {
+          reportActualizado.dia_correlativo = selfDiaRes.rows[0].dia_correlativo;
+          rep.dia_correlativo = selfDiaRes.rows[0].dia_correlativo;
         }
       }
 
@@ -6392,7 +6483,7 @@ const reportDiarioController = {
             FROM tedp_reporte_avance
             WHERE id_proyecto = $1
               AND id_user_operador IS NOT NULL
-              AND COALESCE(anulado, false) = false
+              AND COALESCE(estado_reporte, '') != 'ANULADO'
             ORDER BY id_reporte_avance DESC
             LIMIT 1
           `, [id_proyecto]);
@@ -6400,17 +6491,18 @@ const reportDiarioController = {
         }
       }
 
-      // Determinar correlativo por equipo (soporta 2 máquinas en el mismo día con dia_correlativo propio)
+      // Determinar correlativo inicial libre de colisión con uq_tedp_proyecto_dia_equipo (se reenumera 1..N al final)
       let diaCorr = parseInt(dia_correlativo, 10) || 0;
-      if (!diaCorr) {
-        const maxD = await db.query(
-          `SELECT COALESCE(MAX(dia_correlativo), 0) + 1 AS next_d
-           FROM tedp_reporte_avance
-           WHERE id_proyecto = $1
-             AND ($2::int IS NULL OR id_equipo = $2::int)
-             AND COALESCE(estado_reporte, '') != 'ANULADO'`,
-          [id_proyecto, finalEqId]
-        );
+      const maxD = await db.query(
+        `SELECT COALESCE(MAX(dia_correlativo), 0) + 1 AS next_d,
+                BOOL_OR(dia_correlativo = $3) AS colisiona
+         FROM tedp_reporte_avance
+         WHERE id_proyecto = $1
+           AND COALESCE(id_equipo, 0) = COALESCE($2::int, 0)
+           AND COALESCE(estado_reporte, '') != 'ANULADO'`,
+        [id_proyecto, finalEqId, diaCorr]
+      );
+      if (!diaCorr || maxD.rows[0]?.colisiona) {
         diaCorr = parseInt(maxD.rows[0]?.next_d || 1, 10);
       }
 
@@ -6500,16 +6592,18 @@ const reportDiarioController = {
         motivo: motivo || (!tieneTerminoReal ? 'Apertura manual de inicio de jornada' : 'Carga manual directa de reporte físico')
       };
 
-      // SPEC-136: COMPUERTA DE UNICIDAD E IDEMPOTENCIA (ANTI-DUPLICADOS):
+      // SPEC-136 + SPEC-088 §6.17: COMPUERTA DE UNICIDAD POR (PROYECTO, EQUIPO, FECHA_REPORTE):
       const existingRepRes = await db.query(`
-        SELECT id_reporte_avance, id_edp, ajustes_analista 
-        FROM tedp_reporte_avance 
-        WHERE id_proyecto = $1 AND dia_correlativo = $2 
-          AND ($3::int IS NULL OR id_equipo = $3::int)
+        SELECT id_reporte_avance, id_edp, dia_correlativo, estado_reporte, ajustes_analista
+        FROM tedp_reporte_avance
+        WHERE id_proyecto = $1
+          AND fecha_reporte::date = $2::date
+          AND COALESCE(id_equipo, 0) = COALESCE($3::int, 0)
           AND COALESCE(estado_reporte, '') != 'ANULADO'
-        ORDER BY id_reporte_avance ASC
+          AND (token_report IS NULL OR token_report NOT LIKE 'FLT-%')
+        ORDER BY CASE WHEN estado_reporte = 'VALIDADO_ANALISTA' THEN 0 ELSE 1 END ASC, id_reporte_avance ASC
         LIMIT 1
-      `, [id_proyecto, diaCorr, finalEqId]);
+      `, [id_proyecto, fecha_reporte, finalEqId]);
 
       if (existingRepRes.rows.length > 0) {
         const repExistente = existingRepRes.rows[0];
@@ -6626,13 +6720,23 @@ const reportDiarioController = {
           tsFin || null
         ]);
 
-        const folioUpd = construirFolioReportCanonico(proyecto.codi_proyecto, id_proyecto, updRes.rows[0].dia_correlativo);
+        await reenumerarCronologicoProyectoEquipo(db, {
+          id_proyecto,
+          id_equipo: finalEqId,
+          codi_proyecto: proyecto.codi_proyecto
+        });
+        const updFinalRes = await db.query(
+          'SELECT * FROM tedp_reporte_avance WHERE id_reporte_avance = $1',
+          [repExistente.id_reporte_avance]
+        );
+        const updFinalRow = updFinalRes.rows[0] || updRes.rows[0];
+        const folioUpd = construirFolioReportCanonico(proyecto.codi_proyecto, id_proyecto, updFinalRow.dia_correlativo);
         return res.status(200).json({
           success: true,
           action: 'UPDATED',
           folio_report: folioUpd,
-          message: `Día ${diaCorr} regularizado exitosamente sobre reporte existente #${repExistente.id_reporte_avance}`,
-          data: { ...updRes.rows[0], folio_report: folioUpd }
+          message: `Día ${updFinalRow.dia_correlativo} regularizado exitosamente sobre reporte existente #${repExistente.id_reporte_avance}`,
+          data: { ...updFinalRow, folio_report: folioUpd }
         });
       }
 
@@ -6707,12 +6811,22 @@ const reportDiarioController = {
         folioNormReg.value
       ]);
 
-      const folioIns = construirFolioReportCanonico(proyecto.codi_proyecto, id_proyecto, result.rows[0].dia_correlativo);
+      await reenumerarCronologicoProyectoEquipo(db, {
+        id_proyecto,
+        id_equipo: finalEqId,
+        codi_proyecto: proyecto.codi_proyecto
+      });
+      const insFinalRes = await db.query(
+        'SELECT * FROM tedp_reporte_avance WHERE id_reporte_avance = $1',
+        [result.rows[0].id_reporte_avance]
+      );
+      const insFinalRow = insFinalRes.rows[0] || result.rows[0];
+      const folioIns = construirFolioReportCanonico(proyecto.codi_proyecto, id_proyecto, insFinalRow.dia_correlativo);
       res.status(201).json({
         success: true,
         folio_report: folioIns,
         message: 'Reporte diario regularizado exitosamente',
-        data: { ...result.rows[0], folio_report: folioIns }
+        data: { ...insFinalRow, folio_report: folioIns }
       });
     } catch (err) {
       console.error('[Regularizar Reporte Manual] Error:', err);

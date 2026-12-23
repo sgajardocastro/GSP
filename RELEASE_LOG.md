@@ -2,6 +2,15 @@
 
 Este archivo contiene el historial detallado de versiones y mejoras liberadas en los ambientes del Ecosistema GSP (Web, PWA y Backend).
 
+## [Portal Web GSP y Backend API] - Versión 2.0.64 (DEV) - Fase 1 Integridad Reports/Correlativos + Fase 2 Multi-Viajes, Madrugada y Traslados Desacoplados RRHH (`REQ-1273` / `SUP-20261223-02` / `SPEC-088 §6.17–§6.18`, `SPEC-105 §14`)
+- **Ambiente:** `dev` (SOLO DEV — rama `dev`, `sch_leangsp`, `lg-gsp-dev`, PM2 ID 10; PROD NO intervenido)
+- **Fecha:** 2026-12-23
+- **Requerimiento Backlog:** `REQ-1273` — Remediación estructural unificada de Fase 1 (`SUP-20261223-02`, OT `GSP-2612-00186` / `OT 35` / `OT 292`) y Fase 2 (Servicio 186 Somicervic: múltiples viajes/día, fechas desacopladas grúa vs. camión, traslados de madrugada `00:00–06:00 America/Santiago`, cero `FLT-*` en EDP):
+  1. **Specs Maestras (`88_jornada_canonica_report_diario_spec.md` §6.17–§6.18, `105_reportes_contabilidad_horas_combustible_y_bodega_spec.md` §14):** Consolidación Spec-Driven de 5 eslabones E2E con extensión relacional 1:1 `tequ_log_desplazamiento_rrhh`.
+  2. **BD DEV (`sch_leangsp`):** Datafix `OT 35` (`#305` anulado) y `OT 292` (renumeración `1..N`); script PROD preparado (`ejecucion/bd/20261223_prod_datafix_sup20261223_02.sql`, NO ejecutado); DDL `ejecucion/bd/20261223_dev_multi_viajes_rrhh_spec105.sql` creando `tequ_log_desplazamiento_rrhh` (298 filas backfill) y semilla `tpar_tarifa_operador` (`TRACTOCAMION / CAMA BAJA = 7000`).
+  3. **Backend (`reportDiarioController.js`, `viajeModel.js`, `viajeController.js`, `viajeRoutes.js`, `controlVivoController.js`, `estadoPagoController.js`):** Helper compartido `reenumerarCronologicoProyectoEquipo`; bloqueo único en `regularizarReporteManual` por `(id_proyecto, COALESCE(id_equipo, 0), fecha_reporte::date)`; eliminación de inserts `FLT-*` en `tedp_reporte_avance` / `tits_jornada_detalle`; endpoints PMO multi-tramo con validación PIN FES (`Admin`/`GSP_APROB`/`controlflota@arriendosanpablo.cl`) y bloqueo Base64 (`HTTP 422`); expansión de fechas y `viajes_dia` en Control en Vivo; y Pass 1/Pass 2 independientes en `getPerspectivaContabilidad`.
+  4. **Frontend (`ControlOperativoVivo.vue`, `ModalViajeTramoRrhh.vue`, `PerspectivaContabilidad.vue`):** Eliminación de fallbacks cross-fecha en `abrirVisorReportDirecto`, nuevo modal compartido `ModalViajeTramoRrhh.vue` (upload LG-Storage `modulo: 'reportes'`, madrugada/medianoche, PIN FES), chips `viajes_dia` en Control en Vivo, edición `VIA-*` y columna `P` `[MADRUGADA HH:MM-HH:MM]` en Excel Omar RRHH.
+
 ## [Portal Web GSP y Backend API] - Versión 2.0.63 (DEV & PROD) - Rebaja Autónoma sin OT Batch Multi-SKU (`REQ-1272` / `SPEC-017 §5`)
 - **Ambiente:** `dev` y `prod`
 - **Fecha:** 2026-12-22

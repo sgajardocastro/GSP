@@ -841,15 +841,35 @@ const controlVivoController = {
         }
 
         const isIsoYmd = (s) => typeof s === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(s);
+        let fechasViajesPry = [];
+        try {
+          const fvRes = await pool.query(
+            `SELECT DISTINCT to_char(
+               COALESCE(ext.fecha_operativa, (COALESCE(ext.fecha_salida_efectiva, v.fecha_salida_patio, v.fecha_salida_faena, v.fecha_llegada_faena, v.fecha_llegada_patio) AT TIME ZONE 'America/Santiago')::date),
+               'YYYY-MM-DD'
+             ) AS f_op
+             FROM tequ_log_desplazamiento v
+             LEFT JOIN tequ_log_desplazamiento_rrhh ext ON ext.id_log_desplazamiento = v.id_log_desplazamiento
+             WHERE v.id_proyecto = $1
+               AND COALESCE(ext.anulado, false) = false
+               AND COALESCE(v.estado_trayecto, '') <> 'ANULADO'
+               AND (ext.fecha_operativa IS NOT NULL OR v.fecha_salida_patio IS NOT NULL OR v.fecha_salida_faena IS NOT NULL)`,
+            [p.id_proyecto]
+          );
+          fechasViajesPry = (fvRes.rows || []).map(x => x.f_op).filter(isIsoYmd);
+        } catch (_) {}
+
         const fechasIniCand = [
           isIsoYmd(fSalidaPlan) ? fSalidaPlan : null,
           ...eqList.map(eq => (isIsoYmd(eq.fecha_ini_tramo) ? eq.fecha_ini_tramo : null)),
-          ...histReports.map(r => (isIsoYmd(r.fecha_reporte_iso) ? r.fecha_reporte_iso : null))
+          ...histReports.map(r => (isIsoYmd(r.fecha_reporte_iso) ? r.fecha_reporte_iso : null)),
+          ...fechasViajesPry
         ].filter(Boolean).sort();
         const fechasFinCand = [
           isIsoYmd(fFinPlan) ? fFinPlan : null,
           ...eqList.map(eq => (isIsoYmd(eq.fecha_fin_tramo) ? eq.fecha_fin_tramo : null)),
-          ...histReports.map(r => (isIsoYmd(r.fecha_reporte_iso) ? r.fecha_reporte_iso : null))
+          ...histReports.map(r => (isIsoYmd(r.fecha_reporte_iso) ? r.fecha_reporte_iso : null)),
+          ...fechasViajesPry
         ].filter(Boolean).sort();
 
         const otFechaIni = fechasIniCand.length > 0 ? fechasIniCand[0] : fSalidaPlan;
@@ -868,6 +888,11 @@ const controlVivoController = {
         for (const r of histReports) {
           if (isIsoYmd(r.fecha_reporte_iso) && !Object.prototype.hasOwnProperty.call(overridesEfectivos, r.fecha_reporte_iso)) {
             overridesEfectivos[r.fecha_reporte_iso] = true;
+          }
+        }
+        for (const fv of fechasViajesPry) {
+          if (isIsoYmd(fv) && !Object.prototype.hasOwnProperty.call(overridesEfectivos, fv)) {
+            overridesEfectivos[fv] = true;
           }
         }
 
@@ -924,12 +949,77 @@ const controlVivoController = {
             ? [...new Set([eq.id_equipo, ...relEquipos.map(r => Number(r.id_equipo)).filter(Boolean)])]
             : [eq.id_equipo];
           const viajeSql = `
-            SELECT * FROM tequ_log_desplazamiento
-            WHERE id_proyecto = $1 AND (id_equipo = ANY($2::int[]) OR $3 = 0 OR id_equipo IS NULL)
-            ORDER BY id_log_desplazamiento ASC;
+            SELECT v.*,
+                   ext.id_rel_equipo AS ext_id_rel_equipo,
+                   COALESCE(ext.origen_registro, 'PWA_V1') AS origen_registro,
+                   ext.id_viaje_padre,
+                   COALESCE(ext.orden_tramo, 1) AS orden_tramo,
+                   to_char(
+                     COALESCE(ext.fecha_operativa, (COALESCE(ext.fecha_salida_efectiva, v.fecha_salida_patio, v.fecha_salida_faena, v.fecha_llegada_faena, v.fecha_llegada_patio, v.fecha_programada, v.fecha_registro) AT TIME ZONE 'America/Santiago')::date),
+                     'YYYY-MM-DD'
+                   ) AS fecha_operativa_iso,
+                   to_char(COALESCE(ext.fecha_salida_efectiva, v.fecha_salida_patio, v.fecha_salida_faena) AT TIME ZONE 'America/Santiago', 'HH24:MI') AS hora_salida_cl,
+                   to_char(COALESCE(ext.fecha_llegada_efectiva, v.fecha_llegada_faena, v.fecha_llegada_patio) AT TIME ZONE 'America/Santiago', 'HH24:MI') AS hora_llegada_cl,
+                   COALESCE(ext.colacion_minutos, 0) AS colacion_minutos,
+                   ext.horas_viaje_reales,
+                   ext.horas_viaje_pagar,
+                   ext.valor_hora_chofer,
+                   ext.viatico_monto_clp,
+                   COALESCE(ext.es_madrugada_nocturno, false) AS es_madrugada_nocturno,
+                   ext.folio_fisico AS viaje_folio_fisico,
+                   ext.id_doc_respaldo,
+                   ext.obs_rrhh,
+                   COALESCE(ext.validado_rrhh, false) AS validado_rrhh,
+                   ext.codigo_fes_rrhh
+            FROM tequ_log_desplazamiento v
+            LEFT JOIN tequ_log_desplazamiento_rrhh ext ON ext.id_log_desplazamiento = v.id_log_desplazamiento
+            WHERE v.id_proyecto = $1
+              AND (v.id_equipo = ANY($2::int[]) OR $3 = 0 OR v.id_equipo IS NULL)
+              AND COALESCE(ext.anulado, false) = false
+              AND COALESCE(v.estado_trayecto, '') <> 'ANULADO'
+            ORDER BY COALESCE(ext.fecha_operativa, (COALESCE(ext.fecha_salida_efectiva, v.fecha_salida_patio, v.fecha_salida_faena, v.fecha_registro) AT TIME ZONE 'America/Santiago')::date) ASC,
+                     COALESCE(ext.orden_tramo, 1) ASC,
+                     v.id_log_desplazamiento ASC;
           `;
           const vRes = await pool.query(viajeSql, [p.id_proyecto, eqIdsViaje, eq.id_equipo]);
           const viajesEq = vRes.rows;
+
+          const mapearViajeDiaResumen = (vItem) => ({
+            id_log_desplazamiento: vItem.id_log_desplazamiento,
+            id_equipo: vItem.id_equipo || eq.id_equipo || null,
+            id_rel_equipo: vItem.ext_id_rel_equipo || eq.id_rel_equipo || null,
+            id_user_chofer: vItem.id_user_chofer || null,
+            chofer_nombre: (vItem.id_user_chofer && userMap.get(Number(vItem.id_user_chofer))?.nombre) || eq.operador || 'Sin Conductor',
+            patente: vItem.patente || eq.patente || 'S/P',
+            tipo_trayecto: vItem.tipo_trayecto || 'IDA',
+            estado_trayecto: vItem.estado_trayecto || 'FINALIZADO',
+            origen_registro: vItem.origen_registro || 'PWA_V1',
+            orden_tramo: Number(vItem.orden_tramo || 1),
+            fecha_operativa: vItem.fecha_operativa_iso || '',
+            hora_salida: vItem.hora_salida_cl || '',
+            hora_llegada: vItem.hora_llegada_cl || '',
+            colacion_minutos: Number(vItem.colacion_minutos || 0),
+            horas_viaje_reales: vItem.horas_viaje_reales !== null && vItem.horas_viaje_reales !== undefined ? Number(vItem.horas_viaje_reales) : null,
+            horas_viaje_pagar: vItem.horas_viaje_pagar !== null && vItem.horas_viaje_pagar !== undefined ? Number(vItem.horas_viaje_pagar) : null,
+            valor_hora_chofer: vItem.valor_hora_chofer !== null && vItem.valor_hora_chofer !== undefined ? Number(vItem.valor_hora_chofer) : null,
+            viatico_monto_clp: vItem.viatico_monto_clp !== null && vItem.viatico_monto_clp !== undefined ? Number(vItem.viatico_monto_clp) : null,
+            es_madrugada_nocturno: Boolean(vItem.es_madrugada_nocturno),
+            folio_fisico: vItem.viaje_folio_fisico || null,
+            id_doc_respaldo: vItem.id_doc_respaldo || null,
+            obs_rrhh: vItem.obs_rrhh || '',
+            validado_rrhh: Boolean(vItem.validado_rrhh),
+            codigo_fes_rrhh: vItem.codigo_fes_rrhh || null,
+            token_viaje: vItem.token_viaje || null
+          });
+          const obtenerViajesDiaEq = (fDia) => {
+            if (!isIsoYmd(fDia)) return [];
+            return viajesEq
+              .filter(v => {
+                if (eq.id_equipo && v.id_equipo && Number(v.id_equipo) !== Number(eq.id_equipo)) return false;
+                return v.fecha_operativa_iso === fDia;
+              })
+              .map(mapearViajeDiaResumen);
+          };
 
           const getChileIsoFromDate = (dateVal) => {
             if (!dateVal) return '';
@@ -978,6 +1068,7 @@ const controlVivoController = {
           const esFechaActivaDeEsteEquipo = (fDia) => {
             if (!isIsoYmd(fDia)) return true;
             if (eqHistReports.some(r => r.fecha_reporte_iso === fDia)) return true;
+            if (!esEquipoFaena && obtenerViajesDiaEq(fDia).length > 0) return true;
             if (eq.fecha_ini_tramo) {
               return fDia >= eq.fecha_ini_tramo && fDia <= (eq.fecha_fin_tramo || eq.fecha_ini_tramo);
             }
@@ -1309,10 +1400,12 @@ const controlVivoController = {
                   numero_edp: null,
                   estado_edp: null,
                   bloqueado_por_edp: false,
-                  tiene_viaje: false,
-                  id_log_desplazamiento: null,
-                  token_viaje: null,
+                  tiene_viaje: obtenerViajesDiaEq(fechaDia).length > 0,
+                  id_log_desplazamiento: obtenerViajesDiaEq(fechaDia)[0]?.id_log_desplazamiento || null,
+                  token_viaje: obtenerViajesDiaEq(fechaDia)[0]?.token_viaje || null,
                   viaje_resumen: null,
+                  viajes_dia: obtenerViajesDiaEq(fechaDia),
+                  solo_traslado_logistico: obtenerViajesDiaEq(fechaDia).length > 0,
                   es_fin: false,
                   actividades: [],
                   documentos_dia: obtenerDocumentosDia(fechaDia, null, null)
@@ -1372,9 +1465,11 @@ const controlVivoController = {
                 bloqueado_por_edp: Boolean(rPrev && rPrev.bloqueado_por_edp),
                 obs_validador: (rPrev && rPrev.obs_validador) ? rPrev.obs_validador : (jf.obs_validador_por_dia?.[fechaDia] || null),
                 validador_nombre: rPrev?.validador_nombre || (jf.obs_validador_meta?.[fechaDia]?.autor || null),
-                tiene_viaje: !!vRepr,
-                id_log_desplazamiento: vRepr ? vRepr.id_log_desplazamiento : null,
-                token_viaje: vRepr ? vRepr.token_viaje : null,
+                tiene_viaje: !!vRepr || obtenerViajesDiaEq(fechaDia).length > 0,
+                id_log_desplazamiento: vRepr ? vRepr.id_log_desplazamiento : (obtenerViajesDiaEq(fechaDia)[0]?.id_log_desplazamiento || null),
+                token_viaje: vRepr ? vRepr.token_viaje : (obtenerViajesDiaEq(fechaDia)[0]?.token_viaje || null),
+                viajes_dia: obtenerViajesDiaEq(fechaDia),
+                solo_traslado_logistico: Boolean(evalDia.en_tramo_equipo === false && obtenerViajesDiaEq(fechaDia).length > 0),
                 viaje_resumen: vRepr ? {
                   id_log_desplazamiento: vRepr.id_log_desplazamiento,
                   token_viaje: vRepr.token_viaje,
@@ -1449,9 +1544,10 @@ const controlVivoController = {
                 bloqueado_por_edp: Boolean(rPrev && rPrev.bloqueado_por_edp),
                 obs_validador: (rPrev && rPrev.obs_validador) ? rPrev.obs_validador : (jf.obs_validador_por_dia?.[fechaDia] || null),
                 validador_nombre: rPrev?.validador_nombre || (jf.obs_validador_meta?.[fechaDia]?.autor || null),
-                tiene_viaje: !!vRepr,
-                id_log_desplazamiento: vRepr ? vRepr.id_log_desplazamiento : null,
-                token_viaje: vRepr ? vRepr.token_viaje : null,
+                tiene_viaje: !!vRepr || obtenerViajesDiaEq(fechaDia).length > 0,
+                id_log_desplazamiento: vRepr ? vRepr.id_log_desplazamiento : (obtenerViajesDiaEq(fechaDia)[0]?.id_log_desplazamiento || null),
+                token_viaje: vRepr ? vRepr.token_viaje : (obtenerViajesDiaEq(fechaDia)[0]?.token_viaje || null),
+                viajes_dia: obtenerViajesDiaEq(fechaDia),
                 viaje_resumen: null,
                 es_fin: i === cantDiasMostrar - 1,
                 actividades: evalDia.actividades,
