@@ -117,8 +117,10 @@ function construirIntervaloViajeChile({ fecha_operativa, hora_salida, hora_llega
   const colMin = (colacion_minutos !== undefined && colacion_minutos !== null && !Number.isNaN(Number(colacion_minutos)))
     ? Math.max(0, Math.round(Number(colacion_minutos)))
     : 0;
-  const diffMs = Math.max(0, tsLlegada.getTime() - tsSalida.getTime() - colMin * 60000);
-  const horasReales = Number((diffMs / 3600000).toFixed(2));
+  const diffBrutoMs = Math.max(0, tsLlegada.getTime() - tsSalida.getTime());
+  const diffNetoMs = Math.max(0, diffBrutoMs - colMin * 60000);
+  const horasReales = Number((diffBrutoMs / 3600000).toFixed(2));
+  const horasNetas = Number((diffNetoMs / 3600000).toFixed(2));
   const esMadrugada = Boolean(cruzaMedianoche || salMin < 360 || (llegMin > 0 && llegMin <= 360));
 
   return {
@@ -130,6 +132,7 @@ function construirIntervaloViajeChile({ fecha_operativa, hora_salida, hora_llega
     ts_llegada_iso: tsLlegada.toISOString(),
     colacion_minutos: colMin,
     horas_viaje_reales: horasReales,
+    horas_viaje_netas: horasNetas,
     es_madrugada_nocturno: esMadrugada
   };
 }
@@ -1278,7 +1281,7 @@ const viajeModel = {
       const tarifaBase = await viajeModel.obtenerTarifaBaseChoferTracto(client);
       const hrsPagarFinal = (horas_viaje_pagar !== null && horas_viaje_pagar !== undefined && String(horas_viaje_pagar).trim() !== '')
         ? Math.max(0, Number(Number(horas_viaje_pagar).toFixed(2)))
-        : intervalo.horas_viaje_reales;
+        : intervalo.horas_viaje_netas;
       const valHoraFinal = (valor_hora_chofer !== null && valor_hora_chofer !== undefined && String(valor_hora_chofer).trim() !== '')
         ? Math.max(0, Math.round(Number(valor_hora_chofer)))
         : tarifaBase;
@@ -1481,7 +1484,7 @@ const viajeModel = {
       const tarifaBase = await viajeModel.obtenerTarifaBaseChoferTracto(client);
       const hrsPagar = (payload.horas_viaje_pagar !== undefined && payload.horas_viaje_pagar !== null && String(payload.horas_viaje_pagar).trim() !== '')
         ? Math.max(0, Number(Number(payload.horas_viaje_pagar).toFixed(2)))
-        : intervalo.horas_viaje_reales;
+        : intervalo.horas_viaje_netas;
       const valHora = (payload.valor_hora_chofer !== undefined && payload.valor_hora_chofer !== null && String(payload.valor_hora_chofer).trim() !== '')
         ? Math.max(0, Math.round(Number(payload.valor_hora_chofer)))
         : (cur.valor_hora_chofer ?? tarifaBase);

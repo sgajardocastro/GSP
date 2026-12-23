@@ -6709,8 +6709,8 @@ exports.getPerspectivaContabilidad = async (req, res) => {
           ext.id_user_validador_rrhh,
           ext.fecha_validacion_rrhh,
           ext.codigo_fes_rrhh,
-          ext.tarifa_hora_chofer_ref,
-          ext.viatico_clp,
+          ext.valor_hora_chofer,
+          ext.viatico_monto_clp,
           COALESCE(ext.anulado, FALSE) AS anulado,
           TRIM(CONCAT_WS(' ', u_ch.name_frst, u_ch.apellido_pat, u_ch.apellido_mat)) AS chofer_nombre_db,
           u_ch.rut AS chofer_rut_db,
@@ -6734,7 +6734,9 @@ exports.getPerspectivaContabilidad = async (req, res) => {
           despPorProyecto.get(d.id_proyecto).push(d);
         }
       }
-    } catch (_) {}
+    } catch (errDesp) {
+      console.error('[PerspectivaContabilidad] Error cargando tequ_log_desplazamiento (+ _rrhh):', errDesp.message);
+    }
     for (const c of costosItsRes.rows) {
       const cat = String(c.categoria_costo || '').toUpperCase();
       if (cat.includes('PENSION') || cat.includes('ALIMENTA') || cat.includes('VIATICO') || cat.includes('ALOJAMIENTO')) {
@@ -8421,8 +8423,8 @@ exports.getPerspectivaContabilidad = async (req, res) => {
           patenteChofer: patenteEmit,
           vehiculoChofer: vehiculoEmit,
           modeloChofer: modeloEmit,
-          tarifaHora: Number(v.tarifa_hora_chofer_ref || tarifaHoraChoferBase || 7000),
-          viaticoDia: (v.viatico_clp !== null && v.viatico_clp !== undefined) ? Number(v.viatico_clp) : (hrsViaje > 0 ? 15000 : 0),
+          tarifaHora: Number(v.valor_hora_chofer || tarifaHoraChoferBase || 7000),
+          viaticoDia: (v.viatico_monto_clp !== null && v.viatico_monto_clp !== undefined) ? Number(v.viatico_monto_clp) : (hrsViaje > 0 ? 15000 : 0),
           validadoRrhh: Boolean(v.validado_rrhh),
           codigoFesRrhh: v.codigo_fes_rrhh || null,
           esMadrugada: Boolean(v.es_madrugada_nocturno),
