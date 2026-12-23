@@ -788,10 +788,11 @@
                 <div
                   class="text-[10px] font-mono mt-1"
                   :class="p.variacion_edp_vs_cotizado > 0 ? 'text-cyan-300 font-bold' : (p.variacion_edp_vs_cotizado < 0 ? 'text-amber-300' : 'text-slate-500')"
+                  title="Diferencia comercial entre el monto final del EDP y la cotización original (no corresponde a saldo pendiente por facturar)"
                 >
                   {{ p.variacion_edp_vs_cotizado !== 0
-                    ? (p.variacion_edp_vs_cotizado > 0 ? '+' : '') + fmtCLP(p.variacion_edp_vs_cotizado) + ` (${p.variacion_pct}%)`
-                    : '$0 Desviación'
+                    ? 'Desv. vs Cotiz.: ' + (p.variacion_edp_vs_cotizado > 0 ? '+' : '') + fmtCLP(p.variacion_edp_vs_cotizado) + ` (${p.variacion_pct}%)`
+                    : 'Desv. vs Cotiz.: $0'
                   }}
                 </div>
               </td>
@@ -3077,17 +3078,24 @@ const kpisCalculados = computed(() => {
         itsCount += 1;
       }
     }
-    if (p.edp_emitido) {
-      edpNeto += Number(p.monto_edp_neto || 0);
-      edpCount += 1;
+    if (p.edp_emitido && p.edp_en_periodo !== false) {
+      const mEdpP = p.monto_edp_periodo !== undefined ? Number(p.monto_edp_periodo || 0) : Number(p.monto_edp_neto || 0);
+      if (mEdpP > 0) {
+        edpNeto += mEdpP;
+        edpCount += 1;
+      }
     }
     if (p.habilitado_facturar) {
-      listosNeto += Number(p.monto_edp_referencia || 0);
+      listosNeto += Number(p.saldo_pendiente_facturar > 0 ? p.saldo_pendiente_facturar : (p.monto_edp_referencia || 0));
       listosCount += 1;
     }
-    if (p.facturado && p.edp_estado !== 'CERRADO_INTERNO' && p.semaforo_contable !== 'SERVICIO_INTERNO') {
-      factNeto += Number(p.monto_facturado_neto || 0);
-      factCount += (p.facturas_dte_lista?.length || 1);
+    if (p.facturado && p.edp_estado !== 'CERRADO_INTERNO' && p.semaforo_contable !== 'SERVICIO_INTERNO' && p.dte_en_periodo !== false) {
+      const mFactP = p.monto_facturado_periodo !== undefined ? Number(p.monto_facturado_periodo || 0) : Number(p.monto_facturado_neto || 0);
+      const cFactP = p.facturas_periodo_count !== undefined ? Number(p.facturas_periodo_count || 0) : (p.facturas_dte?.length || 1);
+      if (mFactP > 0 || cFactP > 0) {
+        factNeto += mFactP;
+        factCount += Math.max(1, cFactP);
+      }
     }
     if (!p.requiere_oc_hes || p.tiene_oc) conOc += 1;
     else sinOc += 1;
@@ -3954,6 +3962,7 @@ function exportarExcelActivo() {
       '5. Facturado DTE Neto ($)': p.monto_facturado_neto,
       'Folio DTE SII': p.factura_numero || '',
       'Saldo por Facturar ($)': p.saldo_pendiente_facturar,
+      'Desviación vs Cotizado ($)': p.variacion_edp_vs_cotizado || 0,
       'Estado Contable': p.semaforo_label
     }));
     const ws = XLSX.utils.json_to_sheet(rows);

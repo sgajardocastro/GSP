@@ -421,3 +421,277 @@ Al solicitar la eliminación de un anexo de contrato:
      - En Submenú `2. Horas Operadores`, ambos operadores del relevo aparecen listados con sus respectivas patentes (`VCTR.81-9` / `TLXF.37-9`), folios (`REP-...-D1-T1` / `REP-...-D1-T2`), horas reales trabajadas por cada uno y `Valor Hrs Operador` alineado a la tarifa comprometida comercialmente (`$5.000/hr` en `GSP-2612-00177`).
    - **Eslabón 5 — Salidas Excel (`.xlsx`) (`Horas_Operadores_Revision_Omar_{rango}.xlsx` y `SERVICIOS_*.xlsx`):**
      - Cada operador del relevo recibe su pestaña individual en `Horas_Operadores_Revision_Omar_{rango}.xlsx` con su patente real, folio `-T1`/`-T2`, horas reales, `Valor Hrs Operador` comprometido comercialmente (`$5.000/hr`), fórmula `=I{row}*E{row}` en columna `L` y bloque `RESUMEN` por `${patente} ${vehiculo}||${valorHoraOp}` totalmente cuadrado.
+
+---
+
+## 13. Integridad Inter-Período EDP ↔ Factura DTE y Desambiguación Visual de Desviación Comercial en Perspectiva Contabilidad (`SUP-20261223-01` — 23-Dic-2026)
+
+### 13.1. Diagnóstico de Causa Raíz (Caso Testigo `GSP-2611-00061` — OLEOTOP S.A.)
+
+1. **Divergencia Inter-Período entre `edpsBdRes` y `dtesBdRes` (`estadoPagoController.js`):**
+   - Cuando un servicio devenga y emite su Estado de Pago en un mes `M` (ej. `EDP-118-01` en noviembre por `$2.947.500`, frente a una cotización original de `$4.895.000`) y su Factura DTE se emite en el mes `M+1` (ej. `DTE #14786` en diciembre por `$2.947.500`):
+     - Al filtrar por **Diciembre** (`fecha_desde=2026-12-01`, `fecha_hasta=2026-12-31`), `dtesBdRes` incluía el `DTE #14786`, haciendo entrar al proyecto a la tabla, pero `edpsBdRes` excluía `EDP-118-01` porque su `COALESCE(fecha_corte_fin, fecha_emision)` era de noviembre.
+     - Con `edpsProyectoLista = []` y `montoDevengadoReports = 0`, el motor en `estadoPagoController.js` (`L7006–L7077`) caía al fallback `montoComprometido` (`$4.895.000`) y calculaba `saldoPendienteFacturar = $4.895.000 - $2.947.500 = $1.947.500`, dejando `todosEdpsAprobadosConta = false` y renderizando erróneamente `Sin EDP emitido` y los botones `Cargar Factura Laudus ($1.947.500)` + `Aprobar / Devolver EDP (FES)` en un negocio ya `100% Facturado`.
+     - Simétricamente, al filtrar por **Noviembre**, `edpsBdRes` traía `EDP-118-01`, pero `dtesBdRes` excluía el `DTE #14786` de diciembre y `L6914–L6922` recalculaba `montoFacturadoEdp` desde `dtesPorEdp` (`0`), ignorando el `SUM(d2.monto_neto)` real de la subconsulta SQL.
+2. **Ambigüedad Visual en Columna 4 (`PerspectivaContabilidad.vue`):**
+   - Debajo de `100% Facturado ($2.947.500)`, la línea de variación comercial (`p.variacion_edp_vs_cotizado`) imprimía únicamente `$-1.947.500 (-39.8%)` en color ámbar sin rótulo descriptivo (solo mostraba la palabra `Desviación` cuando el valor era `$0`), provocando que usuarios de Contabilidad interpretaran la desviación frente a cotización como un saldo pendiente por facturar.
+
+### 13.2. Invariantes de Negocio y Arquitectura (Cero Parches)
+
+1. **Invariante 1 — Verdad Contable Inmutable de la Fila (Cuenta Corriente EDP ↔ DTE):**
+   - Toda fila presente en Submenú `1. Procesos` debe conocer la totalidad de la relación `EDP ↔ DTE` de sus documentos involucrados, con independencia del mes seleccionado en el filtro:
+     - Si entra un `DTE` emitido en el rango `[fechaDesde, fechaHasta]`, su `EDP` padre en `tedp_estado_pago` **DEBE** cargarse en `edpsBdRes`.
+     - Si entra un `EDP` cuyo corte/emisión pertenece al rango `[fechaDesde, fechaHasta]`, todos sus `DTE` hijos en `tedp_factura_dte` **DEBEN** cargarse en `dtesBdRes`.
+     - El cálculo de `montoFacturadoEdp` y `saldoPendienteEdp` por cada EDP debe respetar siempre el acumulado real de `tedp_factura_dte` (`Math.max(sumaDtesEdp, Number(e.monto_facturado_edp || 0))`), garantizando que un EDP 100% facturado jamás muestre saldo pendiente ficticio ni habilite `Cargar Factura Laudus`.
+2. **Invariante 2 — Atribución Temporal Estricta en Tarjetas KPI del Período (Cero Doble Conteo):**
+   - La hidratación cruzada `EDP ↔ DTE` sirve para la integridad de la fila y su estado contable, pero **NO debe inflar los KPIs de un mes ajeno**:
+     - `edp_en_periodo` (`boolean`): `true` únicamente cuando `COALESCE(e.fecha_corte_fin, e.fecha_emision)` cae dentro de `[fechaDesde, fechaHasta]` (o cuando no hay filtro de fecha). Solo los EDPs con `edp_en_periodo = true` suman en el KPI **4. Emitido en EDP** (`monto_edp_periodo`).
+     - `dte_en_periodo` (`boolean`): `true` únicamente cuando `d.fecha_emision` cae dentro de `[fechaDesde, fechaHasta]` (o cuando no hay filtro de fecha). Solo los DTEs con `dte_en_periodo = true` suman en el KPI **5. Facturado DTE** (`monto_facturado_periodo`, `facturas_periodo_count`).
+     - **Condición de Pertenencia `enPeriodo` del Proyecto:** Un proyecto ingresa al listado filtrado solo si tiene al menos un hito propio dentro de `[fechaDesde, fechaHasta]` (`esDelPeriodoComercial || repsProyecto.length > 0 || itsEnPeriodo || tieneEdpEnPeriodo || tieneDteEnPeriodo || tieneViajesEnPeriodo`), evitando que la carga cruzada arrastre proyectos a meses sin actividad.
+3. **Invariante 3 — Rótulo Explícito de Desviación Comercial:**
+   - La variación `montoBaseComparacion - montoComprometido` debe rotularse siempre de forma explícita como `Desv. vs Cotiz.: ...` tanto cuando es `0` como cuando es positiva o negativa, con tooltip explicativo.
+
+### 13.3. Los 5 Eslabones E2E Obligatorios
+
+1. **Eslabón 1 — Captura y Filtros en UI (`PerspectivaContabilidad.vue`):**
+   - Opera de forma transparente sobre los selectores existentes (`mesFiltroActivo`, `fechaDesdeGlobal`, `fechaHastaGlobal`, `ALL_6M`, presets mensuales y buscador), sin requerir pasos adicionales del usuario. Permisos RBAC vigentes de Contabilidad, Control de Gestión, Operaciones y Gerencia.
+2. **Eslabón 2 — Contrato API (`GET /api/operaciones/edp/perspectiva-contabilidad` en `estadoPagoController.js`):**
+   - Cada elemento de `data.procesos[]` mantiene todos sus campos actuales y añade los campos tipados de atribución temporal:
+     - `edp_en_periodo` (`boolean`): indica si el proyecto tiene al menos un EDP propio del rango filtrado.
+     - `monto_edp_periodo` (`number`, entero CLP): suma de `monto_neto` únicamente de los EDPs con `edp_en_periodo === true`.
+     - `dte_en_periodo` (`boolean`): indica si el proyecto tiene al menos un DTE emitido dentro del rango filtrado.
+     - `monto_facturado_periodo` (`number`, entero CLP): suma de `monto_neto` únicamente de los DTEs con `dte_en_periodo === true`.
+     - `facturas_periodo_count` (`number`, entero): cantidad de DTEs con `dte_en_periodo === true`.
+   - Cada elemento de `p.estados_pago_lista[]` incluye `edp_en_periodo` (`boolean`) y `total_dtes_edp` (`number`).
+   - Cada elemento de `p.facturas_dte[]` incluye `dte_en_periodo` (`boolean`).
+3. **Eslabón 3 — Persistencia y Consultas Relacionales PostgreSQL (`tedp_estado_pago`, `tedp_factura_dte`, sin esquema hardcodeado):**
+   - Consultas ejecutadas sin prefijo de esquema (resueltas vía `search_path` en `sch_leangsp` / `sch_leangsp_prod`), vinculando relacionalmente `tedp_factura_dte.id_edp = tedp_estado_pago.id_edp`. No requiere migración DDL.
+4. **Eslabón 4 — Visualización Interna en Consola Web (`PerspectivaContabilidad.vue`):**
+   - En cualquier filtro mensual (ej. Noviembre, Diciembre o Todos los Periodos), `GSP-2611-00061` muestra consistentemente: chip `EDP-118-01` (`1°Ctl ✓`, `2°Conta ✓`, `1 DTE`), estado **`100% Facturado`** (`$2.947.500`), subtítulo explícito **`Desv. vs Cotiz.: -$1.947.500 (-39.8%)`** y botón **`Ver Factura DTE #14786 ↗`**, mientras `kpisCalculados` atribuye el EDP a noviembre y la factura DTE a diciembre sin duplicar montos.
+5. **Eslabón 5 — Salida Documental / Exportación Oficial Excel (`GSP_Contabilidad_Procesos_*.xlsx`):**
+   - La hoja `Avance_Procesos` exporta `'Saldo por Facturar ($)': 0` junto a la nueva columna explícita `'Desviación vs Cotizado ($)': p.variacion_edp_vs_cotizado || 0`, y la hoja `Detalle_EDPs_y_DTEs` incluye el desglose completo de `EDP-118-01` con `Facturado EDP ($): 2947500` y `Saldo Pendiente EDP ($): 0`.
+
+---
+
+### 13.4. Guía Quirúrgica de Implementación Paso a Paso (Para Ejecución Determinista)
+
+#### Alcance Exacto de Archivos Autorizados (2 archivos de código)
+1. `ejecucion/backend_remoto/src/controllers/estadoPagoController.js`
+2. `ejecucion/frontend/src/components/Operaciones/PerspectivaContabilidad.vue`
+
+---
+
+#### Cambio 1: `ejecucion/backend_remoto/src/controllers/estadoPagoController.js` — Consultas `edpsBdRes` y `dtesBdRes` (Líneas `6503–6582`)
+
+* **Reemplazar en `edpsBdRes` (`L6503–L6530`):**
+  * Agregar en el `SELECT`:
+    ```sql
+    COALESCE((SELECT SUM(d2.monto_neto) FROM tedp_factura_dte d2 WHERE d2.id_edp = e.id_edp), 0) AS monto_facturado_edp,
+    GREATEST(0, COALESCE(e.monto_neto, 0) - COALESCE((SELECT SUM(d3.monto_neto) FROM tedp_factura_dte d3 WHERE d3.id_edp = e.id_edp), 0)) AS saldo_pendiente_edp,
+    (SELECT COUNT(*)::int FROM tedp_factura_dte d4 WHERE d4.id_edp = e.id_edp) AS total_dtes_edp,
+    (
+      ($1::date IS NULL OR (COALESCE(e.fecha_corte_fin, e.fecha_emision) AT TIME ZONE 'America/Santiago')::date >= $1::date)
+      AND ($2::date IS NULL OR (COALESCE(e.fecha_corte_fin, e.fecha_emision) AT TIME ZONE 'America/Santiago')::date <= $2::date)
+    ) AS edp_en_periodo,
+    COUNT(r.id_reporte_avance) AS total_reportes_agrupados
+    ```
+  * Reemplazar la condición temporal del `WHERE` (`L6513–L6514`) por:
+    ```sql
+    AND (
+      (
+        ($1::date IS NULL OR (COALESCE(e.fecha_corte_fin, e.fecha_emision) AT TIME ZONE 'America/Santiago')::date >= $1::date)
+        AND ($2::date IS NULL OR (COALESCE(e.fecha_corte_fin, e.fecha_emision) AT TIME ZONE 'America/Santiago')::date <= $2::date)
+      )
+      OR EXISTS (
+        SELECT 1 FROM tedp_factura_dte df
+        WHERE df.id_edp = e.id_edp
+          AND df.fecha_emision IS NOT NULL
+          AND ($1::date IS NULL OR df.fecha_emision::date >= $1::date)
+          AND ($2::date IS NULL OR df.fecha_emision::date <= $2::date)
+      )
+    )
+    ```
+  * En la construcción de `edpNorm` (`L6521–L6525`), incluir:
+    ```js
+    const edpNorm = {
+      ...edp,
+      monto_facturado_edp: Math.round(Number(edp.monto_facturado_edp || 0)),
+      saldo_pendiente_edp: Math.round(Number(edp.saldo_pendiente_edp || 0)),
+      total_dtes_edp: Number(edp.total_dtes_edp || 0),
+      edp_en_periodo: edp.edp_en_periodo !== false
+    };
+    ```
+
+* **Reemplazar en `dtesBdRes` (`L6532–L6571`):**
+  * Agregar en el `SELECT`:
+    ```sql
+    SELECT d.*, e.numero_edp,
+           NULLIF(TRIM(COALESCE(u_reg.name_frst, '') || ' ' || COALESCE(u_reg.apellido_pat, '')), '') AS u_reg_nombre,
+           u_reg.email AS u_reg_email,
+           (
+             ($1::date IS NULL AND $2::date IS NULL) OR (
+               d.fecha_emision IS NOT NULL
+               AND ($1::date IS NULL OR d.fecha_emision::date >= $1::date)
+               AND ($2::date IS NULL OR d.fecha_emision::date <= $2::date)
+             )
+           ) AS dte_en_periodo
+    ```
+  * Reemplazar la condición temporal del `WHERE` (`L6541–L6545`) por:
+    ```sql
+    AND (
+      (($1::date IS NULL AND $2::date IS NULL) OR (
+        d.fecha_emision IS NOT NULL
+        AND ($1::date IS NULL OR d.fecha_emision::date >= $1::date)
+        AND ($2::date IS NULL OR d.fecha_emision::date <= $2::date)
+      ))
+      OR (
+        ($1::date IS NULL OR (COALESCE(e.fecha_corte_fin, e.fecha_emision) AT TIME ZONE 'America/Santiago')::date >= $1::date)
+        AND ($2::date IS NULL OR (COALESCE(e.fecha_corte_fin, e.fecha_emision) AT TIME ZONE 'America/Santiago')::date <= $2::date)
+      )
+    )
+    ```
+  * En `dteNorm` (`L6561–L6571`), agregar `dte_en_periodo: dte.dte_en_periodo !== false`.
+
+---
+
+#### Cambio 2: `ejecucion/backend_remoto/src/controllers/estadoPagoController.js` — Filtro `enPeriodo`, Acumulado por EDP y KPIs del Período (`L6761–L6777`, `L6914–L6962`, `L7031–L7167`, `L7366–L7388`)
+
+1. **En `L6761–L6777` (`enPeriodo`):**
+   ```js
+   const edpsProyectoPre = edpsPorProyecto.get(p.id_proyecto) || [];
+   const dtesProyectoPre = dtesPorProyecto.get(p.id_proyecto) || [];
+   const tieneEdpEnPeriodo = !tieneFiltroFecha || edpsProyectoPre.some(e => e.edp_en_periodo !== false);
+   const tieneDteEnPeriodo = !tieneFiltroFecha || dtesProyectoPre.some(d => d.dte_en_periodo !== false);
+   ```
+   Y en `const enPeriodo = ...`, usar `tieneEdpEnPeriodo || tieneDteEnPeriodo` en lugar de `edpsProyectoPre.length > 0 || dtesProyectoPre.length > 0`.
+
+2. **En `L6914–L6962` (`edpsProyectoLista`):**
+   Garantizar que el monto facturado acumulado y conteo de DTEs del EDP nunca sean menores al total relacional real de BD:
+   ```js
+   const sumaDtesEdp = dtesEdp.reduce((acc, f) => acc + Math.round(Number(f.monto_neto || 0)), 0);
+   const sumaDtesAcumEdp = Math.max(sumaDtesEdp, Math.round(Number(e.monto_facturado_edp || 0)));
+   const cntDtesAcumEdp = Math.max(dtesEdp.length, Number(e.total_dtes_edp || 0));
+   const montoNetoE = Math.round(Number(e.monto_neto || 0));
+   const tieneFolioLegacySinDte = cntDtesAcumEdp === 0 && Boolean(e.folio_factura_erp) && e.folio_factura_erp !== 'SERVICIO INTERNO' && e.estado_edp === 'FACTURADO_CONFORME';
+   const montoFacturadoEdp = e.estado_edp === 'CERRADO_INTERNO'
+     ? 0
+     : (sumaDtesAcumEdp > 0 ? sumaDtesAcumEdp : (tieneFolioLegacySinDte ? montoNetoE : 0));
+   const saldoPendienteEdp = e.estado_edp === 'CERRADO_INTERNO'
+     ? 0
+     : Math.max(0, montoNetoE - montoFacturadoEdp);
+   ```
+   Pasar `sumaNetoDte: sumaDtesAcumEdp` y `cntDte: cntDtesAcumEdp` tanto a `reconstruirFlujoEdpRelacional` como a `calcularSubestadoContabilidadEdp(e, sumaDtesAcumEdp, cntDtesAcumEdp)`, y conservar `edp_en_periodo: e.edp_en_periodo !== false` y `facturas_count: cntDtesAcumEdp` en el objeto retornado.
+
+3. **En `L7031–L7060` y `L7155–L7167` (Variables de atribución al período para KPIs):**
+   Calcular:
+   ```js
+   const edpsEnPeriodoLista = tieneFiltroFecha
+     ? edpsProyectoLista.filter(e => e.edp_en_periodo !== false)
+     : edpsProyectoLista;
+   const edpEnPeriodoFlag = tieneFiltroFecha ? edpsEnPeriodoLista.length > 0 : edpEmitido;
+   const montoEdpPeriodo = tieneFiltroFecha
+     ? Math.round(edpsEnPeriodoLista.reduce((acc, e) => acc + Number(e.monto_neto || 0), 0))
+     : montoEdpEmitido;
+
+   const facturasEnPeriodoLista = tieneFiltroFecha
+     ? facturasDteLista.filter(f => f.dte_en_periodo !== false)
+     : facturasDteLista;
+   const facturasPeriodoCount = tieneFiltroFecha
+     ? facturasEnPeriodoLista.length
+     : Math.max(facturado && !todosEdpCerradoInterno ? 1 : 0, facturasDteLista.length);
+   const dteEnPeriodoFlag = !tieneFiltroFecha || facturasPeriodoCount > 0;
+   const montoFacturadoPeriodoNeto = tieneFiltroFecha
+     ? (todosEdpCerradoInterno ? 0 : Math.round(facturasEnPeriodoLista.reduce((acc, f) => acc + (Number(f.monto_neto) || 0), 0)))
+     : montoFacturadoNeto;
+   const montoFacturadoPeriodoBruto = tieneFiltroFecha
+     ? (todosEdpCerradoInterno ? 0 : Math.round(facturasEnPeriodoLista.reduce((acc, f) => acc + (Number(f.monto_total) || 0), 0)))
+     : montoFacturadoBruto;
+   ```
+   Y en la acumulación de KPIs globales (`L7155–L7167`):
+   ```js
+   if (edpEnPeriodoFlag && montoEdpPeriodo > 0) {
+     kpiEmitidoEdpNeto += montoEdpPeriodo;
+     kpiEmitidoEdpCount += 1;
+   }
+   if (habilitadoFacturar) {
+     kpiListosFacturarNeto += saldoPendienteFacturar > 0 ? saldoPendienteFacturar : montoEdpReferencia;
+     kpiListosFacturarCount += 1;
+   }
+   if (facturado && !tieneEdpCerradoInterno && dteEnPeriodoFlag) {
+     kpiFacturadoNeto += montoFacturadoPeriodoNeto;
+     kpiFacturadoBruto += montoFacturadoPeriodoBruto;
+     kpiFacturadoCount += Math.max(1, facturasPeriodoCount);
+   }
+   ```
+
+4. **En `procesos.push({...})` (`L7366–L7390`):**
+   Exponer los nuevos atributos junto a los existentes:
+   ```js
+   edp_en_periodo: edpEnPeriodoFlag,
+   monto_edp_periodo: montoEdpPeriodo,
+   dte_en_periodo: dteEnPeriodoFlag,
+   monto_facturado_periodo: montoFacturadoPeriodoNeto,
+   facturas_periodo_count: facturasPeriodoCount,
+   ```
+
+---
+
+#### Cambio 3: `ejecucion/frontend/src/components/Operaciones/PerspectivaContabilidad.vue` (`L788–L796`, `L3080–L3091`, `L3956–L3958`)
+
+1. **Columna 4 — Rótulo explícito de Desviación Comercial (`L788–L796`):**
+   ```html
+   <div
+     class="text-[10px] font-mono mt-1"
+     :class="p.variacion_edp_vs_cotizado > 0 ? 'text-cyan-300 font-bold' : (p.variacion_edp_vs_cotizado < 0 ? 'text-amber-300' : 'text-slate-500')"
+     title="Diferencia comercial entre el monto final del EDP y la cotización original (no corresponde a saldo pendiente por facturar)"
+   >
+     {{ p.variacion_edp_vs_cotizado !== 0
+       ? 'Desv. vs Cotiz.: ' + (p.variacion_edp_vs_cotizado > 0 ? '+' : '') + fmtCLP(p.variacion_edp_vs_cotizado) + ` (${p.variacion_pct}%)`
+       : 'Desv. vs Cotiz.: $0'
+     }}
+   </div>
+   ```
+
+2. **KPIs reactivos `kpisCalculados` (`L3080–L3091`):**
+   ```js
+   if (p.edp_emitido && p.edp_en_periodo !== false) {
+     const mEdpP = p.monto_edp_periodo !== undefined ? Number(p.monto_edp_periodo || 0) : Number(p.monto_edp_neto || 0);
+     if (mEdpP > 0) {
+       edpNeto += mEdpP;
+       edpCount += 1;
+     }
+   }
+   if (p.habilitado_facturar) {
+     listosNeto += Number(p.saldo_pendiente_facturar > 0 ? p.saldo_pendiente_facturar : (p.monto_edp_referencia || 0));
+     listosCount += 1;
+   }
+   if (p.facturado && p.edp_estado !== 'CERRADO_INTERNO' && p.semaforo_contable !== 'SERVICIO_INTERNO' && p.dte_en_periodo !== false) {
+     const mFactP = p.monto_facturado_periodo !== undefined ? Number(p.monto_facturado_periodo || 0) : Number(p.monto_facturado_neto || 0);
+     const cFactP = p.facturas_periodo_count !== undefined ? Number(p.facturas_periodo_count || 0) : (p.facturas_dte?.length || 1);
+     if (mFactP > 0 || cFactP > 0) {
+       factNeto += mFactP;
+       factCount += Math.max(1, cFactP);
+     }
+   }
+   ```
+
+3. **Exportación Excel `Avance_Procesos` (`L3956–L3958`):**
+   ```js
+   'Saldo por Facturar ($)': p.saldo_pendiente_facturar,
+   'Desviación vs Cotizado ($)': p.variacion_edp_vs_cotizado || 0,
+   'Estado Contable': p.semaforo_label
+   ```
+
+---
+
+### 13.5. Protocolo de Verificación Empírica Post-Implementación
+
+1. **Validación de sintaxis y compilación:**
+   - Backend: `node -c ejecucion/backend_remoto/src/controllers/estadoPagoController.js` (`exit code 0`).
+   - Frontend: `npx vite build --mode production --outDir dist_prod_tmp` y `npm run build:dev` en `ejecucion/frontend` (`exit code 0`; usar `dist_prod_tmp` si Google Drive bloquea `dist_prod/showcase_docs` en Windows, y eliminar `dist_prod_tmp` tras el despliegue).
+2. **Prueba de Contrato API sobre Caso Testigo `GSP-2611-00061` (`OLEOTOP S.A.`):**
+   - Consultar `getPerspectivaContabilidad` en cuatro escenarios de filtro:
+     - **Escenario A (Diciembre: `fecha_desde=2026-12-01&fecha_hasta=2026-12-31`):** `GSP-2611-00061` debe retornar `edps_count: 1` (`EDP-118-01`), `facturado: true`, `monto_facturado_neto: 2947500`, `saldo_pendiente_facturar: 0`, `habilitado_facturar: false`, `semaforo_contable: 'FACTURADO'`, `variacion_edp_vs_cotizado: -1947500`, `edp_en_periodo: false`, `dte_en_periodo: true`.
+     - **Escenario B (Noviembre: `fecha_desde=2026-11-01&fecha_hasta=2026-11-30`):** `GSP-2611-00061` debe retornar `saldo_pendiente_facturar: 0`, `semaforo_contable: 'FACTURADO'`, `edp_en_periodo: true`, `dte_en_periodo: false`.
+     - **Escenario C (Histórico / Todos los Periodos: sin `fecha_desde`/`fecha_hasta`):** `GSP-2611-00061` debe retornar exactamente el mismo estado contable `FACTURADO` con `saldo_pendiente_facturar: 0`.
+     - **Escenario D (Enero 2027: `fecha_desde=2027-01-01&fecha_hasta=2027-01-31`):** `GSP-2611-00061` **NO** debe aparecer en `data.procesos`.

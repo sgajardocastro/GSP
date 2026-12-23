@@ -6502,6 +6502,11 @@ exports.getPerspectivaContabilidad = async (req, res) => {
         ud.name_frst AS ud_name, ud.apellido_pat AS ud_apellido, ud.email AS ud_email,
         COALESCE((SELECT SUM(d2.monto_neto) FROM tedp_factura_dte d2 WHERE d2.id_edp = e.id_edp), 0) AS monto_facturado_edp,
         GREATEST(0, COALESCE(e.monto_neto, 0) - COALESCE((SELECT SUM(d3.monto_neto) FROM tedp_factura_dte d3 WHERE d3.id_edp = e.id_edp), 0)) AS saldo_pendiente_edp,
+        (SELECT COUNT(*)::int FROM tedp_factura_dte d4 WHERE d4.id_edp = e.id_edp) AS total_dtes_edp,
+        (
+          ($1::date IS NULL OR (COALESCE(e.fecha_corte_fin, e.fecha_emision) AT TIME ZONE 'America/Santiago')::date >= $1::date)
+          AND ($2::date IS NULL OR (COALESCE(e.fecha_corte_fin, e.fecha_emision) AT TIME ZONE 'America/Santiago')::date <= $2::date)
+        ) AS edp_en_periodo,
         COUNT(r.id_reporte_avance) AS total_reportes_agrupados
       FROM tedp_estado_pago e
       LEFT JOIN tedp_reporte_avance r ON e.id_edp = r.id_edp AND COALESCE(r.estado_reporte, '') != 'ANULADO'
@@ -6510,8 +6515,19 @@ exports.getPerspectivaContabilidad = async (req, res) => {
       LEFT JOIN tsec_users ud ON e.id_user_devolucion = ud.id_user
       WHERE COALESCE(e.estado_edp, '') NOT IN ('ANULADO', 'EMITIDO_INFORMATIVO')
         AND COALESCE(e.naturaleza_edp, 'DE_COBRO') = 'DE_COBRO'
-        AND ($1::date IS NULL OR (COALESCE(e.fecha_corte_fin, e.fecha_emision) AT TIME ZONE 'America/Santiago')::date >= $1::date)
-        AND ($2::date IS NULL OR (COALESCE(e.fecha_corte_fin, e.fecha_emision) AT TIME ZONE 'America/Santiago')::date <= $2::date)
+        AND (
+          (
+            ($1::date IS NULL OR (COALESCE(e.fecha_corte_fin, e.fecha_emision) AT TIME ZONE 'America/Santiago')::date >= $1::date)
+            AND ($2::date IS NULL OR (COALESCE(e.fecha_corte_fin, e.fecha_emision) AT TIME ZONE 'America/Santiago')::date <= $2::date)
+          )
+          OR EXISTS (
+            SELECT 1 FROM tedp_factura_dte df
+            WHERE df.id_edp = e.id_edp
+              AND df.fecha_emision IS NOT NULL
+              AND ($1::date IS NULL OR df.fecha_emision::date >= $1::date)
+              AND ($2::date IS NULL OR df.fecha_emision::date <= $2::date)
+          )
+        )
       GROUP BY e.id_edp, u1.id_user, u2.id_user, ud.id_user
       ORDER BY e.correlativo_edp ASC, e.id_edp ASC;
     `, [fechaDesde, fechaHasta]).catch(() => ({ rows: [] }));
@@ -6520,8 +6536,10 @@ exports.getPerspectivaContabilidad = async (req, res) => {
     for (const edp of edpsBdRes.rows) {
       const edpNorm = {
         ...edp,
-        monto_facturado_edp: Number(edp.monto_facturado_edp || 0),
-        saldo_pendiente_edp: Number(edp.saldo_pendiente_edp || 0)
+        monto_facturado_edp: Math.round(Number(edp.monto_facturado_edp || 0)),
+        saldo_pendiente_edp: Math.round(Number(edp.saldo_pendiente_edp || 0)),
+        total_dtes_edp: Number(edp.total_dtes_edp || 0),
+        edp_en_periodo: edp.edp_en_periodo !== false
       };
       if (!edpsPorProyecto.has(edp.id_proyecto)) {
         edpsPorProyecto.set(edp.id_proyecto, []);
@@ -6532,17 +6550,30 @@ exports.getPerspectivaContabilidad = async (req, res) => {
     const dtesBdRes = await db.query(`
       SELECT d.*, e.numero_edp,
              NULLIF(TRIM(COALESCE(u_reg.name_frst, '') || ' ' || COALESCE(u_reg.apellido_pat, '')), '') AS u_reg_nombre,
-             u_reg.email AS u_reg_email
+             u_reg.email AS u_reg_email,
+             (
+               ($1::date IS NULL AND $2::date IS NULL) OR (
+                 d.fecha_emision IS NOT NULL
+                 AND ($1::date IS NULL OR d.fecha_emision::date >= $1::date)
+                 AND ($2::date IS NULL OR d.fecha_emision::date <= $2::date)
+               )
+             ) AS dte_en_periodo
       FROM tedp_factura_dte d
       JOIN tedp_estado_pago e ON d.id_edp = e.id_edp
       LEFT JOIN tsec_users u_reg ON d.registrado_por = u_reg.id_user
       WHERE COALESCE(e.estado_edp, '') NOT IN ('ANULADO', 'EMITIDO_INFORMATIVO')
         AND COALESCE(e.naturaleza_edp, 'DE_COBRO') = 'DE_COBRO'
-        AND (($1::date IS NULL AND $2::date IS NULL) OR (
-          d.fecha_emision IS NOT NULL
-          AND ($1::date IS NULL OR d.fecha_emision::date >= $1::date)
-          AND ($2::date IS NULL OR d.fecha_emision::date <= $2::date)
-        ))
+        AND (
+          (($1::date IS NULL AND $2::date IS NULL) OR (
+            d.fecha_emision IS NOT NULL
+            AND ($1::date IS NULL OR d.fecha_emision::date >= $1::date)
+            AND ($2::date IS NULL OR d.fecha_emision::date <= $2::date)
+          ))
+          OR (
+            ($1::date IS NULL OR (COALESCE(e.fecha_corte_fin, e.fecha_emision) AT TIME ZONE 'America/Santiago')::date >= $1::date)
+            AND ($2::date IS NULL OR (COALESCE(e.fecha_corte_fin, e.fecha_emision) AT TIME ZONE 'America/Santiago')::date <= $2::date)
+          )
+        )
       ORDER BY d.id_factura_dte ASC;
     `, [fechaDesde, fechaHasta]).catch(() => ({ rows: [] }));
 
@@ -6567,7 +6598,8 @@ exports.getPerspectivaContabilidad = async (req, res) => {
         monto_neto: Math.round(Number(dte.monto_neto || 0)),
         monto_iva: Math.round(Number(dte.monto_iva || 0)),
         monto_total: Math.round(Number(dte.monto_total || 0)),
-        archivo_url: normalizarUrlDte(dte.archivo_url)
+        archivo_url: normalizarUrlDte(dte.archivo_url),
+        dte_en_periodo: dte.dte_en_periodo !== false
       };
       if (!dtesPorProyecto.has(dte.id_proyecto)) {
         dtesPorProyecto.set(dte.id_proyecto, []);
@@ -6760,6 +6792,8 @@ exports.getPerspectivaContabilidad = async (req, res) => {
       );
       const edpsProyectoPre = edpsPorProyecto.get(p.id_proyecto) || [];
       const dtesProyectoPre = dtesPorProyecto.get(p.id_proyecto) || [];
+      const tieneEdpEnPeriodo = !tieneFiltroFecha || edpsProyectoPre.some(e => e.edp_en_periodo !== false);
+      const tieneDteEnPeriodo = !tieneFiltroFecha || dtesProyectoPre.some(d => d.dte_en_periodo !== false);
       const tieneViajesEnPeriodo = (despPorProyecto.get(p.id_proyecto) || []).some(d => {
         if (!tieneFiltroFecha) return true;
         if (!d.fecha_viaje_fmt) return false;
@@ -6771,8 +6805,8 @@ exports.getPerspectivaContabilidad = async (req, res) => {
         esDelPeriodoComercial ||
         repsProyecto.length > 0 ||
         itsEnPeriodo ||
-        edpsProyectoPre.length > 0 ||
-        dtesProyectoPre.length > 0 ||
+        tieneEdpEnPeriodo ||
+        tieneDteEnPeriodo ||
         tieneViajesEnPeriodo;
       if (!enPeriodo) continue;
 
@@ -6912,24 +6946,26 @@ exports.getPerspectivaContabilidad = async (req, res) => {
           cliente_receptor_nombre: f.razon_social_receptor
         }));
         const sumaDtesEdp = dtesEdp.reduce((acc, f) => acc + Math.round(Number(f.monto_neto || 0)), 0);
+        const sumaDtesAcumEdp = Math.max(sumaDtesEdp, Math.round(Number(e.monto_facturado_edp || 0)));
+        const cntDtesAcumEdp = Math.max(dtesEdp.length, Number(e.total_dtes_edp || 0));
         const montoNetoE = Math.round(Number(e.monto_neto || 0));
-        const tieneFolioLegacySinDte = dtesEdp.length === 0 && Boolean(e.folio_factura_erp) && e.folio_factura_erp !== 'SERVICIO INTERNO' && e.estado_edp === 'FACTURADO_CONFORME';
+        const tieneFolioLegacySinDte = cntDtesAcumEdp === 0 && Boolean(e.folio_factura_erp) && e.folio_factura_erp !== 'SERVICIO INTERNO' && e.estado_edp === 'FACTURADO_CONFORME';
         const montoFacturadoEdp = e.estado_edp === 'CERRADO_INTERNO'
           ? 0
-          : (sumaDtesEdp > 0 ? sumaDtesEdp : (tieneFolioLegacySinDte ? montoNetoE : 0));
+          : (sumaDtesAcumEdp > 0 ? sumaDtesAcumEdp : (tieneFolioLegacySinDte ? montoNetoE : 0));
         const saldoPendienteEdp = e.estado_edp === 'CERRADO_INTERNO'
           ? 0
           : Math.max(0, montoNetoE - montoFacturadoEdp);
         const flujoE = reconstruirFlujoEdpRelacional(e, {
           requiereOc: requiereOcHes,
           tieneOc,
-          sumaNetoDte: sumaDtesEdp,
-          cntDte: dtesEdp.length
+          sumaNetoDte: sumaDtesAcumEdp,
+          cntDte: cntDtesAcumEdp
         });
         const {
           aprobado_contabilidad: aprobadoContabilidadEdp,
           subestado_contabilidad: subestadoContabilidadEdp
-        } = calcularSubestadoContabilidadEdp(e, sumaDtesEdp, dtesEdp.length);
+        } = calcularSubestadoContabilidadEdp(e, sumaDtesAcumEdp, cntDtesAcumEdp);
         const visadoHito1 = Boolean(
           e.id_user_firma_1 ||
           flujoE?.firma_1_analista ||
@@ -6950,7 +6986,9 @@ exports.getPerspectivaContabilidad = async (req, res) => {
           monto_facturado_edp: montoFacturadoEdp,
           saldo_pendiente_edp: saldoPendienteEdp,
           facturas_dte: dtesEdp,
-          facturas_count: dtesEdp.length,
+          facturas_count: cntDtesAcumEdp,
+          total_dtes_edp: cntDtesAcumEdp,
+          edp_en_periodo: e.edp_en_periodo !== false,
           aprobado_contabilidad: aprobadoContabilidadEdp,
           subestado_contabilidad: subestadoContabilidadEdp,
           firma_1_analista: flujoE?.firma_1_analista || null,
@@ -7152,18 +7190,40 @@ exports.getPerspectivaContabilidad = async (req, res) => {
         kpiCerradoItsCostos += montoItsCostos;
         kpiCerradoItsCount += 1;
       }
-      if (edpEmitido) {
-        kpiEmitidoEdpNeto += montoEdpEmitido;
+      const edpsEnPeriodoLista = tieneFiltroFecha
+        ? edpsProyectoLista.filter(e => e.edp_en_periodo !== false)
+        : edpsProyectoLista;
+      const edpEnPeriodoFlag = tieneFiltroFecha ? edpsEnPeriodoLista.length > 0 : edpEmitido;
+      const montoEdpPeriodo = tieneFiltroFecha
+        ? Math.round(edpsEnPeriodoLista.reduce((acc, e) => acc + Number(e.monto_neto || 0), 0))
+        : montoEdpEmitido;
+
+      const facturasEnPeriodoLista = tieneFiltroFecha
+        ? facturasDteLista.filter(f => f.dte_en_periodo !== false)
+        : facturasDteLista;
+      const facturasPeriodoCount = tieneFiltroFecha
+        ? facturasEnPeriodoLista.length
+        : Math.max(facturado && !todosEdpCerradoInterno ? 1 : 0, facturasDteLista.length);
+      const dteEnPeriodoFlag = !tieneFiltroFecha || facturasPeriodoCount > 0;
+      const montoFacturadoPeriodoNeto = tieneFiltroFecha
+        ? (todosEdpCerradoInterno ? 0 : Math.round(facturasEnPeriodoLista.reduce((acc, f) => acc + (Number(f.monto_neto) || 0), 0)))
+        : montoFacturadoNeto;
+      const montoFacturadoPeriodoBruto = tieneFiltroFecha
+        ? (todosEdpCerradoInterno ? 0 : Math.round(facturasEnPeriodoLista.reduce((acc, f) => acc + (Number(f.monto_total) || 0), 0)))
+        : montoFacturadoBruto;
+
+      if (edpEnPeriodoFlag && montoEdpPeriodo > 0) {
+        kpiEmitidoEdpNeto += montoEdpPeriodo;
         kpiEmitidoEdpCount += 1;
       }
       if (habilitadoFacturar) {
         kpiListosFacturarNeto += saldoPendienteFacturar > 0 ? saldoPendienteFacturar : montoEdpReferencia;
         kpiListosFacturarCount += 1;
       }
-      if (facturado && !tieneEdpCerradoInterno) {
-        kpiFacturadoNeto += montoFacturadoNeto;
-        kpiFacturadoBruto += montoFacturadoBruto;
-        kpiFacturadoCount += Math.max(1, facturasDteLista.length);
+      if (facturado && !tieneEdpCerradoInterno && dteEnPeriodoFlag) {
+        kpiFacturadoNeto += montoFacturadoPeriodoNeto;
+        kpiFacturadoBruto += montoFacturadoPeriodoBruto;
+        kpiFacturadoCount += Math.max(1, facturasPeriodoCount);
       }
 
       const fechasRepsProyecto = repsProyecto.map(r => r.fecha_reporte_fmt).filter(Boolean).sort();
@@ -7365,6 +7425,11 @@ exports.getPerspectivaContabilidad = async (req, res) => {
         observacion_devolucion: edpFlujo?.observacion_devolucion || null,
         monto_edp_neto: montoEdpEmitido,
         monto_edp_referencia: montoEdpReferencia,
+        edp_en_periodo: edpEnPeriodoFlag,
+        monto_edp_periodo: montoEdpPeriodo,
+        dte_en_periodo: dteEnPeriodoFlag,
+        monto_facturado_periodo: montoFacturadoPeriodoNeto,
+        facturas_periodo_count: facturasPeriodoCount,
         habilitado_facturar: habilitadoFacturar,
         edps_count: edpsCount,
         edps_facturados_count: edpsFacturadosCount,
@@ -9630,7 +9695,10 @@ exports.generarAnexoContratoRH = async (req, res) => {
 
     if (!targetUserId && cleanRut) {
       const existRes = await db.query(
-        `SELECT id_user FROM tsec_users WHERE UPPER(REGEXP_REPLACE(COALESCE(rut, ''), '[^0-9kK]', '', 'g')) = $1 LIMIT 1`,
+        `SELECT id_user FROM tsec_users
+         WHERE UPPER(REGEXP_REPLACE(COALESCE(rut, ''), '[^0-9kK]', '', 'g')) = $1
+         ORDER BY (activo IS TRUE) DESC, COALESCE(flag_proc_enrol, false) ASC, id_user ASC
+         LIMIT 1`,
         [cleanRut]
       );
       if (existRes.rows.length > 0) {
