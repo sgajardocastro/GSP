@@ -7452,5 +7452,819 @@ reportDiarioController.ejecutarRolloverJornadasProyecto = ejecutarRolloverJornad
 reportDiarioController.ejecutarRolloverJornadasGlobal = ejecutarRolloverJornadasGlobal;
 reportDiarioController.sincronizarLiquidacionReportEnIts = sincronizarLiquidacionReportEnIts;
 
+
+
+// 11. Bandeja PWA V2: Ventana de 4 dias (Hoy + N dias atras) con empresa holding, vigencia y CERRADO_WEB (SPEC-130 §2.1)
+reportDiarioController.getServiciosVentanaPwaV2 = async function(req, res) {
+    try {
+      const id_user = Number(req.user?.id_user || req.query.id_user || 0);
+      if (!id_user) {
+        return res.status(400).json({ success: false, error: 'id_user es requerido' });
+      }
+      const diasAtras = Math.min(7, Math.max(1, Number(req.query.dias_atras || 3)));
+
+      const sql = `
+        SELECT DISTINCT ON (p.id_proyecto)
+          p.id_proyecto,
+          p.codi_proyecto,
+          p.nombre_proyecto,
+          p.id_empresa,
+          p.id_empresa_cliente,
+          p.id_proyecto_estado,
+          p.fecha_plan_ini,
+          p.fecha_plan_fin,
+          p.token_visita,
+          p.estado_solicitud_visita,
+          p.json_field,
+          COALESCE(emp.name_empresa, 'Grúas San Pablo') AS empresa_holding,
+          COALESCE(clt.razon_social, clt.name_empresa, p.json_field->>'cliente_nombre', 'Cliente Mandante') AS cliente_nombre,
+          COALESCE(clt.rut_empresa, p.json_field->'crm_v1'->'cliente'->>'rut', '') AS cliente_rut,
+          COALESCE(p.json_field->>'obra_nombre', p.json_field->'crm_v1'->>'obra_nombre', p.nombre_proyecto, 'Faena') AS faena_nombre,
+          COALESCE(
+            p.json_field->>'obra_direccion',
+            p.json_field->'crm_v1'->>'obra_direccion',
+            p.json_field->'crm_v1'->'siteVisit'->>'obra_direccion',
+            p.json_field->'ejecucion_v1'->'cliente'->>'direccion_faena',
+            'Faena Operacional'
+          ) AS obra_direccion,
+          rp.rol_asignado,
+          rp.fecha_plan_ini::date AS rp_ini,
+          rp.fecha_plan_fin::date AS rp_fin,
+          rp.id_equipo AS rp_equipo,
+          u.name_frst AS op_nombre,
+          u.apellido_pat AS op_apellido,
+          eq.id_equipo,
+          eq.patente,
+          eq.marca,
+          eq.modelo,
+          eq.tipo_equipo,
+          COALESCE(eq.odometro_acumulado, 0) AS odometro_acumulado,
+          COALESCE(eq.horometro_chasis_acumulado, 0) AS horometro_chasis_acumulado,
+          COALESCE(eq.horometro_grua_acumulado, 0) AS horometro_grua_acumulado
+        FROM tpry_proyecto p
+        JOIN tpry_rel_persona rp ON rp.id_proyecto = p.id_proyecto AND rp.id_user = $1
+        LEFT JOIN tsec_users u ON u.id_user = rp.id_user
+        LEFT JOIN tpar_empresas clt ON p.id_empresa_cliente = clt.id_empresa
+        LEFT JOIN tpar_empresas emp ON p.id_empresa = emp.id_empresa
+        LEFT JOIN tpry_rel_equipo re ON re.id_proyecto = p.id_proyecto AND re.activo = true
+        LEFT JOIN tequ_equipo eq ON eq.id_equipo = COALESCE(rp.id_equipo, re.id_equipo)
+        WHERE p.id_proyecto_estado IN (4, 5, 6)
+          AND rp.estado_real = 'PROGRAMADO'
+          AND (
+            (rp.fecha_plan_ini IS NULL AND rp.fecha_plan_fin IS NULL)
+            OR (
+              rp.fecha_plan_ini::date <= CURRENT_DATE
+              AND rp.fecha_plan_fin::date >= (CURRENT_DATE - ($2::int * INTERVAL '1 day'))::date
+            )
+          )
+        ORDER BY p.id_proyecto DESC, re.id_rel_equipo ASC
+      `;
+
+      const { rows: rowsOperativas } = await db.query(sql, [id_user, diasAtras]);
+
+      // Incluir tambien oportunidades en Preventa Comercial (estados 1, 2, 3) con Visita a Terreno (Template 80) asignada a este usuario (SPEC-132 §B.2)
+      const sqlPreventaVisitas = `
+        SELECT DISTINCT ON (p.id_proyecto)
+          p.id_proyecto,
+          p.codi_proyecto,
+          p.nombre_proyecto,
+          p.id_empresa,
+          p.id_empresa_cliente,
+          p.id_proyecto_estado,
+          p.fecha_plan_ini,
+          p.fecha_plan_fin,
+          p.token_visita,
+          p.estado_solicitud_visita,
+          p.json_field,
+          COALESCE(emp.name_empresa, 'Grúas San Pablo') AS empresa_holding,
+          COALESCE(clt.razon_social, clt.name_empresa, p.json_field->>'cliente_nombre', 'Cliente Mandante') AS cliente_nombre,
+          COALESCE(clt.rut_empresa, p.json_field->'crm_v1'->'cliente'->>'rut', '') AS cliente_rut,
+          COALESCE(p.json_field->>'obra_nombre', p.json_field->'crm_v1'->>'obra_nombre', p.nombre_proyecto, 'Faena Preventa') AS faena_nombre,
+          COALESCE(
+            p.json_field->>'obra_direccion',
+            p.json_field->'crm_v1'->>'obra_direccion',
+            p.json_field->'crm_v1'->'siteVisit'->>'obra_direccion',
+            'Faena en Evaluación Técnica'
+          ) AS obra_direccion,
+          'INSPECTOR VISITA TÉCNICA'::text AS rol_asignado,
+          CURRENT_DATE AS rp_ini,
+          CURRENT_DATE AS rp_fin,
+          NULL::int AS rp_equipo,
+          u.name_frst AS op_nombre,
+          u.apellido_pat AS op_apellido,
+          NULL::int AS id_equipo,
+          'POR ASIGNAR'::text AS patente,
+          ''::text AS marca,
+          'Evaluación Preventa'::text AS modelo,
+          'Visita Técnica'::text AS tipo_equipo,
+          0::numeric AS odometro_acumulado,
+          0::numeric AS horometro_chasis_acumulado,
+          0::numeric AS horometro_grua_acumulado,
+          true AS es_preventa_visita
+        FROM tsrv_survey s
+        JOIN tpry_proyecto p ON p.id_proyecto = s.id_proyecto
+        LEFT JOIN tsec_users u ON u.id_user = $1
+        LEFT JOIN tpar_empresas clt ON p.id_empresa_cliente = clt.id_empresa
+        LEFT JOIN tpar_empresas emp ON p.id_empresa = emp.id_empresa
+        WHERE s.id_template = 80
+          AND COALESCE(s.estado_srv, '') <> 'CANCELADO'
+          AND p.id_proyecto_estado IN (1, 2, 3)
+          AND (
+            s.id_user = $1
+            OR (
+              COALESCE(s.estado_srv, '') NOT IN ('VERIFICACION', 'APROBADO', 'TERMINADO', 'EJECUTADO')
+              AND s.id_user_creacion = $1
+            )
+          )
+        ORDER BY p.id_proyecto DESC, s.id_survey DESC
+      `;
+      const { rows: rowsPreventa } = await db.query(sqlPreventaVisitas, [id_user]).catch(() => ({ rows: [] }));
+
+      const seenPry = new Set(rowsOperativas.map(r => Number(r.id_proyecto)));
+      const rows = [
+        ...rowsOperativas,
+        ...rowsPreventa.filter(r => !seenPry.has(Number(r.id_proyecto)))
+      ];
+      const proyectoIds = rows.map(r => Number(r.id_proyecto));
+
+      const reportsByPry = {};
+      const viajeByPry = {};
+      const viajeEstadoByPry = {};
+      const cargasCountByPry = {};
+      const visitaByPry = {};
+      const astByPry = {};
+      const actaByPry = {};
+      const planIzajeByPry = {};
+      const riggerByPry = {};
+
+      if (proyectoIds.length > 0) {
+        const [repRes, vRes, combRes, visRes, astRes, actaRes, planRes, rigRes] = await Promise.all([
+          db.query(`
+            SELECT id_reporte_avance, id_proyecto, to_char(fecha_reporte::date, 'YYYY-MM-DD') AS fecha_ymd,
+                   estado_reporte, estado_jornada, ajustes_analista
+            FROM tedp_reporte_avance
+            WHERE id_proyecto = ANY($1)
+              AND (token_report IS NULL OR token_report NOT LIKE 'FLT-%')
+              AND fecha_reporte::date >= (CURRENT_DATE - ($2::int * INTERVAL '1 day'))::date
+              AND fecha_reporte::date <= CURRENT_DATE
+            ORDER BY id_reporte_avance DESC
+          `, [proyectoIds, diasAtras]),
+          db.query(`
+            SELECT id_proyecto, token_viaje, tipo_trayecto, estado_trayecto,
+                   fecha_salida_patio, fecha_salida_faena, fecha_llegada_faena, fecha_llegada_patio,
+                   km_inicial, km_final, horometro_inicial, horometro_final, fecha_registro
+            FROM tequ_log_desplazamiento
+            WHERE id_proyecto = ANY($1)
+            ORDER BY id_log_desplazamiento DESC
+          `, [proyectoIds]).catch(() => ({ rows: [] })),
+          db.query(`
+            SELECT id_proyecto, COUNT(*)::int AS cnt
+            FROM tedp_costos_servicio
+            WHERE id_proyecto = ANY($1) AND categoria_costo = 'COMBUSTIBLE'
+            GROUP BY id_proyecto
+          `, [proyectoIds]).catch(() => ({ rows: [] })),
+          db.query(`
+            SELECT DISTINCT ON (id_proyecto) id_proyecto, id_survey, estado_srv, id_user
+            FROM tsrv_survey
+            WHERE id_proyecto = ANY($1) AND id_template = 80 AND COALESCE(estado_srv, '') <> 'CANCELADO'
+            ORDER BY id_proyecto, CASE WHEN id_user = $2 THEN 0 ELSE 1 END, id_survey DESC
+          `, [proyectoIds, id_user]).catch(() => ({ rows: [] })),
+          db.query(`
+            SELECT DISTINCT ON (id_proyecto) id_proyecto, id_survey, estado_srv, fecha_ejec_fin
+            FROM tsrv_survey
+            WHERE id_proyecto = ANY($1)
+              AND id_template = 77
+              AND COALESCE(estado_srv, '') <> 'CANCELADO'
+              AND (
+                fecha_ejec_fin::date = CURRENT_DATE
+                OR fecha_plan_ini::date = CURRENT_DATE
+                OR created::date = CURRENT_DATE
+              )
+            ORDER BY id_proyecto, id_survey DESC
+          `, [proyectoIds]).catch(() => ({ rows: [] })),
+          db.query(`
+            SELECT DISTINCT ON (id_proyecto) id_proyecto, id_acta, folio_acta, numero_contrato, estado,
+                   id_file_pdf_entrega, id_file_pdf_final, horometro_in, combustible_in
+            FROM tope_acta_plataforma
+            WHERE id_proyecto = ANY($1)
+            ORDER BY id_proyecto, id_acta DESC
+          `, [proyectoIds]).catch(() => ({ rows: [] })),
+          db.query(`
+            SELECT DISTINCT ON (id_proyecto) id_proyecto, id_plan_izaje, folio_plan, estado, id_file_pdf
+            FROM tope_plan_izaje
+            WHERE id_proyecto = ANY($1)
+            ORDER BY id_proyecto, id_plan_izaje DESC
+          `, [proyectoIds]).catch(() => ({ rows: [] })),
+          db.query(`
+            SELECT DISTINCT ON (rp.id_proyecto) rp.id_proyecto, rp.id_user,
+                   TRIM(COALESCE(u.name_frst, '') || ' ' || COALESCE(u.apellido_pat, '')) AS rigger_nombre
+            FROM tpry_rel_persona rp
+            LEFT JOIN tsec_users u ON u.id_user = rp.id_user
+            WHERE rp.id_proyecto = ANY($1) AND rp.estado_real = 'PROGRAMADO' AND rp.rol_asignado ILIKE '%RIGGER%'
+            ORDER BY rp.id_proyecto, rp.id_rel_persona ASC
+          `, [proyectoIds]).catch(() => ({ rows: [] }))
+        ]);
+
+        for (const r of repRes.rows) {
+          const pid = Number(r.id_proyecto);
+          reportsByPry[pid] = reportsByPry[pid] || {};
+          if (reportsByPry[pid][r.fecha_ymd]) continue;
+
+          const aj = r.ajustes_analista || {};
+          const esWeb =
+            r.estado_reporte === 'VALIDADO_ANALISTA' ||
+            r.estado_reporte === 'REGULARIZADO_MANUAL' ||
+            aj.origen === 'REGULARIZACION_MANUAL_PMO' ||
+            Boolean(aj.regularizado_manual);
+
+          let estado = 'ENVIADO_APP';
+          if (esWeb) estado = 'CERRADO_WEB';
+          else if (r.estado_reporte === 'JORNADA_EN_CURSO') estado = 'EN_CURSO';
+
+          reportsByPry[pid][r.fecha_ymd] = {
+            estado,
+            origen_web: esWeb,
+            id_reporte_avance: r.id_reporte_avance
+          };
+        }
+
+        for (const v of vRes.rows) {
+          const pid = Number(v.id_proyecto);
+          if (!viajeByPry[pid] && v.token_viaje) viajeByPry[pid] = v.token_viaje;
+          if (!viajeEstadoByPry[pid]) {
+            viajeEstadoByPry[pid] = { ultimo_inicio: null, ultimo_termino: null };
+          }
+          const fIni = v.tipo_trayecto === 'RETORNO' ? v.fecha_salida_faena : v.fecha_salida_patio;
+          const fFin = v.tipo_trayecto === 'RETORNO' ? v.fecha_llegada_patio : v.fecha_llegada_faena;
+          if (!viajeEstadoByPry[pid].ultimo_inicio && (fIni || v.km_inicial !== null)) {
+            viajeEstadoByPry[pid].ultimo_inicio = {
+              tipo_trayecto: v.tipo_trayecto || 'IDA',
+              fecha: fIni || v.fecha_registro,
+              km_inicial: v.km_inicial !== null ? Number(v.km_inicial) : null,
+              horometro_inicial: v.horometro_inicial !== null ? Number(v.horometro_inicial) : null
+            };
+          }
+          if (!viajeEstadoByPry[pid].ultimo_termino && (fFin || ['ARRIBADO', 'LLEGADO', 'CONCLUIDO'].includes(String(v.estado_trayecto || '').toUpperCase()))) {
+            viajeEstadoByPry[pid].ultimo_termino = {
+              destino: v.tipo_trayecto === 'RETORNO' ? 'PATIO_GSP' : 'FAENA_CLIENTE',
+              fecha: fFin || v.fecha_registro,
+              km_final: v.km_final !== null ? Number(v.km_final) : null,
+              horometro_final: v.horometro_final !== null ? Number(v.horometro_final) : null
+            };
+          }
+        }
+
+        for (const c of combRes.rows) cargasCountByPry[Number(c.id_proyecto)] = Number(c.cnt || 0);
+        for (const vis of visRes.rows) visitaByPry[Number(vis.id_proyecto)] = vis;
+        for (const a of astRes.rows) astByPry[Number(a.id_proyecto)] = a;
+        for (const ac of actaRes.rows) actaByPry[Number(ac.id_proyecto)] = ac;
+        for (const pl of planRes.rows) planIzajeByPry[Number(pl.id_proyecto)] = pl;
+        for (const rg of rigRes.rows) riggerByPry[Number(rg.id_proyecto)] = rg;
+      }
+
+      // Cargar templates_seed (77 AST, 79 Patio y 80 Visita a Terreno) para disponibilidad 100% offline
+      const tplRes = await db.query(
+        'SELECT id_template, name_template_srv, codi_template_srv, body_seed FROM tsrv_templates WHERE id_template IN (77, 79, 80)'
+      ).catch(() => ({ rows: [] }));
+      const tplAst = tplRes.rows.find(t => Number(t.id_template) === 77) || null;
+      const tplPatio = tplRes.rows.find(t => Number(t.id_template) === 79) || null;
+      const tplVis = tplRes.rows.find(t => Number(t.id_template) === 80) || null;
+
+      const ots = rows.map(r => {
+        const jf = r.json_field || {};
+        const fDesde = r.rp_ini || r.fecha_plan_ini;
+        const fHasta = r.rp_fin || r.fecha_plan_fin;
+        const eqId = r.id_equipo || r.rp_equipo || null;
+        const eqName = [r.tipo_equipo, r.marca, r.modelo].filter(Boolean).join(' · ') || 'Equipo de Izaje';
+        const opName = [r.op_nombre, r.op_apellido].filter(Boolean).join(' ').trim() || 'Operador';
+        const pid = Number(r.id_proyecto);
+        const repMap = reportsByPry[pid] || {};
+        const activeRep = Object.values(repMap).find(x => x.estado === 'EN_CURSO');
+
+        // 1. Visita a Terreno (solo si existe tsrv_survey tpl 80 no cancelado)
+        const visitaRow = visitaByPry[pid] || null;
+        const tieneVisitaTerreno = Boolean(visitaRow);
+        const visitaCerrada = Boolean(
+          visitaRow && ['VERIFICACION', 'APROBADO', 'TERMINADO', 'EJECUTADO'].includes(String(visitaRow.estado_srv || '').toUpperCase())
+        );
+
+        // 2. Actas de Entrega y Retiro (solo por pre-asignación real en Operaciones / tope_acta_plataforma)
+        const actaRow = actaByPry[pid] || null;
+        const lineasSrv = Array.isArray(jf.crm_v1?.lineas_servicio) ? jf.crm_v1.lineas_servicio : [];
+        const tieneLineaRentalSinOperador = Boolean(eqId) && lineasSrv.some(l => {
+          if (!l) return false;
+          const desc = String(l.descripcion || l.tipo || '').toUpperCase();
+          const esPlataforma = /PLATAFORMA ELEVADORA|TIJERA|ARTICULADA|ALZAHOMBRE|MANLIFT/.test(desc);
+          return String(l.linea_servicio || '').toUpperCase() === 'RENTAL' || l.sin_operador === true || esPlataforma;
+        });
+        const esAsignacionActa = Boolean(
+          jf.operaciones_v1?.requiere_acta_entrega === true ||
+          jf.operaciones_v1?.requiere_acta_entrega === 'true' ||
+          jf.ejecucion_v1?.acta_plataforma_360 ||
+          actaRow ||
+          tieneLineaRentalSinOperador
+        );
+        const tieneActaEntrega = esAsignacionActa;
+        const actaEntregaCerrada = Boolean(
+          actaRow && ['ENTREGADA', 'EMITIDA_ENTREGA', 'RECIBIDA_CONFORME', 'CERRADA_FINAL'].includes(String(actaRow.estado || '').toUpperCase())
+        );
+        const tieneActaRetiro = Boolean(
+          esAsignacionActa && (actaEntregaCerrada || jf.operaciones_v1?.requiere_acta_retiro === true)
+        );
+        const actaRetiroCerrada = Boolean(
+          actaRow && ['RECIBIDA_CONFORME', 'CERRADA_FINAL'].includes(String(actaRow.estado || '').toUpperCase())
+        );
+
+        // 3. AST hoy (tpl 77)
+        const astRow = astByPry[pid] || null;
+        const astCompletado = Boolean(
+          astRow && (
+            Boolean(astRow.fecha_ejec_fin) ||
+            ['VERIFICACION', 'APROBADO', 'TERMINADO', 'EJECUTADO'].includes(String(astRow.estado_srv || '').toUpperCase())
+          )
+        );
+
+        // 4. Plan de Izaje
+        const planRow = planIzajeByPry[pid] || null;
+        const planFirmado = Boolean(
+          planRow && ['FIRMADO', 'APROBADO', 'EMITIDO'].includes(String(planRow.estado || '').toUpperCase())
+        );
+
+        const vEstado = viajeEstadoByPry[pid] || { ultimo_inicio: null, ultimo_termino: null };
+        const rigRow = riggerByPry[pid] || null;
+
+        return {
+          id_proyecto: pid,
+          codi_proyecto: r.codi_proyecto,
+          id_empresa: r.id_empresa,
+          id_proyecto_estado: r.id_proyecto_estado ? Number(r.id_proyecto_estado) : 5,
+          es_preventa_visita: Boolean(r.es_preventa_visita),
+          empresa_holding: r.empresa_holding,
+          id_empresa_cliente: r.id_empresa_cliente || null,
+          cliente_nombre: r.cliente_nombre,
+          cliente_rut: r.cliente_rut || '',
+          faena_nombre: r.faena_nombre,
+          obra_direccion: r.obra_direccion,
+          operador_nombre: opName,
+          id_user_operador: id_user,
+          id_user_rigger: rigRow ? Number(rigRow.id_user) : null,
+          rigger_nombre: rigRow?.rigger_nombre || null,
+          rol_operador: r.rol_asignado || 'OPERADOR',
+          id_equipo: eqId,
+          equipo_nombre: eqName,
+          tipo_equipo: r.tipo_equipo || null,
+          patente: r.patente || 'S/P',
+          odometro_acumulado: Number(r.odometro_acumulado || 0),
+          horometro_chasis_acumulado: Number(r.horometro_chasis_acumulado || 0),
+          horometro_grua_acumulado: Number(r.horometro_grua_acumulado || 0),
+          horas_minimas: resolverPisoMinimoContractualOT(jf, eqId),
+          numero_contrato: actaRow?.numero_contrato || jf.ejecucion_v1?.numero_contrato || jf.crm_v1?.numero_contrato || null,
+          fecha_desde: fDesde ? new Date(fDesde).toISOString().slice(0, 10) : null,
+          fecha_hasta: fHasta ? new Date(fHasta).toISOString().slice(0, 10) : null,
+          horario: '08:00 - 17:30 hrs',
+          token_viaje: viajeByPry[pid] || null,
+          viaje_estado: {
+            ultimo_inicio: vEstado.ultimo_inicio,
+            ultimo_termino: vEstado.ultimo_termino,
+            cargas_combustible_count: cargasCountByPry[pid] || 0
+          },
+          id_reporte_avance_activo: activeRep ? activeRep.id_reporte_avance : null,
+          tiene_visita_terreno: tieneVisitaTerreno,
+          id_survey_visita: visitaRow ? Number(visitaRow.id_survey) : null,
+          visita_cerrada: visitaCerrada,
+          tiene_acta_entrega: tieneActaEntrega,
+          acta_entrega_cerrada: actaEntregaCerrada,
+          tiene_acta_retiro: tieneActaRetiro,
+          acta_retiro_cerrada: actaRetiroCerrada,
+          acta_resumen: actaRow ? {
+            id_acta: actaRow.id_acta,
+            folio_acta: actaRow.folio_acta,
+            numero_contrato: actaRow.numero_contrato,
+            estado: actaRow.estado,
+            horometro_in: actaRow.horometro_in,
+            combustible_in: actaRow.combustible_in,
+            url_pdf_entrega: actaRow.id_file_pdf_entrega ? `/api/archivo/ver/${actaRow.id_file_pdf_entrega}` : null,
+            url_pdf_final: actaRow.id_file_pdf_final ? `/api/archivo/ver/${actaRow.id_file_pdf_final}` : null
+          } : null,
+          plan_izaje_resumen: {
+            firmado: planFirmado,
+            folio_plan: planRow?.folio_plan || null,
+            url_pdf: planRow?.id_file_pdf ? `/api/archivo/ver/${planRow.id_file_pdf}` : null
+          },
+          ast_hoy: {
+            completado: astCompletado,
+            id_survey: astRow ? Number(astRow.id_survey) : null
+          },
+          reports_ventana: repMap
+        };
+      });
+
+      return res.json({
+        success: true,
+        ots,
+        templates_seed: {
+          ast_77: tplAst ? tplAst.body_seed : null,
+          patio_79: tplPatio ? tplPatio.body_seed : null,
+          visita_80: tplVis ? tplVis.body_seed : null
+        }
+      });
+    } catch (err) {
+      console.error('[PWA-V2] Error en getServiciosVentanaPwaV2:', err);
+      return res.status(500).json({ success: false, error: err.message });
+    }
+  };
+
+  // 12. PWA V2: Endpoint Unificado Idempotente de Report Diario (PARCIAL_INICIO | COMPLETO_CIERRE) (SPEC-130 §2.3)
+reportDiarioController.guardarReportUnificadoPwaV2 = async function(req, res) {
+    try {
+      const {
+        client_uuid,
+        modo_guardado = 'COMPLETO_CIERRE',
+        id_proyecto,
+        id_equipo,
+        id_user_operador,
+        id_user_rigger,
+        fecha_reporte,
+        hora_inicio,
+        hora_termino,
+        horas_colacion,
+        horas_operadas,
+        horas_standby_cliente,
+        horas_standby_gsp,
+        motivo_standby,
+        horometro_inicio,
+        horometro_termino,
+        odometro_inicio,
+        odometro_termino,
+        id_doc_foto_inicio,
+        id_doc_foto_termino,
+        id_doc_foto_odometro_inicio,
+        id_doc_foto_odometro_termino,
+        id_doc_firma_cliente,
+        foto_tablero_inicio,
+        foto_tablero_termino,
+        cliente_firma_canvas_base64,
+        observacion_trabajo,
+        notas_mecanicas_gsp,
+        cliente_nombre,
+        cliente_rut,
+        cliente_cargo,
+        contingencia_sin_firma,
+        motivo_sin_firma_cliente,
+        latitud_inicio_servicio,
+        longitud_inicio_servicio,
+        device_timestamp
+      } = req.body;
+
+      const opId = Number(id_user_operador || req.user?.id_user || 0);
+      const pryId = Number(id_proyecto || 0);
+      const fechaBase = String(fecha_reporte || fechaHoyChile()).split('T')[0];
+
+      if (!pryId || !opId) {
+        return res.status(400).json({ success: false, error: 'id_proyecto e id_user_operador son requeridos' });
+      }
+
+      // 1. Bloqueo duro si ya está CERRADO_WEB (retorna 200 para limpiar Outbox sin ciclar)
+      const webCheckRes = await db.query(
+        `SELECT id_reporte_avance, estado_reporte, ajustes_analista
+         FROM tedp_reporte_avance
+         WHERE id_proyecto = $1
+           AND fecha_reporte::date = $2::date
+           AND (token_report IS NULL OR token_report NOT LIKE 'FLT-%')
+         ORDER BY id_reporte_avance DESC`,
+        [pryId, fechaBase]
+      );
+
+      for (const row of webCheckRes.rows) {
+        const aj = row.ajustes_analista || {};
+        const esWeb =
+          row.estado_reporte === 'VALIDADO_ANALISTA' ||
+          row.estado_reporte === 'REGULARIZADO_MANUAL' ||
+          aj.origen === 'REGULARIZACION_MANUAL_PMO' ||
+          Boolean(aj.regularizado_manual);
+        if (esWeb) {
+          return res.status(200).json({
+            success: true,
+            ignored_web_closed: true,
+            message: 'Report ya cerrado desde Web por Control de Gestión'
+          });
+        }
+      }
+
+      // 2. Upsert natural por (id_proyecto, COALESCE(id_equipo, 0), fecha_reporte::date)
+      const eqId = id_equipo ? Number(id_equipo) : null;
+      const existingRes = await db.query(
+        `SELECT * FROM tedp_reporte_avance
+         WHERE id_proyecto = $1
+           AND COALESCE(id_equipo, 0) = COALESCE($2::int, 0)
+           AND fecha_reporte::date = $3::date
+           AND (token_report IS NULL OR token_report NOT LIKE 'FLT-%')
+         ORDER BY id_reporte_avance DESC LIMIT 1`,
+        [pryId, eqId, fechaBase]
+      );
+      const existing = existingRes.rows[0] || null;
+
+      const cleanUuid = String(client_uuid || crypto.randomBytes(10).toString('hex')).replace(/[^a-zA-Z0-9]/g, '');
+      const tokenReport = 'RPTV2-' + cleanUuid.slice(0, 18);
+      const deviceTs = device_timestamp ? new Date(device_timestamp) : new Date();
+      const fotoIniPath = id_doc_foto_inicio ? `/api/v1/storage/view/${Number(id_doc_foto_inicio)}` : (foto_tablero_inicio || null);
+      const fotoFinPath = id_doc_foto_termino ? `/api/v1/storage/view/${Number(id_doc_foto_termino)}` : (foto_tablero_termino || null);
+      const tsInicio = hora_inicio ? `${fechaBase} ${hora_inicio}:00` : `${fechaBase} 08:00:00`;
+
+      // 3. MODO PARCIAL_INICIO (Jamás bloquea por 409 JORNADA_ANTERIOR_ABIERTA)
+      if (String(modo_guardado).toUpperCase() === 'PARCIAL_INICIO') {
+        if (existing && (existing.estado_jornada === 'FINALIZADA' || ['FIRMADO_CLIENTE', 'PENDIENTE_VALIDACION', 'PENDIENTE_REVISION'].includes(existing.estado_reporte))) {
+          return res.status(200).json({ success: true, already_closed: true, data: existing });
+        }
+
+        if (existing) {
+          const upParcial = await db.query(
+            `UPDATE tedp_reporte_avance
+             SET fecha_inicio_servicio = COALESCE($1::timestamptz, fecha_inicio_servicio),
+                 horometro_inicio = COALESCE($2, horometro_inicio),
+                 odometro_inicio = COALESCE($3, odometro_inicio),
+                 id_doc_foto_inicio = COALESCE($4, id_doc_foto_inicio),
+                 foto_tablero_inicio = COALESCE($5, foto_tablero_inicio),
+                 id_doc_foto_odometro_inicio = COALESCE($6, id_doc_foto_odometro_inicio),
+                 device_timestamp = COALESCE($7, device_timestamp)
+             WHERE id_reporte_avance = $8
+             RETURNING *`,
+            [
+              tsInicio,
+              horometro_inicio ?? null,
+              odometro_inicio ?? null,
+              id_doc_foto_inicio ? Number(id_doc_foto_inicio) : null,
+              fotoIniPath,
+              id_doc_foto_odometro_inicio ? Number(id_doc_foto_odometro_inicio) : null,
+              deviceTs,
+              existing.id_reporte_avance
+            ]
+          );
+          return res.status(200).json({ success: true, modo_guardado: 'PARCIAL_INICIO', data: upParcial.rows[0] });
+        }
+
+        const insParcial = await db.query(
+          `INSERT INTO tedp_reporte_avance (
+             id_proyecto, id_equipo, id_user_operador, id_user_rigger,
+             dia_correlativo, fecha_reporte, unidad_cobro,
+             fecha_inicio_servicio, horometro_inicio, odometro_inicio,
+             id_doc_foto_inicio, foto_tablero_inicio, id_doc_foto_odometro_inicio,
+             latitud_inicio_servicio, longitud_inicio_servicio,
+             token_report, device_timestamp, estado_reporte, estado_jornada, fecha_registro
+           ) VALUES (
+             $1, $2, $3, $4,
+             1, $5::date, 'HRS_DIA',
+             $6::timestamptz, $7, $8,
+             $9, $10, $11,
+             $12, $13,
+             $14, $15, 'JORNADA_EN_CURSO', 'EN_CURSO', CURRENT_TIMESTAMP
+           ) RETURNING *`,
+          [
+            pryId,
+            eqId,
+            opId,
+            id_user_rigger ? Number(id_user_rigger) : null,
+            fechaBase,
+            tsInicio,
+            horometro_inicio ?? null,
+            odometro_inicio ?? null,
+            id_doc_foto_inicio ? Number(id_doc_foto_inicio) : null,
+            fotoIniPath,
+            id_doc_foto_odometro_inicio ? Number(id_doc_foto_odometro_inicio) : null,
+            latitud_inicio_servicio ?? null,
+            longitud_inicio_servicio ?? null,
+            tokenReport,
+            deviceTs
+          ]
+        );
+        return res.status(200).json({ success: true, modo_guardado: 'PARCIAL_INICIO', data: insParcial.rows[0] });
+      }
+
+      // 4. MODO COMPLETO_CIERRE
+      let horasMinimas = 8.0;
+      try {
+        const pryRes = await db.query('SELECT json_field FROM tpry_proyecto WHERE id_proyecto = $1', [pryId]);
+        if (pryRes.rows.length > 0) {
+          horasMinimas = resolverPisoMinimoContractualOT(pryRes.rows[0].json_field || {}, eqId);
+        }
+      } catch (_) {}
+
+      const hColacion = Number(horas_colacion || 0);
+      const hStandbyCliente = Number(horas_standby_cliente || 0);
+      const hStandbyGsp = Number(horas_standby_gsp || 0);
+      const hOperadas = horas_operadas !== undefined && horas_operadas !== null
+        ? Number(horas_operadas)
+        : Math.max(0, calcularDiferenciaHoras(hora_inicio || '08:00', hora_termino || '18:00') - hColacion - hStandbyGsp);
+
+      const totalComputable = hOperadas + hStandbyCliente;
+      const hSobretiempo = horasMinimas <= 0 ? 0 : Number(Math.max(0, totalComputable - horasMinimas).toFixed(1));
+      const hFacturables = horasMinimas <= 0 ? Number(totalComputable.toFixed(1)) : Number(Math.max(totalComputable, horasMinimas).toFixed(1));
+      const tsTermino = hora_termino ? `${fechaBase} ${hora_termino}:00` : `${fechaBase} 18:00:00`;
+
+      const esContingencia = Boolean(contingencia_sin_firma);
+      const estadoReporteFinal = esContingencia ? 'PENDIENTE_REVISION' : 'FIRMADO_CLIENTE';
+
+      // Hidratar firma si viene id_doc_firma_cliente sin base64
+      let firmaBase64Final = cliente_firma_canvas_base64 || null;
+      if (!firmaBase64Final && id_doc_firma_cliente) {
+        try {
+          const { resolveStoragePath } = require('../config/storageConfig');
+          const fRes = await db.query('SELECT path_doc, name_doc_interno, name_doc_orig FROM tfmg_file WHERE id_doc = $1', [Number(id_doc_firma_cliente)]);
+          if (fRes.rows[0]) {
+            const fullP = resolveStoragePath(fRes.rows[0].path_doc, fRes.rows[0].name_doc_interno || fRes.rows[0].name_doc_orig);
+            if (fs.existsSync(fullP)) {
+              firmaBase64Final = 'data:image/png;base64,' + fs.readFileSync(fullP).toString('base64');
+            }
+          }
+        } catch (_) {}
+      }
+
+      const ajUpdate = esContingencia
+        ? { ...(existing?.ajustes_analista || {}), contingencia_sin_firma: true, motivo_sin_firma_cliente: motivo_sin_firma_cliente || '' }
+        : (existing?.ajustes_analista || {});
+
+      let reportGuardado;
+      if (existing) {
+        const upFull = await db.query(
+          `UPDATE tedp_reporte_avance
+           SET id_user_operador = $1,
+               id_user_rigger = COALESCE($2, id_user_rigger),
+               fecha_inicio_servicio = COALESCE($3::timestamptz, fecha_inicio_servicio),
+               fecha_termino_servicio = $4::timestamptz,
+               horas_operadas = $5,
+               horas_colacion = $6,
+               horas_minimas = $7,
+               horas_facturables = $8,
+               horas_sobretiempo = $9,
+               horas_standby = $10,
+               horas_standby_cliente = $10,
+               horas_standby_gsp = $11,
+               motivo_standby = $12,
+               horometro_inicio = COALESCE($13, horometro_inicio),
+               horometro_termino = $14,
+               odometro_inicio = COALESCE($15, odometro_inicio),
+               odometro_termino = $16,
+               id_doc_foto_inicio = COALESCE($17, id_doc_foto_inicio),
+               id_doc_foto_termino = COALESCE($18, id_doc_foto_termino),
+               id_doc_foto_odometro_inicio = COALESCE($19, id_doc_foto_odometro_inicio),
+               id_doc_foto_odometro_termino = COALESCE($20, id_doc_foto_odometro_termino),
+               id_doc_firma_cliente = COALESCE($21, id_doc_firma_cliente),
+               foto_tablero_inicio = COALESCE($22, foto_tablero_inicio),
+               foto_tablero_termino = COALESCE($23, foto_tablero_termino),
+               foto_horometro = COALESCE($23, $22, foto_horometro),
+               observacion_trabajo = $24,
+               notas_mecanicas_gsp = $25,
+               cliente_nombre = $26,
+               cliente_rut = $27,
+               cliente_cargo = $28,
+               cliente_firma_canvas_base64 = COALESCE($29, cliente_firma_canvas_base64),
+               ajustes_analista = $30::jsonb,
+               fecha_transmision_termino = CURRENT_TIMESTAMP,
+               device_timestamp = COALESCE($31, device_timestamp),
+               estado_reporte = $32,
+               estado_jornada = 'FINALIZADA'
+           WHERE id_reporte_avance = $33
+           RETURNING *`,
+          [
+            opId,
+            id_user_rigger ? Number(id_user_rigger) : null,
+            tsInicio,
+            tsTermino,
+            hOperadas,
+            hColacion,
+            horasMinimas,
+            hFacturables,
+            hSobretiempo,
+            hStandbyCliente,
+            hStandbyGsp,
+            motivo_standby || null,
+            horometro_inicio ?? null,
+            horometro_termino ?? null,
+            odometro_inicio ?? null,
+            odometro_termino ?? null,
+            id_doc_foto_inicio ? Number(id_doc_foto_inicio) : null,
+            id_doc_foto_termino ? Number(id_doc_foto_termino) : null,
+            id_doc_foto_odometro_inicio ? Number(id_doc_foto_odometro_inicio) : null,
+            id_doc_foto_odometro_termino ? Number(id_doc_foto_odometro_termino) : null,
+            id_doc_firma_cliente ? Number(id_doc_firma_cliente) : null,
+            fotoIniPath,
+            fotoFinPath,
+            observacion_trabajo || '',
+            notas_mecanicas_gsp || '',
+            cliente_nombre || (esContingencia ? 'Contingencia sin firma' : 'Supervisor Mandante'),
+            cliente_rut || '',
+            cliente_cargo || 'Receptor en Obra',
+            firmaBase64Final,
+            JSON.stringify(ajUpdate),
+            deviceTs,
+            estadoReporteFinal,
+            existing.id_reporte_avance
+          ]
+        );
+        reportGuardado = upFull.rows[0];
+      } else {
+        const insFull = await db.query(
+          `INSERT INTO tedp_reporte_avance (
+             id_proyecto, id_equipo, id_user_operador, id_user_rigger,
+             dia_correlativo, fecha_reporte, unidad_cobro,
+             fecha_inicio_servicio, fecha_termino_servicio,
+             latitud_inicio_servicio, longitud_inicio_servicio,
+             horas_operadas, horas_colacion, horas_minimas, horas_facturables, horas_sobretiempo,
+             horas_standby, horas_standby_cliente, horas_standby_gsp, motivo_standby,
+             horometro_inicio, horometro_termino, odometro_inicio, odometro_termino,
+             id_doc_foto_inicio, id_doc_foto_termino, id_doc_foto_odometro_inicio, id_doc_foto_odometro_termino, id_doc_firma_cliente,
+             foto_tablero_inicio, foto_tablero_termino, foto_horometro,
+             observacion_trabajo, notas_mecanicas_gsp,
+             cliente_nombre, cliente_rut, cliente_cargo, cliente_firma_canvas_base64,
+             ajustes_analista, token_report, device_timestamp, fecha_transmision_termino,
+             estado_reporte, estado_jornada, fecha_registro
+           ) VALUES (
+             $1, $2, $3, $4,
+             1, $5::date, 'HRS_DIA',
+             $6::timestamptz, $7::timestamptz,
+             $8, $9,
+             $10, $11, $12, $13, $14,
+             $15, $15, $16, $17,
+             $18, $19, $20, $21,
+             $22, $23, $24, $25, $26,
+             $27, $28, COALESCE($28, $27),
+             $29, $30,
+             $31, $32, $33, $34,
+             $35::jsonb, $36, $37, CURRENT_TIMESTAMP,
+             $38, 'FINALIZADA', CURRENT_TIMESTAMP
+           ) RETURNING *`,
+          [
+            pryId,
+            eqId,
+            opId,
+            id_user_rigger ? Number(id_user_rigger) : null,
+            fechaBase,
+            tsInicio,
+            tsTermino,
+            latitud_inicio_servicio ?? null,
+            longitud_inicio_servicio ?? null,
+            hOperadas,
+            hColacion,
+            horasMinimas,
+            hFacturables,
+            hSobretiempo,
+            hStandbyCliente,
+            hStandbyGsp,
+            motivo_standby || null,
+            horometro_inicio ?? null,
+            horometro_termino ?? null,
+            odometro_inicio ?? null,
+            odometro_termino ?? null,
+            id_doc_foto_inicio ? Number(id_doc_foto_inicio) : null,
+            id_doc_foto_termino ? Number(id_doc_foto_termino) : null,
+            id_doc_foto_odometro_inicio ? Number(id_doc_foto_odometro_inicio) : null,
+            id_doc_foto_odometro_termino ? Number(id_doc_foto_odometro_termino) : null,
+            id_doc_firma_cliente ? Number(id_doc_firma_cliente) : null,
+            fotoIniPath,
+            fotoFinPath,
+            observacion_trabajo || '',
+            notas_mecanicas_gsp || '',
+            cliente_nombre || (esContingencia ? 'Contingencia sin firma' : 'Supervisor Mandante'),
+            cliente_rut || '',
+            cliente_cargo || 'Receptor en Obra',
+            firmaBase64Final,
+            JSON.stringify(ajUpdate),
+            tokenReport,
+            deviceTs,
+            estadoReporteFinal
+          ]
+        );
+        reportGuardado = insFull.rows[0];
+      }
+
+      if (eqId && (horometro_termino || odometro_termino)) {
+        try {
+          await db.query(
+            `UPDATE tequ_equipo
+             SET horometro_grua_acumulado = GREATEST(COALESCE(horometro_grua_acumulado, 0), COALESCE($1::numeric, 0)),
+                 odometro_acumulado = GREATEST(COALESCE(odometro_acumulado, 0), COALESCE($2::numeric, 0)),
+                 fecha_ultima_lectura = CURRENT_TIMESTAMP,
+                 fuente_ultima_lectura = 'PWA_V2_REPORT'
+             WHERE id_equipo = $3`,
+            [horometro_termino || 0, odometro_termino || 0, eqId]
+          );
+        } catch (eqErr) {
+          console.warn('[PWA-V2] Aviso actualizando equipo en report unificado:', eqErr.message);
+        }
+      }
+
+      return res.status(200).json({
+        success: true,
+        modo_guardado: 'COMPLETO_CIERRE',
+        data: reportGuardado
+      });
+    } catch (err) {
+      console.error('[PWA-V2] Error en guardarReportUnificadoPwaV2:', err);
+      return res.status(500).json({ success: false, error: err.message });
+    }
+  }
+;
+
+
 module.exports = reportDiarioController;
 
