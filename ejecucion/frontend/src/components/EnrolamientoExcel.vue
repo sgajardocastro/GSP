@@ -271,7 +271,7 @@ async function enviarMasivo() {
         bulkResult.value.ok++
       } catch (e) {
         row._estado = 'ERROR'
-        row._error = e?.response?.data?.message || 'Error en servidor'
+        row._error = e?.response?.data?.message || e?.response?.data?.error || 'Error en servidor'
         bulkResult.value.err++
         bulkResult.value.detalles.push({ rut: row.rut, correo: row.correo, motivo: row._error })
       }

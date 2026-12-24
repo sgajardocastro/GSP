@@ -24,6 +24,12 @@ const PORT = process.env.PORT || 3006;
 app.listen(PORT, ()=> {
     console.log("Servidor iniciado en http://localhost:" + PORT);
 
+    // Seed idempotente de los 15 roles canónicos RBAC (SPEC-106 / REQ-1274 / SUP-20261224-01)
+    const { ensureCanonicalRoles } = require('./src/database/ensureCanonicalRoles');
+    ensureCanonicalRoles().catch((e) => {
+        console.warn('[RBAC-SEED] Error al verificar/sembrar roles canónicos en arranque:', e.message);
+    });
+
     const isProd = process.env.APP_ENV === 'prod' || process.env.NODE_ENV === 'production' || process.env.DB_SCHEMA === 'sch_leangsp_prod';
     const enableWorkers = isProd || process.env.ENABLE_BACKGROUND_WORKERS === 'true';
 

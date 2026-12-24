@@ -138,9 +138,15 @@ exports.login = async (req, res) => {
     const sql = `
       SELECT *
       FROM tsec_users
-      WHERE (UPPER(rut) = UPPER($1) OR UPPER(email) = UPPER($1) OR UPPER(codi_user) = UPPER($1))
-        AND COALESCE(activo, true) = true
+      WHERE COALESCE(activo, true) = true
+        AND (
+          (NULLIF(REGEXP_REPLACE(TRIM($1), '[.\\-\\s]+', '', 'g'), '') IS NOT NULL
+           AND UPPER(REGEXP_REPLACE(TRIM(COALESCE(rut, '')), '[.\\-\\s]+', '', 'g')) = UPPER(REGEXP_REPLACE(TRIM($1), '[.\\-\\s]+', '', 'g')))
+          OR LOWER(TRIM(COALESCE(email, ''))) = LOWER(TRIM($1))
+          OR LOWER(TRIM(COALESCE(codi_user, ''))) = LOWER(TRIM($1))
+        )
       ORDER BY COALESCE(flag_proc_enrol, false) ASC, id_user ASC
+      LIMIT 1
     `;
     const result = await db.query(sql, [identifier]);
 
@@ -280,7 +286,16 @@ exports.loginPorEmailInterno = async (req, res) => {
   }
 
   try {
-    const sql = `SELECT * FROM tsec_users WHERE LOWER(codi_user) = LOWER($1)`;
+    const sql = `
+      SELECT *
+      FROM tsec_users
+      WHERE COALESCE(activo, true) = true
+        AND (LOWER(TRIM(COALESCE(email, ''))) = LOWER(TRIM($1)) OR LOWER(TRIM(COALESCE(codi_user, ''))) = LOWER(TRIM($1)))
+      ORDER BY CASE WHEN LOWER(TRIM(COALESCE(email, ''))) = LOWER(TRIM($1)) THEN 0 ELSE 1 END,
+               COALESCE(flag_proc_enrol, false) ASC,
+               id_user ASC
+      LIMIT 1
+    `;
     const result = await db.query(sql, [email]);
 
     if (result.rows.length === 0) {

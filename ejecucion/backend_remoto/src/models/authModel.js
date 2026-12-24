@@ -5,7 +5,14 @@ const bcrypt = require('bcryptjs');
 class AuthModel {
   async login(username, password) {
     try {
-      const sql = 'SELECT * FROM tsec_users WHERE LOWER(codi_user) = LOWER($1)';
+      const sql = `
+        SELECT *
+        FROM tsec_users
+        WHERE COALESCE(activo, true) = true
+          AND LOWER(TRIM(COALESCE(codi_user, ''))) = LOWER(TRIM($1))
+        ORDER BY COALESCE(flag_proc_enrol, false) ASC, id_user ASC
+        LIMIT 1
+      `;
       const result = await db.query(sql, [username]);
       if (result.rows.length === 0) {
         throw new Error('Usuario no encontrado');

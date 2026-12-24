@@ -126,7 +126,15 @@ module.exports = {
       });
     } catch (err) {
       console.error("Error en postInicioEnrolamiento:", err);
-      return res.status(500).json({ error: err.message });
+      const status = (err && (err.statusCode === 409 || err.code === '23505')) ? 409 : 500;
+      const msg = err?.code === '23505' ? 'El correo o RUT ingresado ya pertenece a otro usuario activo.' : (err?.message || 'Error al iniciar enrolamiento');
+      return res.status(status).json({
+        message: msg,
+        error: msg,
+        code: err?.code || (status === 409 ? 'CONFLICT_USER' : 'ERROR_ENROLAMIENTO'),
+        field: err?.field || null,
+        conflict_id_user: err?.conflict_id_user || null
+      });
     }
   },
 
@@ -275,7 +283,17 @@ module.exports = {
       });
     } catch (err) {
       console.error("Error en postUpdUsuario:", err);
-      return res.status(500).json({ error: err.message });
+      const status = (err && err.code === '23505')
+        ? 409
+        : (err && Number.isInteger(err.statusCode) ? err.statusCode : 500);
+      const msg = err?.code === '23505' ? 'El correo o RUT ingresado ya pertenece a otro usuario activo.' : (err?.message || 'Error al actualizar usuario');
+      return res.status(status).json({
+        message: msg,
+        error: msg,
+        code: err?.code || (status === 409 ? 'CONFLICT_USER' : 'ERROR_UPD_USUARIO'),
+        field: err?.field || null,
+        conflict_id_user: err?.conflict_id_user || null
+      });
     }
   },
   getMailRut: async (req, res) => {

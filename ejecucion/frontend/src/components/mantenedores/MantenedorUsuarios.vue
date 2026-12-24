@@ -197,6 +197,8 @@
       :usuario="usuarioEdit"
       :roles="roles"
       :permisos="permisos"
+      :saving="guardandoUsuario"
+      :error-message="editError"
       @guardar="guardarUsuario"
     />
   </div>
@@ -235,6 +237,8 @@ const sortDesc = ref(false)
 
 const editDialog = ref(false)
 const usuarioEdit = ref(null)
+const guardandoUsuario = ref(false)
+const editError = ref('')
 
 const headers = [
   { title: 'ID', key: 'id_user' },
@@ -365,17 +369,24 @@ function openEdit(u) {
     rolesIds: rolesPorUsuario.value[Number(u.id_user)] || [],
     memberships: uMemberships
   }
+  editError.value = ''
   editDialog.value = true
 }
 
 
 
 async function guardarUsuario(u) {
+  guardandoUsuario.value = true
+  editError.value = ''
   try {
     await apiAxios.post('/usuarios/updUsuario', u)
+    editDialog.value = false
     await cargarTodo()
   } catch (e) {
     console.error('Error al guardar usuario:', e)
+    editError.value = e?.response?.data?.message || e?.response?.data?.error || e?.message || 'Error al guardar usuario'
+  } finally {
+    guardandoUsuario.value = false
   }
 }
 

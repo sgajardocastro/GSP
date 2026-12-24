@@ -318,6 +318,7 @@ Cuando Operaciones o Patio decide sustituir una máquina o trabajador por averí
 
 2. **Regla de Unicidad e Integridad en `tsec_users`:**
    - Todo trabajador operativo de GSP debe contar con **un único registro activo titular** por RUT normalizado (`UPPER(REGEXP_REPLACE(rut, '[^0-9kK]', '', 'g'))`) con `activo = true` e `id_empresa = 9` (`SAN PABLO`).
+   - Reforzado por `REQ-1257` (`SPEC-025 §4`): índices `UNIQUE` parciales en `tsec_users` sobre `email`, `codi_user` y `rut` normalizado para `COALESCE(activo, true) = true` y validación `HTTP 409` en Backend/Frontend.
    - Queda prohibido dejar certificados (`tsec_certificados_persona`) colgados en registros antiguos `activo = false` mientras la operación (faena, `tpry_rel_persona`, `tedp_reporte_avance`) apunta a un segundo `id_user` duplicado con `id_empresa IS NULL`.
 
 3. **Los 5 Eslabones E2E (`REQ-1227` — Credenciales QR y Nómina de Personal):**

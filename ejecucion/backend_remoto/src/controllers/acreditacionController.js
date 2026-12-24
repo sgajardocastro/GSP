@@ -56,7 +56,9 @@ exports.updatePersonalDetail = async (req, res) => {
     res.status(200).json({ status: "success", data });
   } catch (error) {
     console.error("[ACREDITACION] Error actualizando personal:", error.message);
-    res.status(500).json({ message: "Error al actualizar personal", error: error.message });
+    const status = (error && (error.statusCode === 409 || error.code === '23505')) ? 409 : 500;
+    const msg = error?.code === '23505' ? 'El correo o RUT ingresado ya pertenece a otro usuario activo.' : error.message;
+    res.status(status).json({ message: msg, error: msg });
   }
 };
 
@@ -208,7 +210,9 @@ exports.crearPersonalExterno = async (req, res) => {
     res.status(201).json({ status: "success", message: "Personal externo enrolado exitosamente", data: nuevo });
   } catch (error) {
     console.error("[ACREDITACION] Error creando personal externo:", error.message);
-    res.status(500).json({ status: "error", message: "Error al enrolar personal externo", error: error.message });
+    const status = (error && (error.statusCode === 409 || error.code === '23505')) ? 409 : 500;
+    const msg = error?.code === '23505' ? 'El correo o RUT ingresado ya pertenece a otro usuario activo.' : error.message;
+    res.status(status).json({ status: "error", message: msg, error: msg });
   }
 };
 

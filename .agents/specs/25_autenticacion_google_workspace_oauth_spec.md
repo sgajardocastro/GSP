@@ -33,3 +33,17 @@ Esta especificación norma el protocolo oficial de autenticación de usuarios pa
 | **`@arriendosanpablo.cl`** | Google OAuth 2.0 | Google Workspace |
 | **`@gmail.com` (Autorizados)** | Google OAuth 2.0 | Google Account |
 | **`@transmac.cl` (Legacy)** | **DEPRECADO / DESACTIVADO** | Ninguno |
+
+---
+
+## 🛡️ 4. Política de Unicidad de Identidad (`tsec_users`) y Blindaje de Login (`REQ-1257`)
+
+1. **Reglas de Negocio:**
+   - **RUT único activo:** Solo puede existir **1 usuario activo** (`COALESCE(activo, true) = true`) por RUT normalizado (sin puntos ni guion, almacenado en formato canónico `XXXXXXXX-DV`, máx. 10 caracteres).
+   - **Correo (`email` y `codi_user`) único activo:** Solo puede existir **1 usuario activo** por `LOWER(TRIM(email))` y por `LOWER(TRIM(codi_user))`. Al desvincular un colaborador (`activo = false`), su historial permanece intacto y su correo queda liberado para reasignarse a un nuevo usuario activo.
+2. **Los 5 Eslabones E2E (`REQ-1257`):**
+   - **Eslabón 1 — Captura en UI (`MantenedorUsuarios.vue`, `MantenedorEnrolamiento.vue`, `MantenedorRoles.vue`, `EditUsuarioDialog.vue`, `EnrolamientoExcel.vue`, `ModalCrearEditarPersonal.vue`):** Esperar respuesta del backend antes de cerrar modales y desplegar alerta visible ante `HTTP 409` (`message || error`).
+   - **Eslabón 2 — Contrato API (`POST /api/usuarios/inicioEnrolamiento`, `POST /api/usuarios/updUsuario`, `PUT /api/usuarios/enrolamiento`, `PUT /api/acreditacion/personal/:id`, `POST /api/acreditacion/personal/externo`):** Validación previa de unicidad de `email`, `codi_user` y `rut` normalizado (sin puntos ni guion) entre usuarios activos (`id_user <> $actual`), retornando `HTTP 409 Conflict` con `{ message, error, code, field, conflict_id_user }`. Blindaje de `authController.js` (`login`, `loginPorEmail`, `loginPorEmailInterno`, `loginGoogle`) y `authModel.js` (`login`, `getUserByEmail`) con `COALESCE(activo, true) = true` y `ORDER BY COALESCE(flag_proc_enrol, false) ASC, id_user ASC`.
+   - **Eslabón 3 — Persistencia Relacional PostgreSQL (`tsec_users`):** Índices `UNIQUE` parciales `ux_tsec_users_email_activo`, `ux_tsec_users_codi_user_activo` y `ux_tsec_users_rut_activo` con filtro `WHERE COALESCE(activo, true) = true` y exclusión de vacíos/nulos.
+   - **Eslabón 4 — Consola Web:** Mantenedores de Usuarios, Roles y Enrolamiento muestran estado real y bloquean colisiones sin sobrescrituras silenciosas.
+   - **Eslabón 5 — Login Web / PWA:** Google OAuth y login clásico resuelven determinísticamente al usuario activo titular, impidiendo secuestro de sesión por duplicados o cuentas desactivadas.

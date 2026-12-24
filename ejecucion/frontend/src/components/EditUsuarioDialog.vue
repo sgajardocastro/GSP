@@ -199,11 +199,16 @@
 
         </div>
 
+        <!-- Error Banner -->
+        <div v-if="localError || errorMessage" class="mx-5 mt-4 p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-red-400 text-xs font-bold flex items-center gap-2">
+          <span>⚠️ {{ localError || errorMessage }}</span>
+        </div>
+
         <!-- Footer Actions -->
         <div class="px-6 py-3.5 border-t border-white/10 bg-white/5 flex items-center justify-end gap-3">
-          <button @click="cerrar" class="px-4 py-2 text-xs font-black text-white/50 hover:text-white transition-all uppercase tracking-widest">Cancelar</button>
-          <button @click="guardar" class="px-7 py-2 bg-emerald-500 hover:bg-emerald-400 text-white rounded-xl text-xs font-black uppercase tracking-widest shadow-[0_0_15px_rgba(16,185,129,0.4)] flex items-center gap-2 transition-all">
-            <Save class="w-4 h-4" /> Guardar Perfil
+          <button @click="cerrar" :disabled="saving" class="px-4 py-2 text-xs font-black text-white/50 hover:text-white transition-all uppercase tracking-widest disabled:opacity-40">Cancelar</button>
+          <button @click="guardar" :disabled="saving" class="px-7 py-2 bg-emerald-500 hover:bg-emerald-400 text-white rounded-xl text-xs font-black uppercase tracking-widest shadow-[0_0_15px_rgba(16,185,129,0.4)] flex items-center gap-2 transition-all disabled:opacity-50">
+            <Save class="w-4 h-4" /> {{ saving ? 'Guardando...' : 'Guardar Perfil' }}
           </button>
         </div>
       </div>
@@ -221,7 +226,9 @@ const props = defineProps({
   show: { type: Boolean, default: false },
   usuario: { type: Object, default: null },
   roles: { type: Array, default: () => [] },
-  permisos: { type: Array, default: () => [] }
+  permisos: { type: Array, default: () => [] },
+  saving: { type: Boolean, default: false },
+  errorMessage: { type: String, default: '' }
 })
 
 const emit = defineEmits(['update:show', 'guardar'])
@@ -247,12 +254,16 @@ function hideCargosDropdown() {
 
 const localUser = ref(null)
 const selectedRolesCodes = ref([])
+const localError = ref('')
 const jsonData = ref({ cargo: null, genero: null, fechaNacimiento: null })
 const pertenencias = ref([])
 const proyectos = ref([])
 const equipos = ref([])
 
-function cerrar() { emit('update:show', false) }
+function cerrar() {
+  localError.value = ''
+  emit('update:show', false)
+}
 
 async function cargarData() {
   const [{ data: prjs }, { data: eqs }, cargosRes] = await Promise.all([
@@ -309,14 +320,34 @@ watch(() => props.usuario, (val) => {
 }, { immediate: true })
 
 function guardar() {
-  const uid = Number(localUser.value.id_user)
-  
-  // Convertir los códigos seleccionados en la matriz RBAC GSP a IDs de roles reales
-  const selectedCodes = selectedRolesCodes.value.map(c => String(c).trim().toUpperCase())
-  const finalRoleIds = selectedCodes.map(code => {
-    const r = props.roles.find(x => getRoleCode(x) === code)
-    return r ? Number(r.id_rol) : null
-  }).filter(Boolean)
+  localError.value = ''
+
+  // Convertir los códigos seleccionados en la matriz RBAC GSP a IDs de roles reales sin descarte silencioso
+  const selectedCodes = (selectedRolesCodes.value || [])
+    .map(c => String(c || '').trim().toUpperCase())
+    .filter(Boolean)
+
+  const missingCodes = []
+  const resolvedIds = []
+
+  for (const code of selectedCodes) {
+    const r = (props.roles || []).find(x => getRoleCode(x) === code)
+    if (!r || !Number.isInteger(Number(r.id_rol)) || Number(r.id_rol) <= 0) {
+      missingCodes.push(code)
+    } else {
+      resolvedIds.push(Number(r.id_rol))
+    }
+  }
+
+  if (missingCodes.length > 0) {
+    const listado = Array.from(new Set(missingCodes)).join(', ')
+    const msg = `No se puede guardar: el/los rol(es) [${listado}] no se encuentran registrados en el catálogo tsec_roles. Recarga el mantenedor o contacta a soporte para sincronizar el catálogo RBAC.`
+    localError.value = msg
+    alert(msg)
+    return
+  }
+
+  const finalRoleIds = Array.from(new Set(resolvedIds))
 
   const cleanPertenencias = (pertenencias.value || [])
     .filter(p => p.id_proyecto && p.id_equipo_proyecto)
@@ -331,11 +362,11 @@ function guardar() {
     json_data: { ...jsonData.value },
     teams: cleanPertenencias
   })
-  cerrar()
 }
 
 watch(() => props.show, (val) => {
   if (val) {
+    localError.value = ''
     cargarData()
   }
 })

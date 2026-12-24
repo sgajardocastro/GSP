@@ -2,6 +2,14 @@
 
 Este archivo contiene el historial detallado de versiones y mejoras liberadas en los ambientes del Ecosistema GSP (Web, PWA y Backend).
 
+## [Portal Web GSP y Backend API] - Versión 2.0.65 (DEV & PROD) - Blindaje Defensivo RBAC Anti-Descarte Silencioso y Seed Idempotente 15 Roles Canónicos (`REQ-1274` / `SUP-20261224-01` / `SPEC-106 §4`)
+- **Ambiente:** `dev` y `prod` (`sch_leangsp` / `sch_leangsp_prod`, `lg-gsp-dev` / `lg-gsp-prod`, PM2 ID 10 / PM2 ID 13)
+- **Fecha:** 2026-12-24
+- **Requerimiento Backlog:** `REQ-1274` — Mejora defensiva derivada de `SUP-20261224-01` (Eduardo Aguirre `id_user = 66` / `GSP_BODEGA`):
+  1. **Spec Maestra (`106_rbac_transversal_roles_operativos_spec.md` §2, §4):** Catálogo actualizado a 15 roles canónicos reales y contrato E2E de 5 eslabones.
+  2. **Frontend (`MantenedorRoles.vue`, `RbacMatrixDialog.vue`, `EditUsuarioDialog.vue`):** Reemplazo de `.filter(Boolean)` silencioso por validación explícita con alerta y aborto de guardado ante códigos inexistentes en `tsec_roles`, más retención del modal ante error.
+  3. **Backend (`ensureCanonicalRoles.js`, `20261224_seed_15_roles_canonicos_spec106.sql`, `index.js`, `usuarioModel.js`, `usuarioController.js`):** Seed idempotente de los 15 roles canónicos al arranque (case-insensitive sobre `'Admin'`, `id_empresa = 1`, sin esquema hardcodeado) y rechazo `HTTP 422` (`INVALID_ROLE_ID`) ante IDs de rol inexistentes en `updUsuarioRoles`.
+
 ## [Portal Web GSP y Backend API] - Versión 2.0.64 (DEV) - Fase 1 Integridad Reports/Correlativos + Fase 2 Multi-Viajes, Madrugada y Traslados Desacoplados RRHH (`REQ-1273` / `SUP-20261223-02` / `SPEC-088 §6.17–§6.18`, `SPEC-105 §14`)
 - **Ambiente:** `dev` (SOLO DEV — rama `dev`, `sch_leangsp`, `lg-gsp-dev`, PM2 ID 10; PROD NO intervenido)
 - **Fecha:** 2026-12-23

@@ -295,7 +295,27 @@ async function onGuardarRbac(payload) {
   if (!user) return
 
   const selectedCodes = (payload.rolesCodes || []).map(c => String(c || '').trim().toUpperCase()).filter(Boolean)
-  const selectedRbacIds = selectedCodes.map(code => roleIdByCode.value.get(code)).filter(Boolean)
+  const missingCodes = []
+  const selectedRbacIds = []
+
+  for (const code of selectedCodes) {
+    const idRol = roleIdByCode.value.get(code)
+    if (!idRol) {
+      missingCodes.push(code)
+    } else {
+      selectedRbacIds.push(idRol)
+    }
+  }
+
+  if (missingCodes.length > 0) {
+    const listado = Array.from(new Set(missingCodes)).join(', ')
+    alert(
+      `No se puede guardar: el/los rol(es) [${listado}] no se encuentran registrados en el catálogo tsec_roles. ` +
+      `Recarga el mantenedor o contacta a soporte para sincronizar el catálogo RBAC.`
+    )
+    return
+  }
+
   const finalRoleIds = Array.from(new Set(selectedRbacIds))
 
   try {
@@ -304,6 +324,7 @@ async function onGuardarRbac(payload) {
     dialog.open = false
   } catch (err) {
     console.error('Error onGuardarRbac', err)
+    alert(err?.response?.data?.message || err?.response?.data?.error || err?.message || 'Error al actualizar roles del usuario')
   }
 }
 

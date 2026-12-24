@@ -212,7 +212,39 @@ const acreditacionModel = {
   // Actualizar datos básicos de trabajador
   async updatePersonalDetail(id_user, data) {
     const { name_frst, name_sec, apellido_pat, apellido_mat, rut, email, movil, cargo, activo } = data;
-    
+    const rutClean = String(rut || '').replace(/[^0-9kK]/g, '').toUpperCase();
+    const rutNorm = rutClean.length >= 2 ? `${rutClean.slice(0, -1)}-${rutClean.slice(-1)}`.slice(0, 10) : rutClean.slice(0, 10);
+    const rutComp = String(rut || '').replace(/[.\-\s]+/g, '').trim().toUpperCase();
+    const emailNorm = String(email || '').trim().toLowerCase() || null;
+    const esActivo = activo !== false;
+
+    if (esActivo) {
+      if (emailNorm) {
+        const qE = await db.query(
+          `SELECT id_user, name_frst, apellido_pat FROM tsec_users WHERE COALESCE(activo, true) = true AND LOWER(TRIM(COALESCE(email, ''))) = $1 AND id_user <> $2 LIMIT 1`,
+          [emailNorm, id_user]
+        );
+        if (qE.rows.length > 0) {
+          const c = qE.rows[0];
+          const err = new Error(`El correo ${emailNorm} ya está asignado al usuario activo #${c.id_user} (${`${c.name_frst || ''} ${c.apellido_pat || ''}`.trim()}).`);
+          err.statusCode = 409;
+          throw err;
+        }
+      }
+      if (rutComp) {
+        const qR = await db.query(
+          `SELECT id_user, name_frst, apellido_pat FROM tsec_users WHERE COALESCE(activo, true) = true AND UPPER(REGEXP_REPLACE(TRIM(COALESCE(rut, '')), '[.\\-\\s]+', '', 'g')) = $1 AND id_user <> $2 LIMIT 1`,
+          [rutComp, id_user]
+        );
+        if (qR.rows.length > 0) {
+          const c = qR.rows[0];
+          const err = new Error(`El RUT ${rutNorm || rut} ya está registrado en el usuario activo #${c.id_user} (${`${c.name_frst || ''} ${c.apellido_pat || ''}`.trim()}).`);
+          err.statusCode = 409;
+          throw err;
+        }
+      }
+    }
+
     const check = await db.query('SELECT json_data FROM tsec_users WHERE id_user = $1', [id_user]);
     const currentJson = check.rows[0]?.json_data || {};
     currentJson.cargo = cargo || currentJson.cargo || 'Operador';
@@ -225,6 +257,7 @@ const acreditacionModel = {
           apellido_mat = $5,
           rut = $6,
           email = $7,
+          codi_user = COALESCE($7, codi_user),
           movil = $8,
           activo = $9,
           json_data = $10,
@@ -232,7 +265,7 @@ const acreditacionModel = {
       WHERE id_user = $1
       RETURNING *
     `;
-    const res = await db.query(sql, [id_user, name_frst || '', name_sec || '', apellido_pat || '', apellido_mat || '', rut || '', email || '', movil || '', activo !== false, JSON.stringify(currentJson)]);
+    const res = await db.query(sql, [id_user, name_frst || '', name_sec || '', apellido_pat || '', apellido_mat || '', rutNorm || '', emailNorm, movil || '', esActivo, JSON.stringify(currentJson)]);
     return res.rows[0];
   },
 
@@ -472,13 +505,29 @@ const acreditacionModel = {
     const existing = await db.query(
       `SELECT id_user, name_frst, apellido_pat, rut, email, movil, json_data 
        FROM tsec_users 
-       WHERE UPPER(REGEXP_REPLACE(rut, '[^0-9kK]', '', 'g')) = $1`,
+       WHERE COALESCE(activo, true) = true
+         AND UPPER(REGEXP_REPLACE(COALESCE(rut, ''), '[^0-9kK]', '', 'g')) = $1
+       ORDER BY COALESCE(flag_proc_enrol, false) ASC, id_user ASC
+       LIMIT 1`,
       [cleanRut]
     );
 
     const proveedorFinal = (empresa_proveedora || '').trim() || 'Subcontratista Externo';
     const movilFinal = (movil || '').trim() || null;
     const emailFinal = (email || '').trim().toLowerCase() || `rigger.ext.${Date.now()}@arriendosanpablo.cl`;
+
+    if (existing.rows.length === 0 && emailFinal) {
+      const qEmailExt = await db.query(
+        `SELECT id_user, name_frst, apellido_pat FROM tsec_users WHERE COALESCE(activo, true) = true AND LOWER(TRIM(COALESCE(email, ''))) = $1 LIMIT 1`,
+        [emailFinal]
+      );
+      if (qEmailExt.rows.length > 0) {
+        const c = qEmailExt.rows[0];
+        const err = new Error(`El correo ${emailFinal} ya está asignado al usuario activo #${c.id_user} (${`${c.name_frst || ''} ${c.apellido_pat || ''}`.trim()}).`);
+        err.statusCode = 409;
+        throw err;
+      }
+    }
 
     if (existing.rows.length > 0) {
       const row = existing.rows[0];

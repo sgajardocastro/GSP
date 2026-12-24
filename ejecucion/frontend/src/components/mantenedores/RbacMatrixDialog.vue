@@ -84,6 +84,5 @@ function guardar() {
     id_user: props.usuario.id_user, 
     rolesCodes: [...selectedCodesList.value] 
   })
-  cerrar()
 }
 </script>

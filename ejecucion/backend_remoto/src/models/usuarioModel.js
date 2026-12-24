@@ -5,6 +5,28 @@ const notificacionService = require("../services/notificacionService");
 const messageModel = new MessageModel();
 const { crearConsentimientoEnrolamiento } = require("../services/enrolamientoService");
 
+function normalizarRutCanonic(rut) {
+  const clean = String(rut || '').replace(/[^0-9kK]/g, '').toUpperCase();
+  if (!clean) return '';
+  if (clean.length >= 2) {
+    return `${clean.slice(0, -1)}-${clean.slice(-1)}`.slice(0, 10);
+  }
+  return clean.slice(0, 10);
+}
+
+function normalizarRutComparacion(rut) {
+  return String(rut || '').replace(/[.\-\s]+/g, '').trim().toUpperCase();
+}
+
+function crearErrorConflicto(field, message, conflictId = null) {
+  const err = new Error(message);
+  err.statusCode = 409;
+  err.code = field === 'rut' ? 'CONFLICT_RUT' : (field === 'codi_user' ? 'CONFLICT_CODI_USER' : 'CONFLICT_EMAIL');
+  err.field = field;
+  err.conflict_id_user = conflictId;
+  return err;
+}
+
 class Usuario {
   constructor() {
     this.pool = pool;
@@ -35,8 +57,17 @@ class Usuario {
 
   async getUserByRut(rut) {
     try {
-      const sql = "SELECT * FROM tsec_users WHERE UPPER(rut) = $1";
-      const respuesta = await this.pool.query(sql, [rut.toUpperCase()]);
+      const rutComp = normalizarRutComparacion(rut);
+      if (!rutComp) return null;
+      const sql = `
+        SELECT *
+        FROM tsec_users
+        WHERE COALESCE(activo, true) = true
+          AND UPPER(REGEXP_REPLACE(TRIM(COALESCE(rut, '')), '[.\\-\\s]+', '', 'g')) = $1
+        ORDER BY COALESCE(flag_proc_enrol, false) ASC, id_user ASC
+        LIMIT 1
+      `;
+      const respuesta = await this.pool.query(sql, [rutComp]);
       return respuesta.rows[0] || null;
     } catch (err) {
       console.error("Error en getUserByRut:", err);
@@ -64,28 +95,97 @@ class Usuario {
     return id;
   }
 
+  async validarUnicidadActiva({ id_user = null, email = null, codi_user = null, rut = null }) {
+    const excludeId = id_user ? Number(id_user) : null;
+    const emailNorm = email !== null && email !== undefined ? String(email).trim().toLowerCase() : '';
+    const codiNorm = codi_user !== null && codi_user !== undefined ? String(codi_user).trim().toLowerCase() : '';
+    const rutComp = rut !== null && rut !== undefined ? normalizarRutComparacion(rut) : '';
+
+    if (emailNorm) {
+      const qEmail = await this.pool.query(
+        `SELECT id_user, name_frst, apellido_pat, email
+         FROM tsec_users
+         WHERE COALESCE(activo, true) = true
+           AND LOWER(TRIM(COALESCE(email, ''))) = $1
+           AND ($2::int IS NULL OR id_user <> $2)
+         LIMIT 1`,
+        [emailNorm, excludeId]
+      );
+      if (qEmail.rows.length > 0) {
+        const c = qEmail.rows[0];
+        const nom = `${c.name_frst || ''} ${c.apellido_pat || ''}`.trim() || `Usuario #${c.id_user}`;
+        throw crearErrorConflicto('email', `El correo ${emailNorm} ya está asignado al usuario activo #${c.id_user} (${nom}).`, c.id_user);
+      }
+    }
+
+    if (codiNorm) {
+      const qCodi = await this.pool.query(
+        `SELECT id_user, name_frst, apellido_pat, codi_user
+         FROM tsec_users
+         WHERE COALESCE(activo, true) = true
+           AND LOWER(TRIM(COALESCE(codi_user, ''))) = $1
+           AND ($2::int IS NULL OR id_user <> $2)
+         LIMIT 1`,
+        [codiNorm, excludeId]
+      );
+      if (qCodi.rows.length > 0) {
+        const c = qCodi.rows[0];
+        const nom = `${c.name_frst || ''} ${c.apellido_pat || ''}`.trim() || `Usuario #${c.id_user}`;
+        throw crearErrorConflicto('codi_user', `El identificador de acceso ${codiNorm} ya está asignado al usuario activo #${c.id_user} (${nom}).`, c.id_user);
+      }
+    }
+
+    if (rutComp) {
+      const qRut = await this.pool.query(
+        `SELECT id_user, name_frst, apellido_pat, rut
+         FROM tsec_users
+         WHERE COALESCE(activo, true) = true
+           AND UPPER(REGEXP_REPLACE(TRIM(COALESCE(rut, '')), '[.\\-\\s]+', '', 'g')) = $1
+           AND ($2::int IS NULL OR id_user <> $2)
+         LIMIT 1`,
+        [rutComp, excludeId]
+      );
+      if (qRut.rows.length > 0) {
+        const c = qRut.rows[0];
+        const nom = `${c.name_frst || ''} ${c.apellido_pat || ''}`.trim() || `Usuario #${c.id_user}`;
+        throw crearErrorConflicto('rut', `El RUT ${rut} ya está registrado en el usuario activo #${c.id_user} (${nom}).`, c.id_user);
+      }
+    }
+  }
+
   async iniciarEnrolamiento(rut, nombre, correo, roles, id_empresa) {
     try {
       console.log(`[Enrolamiento] Iniciando para RUT: ${rut}, Email: ${correo}`);
-      const rutNorm = String(rut).replace(/\./g, '').trim().toUpperCase();
+      const rutNorm = normalizarRutCanonic(rut);
+      const rutComp = normalizarRutComparacion(rut);
       const correoNorm = String(correo || '').trim().toLowerCase();
       const partesNombre = String(nombre || '').trim().split(/\s+/);
       const nameFrst = partesNombre[0] || '';
       const apellidoPat = partesNombre.slice(1).join(' ') || '';
 
-      // 1) Upsert manual del usuario en tsec_users
+      // 1) Upsert manual del usuario activo en tsec_users (comparando RUT sin puntos ni guion)
       let id_user;
-      const checkRes = await this.pool.query("SELECT id_user, email FROM tsec_users WHERE UPPER(REPLACE(rut, '.', '')) = $1", [rutNorm]);
+      const checkRes = await this.pool.query(
+        `SELECT id_user, email, activo
+         FROM tsec_users
+         WHERE COALESCE(activo, true) = true
+           AND UPPER(REGEXP_REPLACE(TRIM(COALESCE(rut, '')), '[.\\-\\s]+', '', 'g')) = $1
+         ORDER BY COALESCE(flag_proc_enrol, false) ASC, id_user ASC
+         LIMIT 1`,
+        [rutComp]
+      );
       
       if (checkRes.rows.length > 0) {
         id_user = checkRes.rows[0].id_user;
         const existingEmail = checkRes.rows[0].email;
         if (existingEmail && existingEmail.trim().toLowerCase() !== correoNorm) {
-          throw new Error(`El RUT ${rutNorm} ya se encuentra registrado en el sistema con el correo ${existingEmail}. No es posible sobrescribir una cuenta existente.`);
+          throw crearErrorConflicto('rut', `El RUT ${rutNorm} ya se encuentra registrado en el usuario activo #${id_user} con el correo ${existingEmail}. No es posible sobrescribir una cuenta existente.`, id_user);
         }
+        await this.validarUnicidadActiva({ id_user, email: correoNorm, codi_user: correoNorm, rut: rutNorm });
         await this.pool.query(
           `UPDATE tsec_users
            SET email = $1,
+               rut = $6,
                flag_proc_enrol = CASE WHEN NULLIF(TRIM(COALESCE(pass_hash_fes, '')), '') IS NULL THEN true ELSE COALESCE(flag_proc_enrol, false) END,
                codi_user = $1,
                id_empresa = $2,
@@ -94,9 +194,10 @@ class Usuario {
                activo = COALESCE(activo, true),
                fecha_actualizacion = NOW()
            WHERE id_user = $5`,
-          [correoNorm, id_empresa, nameFrst, apellidoPat, id_user]
+          [correoNorm, id_empresa, nameFrst, apellidoPat, id_user, rutNorm]
         );
       } else {
+        await this.validarUnicidadActiva({ email: correoNorm, codi_user: correoNorm, rut: rutNorm });
         const insRes = await this.pool.query(
           `INSERT INTO tsec_users (rut, email, flag_proc_enrol, codi_user, id_empresa, name_frst, apellido_pat, activo, fecha_creacion, fecha_actualizacion)
            VALUES ($1, $2, true, $2, $3, $4, $5, true, NOW(), NOW()) RETURNING id_user`,
@@ -384,6 +485,18 @@ class Usuario {
     json_data,
     id_empresa
   }) {
+    const emailNorm = email !== undefined && email !== null ? (String(email).trim().toLowerCase() || null) : undefined;
+    const rutNorm = rut !== undefined && rut !== null ? (normalizarRutCanonic(rut) || null) : undefined;
+
+    if (activo !== false) {
+      await this.validarUnicidadActiva({
+        id_user,
+        email: emailNorm,
+        codi_user: emailNorm,
+        rut: rutNorm
+      });
+    }
+
     const sql = `
       UPDATE tsec_users
       SET
@@ -406,8 +519,8 @@ class Usuario {
     try {
       const { rows } = await this.pool.query(sql, [
         id_user,
-        rut,
-        email,
+        rutNorm !== undefined ? rutNorm : null,
+        emailNorm !== undefined ? emailNorm : null,
         name_frst,
         name_sec,
         apellido_pat,
@@ -425,28 +538,64 @@ class Usuario {
       return rows[0].id_user;
     } catch (err) {
       console.error('Error en updUsuarioDatos:', err);
+      if (err && (err.statusCode === 409 || err.code === '23505')) {
+        if (err.code === '23505') {
+          throw crearErrorConflicto('email', 'El correo o RUT ingresado ya pertenece a otro usuario activo.');
+        }
+        throw err;
+      }
       throw new Error('Error al actualizar datos de usuario');
     }
   }
 
   async updUsuarioRoles(id_user, rolesIds) {
+    const rawList = Array.isArray(rolesIds) ? rolesIds : [];
+    const normalizedIds = [];
+    for (const raw of rawList) {
+      const n = Number(raw);
+      if (!Number.isInteger(n) || n <= 0) {
+        const err = new Error(`ID de rol inválido recibido: "${raw}". Debe corresponder a un registro válido en tsec_roles.`);
+        err.statusCode = 422;
+        err.code = 'INVALID_ROLE_ID';
+        throw err;
+      }
+      normalizedIds.push(n);
+    }
+    const uniqueIds = Array.from(new Set(normalizedIds));
+
     const client = await this.pool.connect();
     try {
       await client.query('BEGIN');
-      await client.query('DELETE FROM tsec_user_roles WHERE id_user = $1', [id_user]);
-      if (Array.isArray(rolesIds) && rolesIds.length > 0) {
-        for (const id_rol of rolesIds) {
-          await client.query(
-            'INSERT INTO tsec_user_roles (id_user, id_rol) VALUES ($1, $2)',
-            [id_user, id_rol]
-          );
+
+      if (uniqueIds.length > 0) {
+        const existingRes = await client.query(
+          'SELECT id_rol FROM tsec_roles WHERE id_rol = ANY($1::int[])',
+          [uniqueIds]
+        );
+        const existingSet = new Set(existingRes.rows.map(r => Number(r.id_rol)));
+        const missingIds = uniqueIds.filter(id => !existingSet.has(id));
+        if (missingIds.length > 0) {
+          const err = new Error(`El/los rol(es) con ID [${missingIds.join(', ')}] no existen en el catálogo tsec_roles.`);
+          err.statusCode = 422;
+          err.code = 'INVALID_ROLE_ID';
+          throw err;
         }
       }
+
+      await client.query('DELETE FROM tsec_user_roles WHERE id_user = $1', [id_user]);
+      for (const id_rol of uniqueIds) {
+        await client.query(
+          'INSERT INTO tsec_user_roles (id_user, id_rol) VALUES ($1, $2)',
+          [id_user, id_rol]
+        );
+      }
+
       await client.query('COMMIT');
-      return { id_user, roles: rolesIds };
+      return { id_user, roles: uniqueIds };
     } catch (err) {
       await client.query('ROLLBACK');
       console.error('Error en updUsuarioRoles:', err);
+      if (err && err.statusCode) throw err;
       throw new Error('Error al actualizar roles del usuario');
     } finally {
       client.release();
@@ -509,9 +658,17 @@ class Usuario {
 
   async getMailRut(rut) {
     try {
-      const rutNorm = String(rut).trim().toUpperCase();
-      const sql = 'SELECT email FROM tsec_users WHERE UPPER(rut) = $1 LIMIT 1';
-      const respuesta = await this.pool.query(sql, [rutNorm]);
+      const rutComp = normalizarRutComparacion(rut);
+      if (!rutComp) return null;
+      const sql = `
+        SELECT email
+        FROM tsec_users
+        WHERE COALESCE(activo, true) = true
+          AND UPPER(REGEXP_REPLACE(TRIM(COALESCE(rut, '')), '[.\\-\\s]+', '', 'g')) = $1
+        ORDER BY COALESCE(flag_proc_enrol, false) ASC, id_user ASC
+        LIMIT 1
+      `;
+      const respuesta = await this.pool.query(sql, [rutComp]);
       return respuesta.rows[0] || null;
     } catch (err) {
       console.error("Error en getMailRut:", err);

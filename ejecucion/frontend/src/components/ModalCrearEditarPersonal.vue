@@ -542,7 +542,7 @@ const saveFicha = async () => {
     emit('saved')
   } catch (err) {
     console.error("Error al guardar datos de la ficha:", err)
-    alert("Error al guardar datos de la ficha.")
+    alert(err?.response?.data?.message || err?.response?.data?.error || "Error al guardar datos de la ficha.")
   }
 }
 
