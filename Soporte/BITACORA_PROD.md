@@ -85,25 +85,26 @@
 | `SUP-20261223-01` | 23/12 | `GSP-2611-00061` (`EDP-118-01` / `DTE #14786`) — OLEOTOP | Perfiles de Contabilidad veían `$1.947.500` pendiente en Diciembre vs `100% Facturado` con `$-1.947.500` sin rótulo en rango amplio | `Falla Software` | `Modificación Software` | `Nuevo` | 11:45 | 12:09 | 15m | 24m | Spec `105` Sec. 13; hidratación cruzada `EDP ↔ DTE` con flags `edp_en_periodo`/`dte_en_periodo` en `estadoPagoController.js` + rótulo `Desv. vs Cotiz.` y columna Excel en `PerspectivaContabilidad.vue` (DEV/PROD `v2.0.63`, escenarios A–D OK) | ✅ Resuelto | [Spec 105 §13](file:///d:/SGajardo/Google%20Drive/Antigravity/Grúas%20San%20Pablo/Propuesta%20Gestión%20Operación%20Grúas/.agents/specs/105_reportes_contabilidad_horas_combustible_y_bodega_spec.md#L425-L697) |
 | `SUP-20261223-02` | 23/12 | `GSP-2612-00186` (`338`, `REP #941`) + 4 OTs (`298`, `281`, `265`, `33`) | Desfase `D1..DN` vs fechas y redirección `23/12 ➔ 22/12` al guardar en Matriz PMO | `Falla Software` | `Datafix` | `Nuevo` | 13:33 | 13:58 | 18m | 25m | Datafix `#941 ➔ 2026-12-23` (`0.00h`, `bak_sup20261223_rep941`) + reenumeración cronológica de `38` reports sin EDP en `00166`, `BMQ-00010`, `BMQ-00008` y `00004` (`TRPS.20-8`, `bak_sup20261223_renum_grupo_ab`) + `12` filas borrador ITS sincronizadas + derivados fix código y `Dev-32` a `DEV - MAESTRA` | ✅ Resuelto | — |
 | `SUP-20261224-01` | 24/12 | RBAC — Eduardo Aguirre (`id_user=66`, `adquisiciones@arriendosanpablo.cl`) | No quedaba guardado el rol `GSP_BODEGA` al asignarlo desde Mantenedor de Roles ni de Usuarios | `Falla Software` | `Datafix` | `Nuevo` | 16:19 | 16:28 | 6m | 9m | `GSP_BODEGA` y `GSP_PREV` estaban en `RbacMatrixTable.vue` pero faltaban en `tsec_roles` (`.filter(Boolean)` los descartaba en silencio); insertados `id_rol=48` (`GSP_BODEGA`) y `49` (`GSP_PREV`) en PROD y DEV (`15/15` roles, `bak_sup20261224_tsec_roles`), asignado `48` a `id_user=66` y derivada validación defensiva a `DEV - MAESTRA` | ✅ Resuelto | — |
+| `SUP-20261228-01` | 28/12 | `LDS-2612-00014` (`REP #713`, D1) — Yiara | Error `INMUTABILIDAD_COSTOS_ITS` al certificar liquidación interna RRHH/viáticos con PIN FES | `Falla Software` | `Modificación Software` | `REQ-1268` | 17:19 | 17:50 | 12m | 31m | `reportDiarioController.js` en PROD fue pisado el 28/12 10:54 con copia antigua (`e6295d40`, 395 KB) que aún tenía `INMUTABILIDAD_COSTOS_ITS` (revertía `d96785b`/`REQ-1268`); respaldado (`.bak_20261228_sup`), desplegado archivo vigente de `HEAD`/DEV (`1930e42c`, 407 KB), `pm2 restart 13` (`HTTP 200`, `0` coincidencias) | ✅ Resuelto | — |
 
 ---
 
-## 📈 Resumen Ejecutivo de Gestión (Corte al 24-Dic-2026)
+## 📈 Resumen Ejecutivo de Gestión (Corte al 28-Dic-2026)
 
 > *Nota: Los 7 casos heredados de la bitácora previa sin timestamp exacto (`30/11`, `01/12` iniciales, `09/12` `00132` y `15/12` `311`) se contabilizan en cantidad y clasificación, pero no suman minutos en el acumulado de tiempos.*
 
-### 1. Distribución por Origen y Tipo de Resolución (Total: 60 casos)
+### 1. Distribución por Origen y Tipo de Resolución (Total: 61 casos)
 | Dimensión | Categoría | Cantidad | % |
 | :--- | :--- | :---: | :---: |
-| **Origen** | `Falla Software` | 48 | 80.0% |
-| **Origen** | `Datos / Operación` | 5 | 8.3% |
-| **Origen** | `Error Usuario` | 5 | 8.3% |
+| **Origen** | `Falla Software` | 49 | 80.3% |
+| **Origen** | `Datos / Operación` | 5 | 8.2% |
+| **Origen** | `Error Usuario` | 5 | 8.2% |
 | **Origen** | `Requerimiento` | 2 | 3.3% |
-| **Resolución** | `Modificación Software` | 20 | 33.3% |
-| **Resolución** | `Datafix` | 19 | 31.7% |
-| **Resolución** | `Mixta (Código + Datafix)` | 19 | 31.7% |
+| **Resolución** | `Modificación Software` | 21 | 34.4% |
+| **Resolución** | `Datafix` | 19 | 31.1% |
+| **Resolución** | `Mixta (Código + Datafix)` | 19 | 31.1% |
 | **Resolución** | `Soporte / Guía` | 2 | 3.3% |
 
-### 2. Acumulado de Tiempos Medidos (53 casos con timestamp)
-* **Tiempo Efectivo Total:** **1,153 min** (**19.2 hrs**)
-* **Tiempo Total Transcurrido (Lead Time):** **2,622 min** (**43.7 hrs**)
+### 2. Acumulado de Tiempos Medidos (54 casos con timestamp)
+* **Tiempo Efectivo Total:** **1,165 min** (**19.4 hrs**)
+* **Tiempo Total Transcurrido (Lead Time):** **2,653 min** (**44.2 hrs**)
