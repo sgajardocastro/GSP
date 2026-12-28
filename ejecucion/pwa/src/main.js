@@ -20,7 +20,16 @@ import router from './router'
 import { VOtpInput } from 'vuetify/components'
 import { instalarInterceptorGlobalCamaraInApp } from './utils/inAppCamera'
 
-instalarInterceptorGlobalCamaraInApp()
+const isPwaV2Runtime =
+  process.env.VUE_APP_PWA_V2 === 'true' ||
+  (typeof window !== 'undefined' && (
+    window.location.pathname.startsWith('/pwa-gsp-dev-v2') ||
+    window.location.pathname.startsWith('/pwa-gsp-prod-v2')
+  ))
+
+if (!isPwaV2Runtime) {
+  instalarInterceptorGlobalCamaraInApp()
+}
 
 // 1) Crear app
 const app = createApp(App)
@@ -48,19 +57,10 @@ app.use(vuetify)
 // 6) Montar app
 app.mount('#app')
 
-// Manejar actualización del service worker
+// Activar nuevo Service Worker de forma silenciosa sin bloquear al operador con confirm() en inglés
 document.addEventListener('swUpdated', (event) => {
   const registration = event.detail
-
-  if (confirm('New content is available, would you like to refresh the page?')) {
-    if (registration.waiting) {
-      registration.waiting.postMessage({ type: 'SKIP_WAITING' })
-
-      registration.waiting.addEventListener('statechange', (e) => {
-        if (e.target.state === 'activated') {
-          window.location.reload()
-        }
-      })
-    }
+  if (registration && registration.waiting) {
+    registration.waiting.postMessage({ type: 'SKIP_WAITING' })
   }
 })

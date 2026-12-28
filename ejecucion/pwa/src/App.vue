@@ -1,5 +1,15 @@
 <template>
-  <v-app>
+  <v-app v-if="isPwaV2">
+    <CrashRescueV2 v-if="syncV2.fatalError" @recover="recoverFromFatalV2" />
+    <template v-else>
+      <AppHeaderV2 v-if="estaLogueado && !route.meta?.hideChromeV2" />
+      <v-main class="bg-[#F4F6FA]">
+        <router-view />
+      </v-main>
+      <BottomNavV2 v-if="estaLogueado && showBottomNavV2" />
+    </template>
+  </v-app>
+  <v-app v-else>
     <v-app-bar app :elevation="1">
       <v-toolbar-title class="app-title font-weight-black pl-4">
         SAN PABLO
@@ -162,10 +172,14 @@
 </template>
 
 <script setup>
-import { ref, provide, watchEffect, reactive, computed, onMounted, watch } from 'vue'
+import { ref, provide, watchEffect, reactive, computed, onMounted, onErrorCaptured, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useTheme } from 'vuetify'
 import packageJson from '../package.json'
+import AppHeaderV2 from '@/components/v2/AppHeaderV2.vue'
+import BottomNavV2 from '@/components/v2/BottomNavV2.vue'
+import CrashRescueV2 from '@/components/v2/CrashRescueV2.vue'
+import { useSyncV2Store } from '@/store/syncV2'
 
 const version = ref(packageJson.version || '1.1.9')
 import apiAxios from '@/services/api'
@@ -184,6 +198,30 @@ const router = useRouter()
 const vuetifyTheme = useTheme()
 const profileStore = useProfileStore()
 const userDetailStore = useUserDetailStore()
+const syncV2 = useSyncV2Store()
+
+const isPwaV2 = computed(() => {
+  if (process.env.VUE_APP_PWA_V2 === 'true') return true
+  if (typeof window !== 'undefined' && window.location.pathname.startsWith('/pwa-gsp-dev-v2')) return true
+  return false
+})
+
+const showBottomNavV2 = computed(() => {
+  if (route.meta?.hideChromeV2 || route.meta?.hideBottomNavV2) return false
+  return route.path.startsWith('/v2/')
+})
+
+function recoverFromFatalV2 () {
+  syncV2.clearFatalError()
+  router.push('/v2/servicios')
+}
+
+onErrorCaptured((err) => {
+  if (isPwaV2.value) {
+    syncV2.reportFatalError(err)
+    return false
+  }
+})
 // TRANSAMAC_REMOVE_CONEXION_20260428: oculta menus y redirecciones CNX/vehiculos.
 // Volver a false para restaurar la navegacion CNX.
 const DISABLE_CNX_SURFACES = true
@@ -260,9 +298,15 @@ const toggleTheme = () => {
 }
 
 onMounted(async () => {
-  const saved = localStorage.getItem('theme') || 'dark'
-  currentTheme.value = saved
-  applyTheme(saved)
+  if (isPwaV2.value) {
+    currentTheme.value = 'light'
+    applyTheme('light')
+    await syncV2.initSyncV2()
+  } else {
+    const saved = localStorage.getItem('theme') || 'dark'
+    currentTheme.value = saved
+    applyTheme(saved)
+  }
   await Promise.all([obtenerUsuariosRoles(), obtenerRoles()])
 })
 
@@ -444,7 +488,42 @@ const userRolesList = computed(() => {
   return Array.from(unique.values())
 })
 
+watch(
+  [userRolesList, () => roles.value.length, () => rolesNombres.value.length, () => userDetailStore.userDetail?.id_user],
+  ([lista, totalAsignaciones, totalCatalogoRoles, idUser]) => {
+    if (!idUser || totalAsignaciones === 0 || totalCatalogoRoles === 0) return
+    try {
+      const cleanIds = lista.map((r) => Number(r.id_rol)).filter((n) => Number.isFinite(n) && n > 0)
+      const cleanNames = lista.map((r) => String(r.name_rol || '').trim()).filter(Boolean)
+      localStorage.setItem('rolesIds', JSON.stringify(cleanIds))
+      localStorage.setItem('rolesNames', JSON.stringify(cleanNames))
+
+      const rawPerfil = localStorage.getItem('perfil')
+      if (rawPerfil) {
+        const pf = JSON.parse(rawPerfil)
+        if (pf && pf.ID_ROL && !cleanIds.includes(Number(pf.ID_ROL))) {
+          delete pf.ID_ROL
+          delete pf.id_rol
+          delete pf.NOMBRE_ROL
+          delete pf.NOMBRE_PERFIL
+          delete pf.roles
+          delete pf.rolesIds
+          delete pf.rolesNames
+          localStorage.setItem('perfil', JSON.stringify(pf))
+        }
+      }
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new Event('gsp:roles-updated'))
+      }
+    } catch (e) {
+      console.warn('[App] Aviso sincronizando roles locales:', e)
+    }
+  },
+  { immediate: true }
+)
+
 const esAdminOComercial = computed(() => {
+  if (isPwaV2.value) return false
   return verificarEsAdminOComercial(userRolesList.value)
 })
 

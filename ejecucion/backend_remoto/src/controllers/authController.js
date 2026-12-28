@@ -135,7 +135,13 @@ exports.login = async (req, res) => {
   }
 
   try {
-    const sql = `SELECT * FROM tsec_users WHERE UPPER(rut) = UPPER($1) OR UPPER(email) = UPPER($1) OR UPPER(codi_user) = UPPER($1)`;
+    const sql = `
+      SELECT *
+      FROM tsec_users
+      WHERE (UPPER(rut) = UPPER($1) OR UPPER(email) = UPPER($1) OR UPPER(codi_user) = UPPER($1))
+        AND COALESCE(activo, true) = true
+      ORDER BY COALESCE(flag_proc_enrol, false) ASC, id_user ASC
+    `;
     const result = await db.query(sql, [identifier]);
 
     if (result.rows.length === 0) {
@@ -182,7 +188,11 @@ exports.login = async (req, res) => {
       roles: roles
     };
 
-    res.status(200).json({ token: encryptedToken, user: safeUser });
+    res.status(200).json({
+      token: encryptedToken,
+      expiresAt: Date.now() + (24 * 60 * 60 * 1000),
+      user: safeUser
+    });
   } catch (err) {
     console.error("[LOGIN] Error:", err.message);
     res.status(401).json({ message: err.message });
@@ -200,7 +210,13 @@ exports.loginPorEmail = async (req, res) => {
   }
 
   try {
-    const sql = `SELECT * FROM tsec_users WHERE LOWER(codi_user) = LOWER($1)`;
+    const sql = `
+      SELECT *
+      FROM tsec_users
+      WHERE LOWER(codi_user) = LOWER($1)
+        AND COALESCE(activo, true) = true
+      ORDER BY COALESCE(flag_proc_enrol, false) ASC, id_user ASC
+    `;
     const result = await db.query(sql, [email]);
 
     if (result.rows.length === 0) {
@@ -305,23 +321,37 @@ exports.getUserByEmail = async (req, res) => {
 };
 
 exports.loginGoogle = async (req, res) => {
-  const { token } = req.body;
+  const { token, access_token } = req.body;
 
   console.log("[LOGIN GOOGLE] Intento de login con Google");
 
-  if (!token) {
+  if (!token && !access_token) {
     console.warn("[LOGIN GOOGLE] Token de Google no entregado");
     return res.status(400).json({ message: "Token de Google requerido" });
   }
 
   try {
-    const googleResp = await axios.get("https://oauth2.googleapis.com/tokeninfo", {
-      params: { id_token: token },
-    });
+    let data;
+    if (token) {
+      const googleResp = await axios.get("https://oauth2.googleapis.com/tokeninfo", {
+        params: { id_token: token },
+      });
+      data = googleResp.data;
+    } else {
+      const googleResp = await axios.get("https://oauth2.googleapis.com/tokeninfo", {
+        params: { access_token },
+      });
+      data = googleResp.data;
+      if (!data.email) {
+        const userInfoResp = await axios.get("https://www.googleapis.com/oauth2/v3/userinfo", {
+          headers: { Authorization: `Bearer ${access_token}` },
+        });
+        data.email = userInfoResp.data?.email;
+      }
+    }
 
-    const data = googleResp.data;
     const email = data.email;
-    const audience = data.aud;
+    const audience = data.aud || data.azp;
 
     if (!email) {
       console.warn("[LOGIN GOOGLE] No se obtuvo email desde tokeninfo");
@@ -389,6 +419,7 @@ exports.loginGoogle = async (req, res) => {
 
     res.status(200).json({
       token: encryptedToken,
+      expiresAt: Date.now() + (24 * 60 * 60 * 1000),
       user: safeUser
     });
 
