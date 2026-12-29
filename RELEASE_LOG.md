@@ -2,6 +2,14 @@
 
 Este archivo contiene el historial detallado de versiones y mejoras liberadas en los ambientes del Ecosistema GSP (Web, PWA y Backend).
 
+## [Portal Web GSP & Backend API] - Versión 2.0.67 (Frontend) / 2.0.66 (Backend) (DEV & PROD) - Atributo "Horas Dobles" para Operador en Report Diario PMO y Planilla Excel RRHH (`REQ-1276` / `SPEC-088 §6.19`, `SPEC-105 §15.2`)
+- **Ambiente:** `dev` y `prod` (`lg-gsp-dev` / `lg-gsp-prod`, `sch_leangsp` / `sch_leangsp_prod`, PM2 ID 10 / PM2 ID 13; sin DDL de BD ni modificaciones al ITS, EDP ni PDFs comerciales)
+- **Fecha:** 2026-12-29
+- **Requerimiento Backlog:** `REQ-1276` — Registro de horas dobles adicionales (ej. domingo/festivo) exclusivamente para el Operador desde la tarjeta de Report Diario en PMO, trasladadas a la columna `O` (`Hrs Dobles / Ajuste`) de la Planilla Excel RRHH:
+  1. **Specs Maestras (`88_jornada_canonica_report_diario_spec.md` §6.19, `105_reportes_contabilidad_horas_combustible_y_bodega_spec.md` §15.2):** Contrato E2E de 5 eslabones con aislamiento estricto frente a Rigger, viáticos físicos e ITS.
+  2. **Backend (`reportDiarioController.js`, `estadoPagoController.js`):** Persistencia en `ajustes_analista.liquidacion_personal_dia` (`horas_dobles_operador`, `monto_dobles_total`), inclusión en `cambioLiquidacionRrhh` (edición post-cierre con PIN FES), exposición de `horas_dobles` en filas `HORA_MAQUINA` del Operador (`0` en `HORA_FLETE`, `RIGGER` y `VIAJE`) y suma en `total_operador` / `mapaTrabajadores`.
+  3. **Frontend (`ModalVisorReport.vue`, `PerspectivaContabilidad.vue`):** Nuevo input numérico `Hrs Dobles` (`step="0.5"`, `min="0"`) en Fila 1 (`OPERADOR`) de Sección 3 sin afectar `horasTotalesLiqOperador`; Columna `O` (`Hrs Dobles / Ajuste`) poblada en pestañas individuales del Excel RRHH, fórmula `L=(I+O)*E` y `SUM(O...)` en fila `Totales`.
+
 ## [Portal Web GSP] - Versión 2.0.66 (DEV & PROD) - Planilla Excel RRHH Estilizada con Fórmulas Vivas `SUMIFS` (`REQ-1275` / `SPEC-105 §15`) + Fix Relevo Máquina Pocuro (`80fff64`)
 - **Ambiente:** `dev` y `prod` (`lg-gsp-dev` / `lg-gsp-prod`; backend y DDL de BD NO intervenidos, preservando `SUP-20261228-01` y `REQ-1273` intactos)
 - **Fecha:** 2026-12-28

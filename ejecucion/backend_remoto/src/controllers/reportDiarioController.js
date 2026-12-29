@@ -432,6 +432,9 @@ function construirLiquidacionPersonalDiaReport({
 
   const horasFaenaPagar = prevLiq?.horas_faena_pagar !== undefined ? Number(prevLiq.horas_faena_pagar) : horasFaenaSugeridas;
   const horasFletePagar = prevLiq?.horas_flete_pagar !== undefined ? Number(prevLiq.horas_flete_pagar) : horasFleteSugeridas;
+  const horasDoblesOperador = prevLiq?.horas_dobles_operador !== undefined && prevLiq?.horas_dobles_operador !== null
+    ? Math.max(0, Number(prevLiq.horas_dobles_operador))
+    : 0;
   const horasTotalesPagar = prevLiq?.horas_totales_pagar !== undefined
     ? Number(prevLiq.horas_totales_pagar)
     : Number((horasFaenaPagar + horasFletePagar).toFixed(2));
@@ -485,10 +488,12 @@ function construirLiquidacionPersonalDiaReport({
     // Aplicados / Validados para Operador
     horas_faena_pagar: horasFaenaPagar,
     horas_flete_pagar: horasFletePagar,
+    horas_dobles_operador: horasDoblesOperador,
     horas_totales_pagar: horasTotalesPagar,
     precio_unitario: precioUnitario,
     monto_faena_total: Math.round(horasFaenaPagar * precioUnitario),
     monto_flete_total: Math.round(horasFletePagar * precioUnitario),
+    monto_dobles_total: Math.round(horasDoblesOperador * precioUnitario),
     monto_total_hora_operador: montoTotalHoraOperador,
     monto_viatico_operador: montoViaticoOperador,
     total_dia_operador: montoTotalHoraOperador + montoViaticoOperador,
@@ -4370,6 +4375,7 @@ const reportDiarioController = {
         !prevLiqActual ||
         (reqLiq.horas_faena_pagar !== undefined && Math.abs(Number(reqLiq.horas_faena_pagar) - Number(prevLiqActual.horas_faena_pagar || 0)) > 0.01) ||
         (reqLiq.horas_flete_pagar !== undefined && Math.abs(Number(reqLiq.horas_flete_pagar) - Number(prevLiqActual.horas_flete_pagar || 0)) > 0.01) ||
+        (reqLiq.horas_dobles_operador !== undefined && Math.abs(Number(reqLiq.horas_dobles_operador) - Number(prevLiqActual.horas_dobles_operador || 0)) > 0.01) ||
         (reqLiq.horas_totales_pagar !== undefined && Math.abs(Number(reqLiq.horas_totales_pagar) - Number(prevLiqActual.horas_totales_pagar || 0)) > 0.01) ||
         (reqLiq.precio_unitario !== undefined && Math.abs(Number(reqLiq.precio_unitario) - Number(prevLiqActual.precio_unitario || 0)) > 1) ||
         (reqLiq.monto_viatico_operador !== undefined && Math.abs(Number(reqLiq.monto_viatico_operador) - Number(prevLiqActual.monto_viatico_operador || 0)) > 1) ||
@@ -4584,11 +4590,15 @@ const reportDiarioController = {
         ? Number(reqLiq.horas_flete_pagar)
         : Number(liqBase.horas_flete_pagar || 0);
       const horasTotalesFinal = Number((horasFaenaFinal + horasFleteFinal).toFixed(2));
+      const horasDoblesFinal = reqLiq?.horas_dobles_operador !== undefined && reqLiq?.horas_dobles_operador !== null
+        ? Math.max(0, Number(reqLiq.horas_dobles_operador))
+        : Number(liqBase.horas_dobles_operador || 0);
       const precioUnitarioFinal = reqLiq?.precio_unitario !== undefined && reqLiq?.precio_unitario !== null
         ? Math.round(Number(reqLiq.precio_unitario))
         : Math.round(Number(liqBase.precio_unitario || 0));
       const tarifaModificada = Math.abs(precioUnitarioFinal - Number(liqBase.tarifa_sugerida || 0)) > 1;
       const montoTotalHoraOpFinal = Math.round(horasTotalesFinal * precioUnitarioFinal);
+      const montoDoblesOpFinal = Math.round(horasDoblesFinal * precioUnitarioFinal);
 
       const viaticoSugeridoBase = Math.round(Number(liqBase.viatico_sugerido || 0));
       const montoViaticoOpFinal = reqLiq?.monto_viatico_operador !== undefined && reqLiq?.monto_viatico_operador !== null
@@ -4620,11 +4630,13 @@ const reportDiarioController = {
         rigger_nombre: tieneRiggerFinal ? (`${nuevoRigNombre || ''} ${nuevoRigApellido || ''}`.trim() || 'Rigger') : null,
         horas_faena_pagar: horasFaenaFinal,
         horas_flete_pagar: horasFleteFinal,
+        horas_dobles_operador: horasDoblesFinal,
         horas_totales_pagar: horasTotalesFinal,
         precio_unitario: precioUnitarioFinal,
         tarifa_modificada: tarifaModificada,
         monto_faena_total: Math.round(horasFaenaFinal * precioUnitarioFinal),
         monto_flete_total: Math.round(horasFleteFinal * precioUnitarioFinal),
+        monto_dobles_total: montoDoblesOpFinal,
         monto_total_hora_operador: montoTotalHoraOpFinal,
         monto_viatico_sugerido_operador: viaticoSugeridoBase,
         monto_viatico_operador: montoViaticoOpFinal,

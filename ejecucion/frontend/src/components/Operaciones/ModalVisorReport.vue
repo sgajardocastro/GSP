@@ -841,7 +841,7 @@
                 </span>
               </div>
 
-              <div class="grid grid-cols-2 sm:grid-cols-6 gap-2 items-end">
+              <div class="grid grid-cols-2 sm:grid-cols-7 gap-2 items-end">
                 <!-- Hrs Faena a Pagar -->
                 <div>
                   <label class="text-[9.5px] text-slate-400 uppercase font-bold block mb-1">Hrs Faena Pagar</label>
@@ -876,11 +876,31 @@
                   </div>
                 </div>
 
+                <!-- Hrs Dobles (Solo Operador - RRHH) -->
+                <div>
+                  <label class="text-[9.5px] text-purple-300 uppercase font-bold block mb-1" title="Horas dobles adicionales (ej. domingo/festivo). Solo Operador, va a columna O de Planilla RRHH sin modificar ITS.">Hrs Dobles</label>
+                  <input
+                    v-if="puedeEditarRrhh"
+                    v-model.number="formLiquidacionDia.horas_dobles_operador"
+                    @input="formLiquidacionDia.horas_manual = true"
+                    type="number"
+                    step="0.5"
+                    min="0"
+                    class="w-full bg-slate-900 border border-purple-500/50 rounded-lg px-2 py-1 text-xs font-mono font-bold text-purple-200 focus:border-purple-400 focus:outline-none"
+                  />
+                  <div v-else class="text-sm font-mono font-bold text-purple-200 bg-black/40 px-2 py-1 rounded border border-white/5">
+                    {{ formLiquidacionDia.horas_dobles_operador || 0 }}h
+                  </div>
+                </div>
+
                 <!-- Total Hrs Pagar -->
                 <div>
                   <label class="text-[9.5px] text-cyan-300 uppercase font-bold block mb-1">Total Hrs Pagar</label>
                   <div class="text-sm font-mono font-black text-cyan-300 bg-cyan-950/30 px-2.5 py-1 rounded-lg border border-cyan-500/30 text-center">
                     {{ formatHorasHHMM(horasTotalesLiqOperador) }} hrs
+                    <span v-if="Number(formLiquidacionDia.horas_dobles_operador || 0) > 0" class="block text-[9px] text-purple-300 font-normal">
+                      + {{ formLiquidacionDia.horas_dobles_operador }}h dobles
+                    </span>
                   </div>
                 </div>
 
@@ -2342,6 +2362,7 @@ const formLiquidacionDia = ref({
   hora_llegada_obra: '08:00',
   horas_faena_pagar: 9,
   horas_flete_pagar: 0,
+  horas_dobles_operador: 0,
   tarifa_sugerida: 5000,
   precio_unitario: 5000,
   monto_viatico_operador: 8000,
@@ -2372,6 +2393,9 @@ const inicializarLiquidacionDesdeReport = (rep) => {
   const hFlete = liq.horas_flete_pagar !== undefined && liq.horas_flete_pagar !== null
     ? Number(liq.horas_flete_pagar)
     : 0
+  const hDobles = liq.horas_dobles_operador !== undefined && liq.horas_dobles_operador !== null
+    ? Math.max(0, Number(liq.horas_dobles_operador))
+    : 0
   const hTot = Number((hFaena + hFlete).toFixed(2))
   const tarSug = Number(liq.tarifa_sugerida || liq.precio_unitario || 5000)
   const precUnit = Number(liq.precio_unitario || tarSug || 5000)
@@ -2395,6 +2419,7 @@ const inicializarLiquidacionDesdeReport = (rep) => {
     hora_llegada_obra: liq.hora_llegada_obra || formatHoraSimple(rep?.hora_inicio || rep?.fecha_inicio_servicio, '08:00'),
     horas_faena_pagar: hFaena,
     horas_flete_pagar: hFlete,
+    horas_dobles_operador: hDobles,
     tarifa_sugerida: tarSug,
     precio_unitario: precUnit,
     monto_viatico_operador: viatOp,
@@ -3247,7 +3272,8 @@ const horasTotalesLiqOperador = computed(() => {
 })
 
 const subtotalHoraOperadorLiq = computed(() => {
-  return Math.round(horasTotalesLiqOperador.value * Number(formLiquidacionDia.value.precio_unitario || 0))
+  const hDobles = Math.max(0, Number(formLiquidacionDia.value.horas_dobles_operador || 0))
+  return Math.round((horasTotalesLiqOperador.value + hDobles) * Number(formLiquidacionDia.value.precio_unitario || 0))
 })
 
 const viaticoSugeridoOperador = computed(() => {
@@ -3312,6 +3338,7 @@ const esLiquidacionPersonalModificada = computed(() => {
   const baseLiq = reportLocal.value?.liquidacion_personal_dia || reportLocal.value?.ajustes_analista?.liquidacion_personal_dia || {}
   const origFaena = Number(baseLiq.horas_faena_pagar ?? (reportLocal.value?.horas_facturables ?? 0))
   const origFlete = Number(baseLiq.horas_flete_pagar ?? 0)
+  const origDobles = Number(baseLiq.horas_dobles_operador ?? 0)
   const origPrecio = Number(baseLiq.precio_unitario ?? 5000)
   const origViaticoOp = Number(baseLiq.monto_viatico_operador ?? 0)
   const origHorasRig = Number(baseLiq.horas_totales_rigger ?? 0)
@@ -3321,6 +3348,7 @@ const esLiquidacionPersonalModificada = computed(() => {
     esRiggerModificado.value ||
     Math.abs(Number(formLiquidacionDia.value.horas_faena_pagar || 0) - origFaena) > 0.01 ||
     Math.abs(Number(formLiquidacionDia.value.horas_flete_pagar || 0) - origFlete) > 0.01 ||
+    Math.abs(Number(formLiquidacionDia.value.horas_dobles_operador || 0) - origDobles) > 0.01 ||
     Math.abs(Number(formLiquidacionDia.value.precio_unitario || 0) - origPrecio) > 1 ||
     Math.abs(Number(formLiquidacionDia.value.monto_viatico_operador || 0) - origViaticoOp) > 1 ||
     (tieneRigger.value && (
@@ -3644,10 +3672,11 @@ const ejecutarValidacionConPin = async () => {
         categoria_label: formLiquidacionDia.value.categoria_label,
         horas_faena_pagar: Number(formLiquidacionDia.value.horas_faena_pagar || 0),
         horas_flete_pagar: Number(formLiquidacionDia.value.horas_flete_pagar || 0),
+        horas_dobles_operador: Math.max(0, Number(formLiquidacionDia.value.horas_dobles_operador || 0)),
         horas_totales_pagar: horasTotalesLiqOperador.value,
         tarifa_sugerida: Number(formLiquidacionDia.value.tarifa_sugerida || 0),
         precio_unitario: Math.round(Number(formLiquidacionDia.value.precio_unitario || 0)),
-        monto_total_hora_operador: subtotalHoraOperadorLiq.value,
+        monto_total_hora_operador: Math.round(horasTotalesLiqOperador.value * Math.round(Number(formLiquidacionDia.value.precio_unitario || 0))),
         monto_viatico_sugerido_operador: viaticoSugeridoOperador.value,
         monto_viatico_operador: Math.round(Number(formLiquidacionDia.value.monto_viatico_operador || 0)),
         horas_totales_rigger: tieneRigger.value ? Number(formLiquidacionDia.value.horas_totales_rigger || 0) : 0,

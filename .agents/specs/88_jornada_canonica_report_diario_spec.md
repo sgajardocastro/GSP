@@ -441,4 +441,19 @@ Gate: **100% PASA** en DEV antes de desplegar a PROD. Además: build de la PWA c
    - **Eslabón 5 — Salida Documental PDF Oficial (`reportDiarioPdfService.js`, `edpPdfService.js`):**
      - Ningún viaje ni hora de madrugada de `tequ_log_desplazamiento` genera PDF de Report Diario falso ni altera las horas facturables del EDP al mandante.
 
+---
+
+### 6.19. Atributo "Horas Dobles" Exclusivo de Operador (Solo RRHH / Sin Impacto en ITS) (`REQ-1276` — 29-Dic-2026)
+
+1. **Principio de Negocio y Aislamiento:**
+   - Permite registrar **horas dobles adicionales** (ej. domingos/festivos) **exclusivamente para el Operador** desde la tarjeta de Report Diario en Consola PMO, trasladándolas a la **Columna `O` (`Hrs Dobles / Ajuste`)** de la Planilla Excel RRHH (`SPEC-105 §15`).
+   - Se valorizan al mismo `precio_unitario` que `Hrs Faena` y `Hrs Flete`: `monto_dobles_total = Math.round(horas_dobles_operador * precio_unitario)`.
+   - **Aislamiento estricto:** NO aplica al Rigger, NO altera `horas_totales_pagar` (protege el cálculo automático de viático físico y evita heredar horas dobles al Rigger) y **NO modifica el ITS**, PDFs comerciales ni EDP.
+2. **Los 5 Eslabones E2E Obligatorios (`REQ-1276`):**
+   - **Eslabón 1 — Captura en UI (`ModalVisorReport.vue`):** Campo numérico `Hrs Dobles` (`step="0.5"`, `min="0"`, default `0`, respetando `0` sin fallback `||`) en Sección 3 (*Liquidación Diaria de Personal*), **Fila 1 (`OPERADOR`)** únicamente. Suma en `subtotalHoraOperadorLiq = Math.round((horasTotalesLiqOperador + horas_dobles_operador) * precio_unitario)` sin alterar `horasTotalesLiqOperador`.
+   - **Eslabón 2 — Contrato API (`reportDiarioController.js`):** `POST /api/operaciones/report/:id/validar` recibe `liquidacion_personal_dia.horas_dobles_operador` (numérico `>= 0`). Incluido en `cambioLiquidacionRrhh` para habilitar edición `SOLO_LIQUIDACION_RRHH` con PIN FES incluso en reports con EDP o ITS ya cerrados (`INV-14`). `sincronizarLiquidacionReportEnIts` permanece intacto.
+   - **Eslabón 3 — Persistencia Relacional PostgreSQL (`tedp_reporte_avance`, sin DDL):** Persiste en `ajustes_analista.liquidacion_personal_dia.horas_dobles_operador` y `ajustes_analista.liquidacion_personal_dia.monto_dobles_total`.
+   - **Eslabón 4 — Visualización Interna Consola Web (`ModalVisorReport.vue`):** Visible en modo lectura y edición RRHH dentro de la fila `OPERADOR`. El ITS y la tabla web de Contabilidad permanecen intactos.
+   - **Eslabón 5 — Salida Documental Excel / PDF (`PerspectivaContabilidad.vue`):** Exportado en Columna `O` (`Hrs Dobles / Ajuste`) de cada pestaña individual de operador (`#,##0.0`), sumado en `Totales` (`O{rowTotales} = SUM(O4:O{last})`) e integrado a `Total Operador` (`L = (I+O)*E`). PDFs de Report Diario, ITS y EDP no sufren cambios.
+
 

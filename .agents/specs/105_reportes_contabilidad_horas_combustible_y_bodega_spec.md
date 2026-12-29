@@ -749,7 +749,7 @@ Homologar la exportación `Excel Revisión Omar / RRHH (.xlsx)` (`exportarExcelF
    - Se conserva el botón existente `Excel Revisión Omar / RRHH (.xlsx)` (`exportarExcelFormatoOmarRRHH`) y todos los filtros activos (`fechaDesdeGlobal`, `fechaHastaGlobal`, `Solo Validados Firma Yiara`, `Ejecutivo Comercial`, búsqueda).
    - Se muestra estado de carga/notificación al finalizar la descarga (`emit('notificar', ...)`).
 2. **Eslabón 2 — Contrato API (Payload):**
-   - Sin cambios de backend ni nuevos endpoints: consume el payload vigente de `GET /api/operaciones/edp/perspectiva-contabilidad` ya procesado en `trabajadoresFiltrados` y `jornadasPersonalFiltradas`.
+   - `GET /api/operaciones/edp/perspectiva-contabilidad` (`estadoPagoController.js`): sin nuevos endpoints; expone adicionalmente `horas_dobles` en cada jornada `HORA_MAQUINA` del Operador (`0` en `HORA_FLETE`, `RIGGER` y `VIAJE`) y acumula `horas_dobles` / `monto_dobles_operador_clp` en `mapaTrabajadores` sumando `monto_dobles_total` en `total_operador` (`REQ-1276`).
 3. **Eslabón 3 — Persistencia Relacional PostgreSQL:**
    - Sin cambios de esquema ni DDL (`sch_leangsp` / `sch_leangsp_prod` intactos).
 4. **Eslabón 4 — Visualización Interna en Consola Web:**
@@ -765,8 +765,8 @@ Homologar la exportación `Excel Revisión Omar / RRHH (.xlsx)` (`exportarExcelF
      - Conservan intactas las **17 columnas canónicas `A..Q`** (incluyendo `Horas Maq`, `Validado Yiara`, `Hrs Dobles / Ajuste`, `Obs. Revisión` con `[MADRUGADA HH:MM-HH:MM]` y `Folio Físico`).
      - Fila 1 (`A1:Q1` combinada): Nombre del trabajador en mayúsculas, fondo `#0F172A`, texto blanco negrita 12pt.
      - Fila 3 (`A3:Q3`): Cabeceras estilizadas (`#1E293B`, texto blanco negrita), panel congelado (`ySplit: 3`).
-     - Filas `4..lastDataRow`: Detalle cronológico con `L{r}` = `{ formula: 'I{r}*E{r}', result: totOp }` cuando `valHoraOp > 0` (si `valHoraOp === 0`, valor numérico `totOp`), bordes finos grises (`#CBD5E1`), formato moneda `$ #,##0` en columnas `E`, `H`, `K`, `L` y decimal `#,##0.0` en `I`, `J`.
-     - Fila `rowTotales` (`lastDataRow + 2`): Etiqueta `'Totales'` en `H`, fórmulas `=SUM(...)` en `I`, `J`, `K`, `L` con resultado precalculado, negrita, fondo `#E2E8F0`, borde superior medio e inferior doble.
+     - Filas `4..lastDataRow`: Detalle cronológico con `O{r}` (`Hrs Dobles / Ajuste`) = `Math.max(0, Number(d.horas_dobles || 0))` (formato `#,##0.0`, `REQ-1276`), `L{r}` = `{ formula: '(I{r}+O{r})*E{r}', result: totOp }` cuando `valHoraOp > 0` (si `valHoraOp === 0`, valor numérico `totOp`), bordes finos grises (`#CBD5E1`), formato moneda `$ #,##0` en columnas `E`, `H`, `K`, `L` y decimal `#,##0.0` en `I`, `J`, `O`.
+     - Fila `rowTotales` (`lastDataRow + 2`): Etiqueta `'Totales'` en `H`, fórmulas `=SUM(...)` en `I`, `J`, `K`, `L` y `O` (`SUM(O{startDataRow}:O{lastDataRow})`) con resultado precalculado, negrita, fondo `#E2E8F0`, borde superior medio e inferior doble.
      - Bloque **`RESUMEN`** (a partir de `rowTotales + 1`):
        - Fila `rowResumenTitle`: Merge `A..D` con texto `'RESUMEN'`, fondo `#1E293B`, texto blanco negrita.
        - Fila `rowResumenHeader`:

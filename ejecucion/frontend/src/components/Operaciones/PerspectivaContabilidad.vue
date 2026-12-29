@@ -4399,6 +4399,7 @@ async function exportarExcelFormatoOmarRRHH() {
       // Filas 4 .. N: Detalle cronológico
       let sumHoras = 0;
       let sumHorasMaq = 0;
+      let sumHorasDobles = 0;
       let sumTotalServ = 0;
       let sumTotalOp = 0;
       const startDataRow = 4;
@@ -4409,16 +4410,18 @@ async function exportarExcelFormatoOmarRRHH() {
         const valHoraOp = Number(d.valor_hora_operador || 0);
         const horas = Number(d.horas || d.horas_totales || 0);
         const horasMaq = Number(d.horas_maq_reales ?? d.horas_maq ?? 0);
+        const horasDobles = Math.max(0, Number(d.horas_dobles || 0));
         const totServ = Number(d.total_servicio || 0);
         const totOp = Number(d.total_operador || 0);
 
         sumHoras += horas;
         sumHorasMaq += horasMaq;
+        sumHorasDobles += horasDobles;
         sumTotalServ += totServ;
         sumTotalOp += totOp;
 
         const colLVal = valHoraOp > 0
-          ? { formula: `I${excelRow}*E${excelRow}`, result: totOp }
+          ? { formula: `(I${excelRow}+O${excelRow})*E${excelRow}`, result: totOp }
           : totOp;
 
         const row = ws.getRow(excelRow);
@@ -4437,7 +4440,7 @@ async function exportarExcelFormatoOmarRRHH() {
           colLVal,
           d.factura_nro || '',
           (d.report_validado ?? d.its_validado) ? 'SÍ' : 'NO',
-          '',
+          horasDobles,
           d.es_madrugada_nocturno
             ? `[MADRUGADA ${d.hora_inicio || '--:--'}-${d.hora_termino || '--:--'}] ${d.obs_rrhh || ''}`.trim()
             : (d.obs_rrhh || ''),
@@ -4453,7 +4456,7 @@ async function exportarExcelFormatoOmarRRHH() {
           if (c === 5 || c === 8 || c === 11 || c === 12) {
             cell.numFmt = FMT_CLP;
             cell.alignment = { horizontal: 'right', vertical: 'middle' };
-          } else if (c === 9 || c === 10) {
+          } else if (c === 9 || c === 10 || c === 15) {
             cell.numFmt = FMT_HRS;
             cell.alignment = { horizontal: 'right', vertical: 'middle' };
           } else if (c === 2 || c === 4 || c === 7 || c === 13 || c === 14 || c === 17) {
@@ -4495,6 +4498,12 @@ async function exportarExcelFormatoOmarRRHH() {
         cell.fill = FILL_TOTAL;
         cell.border = BORDER_TOTAL;
       }
+      totRow.getCell(15).value = { formula: `SUM(O${startDataRow}:O${lastDataRow})`, result: Number(sumHorasDobles.toFixed(1)) };
+      totRow.getCell(15).numFmt = FMT_HRS;
+      totRow.getCell(15).alignment = { horizontal: 'right', vertical: 'middle' };
+      totRow.getCell(15).font = FONT_BOLD;
+      totRow.getCell(15).fill = FILL_TOTAL;
+      totRow.getCell(15).border = BORDER_TOTAL;
 
       // Bloque RESUMEN
       const rowResumenTitle = rowTotales + 1;

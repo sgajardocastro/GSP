@@ -7722,6 +7722,13 @@ exports.getPerspectivaContabilidad = async (req, res) => {
           ? Math.round(Number(liqRep.monto_flete_total))
           : Math.round(hrsFletePagar * valorHoraOpDia);
 
+        const hrsDoblesOp = (liqRep?.horas_dobles_operador !== undefined && liqRep?.horas_dobles_operador !== null)
+          ? Math.max(0, Number(liqRep.horas_dobles_operador))
+          : 0;
+        const totalOperadorDoblesDia = (liqRep?.monto_dobles_total !== undefined && liqRep?.monto_dobles_total !== null)
+          ? Math.round(Number(liqRep.monto_dobles_total))
+          : Math.round(hrsDoblesOp * valorHoraOpDia);
+
         const viaticoOpDia = (liqRep?.monto_viatico_operador !== undefined && liqRep?.monto_viatico_operador !== null)
           ? Math.round(Number(liqRep.monto_viatico_operador))
           : (viaticoPorReport > 0
@@ -7890,6 +7897,7 @@ exports.getPerspectivaContabilidad = async (req, res) => {
               horas_sobretiempo: 0,
               horas_maquina: 0,
               horas_flete: 0,
+              horas_dobles: 0,
               horas_totales: 0,
               horas_maq_totales: 0,
               valor_hora_operador_ref: valorHoraOpDia,
@@ -7897,6 +7905,7 @@ exports.getPerspectivaContabilidad = async (req, res) => {
               total_operador_clp: 0,
               monto_maquina_operador_clp: 0,
               monto_flete_operador_clp: 0,
+              monto_dobles_operador_clp: 0,
               viaticos_clp: 0,
               reports_validados_count: 0,
               its_validados_count: 0
@@ -7916,7 +7925,9 @@ exports.getPerspectivaContabilidad = async (req, res) => {
           tOp.total_servicio_clp += (totalServicioMaqDia + montoFleteDiaCliente);
           tOp.monto_maquina_operador_clp += totalOperadorMaqDia;
           tOp.monto_flete_operador_clp += totalOperadorFleteDia;
-          tOp.total_operador_clp += (totalOperadorMaqDia + totalOperadorFleteDia);
+          tOp.horas_dobles = Number(((tOp.horas_dobles || 0) + hrsDoblesOp).toFixed(1));
+          tOp.monto_dobles_operador_clp = (tOp.monto_dobles_operador_clp || 0) + totalOperadorDoblesDia;
+          tOp.total_operador_clp += (totalOperadorMaqDia + totalOperadorFleteDia + totalOperadorDoblesDia);
           tOp.viaticos_clp += viaticoOpDia;
           if (reportValidadoFlag) {
             tOp.reports_validados_count += 1;
@@ -7945,11 +7956,12 @@ exports.getPerspectivaContabilidad = async (req, res) => {
             horas_maq: hrsMaqPagar,
             horas_maq_reales: hrsMaqReales,
             horas_flete: 0,
+            horas_dobles: hrsDoblesOp,
             horas_normales: hrsNorm,
             horas_sobretiempo: hrsSt,
             horas_totales: hrsMaqPagar,
             total_servicio: totalServicioMaqDia,
-            total_operador: totalOperadorMaqDia,
+            total_operador: totalOperadorMaqDia + totalOperadorDoblesDia,
             factura_nro: facturaReport,
             report_validado: reportValidadoFlag,
             report_validado_label: reportValidadoLabel,
@@ -8020,6 +8032,7 @@ exports.getPerspectivaContabilidad = async (req, res) => {
               horas_maq: 0,
               horas_maq_reales: 0,
               horas_flete: hrsFletePagar,
+              horas_dobles: 0,
               horas_normales: hrsFletePagar,
               horas_sobretiempo: 0,
               horas_totales: hrsFletePagar,
