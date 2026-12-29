@@ -437,10 +437,10 @@
           v-if="submenuActivo === 'operadores'"
           @click="exportarExcelFormatoOmarRRHH"
           class="px-3 py-1.5 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 font-black rounded-lg text-xs flex items-center gap-1.5 shadow-sm transition-all cursor-pointer"
-          title="Descargar planilla exacta formato revisión en papel de Omar Ghiselini / Cierre RRHH"
+          title="Descargar planilla oficial RRHH con fórmulas vivas (Consolidado + 1 hoja por trabajador)"
         >
           <span>🖨️</span>
-          <span>Excel Revisión Omar / RRHH (.xlsx)</span>
+          <span>Planilla Horas RRHH (Fórmulas) (.xlsx)</span>
         </button>
 
         <button
@@ -1162,15 +1162,6 @@
             </button>
           </div>
 
-          <!-- REQ-1194: Botón Excel Revisión Omar / RRHH -->
-          <button
-            @click="exportarExcelFormatoOmarRRHH"
-            class="px-3 py-1 bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 font-black rounded-lg text-xs flex items-center gap-1.5 shadow-md transition-all cursor-pointer"
-            title="Descargar planilla exacta formato revisión en papel de Omar Ghiselini / Cierre RRHH (Hoja Consolidado + 1 Hoja por Operador)"
-          >
-            <span>🖨️</span>
-            <span>Excel Revisión Omar / RRHH (.xlsx)</span>
-          </button>
         </div>
 
         <div class="text-xs font-mono text-slate-400 flex flex-wrap items-center gap-3">
@@ -4284,12 +4275,385 @@ function limpiarNombrePestanaExcel(nombre, usados) {
 // REQ-1194: Exportación Excel Exacta "Formato Revisión Omar / Cierre RRHH"
 // Clona 1:1 la estructura de Contabilidad/reportes contabilidad/Horas Operadores.xlsx
 // Hoja 1: Consolidado_RRHH + 1 Hoja Individual por cada Trabajador con fórmulas dinámicas y resumen agrupado
-function exportarExcelFormatoOmarRRHH() {
-  const wb = XLSX.utils.book_new();
+async function exportarExcelFormatoOmarRRHH() {
+  try {
+    const ExcelJSModule = await import('exceljs');
+    const ExcelJS = ExcelJSModule.default || ExcelJSModule;
+    const wb = new ExcelJS.Workbook();
+    wb.creator = 'LeanGlobal GSP';
+    wb.created = new Date();
 
-  // 1. Hoja 1: Consolidado_RRHH
-  const rowsConsolidado = [
-    [
+    const FONT_TITLE = { name: 'Calibri', size: 12, bold: true, color: { argb: 'FFFFFFFF' } };
+    const FONT_HEADER = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FFFFFFFF' } };
+    const FONT_DATA = { name: 'Calibri', size: 10, color: { argb: 'FF0F172A' } };
+    const FONT_BOLD = { name: 'Calibri', size: 10, bold: true, color: { argb: 'FF0F172A' } };
+    const FILL_TITLE = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF0F172A' } };
+    const FILL_HEADER = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF1E293B' } };
+    const FILL_SUBHEADER = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FF334155' } };
+    const FILL_TOTAL = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFE2E8F0' } };
+    const FILL_HIGHLIGHT = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFFEF3C7' } };
+    const FILL_ZEBRA = { type: 'pattern', pattern: 'solid', fgColor: { argb: 'FFF8FAFC' } };
+    const BORDER_THIN = {
+      top: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+      left: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+      bottom: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+      right: { style: 'thin', color: { argb: 'FFCBD5E1' } }
+    };
+    const BORDER_TOTAL = {
+      top: { style: 'medium', color: { argb: 'FF334155' } },
+      left: { style: 'thin', color: { argb: 'FFCBD5E1' } },
+      bottom: { style: 'double', color: { argb: 'FF0F172A' } },
+      right: { style: 'thin', color: { argb: 'FFCBD5E1' } }
+    };
+    const FMT_CLP = '$ #,##0';
+    const FMT_HRS = '#,##0.0';
+    const FMT_INT = '#,##0';
+    const escFormulaStr = (s) => String(s ?? '').replace(/"/g, '""');
+    const safeSheetRef = (name) => `'${String(name).replace(/'/g, "''")}'`;
+
+    let rangoNombre = 'Completo';
+    if (fechaDesdePersonal.value && fechaHastaPersonal.value) {
+      rangoNombre = `${fechaDesdePersonal.value}_a_${fechaHastaPersonal.value}`;
+    } else if (fechaDesdePersonal.value) {
+      rangoNombre = `desde_${fechaDesdePersonal.value}`;
+    } else if (fechaHastaPersonal.value) {
+      rangoNombre = `hasta_${fechaHastaPersonal.value}`;
+    } else {
+      rangoNombre = new Date().toISOString().slice(0, 10);
+    }
+
+    // 1. Crear primero la pestaña Consolidado_RRHH (se puebla al final con enlaces inter-hoja)
+    const wsConsolidado = wb.addWorksheet('Consolidado_RRHH');
+
+    // 2. Agrupar jornadas filtradas por trabajador
+    const jornadasPorTrabajador = new Map();
+    for (const d of jornadasPersonalFiltradas.value) {
+      const nombre = (d.trabajador || 'TRABAJADOR').trim();
+      if (!jornadasPorTrabajador.has(nombre)) {
+        jornadasPorTrabajador.set(nombre, []);
+      }
+      jornadasPorTrabajador.get(nombre).push(d);
+    }
+
+    const trabajadoresNombres = Array.from(jornadasPorTrabajador.keys()).sort((a, b) => a.localeCompare(b));
+    const pestanasUsadas = new Set(['consolidado_rrhh']);
+    const metaPorTrabajador = new Map();
+
+    // 3. Una hoja individual por cada trabajador
+    for (const nombreTrabajador of trabajadoresNombres) {
+      const jornadasTrabajador = jornadasPorTrabajador.get(nombreTrabajador).slice().sort((a, b) => {
+        const fA = String(a.fecha || '');
+        const fB = String(b.fecha || '');
+        if (fA !== fB) return fA.localeCompare(fB);
+        const oA = String(a.orden || a.codi_proyecto || '');
+        const oB = String(b.orden || b.codi_proyecto || '');
+        return oA.localeCompare(oB);
+      });
+
+      const sheetName = limpiarNombrePestanaExcel(nombreTrabajador, pestanasUsadas);
+      const ws = wb.addWorksheet(sheetName);
+
+      // Fila 1: Título A1:Q1
+      ws.mergeCells('A1:Q1');
+      const titleCell = ws.getCell('A1');
+      titleCell.value = nombreTrabajador.toUpperCase();
+      titleCell.font = FONT_TITLE;
+      titleCell.fill = FILL_TITLE;
+      titleCell.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
+      ws.getRow(1).height = 24;
+
+      // Fila 2: En blanco
+      ws.getRow(2).height = 8;
+
+      // Fila 3: Encabezados exactos A..Q
+      const headersTrab = [
+        'Orden',
+        'Fecha',
+        'Vehiculo',
+        'Patente',
+        'Valor Hrs Operador',
+        'Nombre Cliente',
+        'Report',
+        'Valor Hora Servicio',
+        'Horas',
+        'Horas Maq',
+        'Total Servicio',
+        'Total Operador',
+        'Factura Nro',
+        'Validado Yiara',
+        'Hrs Dobles / Ajuste',
+        'Obs. Revisión',
+        'Folio Físico'
+      ];
+      const headerRow = ws.getRow(3);
+      headerRow.values = headersTrab;
+      headerRow.height = 26;
+      for (let c = 1; c <= 17; c++) {
+        const cell = headerRow.getCell(c);
+        cell.font = FONT_HEADER;
+        cell.fill = FILL_HEADER;
+        cell.border = BORDER_THIN;
+        cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+      }
+
+      // Filas 4 .. N: Detalle cronológico
+      let sumHoras = 0;
+      let sumHorasMaq = 0;
+      let sumTotalServ = 0;
+      let sumTotalOp = 0;
+      const startDataRow = 4;
+
+      for (let i = 0; i < jornadasTrabajador.length; i++) {
+        const d = jornadasTrabajador[i];
+        const excelRow = startDataRow + i;
+        const valHoraOp = Number(d.valor_hora_operador || 0);
+        const horas = Number(d.horas || d.horas_totales || 0);
+        const horasMaq = Number(d.horas_maq_reales ?? d.horas_maq ?? 0);
+        const totServ = Number(d.total_servicio || 0);
+        const totOp = Number(d.total_operador || 0);
+
+        sumHoras += horas;
+        sumHorasMaq += horasMaq;
+        sumTotalServ += totServ;
+        sumTotalOp += totOp;
+
+        const colLVal = valHoraOp > 0
+          ? { formula: `I${excelRow}*E${excelRow}`, result: totOp }
+          : totOp;
+
+        const row = ws.getRow(excelRow);
+        row.values = [
+          d.orden || d.codi_proyecto || '',
+          formatearFechaLegible(d.fecha),
+          d.vehiculo || 'GRUA',
+          d.patente || d.equipo_patente || 'S/P',
+          valHoraOp,
+          d.cliente_nombre || '',
+          d.report_nro || d.id_reporte || '',
+          Number(d.valor_hora_servicio || 0),
+          horas,
+          horasMaq,
+          totServ,
+          colLVal,
+          d.factura_nro || '',
+          (d.report_validado ?? d.its_validado) ? 'SÍ' : 'NO',
+          '',
+          d.es_madrugada_nocturno
+            ? `[MADRUGADA ${d.hora_inicio || '--:--'}-${d.hora_termino || '--:--'}] ${d.obs_rrhh || ''}`.trim()
+            : (d.obs_rrhh || ''),
+          d.folio_fisico || ''
+        ];
+
+        const isEven = i % 2 === 1;
+        for (let c = 1; c <= 17; c++) {
+          const cell = row.getCell(c);
+          cell.font = FONT_DATA;
+          cell.border = BORDER_THIN;
+          if (isEven) cell.fill = FILL_ZEBRA;
+          if (c === 5 || c === 8 || c === 11 || c === 12) {
+            cell.numFmt = FMT_CLP;
+            cell.alignment = { horizontal: 'right', vertical: 'middle' };
+          } else if (c === 9 || c === 10) {
+            cell.numFmt = FMT_HRS;
+            cell.alignment = { horizontal: 'right', vertical: 'middle' };
+          } else if (c === 2 || c === 4 || c === 7 || c === 13 || c === 14 || c === 17) {
+            cell.alignment = { horizontal: 'center', vertical: 'middle' };
+          } else {
+            cell.alignment = { horizontal: 'left', vertical: 'middle', wrapText: c === 6 || c === 16 };
+          }
+        }
+      }
+
+      const lastDataRow = jornadasTrabajador.length > 0 ? (startDataRow + jornadasTrabajador.length - 1) : startDataRow;
+      const rowTotales = lastDataRow + 2;
+
+      metaPorTrabajador.set(nombreTrabajador.trim().toUpperCase(), {
+        sheetName,
+        totRow: rowTotales
+      });
+
+      // Fila Totales
+      const totRow = ws.getRow(rowTotales);
+      totRow.height = 22;
+      totRow.getCell(8).value = 'Totales';
+      totRow.getCell(8).alignment = { horizontal: 'right', vertical: 'middle' };
+      totRow.getCell(9).value = { formula: `SUM(I${startDataRow}:I${lastDataRow})`, result: Number(sumHoras.toFixed(1)) };
+      totRow.getCell(9).numFmt = FMT_HRS;
+      totRow.getCell(9).alignment = { horizontal: 'right', vertical: 'middle' };
+      totRow.getCell(10).value = { formula: `SUM(J${startDataRow}:J${lastDataRow})`, result: Number(sumHorasMaq.toFixed(1)) };
+      totRow.getCell(10).numFmt = FMT_HRS;
+      totRow.getCell(10).alignment = { horizontal: 'right', vertical: 'middle' };
+      totRow.getCell(11).value = { formula: `SUM(K${startDataRow}:K${lastDataRow})`, result: sumTotalServ };
+      totRow.getCell(11).numFmt = FMT_CLP;
+      totRow.getCell(11).alignment = { horizontal: 'right', vertical: 'middle' };
+      totRow.getCell(12).value = { formula: `SUM(L${startDataRow}:L${lastDataRow})`, result: sumTotalOp };
+      totRow.getCell(12).numFmt = FMT_CLP;
+      totRow.getCell(12).alignment = { horizontal: 'right', vertical: 'middle' };
+      for (let c = 8; c <= 12; c++) {
+        const cell = totRow.getCell(c);
+        cell.font = FONT_BOLD;
+        cell.fill = FILL_TOTAL;
+        cell.border = BORDER_TOTAL;
+      }
+
+      // Bloque RESUMEN
+      const rowResumenTitle = rowTotales + 1;
+      ws.mergeCells(`A${rowResumenTitle}:D${rowResumenTitle}`);
+      const resTitleCell = ws.getCell(`A${rowResumenTitle}`);
+      resTitleCell.value = 'RESUMEN';
+      resTitleCell.font = FONT_HEADER;
+      resTitleCell.fill = FILL_HEADER;
+      resTitleCell.alignment = { horizontal: 'center', vertical: 'middle' };
+      resTitleCell.border = BORDER_THIN;
+      ws.getRow(rowResumenTitle).height = 20;
+
+      const rowResumenHeader = rowResumenTitle + 1;
+      const resHdrRow = ws.getRow(rowResumenHeader);
+      resHdrRow.height = 22;
+      ['EQUIPO', 'HORAS', 'VALOR HRS OPERADOR', 'TOTAL'].forEach((lbl, idx) => {
+        const cell = resHdrRow.getCell(idx + 1);
+        cell.value = lbl;
+        cell.font = FONT_HEADER;
+        cell.fill = FILL_SUBHEADER;
+        cell.border = BORDER_THIN;
+        cell.alignment = { horizontal: 'center', vertical: 'middle' };
+      });
+
+      // Indicadores destacados a la derecha para lectura rápida RRHH (Tessa)
+      ws.mergeCells(`G${rowResumenHeader}:H${rowResumenHeader}`);
+      const lblTotHrs = ws.getCell(`G${rowResumenHeader}`);
+      lblTotHrs.value = 'TOTAL HORAS';
+      lblTotHrs.font = FONT_HEADER;
+      lblTotHrs.fill = FILL_SUBHEADER;
+      lblTotHrs.border = BORDER_THIN;
+      lblTotHrs.alignment = { horizontal: 'right', vertical: 'middle' };
+      ws.getCell(`H${rowResumenHeader}`).border = BORDER_THIN;
+
+      const valTotHrs = ws.getCell(`I${rowResumenHeader}`);
+      valTotHrs.value = { formula: `I${rowTotales}`, result: Number(sumHoras.toFixed(1)) };
+      valTotHrs.numFmt = FMT_HRS;
+      valTotHrs.font = FONT_BOLD;
+      valTotHrs.fill = FILL_HIGHLIGHT;
+      valTotHrs.border = BORDER_TOTAL;
+      valTotHrs.alignment = { horizontal: 'right', vertical: 'middle' };
+
+      const lblTotClp = ws.getCell(`K${rowResumenHeader}`);
+      lblTotClp.value = 'TOTAL';
+      lblTotClp.font = FONT_HEADER;
+      lblTotClp.fill = FILL_SUBHEADER;
+      lblTotClp.border = BORDER_THIN;
+      lblTotClp.alignment = { horizontal: 'right', vertical: 'middle' };
+
+      const valTotClp = ws.getCell(`L${rowResumenHeader}`);
+      valTotClp.value = { formula: `L${rowTotales}`, result: sumTotalOp };
+      valTotClp.numFmt = FMT_CLP;
+      valTotClp.font = FONT_BOLD;
+      valTotClp.fill = FILL_HIGHLIGHT;
+      valTotClp.border = BORDER_TOTAL;
+      valTotClp.alignment = { horizontal: 'right', vertical: 'middle' };
+
+      // Agrupación por Patente || Vehiculo (sin filtrar por tarifa E para evitar desfase si RRHH edita un día, ej. hora doble)
+      const mapaEquipos = new Map();
+      for (const d of jornadasTrabajador) {
+        const veh = d.vehiculo || 'GRUA';
+        const pat = d.patente || d.equipo_patente || 'S/P';
+        const keyEq = `${pat}||${veh}`;
+        if (!mapaEquipos.has(keyEq)) {
+          mapaEquipos.set(keyEq, {
+            patente: pat,
+            vehiculo: veh,
+            equipoLabel: `${pat} ${veh}`.trim(),
+            horas: 0,
+            totalOperador: 0
+          });
+        }
+        const entry = mapaEquipos.get(keyEq);
+        entry.horas += Number(d.horas || d.horas_totales || 0);
+        entry.totalOperador += Number(d.total_operador || 0);
+      }
+
+      const startResRow = rowResumenHeader + 1;
+      let curResRow = startResRow;
+      let totalHorasResumen = 0;
+      let totalOperadorResumen = 0;
+
+      for (const eq of mapaEquipos.values()) {
+        const h = Number(eq.horas.toFixed(1));
+        const subtotal = Math.round(eq.totalOperador);
+        const valorHoraEfectivo = h > 0 ? Math.round(subtotal / h) : 0;
+        totalHorasResumen += h;
+        totalOperadorResumen += subtotal;
+
+        const r = ws.getRow(curResRow);
+        r.getCell(1).value = eq.equipoLabel;
+        r.getCell(1).alignment = { horizontal: 'left', vertical: 'middle' };
+        r.getCell(2).value = {
+          formula: `SUMIFS($I$${startDataRow}:$I$${lastDataRow},$D$${startDataRow}:$D$${lastDataRow},"${escFormulaStr(eq.patente)}",$C$${startDataRow}:$C$${lastDataRow},"${escFormulaStr(eq.vehiculo)}")`,
+          result: h
+        };
+        r.getCell(2).numFmt = FMT_HRS;
+        r.getCell(2).alignment = { horizontal: 'right', vertical: 'middle' };
+        r.getCell(3).value = {
+          formula: `IF(B${curResRow}>0,D${curResRow}/B${curResRow},0)`,
+          result: valorHoraEfectivo
+        };
+        r.getCell(3).numFmt = FMT_CLP;
+        r.getCell(3).alignment = { horizontal: 'right', vertical: 'middle' };
+        r.getCell(4).value = {
+          formula: `SUMIFS($L$${startDataRow}:$L$${lastDataRow},$D$${startDataRow}:$D$${lastDataRow},"${escFormulaStr(eq.patente)}",$C$${startDataRow}:$C$${lastDataRow},"${escFormulaStr(eq.vehiculo)}")`,
+          result: subtotal
+        };
+        r.getCell(4).numFmt = FMT_CLP;
+        r.getCell(4).alignment = { horizontal: 'right', vertical: 'middle' };
+        for (let c = 1; c <= 4; c++) {
+          const cell = r.getCell(c);
+          cell.font = FONT_DATA;
+          cell.border = BORDER_THIN;
+        }
+        curResRow++;
+      }
+
+      const endResRow = curResRow > startResRow ? curResRow - 1 : startResRow;
+      const resTotRow = ws.getRow(curResRow);
+      resTotRow.height = 22;
+      resTotRow.getCell(1).value = 'Total';
+      resTotRow.getCell(1).alignment = { horizontal: 'left', vertical: 'middle' };
+      resTotRow.getCell(2).value = curResRow > startResRow
+        ? { formula: `SUM(B${startResRow}:B${endResRow})`, result: Number(totalHorasResumen.toFixed(1)) }
+        : 0;
+      resTotRow.getCell(2).numFmt = FMT_HRS;
+      resTotRow.getCell(2).alignment = { horizontal: 'right', vertical: 'middle' };
+      resTotRow.getCell(3).value = null;
+      resTotRow.getCell(4).value = curResRow > startResRow
+        ? { formula: `SUM(D${startResRow}:D${endResRow})`, result: totalOperadorResumen }
+        : 0;
+      resTotRow.getCell(4).numFmt = FMT_CLP;
+      resTotRow.getCell(4).alignment = { horizontal: 'right', vertical: 'middle' };
+      for (let c = 1; c <= 4; c++) {
+        const cell = resTotRow.getCell(c);
+        cell.font = FONT_BOLD;
+        cell.fill = FILL_TOTAL;
+        cell.border = BORDER_TOTAL;
+      }
+
+      // Anchos de las 17 columnas A..Q
+      const widthsTrab = [16, 12, 18, 14, 18, 30, 14, 18, 11, 12, 16, 16, 14, 15, 20, 26, 14];
+      widthsTrab.forEach((w, idx) => { ws.getColumn(idx + 1).width = w; });
+      ws.views = [{ state: 'frozen', ySplit: 3 }];
+      ws.pageSetup = { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 };
+    }
+
+    // 4. Poblar Consolidado_RRHH (Pestaña 1) con enlaces inter-hoja y fila TOTALES
+    wsConsolidado.mergeCells('A1:M1');
+    const cTitle = wsConsolidado.getCell('A1');
+    cTitle.value = `CONSOLIDADO HORAS OPERADORES Y RIGGERS — RRHH (${rangoNombre})`;
+    cTitle.font = FONT_TITLE;
+    cTitle.fill = FILL_TITLE;
+    cTitle.alignment = { horizontal: 'left', vertical: 'middle', indent: 1 };
+    wsConsolidado.getRow(1).height = 26;
+    wsConsolidado.getRow(2).height = 8;
+
+    const headersCons = [
       'Trabajador',
       'RUT',
       'Rol',
@@ -4303,256 +4667,139 @@ function exportarExcelFormatoOmarRRHH() {
       'Total Operador ($)',
       'Viáticos ($)',
       'Estado Validación'
-    ]
-  ];
-
-  for (const t of trabajadoresFiltrados.value) {
-    rowsConsolidado.push([
-      t.nombre_completo,
-      t.rut || 'S/R',
-      t.rol || 'OPERADOR',
-      t.empresa_holding || 'Grúas San Pablo',
-      t.ots_count || 0,
-      t.dias_trabajados || 0,
-      Number(t.horas_maquina ?? 0),
-      Number(t.horas_flete ?? 0),
-      Number(t.horas_totales ?? 0),
-      Number(t.valor_hora_operador_ref || 0),
-      Number(t.total_operador_clp || 0),
-      Number(t.viaticos_clp || 0),
-      t.report_validado_label || t.its_validado_label || 'NO'
-    ]);
-  }
-
-  const wsConsolidado = XLSX.utils.aoa_to_sheet(rowsConsolidado);
-  wsConsolidado['!cols'] = [
-    { wch: 32 }, // Trabajador
-    { wch: 14 }, // RUT
-    { wch: 14 }, // Rol
-    { wch: 24 }, // Empresa
-    { wch: 10 }, // OTs
-    { wch: 10 }, // Días
-    { wch: 13 }, // Hrs Máquina
-    { wch: 13 }, // Hrs Flete
-    { wch: 13 }, // Hrs Totales
-    { wch: 18 }, // Valor Hora Ref ($)
-    { wch: 18 }, // Total Operador ($)
-    { wch: 16 }, // Viáticos ($)
-    { wch: 18 }  // Estado Validación
-  ];
-  XLSX.utils.book_append_sheet(wb, wsConsolidado, 'Consolidado_RRHH');
-
-  // 2. Agrupar jornadas filtradas por trabajador
-  const jornadasPorTrabajador = new Map();
-  for (const d of jornadasPersonalFiltradas.value) {
-    const nombre = (d.trabajador || 'TRABAJADOR').trim();
-    if (!jornadasPorTrabajador.has(nombre)) {
-      jornadasPorTrabajador.set(nombre, []);
+    ];
+    const cHdrRow = wsConsolidado.getRow(3);
+    cHdrRow.values = headersCons;
+    cHdrRow.height = 26;
+    for (let c = 1; c <= 13; c++) {
+      const cell = cHdrRow.getCell(c);
+      cell.font = FONT_HEADER;
+      cell.fill = FILL_HEADER;
+      cell.border = BORDER_THIN;
+      cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
     }
-    jornadasPorTrabajador.get(nombre).push(d);
-  }
 
-  const trabajadoresNombres = Array.from(jornadasPorTrabajador.keys()).sort((a, b) => a.localeCompare(b));
-  const pestanasUsadas = new Set(['consolidado_rrhh']);
+    const startConsRow = 4;
+    let sumOts = 0, sumDias = 0, sumHrsMaqC = 0, sumHrsFleteC = 0, sumHrsTotC = 0, sumTotOpC = 0, sumViatC = 0;
 
-  // 3. 1 Hoja individual por cada trabajador
-  for (const nombreTrabajador of trabajadoresNombres) {
-    const jornadasTrabajador = jornadasPorTrabajador.get(nombreTrabajador).slice().sort((a, b) => {
-      const fA = String(a.fecha || '');
-      const fB = String(b.fecha || '');
-      if (fA !== fB) return fA.localeCompare(fB);
-      const oA = String(a.orden || a.codi_proyecto || '');
-      const oB = String(b.orden || b.codi_proyecto || '');
-      return oA.localeCompare(oB);
+    trabajadoresFiltrados.value.forEach((t, idx) => {
+      const excelRow = startConsRow + idx;
+      const meta = metaPorTrabajador.get((t.nombre_completo || '').trim().toUpperCase());
+      const ref = meta ? safeSheetRef(meta.sheetName) : null;
+
+      const ots = Number(t.ots_count || 0);
+      const dias = Number(t.dias_trabajados || 0);
+      const hrsMaq = Number(t.horas_maquina ?? 0);
+      const hrsFlete = Number(t.horas_flete ?? 0);
+      const hrsTot = Number(t.horas_totales ?? 0);
+      const vHoraRef = Number(t.valor_hora_operador_ref || 0);
+      const totOp = Number(t.total_operador_clp || 0);
+      const viat = Number(t.viaticos_clp || 0);
+
+      sumOts += ots;
+      sumDias += dias;
+      sumHrsMaqC += hrsMaq;
+      sumHrsFleteC += hrsFlete;
+      sumHrsTotC += hrsTot;
+      sumTotOpC += totOp;
+      sumViatC += viat;
+
+      const row = wsConsolidado.getRow(excelRow);
+      row.values = [
+        t.nombre_completo,
+        t.rut || 'S/R',
+        t.rol || 'OPERADOR',
+        t.empresa_holding || 'Grúas San Pablo',
+        ots,
+        dias,
+        ref ? { formula: `${ref}!J${meta.totRow}`, result: hrsMaq } : hrsMaq,
+        hrsFlete,
+        ref ? { formula: `${ref}!I${meta.totRow}`, result: hrsTot } : hrsTot,
+        vHoraRef,
+        ref ? { formula: `${ref}!L${meta.totRow}`, result: totOp } : totOp,
+        viat,
+        t.report_validado_label || t.its_validado_label || 'NO'
+      ];
+
+      const isEven = idx % 2 === 1;
+      for (let c = 1; c <= 13; c++) {
+        const cell = row.getCell(c);
+        cell.font = FONT_DATA;
+        cell.border = BORDER_THIN;
+        if (isEven) cell.fill = FILL_ZEBRA;
+        if (c === 5 || c === 6) {
+          cell.numFmt = FMT_INT;
+          cell.alignment = { horizontal: 'right', vertical: 'middle' };
+        } else if (c === 7 || c === 8 || c === 9) {
+          cell.numFmt = FMT_HRS;
+          cell.alignment = { horizontal: 'right', vertical: 'middle' };
+        } else if (c === 10 || c === 11 || c === 12) {
+          cell.numFmt = FMT_CLP;
+          cell.alignment = { horizontal: 'right', vertical: 'middle' };
+        } else if (c === 2 || c === 3 || c === 13) {
+          cell.alignment = { horizontal: 'center', vertical: 'middle' };
+        } else {
+          cell.alignment = { horizontal: 'left', vertical: 'middle' };
+        }
+      }
     });
 
-    const aoa = [];
+    const lastConsRow = trabajadoresFiltrados.value.length > 0
+      ? (startConsRow + trabajadoresFiltrados.value.length - 1)
+      : startConsRow;
+    const totConsRowIdx = trabajadoresFiltrados.value.length > 0 ? lastConsRow + 1 : startConsRow;
+    const cTotRow = wsConsolidado.getRow(totConsRowIdx);
+    cTotRow.height = 24;
+    cTotRow.getCell(1).value = 'TOTALES';
+    cTotRow.getCell(1).alignment = { horizontal: 'left', vertical: 'middle' };
 
-    // Fila 1 (A1): Nombre del trabajador en mayúsculas
-    aoa.push([nombreTrabajador.toUpperCase()]);
-
-    // Fila 2: En blanco
-    aoa.push([]);
-
-    // Fila 3: Encabezados exactos A..P
-    aoa.push([
-      'Orden',
-      'Fecha',
-      'Vehiculo',
-      'Patente',
-      'Valor Hrs Operador',
-      'Nombre Cliente',
-      'Report',
-      'Valor Hora Servicio',
-      'Horas',
-      'Horas Maq',
-      'Total Servicio',
-      'Total Operador',
-      'Factura Nro',
-      'Validado Yiara',
-      'Hrs Dobles / Ajuste',
-      'Obs. Revisión',
-      'Folio Físico'
-    ]);
-
-    // Filas 4 .. N: Detalle cronológico
-    let sumHoras = 0;
-    let sumHorasMaq = 0;
-    let sumTotalServ = 0;
-    let sumTotalOp = 0;
-    const startDataRow = 4;
-
-    for (let i = 0; i < jornadasTrabajador.length; i++) {
-      const d = jornadasTrabajador[i];
-      const excelRow = startDataRow + i; // Fila 1-based en Excel
-      const valHoraOp = Number(d.valor_hora_operador || 0);
-      const horas = Number(d.horas || d.horas_totales || 0);
-      const horasMaq = Number(d.horas_maq_reales ?? d.horas_maq ?? 0);
-      const totServ = Number(d.total_servicio || 0);
-      const totOp = Number(d.total_operador || 0);
-
-      sumHoras += horas;
-      sumHorasMaq += horasMaq;
-      sumTotalServ += totServ;
-      sumTotalOp += totOp;
-
-      const colLCell = valHoraOp > 0
-        ? { t: 'n', f: `I${excelRow}*E${excelRow}`, v: totOp }
-        : totOp;
-
-      aoa.push([
-        d.orden || d.codi_proyecto || '',
-        formatearFechaLegible(d.fecha),
-        d.vehiculo || 'GRUA',
-        d.patente || d.equipo_patente || 'S/P',
-        valHoraOp,
-        d.cliente_nombre || '',
-        d.report_nro || d.id_reporte || '',
-        Number(d.valor_hora_servicio || 0),
-        horas,
-        horasMaq,
-        totServ,
-        colLCell,
-        d.factura_nro || '',
-        (d.report_validado ?? d.its_validado) ? 'SÍ' : 'NO',
-        '',
-        d.es_madrugada_nocturno
-          ? `[MADRUGADA ${d.hora_inicio || '--:--'}-${d.hora_termino || '--:--'}] ${d.obs_rrhh || ''}`.trim()
-          : (d.obs_rrhh || ''),
-        d.folio_fisico || ''
-      ]);
-    }
-
-    const lastDataRow = jornadasTrabajador.length > 0 ? (startDataRow + jornadasTrabajador.length - 1) : startDataRow;
-
-    // Fila N+1: Fila en blanco
-    aoa.push([]);
-
-    // Fila N+2: Fila Totales
-    aoa.push([
-      '', '', '', '', '', '', '',
-      'Totales',
-      { t: 'n', f: `SUM(I${startDataRow}:I${lastDataRow})`, v: Number(sumHoras.toFixed(1)) },
-      { t: 'n', f: `SUM(J${startDataRow}:J${lastDataRow})`, v: Number(sumHorasMaq.toFixed(1)) },
-      { t: 'n', f: `SUM(K${startDataRow}:K${lastDataRow})`, v: sumTotalServ },
-      { t: 'n', f: `SUM(L${startDataRow}:L${lastDataRow})`, v: sumTotalOp },
-      '', '', '', '', ''
-    ]);
-
-    // Fila N+3: RESUMEN (con merge A..D)
-    const rowIndexResumen = aoa.length;
-    aoa.push(['RESUMEN', '', '', '']);
-
-    // Fila N+4: Encabezados del resumen por equipo
-    aoa.push(['EQUIPO', 'HORAS', 'VALOR HRS OPERADOR', 'TOTAL']);
-
-    // Filas N+5 .. M: Agrupación por ${patente} ${vehiculo}||${valorHoraOp}
-    const mapaEquipos = new Map();
-    for (const d of jornadasTrabajador) {
-      const veh = d.vehiculo || 'GRUA';
-      const pat = d.patente || d.equipo_patente || 'S/P';
-      const vHo = Number(d.valor_hora_operador || 0);
-      const keyEq = `${pat} ${veh}||${vHo}`;
-      if (!mapaEquipos.has(keyEq)) {
-        mapaEquipos.set(keyEq, {
-          equipoLabel: `${pat} ${veh}`.trim(),
-          valorHoraOp: vHo,
-          horas: 0
-        });
+    if (trabajadoresFiltrados.value.length > 0) {
+      const sumSpecs = [
+        [5, 'E', sumOts, FMT_INT],
+        [6, 'F', sumDias, FMT_INT],
+        [7, 'G', Number(sumHrsMaqC.toFixed(1)), FMT_HRS],
+        [8, 'H', Number(sumHrsFleteC.toFixed(1)), FMT_HRS],
+        [9, 'I', Number(sumHrsTotC.toFixed(1)), FMT_HRS],
+        [11, 'K', sumTotOpC, FMT_CLP],
+        [12, 'L', sumViatC, FMT_CLP]
+      ];
+      for (const [colIdx, colLtr, val, fmt] of sumSpecs) {
+        const cell = cTotRow.getCell(colIdx);
+        cell.value = { formula: `SUM(${colLtr}${startConsRow}:${colLtr}${lastConsRow})`, result: val };
+        cell.numFmt = fmt;
+        cell.alignment = { horizontal: 'right', vertical: 'middle' };
       }
-      const item = mapaEquipos.get(keyEq);
-      item.horas += Number(d.horas || d.horas_totales || 0);
+    }
+    for (let c = 1; c <= 13; c++) {
+      const cell = cTotRow.getCell(c);
+      cell.font = FONT_BOLD;
+      cell.fill = FILL_HIGHLIGHT;
+      cell.border = BORDER_TOTAL;
     }
 
-    let totalHorasResumen = 0;
-    let totalOperadorResumen = 0;
+    const widthsCons = [32, 14, 14, 24, 10, 10, 13, 13, 13, 18, 18, 16, 18];
+    widthsCons.forEach((w, idx) => { wsConsolidado.getColumn(idx + 1).width = w; });
+    wsConsolidado.views = [{ state: 'frozen', ySplit: 3 }];
+    wsConsolidado.autoFilter = 'A3:M3';
+    wsConsolidado.pageSetup = { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 };
 
-    for (const eq of mapaEquipos.values()) {
-      const h = Number(eq.horas.toFixed(1));
-      const subtotal = Math.round(h * eq.valorHoraOp);
-      totalHorasResumen += h;
-      totalOperadorResumen += subtotal;
-      aoa.push([
-        eq.equipoLabel,
-        h,
-        eq.valorHoraOp,
-        subtotal
-      ]);
-    }
+    const fileName = `Horas_Operadores_Revision_Omar_${rangoNombre}.xlsx`;
+    const buffer = await wb.xlsx.writeBuffer();
+    const blob = new Blob([buffer], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = fileName;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
 
-    // Fila M+1: Total resumen
-    aoa.push([
-      'Total',
-      Number(totalHorasResumen.toFixed(1)),
-      null,
-      totalOperadorResumen
-    ]);
-
-    const ws = XLSX.utils.aoa_to_sheet(aoa);
-
-    // Merge A..D en la fila RESUMEN
-    ws['!merges'] = [
-      { s: { r: rowIndexResumen, c: 0 }, e: { r: rowIndexResumen, c: 3 } }
-    ];
-
-    // Ancho de columnas para impresión limpia (16 columnas A..P)
-    ws['!cols'] = [
-      { wch: 14 }, // A: Orden
-      { wch: 12 }, // B: Fecha
-      { wch: 16 }, // C: Vehiculo
-      { wch: 14 }, // D: Patente
-      { wch: 18 }, // E: Valor Hrs Operador
-      { wch: 28 }, // F: Nombre Cliente
-      { wch: 12 }, // G: Report
-      { wch: 18 }, // H: Valor Hora Servicio
-      { wch: 11 }, // I: Horas
-      { wch: 12 }, // J: Horas Maq
-      { wch: 16 }, // K: Total Servicio
-      { wch: 16 }, // L: Total Operador
-      { wch: 14 }, // M: Factura Nro
-      { wch: 15 }, // N: Validado Yiara
-      { wch: 20 }, // O: Hrs Dobles / Ajuste
-      { wch: 24 }  // P: Obs. Revisión
-    ];
-
-    const sheetName = limpiarNombrePestanaExcel(nombreTrabajador, pestanasUsadas);
-    XLSX.utils.book_append_sheet(wb, ws, sheetName);
+    emit('notificar', `Planilla ${fileName} generada exitosamente con fórmulas vivas y formato ejecutivo RRHH.`);
+  } catch (err) {
+    console.error('[PerspectivaContabilidad] Error generando Excel RRHH con ExcelJS:', err);
+    emit('notificar', 'Error al generar la planilla Excel de RRHH.');
   }
-
-  let rangoNombre = 'Completo';
-  if (fechaDesdePersonal.value && fechaHastaPersonal.value) {
-    rangoNombre = `${fechaDesdePersonal.value}_a_${fechaHastaPersonal.value}`;
-  } else if (fechaDesdePersonal.value) {
-    rangoNombre = `desde_${fechaDesdePersonal.value}`;
-  } else if (fechaHastaPersonal.value) {
-    rangoNombre = `hasta_${fechaHastaPersonal.value}`;
-  } else {
-    rangoNombre = new Date().toISOString().slice(0, 10);
-  }
-
-  const fileName = `Horas_Operadores_Revision_Omar_${rangoNombre}.xlsx`;
-  XLSX.writeFile(wb, fileName);
-  emit('notificar', `Planilla ${fileName} generada exitosamente en formato de revisión Omar / Cierre RRHH.`);
 }
 
 // =========================================================================

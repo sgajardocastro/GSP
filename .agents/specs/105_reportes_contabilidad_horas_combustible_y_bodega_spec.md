@@ -737,3 +737,46 @@ Al solicitar la eliminación de un anexo de contrato:
    - En `Horas_Operadores_Revision_Omar_*.xlsx`: preserva intactas las 17 columnas `A..Q` y la fórmula interactiva `=I{row}*E{row}` en Columna `L`, listando cada viaje en orden cronológico con su folio `VIA-...`, anotando `[MADRUGADA HH:MM-HH:MM]` + `obs_rrhh` en Columna `P` (`Obs. Revisión`) cuando `es_madrugada_nocturno === true` y `folio_fisico` en Columna `Q`.
    - Los PDFs comerciales cara al cliente (`Report Diario`, `ITS Ingresos`, `EDP`) permanecen `100%` aislados de estos registros internos de logística/RRHH.
 
+---
+
+## 15. Planilla Excel RRHH Estilizada con Fórmulas Vivas (`SUMIFS` / Enlaces Inter-Hoja / `ExcelJS`) para Gerencia RRHH (`REQ-1275` — 28-Dic-2026)
+
+### 15.1. Propósito de Negocio
+Homologar la exportación `Excel Revisión Omar / RRHH (.xlsx)` (`exportarExcelFormatoOmarRRHH` en `PerspectivaContabilidad.vue`) con la planilla validada por Gerencia/RRHH (`Horas_Operadores_Formato_Planilla_... VALIDADO POR JORGE P.xlsx`), incorporando **fórmulas vivas de Excel**, **enlaces inter-hoja en `Consolidado_RRHH`**, **bloque `RESUMEN` dinámico con `SUMIFS` + `TOTAL HORAS` / `TOTAL`** y **estilos visuales profesionales** mediante `exceljs` en Frontend (sin instalar paquetes en el servidor remoto).
+
+### 15.2. Los 5 Eslabones E2E Obligatorios (`REQ-1275`)
+1. **Eslabón 1 — Captura y Disparo en UI (`PerspectivaContabilidad.vue`):**
+   - Se conserva el botón existente `Excel Revisión Omar / RRHH (.xlsx)` (`exportarExcelFormatoOmarRRHH`) y todos los filtros activos (`fechaDesdeGlobal`, `fechaHastaGlobal`, `Solo Validados Firma Yiara`, `Ejecutivo Comercial`, búsqueda).
+   - Se muestra estado de carga/notificación al finalizar la descarga (`emit('notificar', ...)`).
+2. **Eslabón 2 — Contrato API (Payload):**
+   - Sin cambios de backend ni nuevos endpoints: consume el payload vigente de `GET /api/operaciones/edp/perspectiva-contabilidad` ya procesado en `trabajadoresFiltrados` y `jornadasPersonalFiltradas`.
+3. **Eslabón 3 — Persistencia Relacional PostgreSQL:**
+   - Sin cambios de esquema ni DDL (`sch_leangsp` / `sch_leangsp_prod` intactos).
+4. **Eslabón 4 — Visualización Interna en Consola Web:**
+   - La tabla en pantalla de Submenú `2. Horas Operadores / Riggers` no se altera; los totales en pantalla cuadran `1:1` con la fila `TOTALES` de `Consolidado_RRHH` y con cada pestaña individual.
+5. **Eslabón 5 — Salida Documental Excel (`Horas_Operadores_Revision_Omar_{rango}.xlsx` vía `ExcelJS`):**
+   - **Librería:** `exceljs` en `ejecucion/frontend/package.json`, importada dinámicamente (`const ExcelJS = ...`) dentro de `async function exportarExcelFormatoOmarRRHH()` para mantener *code-splitting* limpio en Vite.
+   - **Hoja 1 (`Consolidado_RRHH`):**
+     - Fila 1 (`A1:M1` combinada): Título corporativo con rango de fechas, fondo `#0F172A`, texto blanco negrita 12pt.
+     - Fila 3 (`A3:M3`): Encabezados de las 13 columnas canónicas (`Trabajador`, `RUT`, `Rol`, `Empresa`, `OTs`, `Días`, `Hrs Máquina`, `Hrs Flete`, `Hrs Totales`, `Valor Hora Ref ($)`, `Total Operador ($)`, `Viáticos ($)`, `Estado Validación`), fondo `#1E293B`, texto blanco negrita, bordes finos, panel congelado (`ySplit: 3`) y autofiltro `A3:M3`.
+     - Filas `4..N`: Por cada trabajador, si posee pestaña individual, enlazar mediante fórmula inter-hoja segura (`'NOMBRE_HOJA'!celda`, escapando comillas simples): `Hrs Máquina` (`= 'HOJA'!J{totRow}`), `Hrs Totales` (`= 'HOJA'!I{totRow}`), `Total Operador ($)` (`= 'HOJA'!L{totRow}`), entregando siempre el `result` numérico precalculado.
+     - Fila `N+1` (`TOTALES`): Fórmulas `=SUM(col4:colN)` en `E` (`OTs`), `F` (`Días`), `G` (`Hrs Máquina`), `H` (`Hrs Flete`), `I` (`Hrs Totales`), `K` (`Total Operador ($)`), `L` (`Viáticos ($)`), estilizada con fondo `#FEF3C7`, negrita, borde superior medio e inferior doble.
+   - **Pestañas Individuales por Trabajador (1 por operador/rigger/chofer):**
+     - Conservan intactas las **17 columnas canónicas `A..Q`** (incluyendo `Horas Maq`, `Validado Yiara`, `Hrs Dobles / Ajuste`, `Obs. Revisión` con `[MADRUGADA HH:MM-HH:MM]` y `Folio Físico`).
+     - Fila 1 (`A1:Q1` combinada): Nombre del trabajador en mayúsculas, fondo `#0F172A`, texto blanco negrita 12pt.
+     - Fila 3 (`A3:Q3`): Cabeceras estilizadas (`#1E293B`, texto blanco negrita), panel congelado (`ySplit: 3`).
+     - Filas `4..lastDataRow`: Detalle cronológico con `L{r}` = `{ formula: 'I{r}*E{r}', result: totOp }` cuando `valHoraOp > 0` (si `valHoraOp === 0`, valor numérico `totOp`), bordes finos grises (`#CBD5E1`), formato moneda `$ #,##0` en columnas `E`, `H`, `K`, `L` y decimal `#,##0.0` en `I`, `J`.
+     - Fila `rowTotales` (`lastDataRow + 2`): Etiqueta `'Totales'` en `H`, fórmulas `=SUM(...)` en `I`, `J`, `K`, `L` con resultado precalculado, negrita, fondo `#E2E8F0`, borde superior medio e inferior doble.
+     - Bloque **`RESUMEN`** (a partir de `rowTotales + 1`):
+       - Fila `rowResumenTitle`: Merge `A..D` con texto `'RESUMEN'`, fondo `#1E293B`, texto blanco negrita.
+       - Fila `rowResumenHeader`:
+         - `A..D`: `'EQUIPO'`, `'HORAS'`, `'VALOR HRS OPERADOR'`, `'TOTAL'` (fondo `#334155`, texto blanco negrita).
+         - Indicadores destacados a la derecha para lectura rápida RRHH: `G` = `'TOTAL HORAS'` (etiqueta), `I` = `{ formula: 'I{rowTotales}', result: sumHoras }`; `K` = `'TOTAL'` (etiqueta), `L` = `{ formula: 'L{rowTotales}', result: sumTotalOp }`, ambos destacados con fondo `#FEF3C7`, negrita y borde medio.
+       - Filas de detalle del resumen (agrupadas por `${patente}||${vehiculo}`, sin filtrar por tarifa `$E` para que ajustes manuales de valor hora —ej. domingos/hora doble— jamás excluyan filas ni desfasen el resumen respecto de `Totales`):
+         - `A{r}`: `${patente} ${vehiculo}`
+         - `B{r}`: `{ formula: 'SUMIFS($I$4:$I${last},$D$4:$D${last},"${pat}",$C$4:$C${last},"${veh}")', result: h }`
+         - `C{r}`: `{ formula: 'IF(B{r}>0,D{r}/B{r},0)', result: valorHoraEfectivo }` (`$ #,##0` — tarifa exacta si es única, o promedio efectivo si hubo tarifas distintas en el período)
+         - `D{r}`: `{ formula: 'SUMIFS($L$4:$L${last},$D$4:$D${last},"${pat}",$C$4:$C${last},"${veh}")', result: subtotal }` (`$ #,##0`)
+       - Fila `Total` del resumen: `A` = `'Total'`, `B` = `{ formula: 'SUM(B{startRes}:B{endRes})', result: totalHorasResumen }`, `D` = `{ formula: 'SUM(D{startRes}:D{endRes})', result: totalOperadorResumen }`, estilizada con negrita, fondo `#E2E8F0` y bordes.
+
+

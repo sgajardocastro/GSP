@@ -2,6 +2,14 @@
 
 Este archivo contiene el historial detallado de versiones y mejoras liberadas en los ambientes del Ecosistema GSP (Web, PWA y Backend).
 
+## [Portal Web GSP] - Versión 2.0.66 (DEV & PROD) - Planilla Excel RRHH Estilizada con Fórmulas Vivas `SUMIFS` (`REQ-1275` / `SPEC-105 §15`) + Fix Relevo Máquina Pocuro (`80fff64`)
+- **Ambiente:** `dev` y `prod` (`lg-gsp-dev` / `lg-gsp-prod`; backend y DDL de BD NO intervenidos, preservando `SUP-20261228-01` y `REQ-1273` intactos)
+- **Fecha:** 2026-12-28
+- **Requerimiento Backlog:** `REQ-1275` — Homologación de `Planilla Horas RRHH (Fórmulas) (.xlsx)` con la planilla validada por Gerencia/RRHH usando `ExcelJS` en Frontend:
+  1. **Spec Maestra (`105_reportes_contabilidad_horas_combustible_y_bodega_spec.md` §15):** Contrato E2E de 5 eslabones actualizado con agrupación `RESUMEN` por `Patente + Vehículo`.
+  2. **Frontend (`PerspectivaContabilidad.vue`, `package.json`):** Migración de `exportarExcelFormatoOmarRRHH()` a `exceljs` con import dinámico (`code-splitting` Vite), eliminación del botón duplicado en Submenú 2 y renombre a `Planilla Horas RRHH (Fórmulas) (.xlsx)`, `Consolidado_RRHH` como Pestaña 1 con enlaces inter-hoja (`='HOJA'!J/I/L{totRow}`) y fila `TOTALES` con `SUM(...)`, bloque `RESUMEN` agrupado por `Patente + Vehículo` (sin filtrar por tarifa `$E`, evitando desfase si RRHH edita un día a hora doble) con `B=SUMIFS($I...)`, `C=IF(B>0,D/B,0)` y `D=SUMIFS($L...)`, indicadores destacados `TOTAL HORAS` / `TOTAL`, formatos `$ #,##0` / `#,##0.0`, estilos visuales, panel congelado e impresión horizontal.
+  3. **Fix Relevo Máquina (`GestorOportunidades.vue`, commit `80fff64`):** Corrección en `confirmarRelevoMaquina` reemplazando `cargarDatosProyecto(targetId)` (inexistente) por `cargarDatosCotizacion()`.
+
 ## [Portal Web GSP y Backend API] - Versión 2.0.65 (DEV & PROD) - Blindaje Defensivo RBAC Anti-Descarte Silencioso y Seed Idempotente 15 Roles Canónicos (`REQ-1274` / `SUP-20261224-01` / `SPEC-106 §4`)
 - **Ambiente:** `dev` y `prod` (`sch_leangsp` / `sch_leangsp_prod`, `lg-gsp-dev` / `lg-gsp-prod`, PM2 ID 10 / PM2 ID 13)
 - **Fecha:** 2026-12-24
