@@ -750,6 +750,7 @@ Homologar la exportación `Excel Revisión Omar / RRHH (.xlsx)` (`exportarExcelF
    - Se muestra estado de carga/notificación al finalizar la descarga (`emit('notificar', ...)`).
 2. **Eslabón 2 — Contrato API (Payload):**
    - `GET /api/operaciones/edp/perspectiva-contabilidad` (`estadoPagoController.js`): sin nuevos endpoints; expone adicionalmente `horas_dobles` en cada jornada `HORA_MAQUINA` del Operador (`0` en `HORA_FLETE`, `RIGGER` y `VIAJE`) y acumula `horas_dobles` / `monto_dobles_operador_clp` en `mapaTrabajadores` sumando `monto_dobles_total` en `total_operador` (`REQ-1276`).
+   - **Identidad Canónica Anti-Duplicados (`REQ-1277` — 29-Dic-2026):** Todas las consultas de personal (Reports y Viajes/Choferes) construyen el nombre canónico desde `tsec_users` con 3 partes normalizadas (`REGEXP_REPLACE(TRIM(CONCAT_WS(' ', name_frst, apellido_pat, apellido_mat)), '\s+', ' ', 'g')`), emiten `id_user` en todas las filas de `detalleJornadasPersonal` (`HORA_MAQUINA`, `HORA_FLETE`, `RIGGER`, `VIAJE`), y tanto Backend (`mapaTrabajadores`) como Frontend (`trabajadoresFiltrados`, `jornadasPorTrabajador`, `metaPorTrabajador`) agrupan por clave única (`U-{id_user}` → `R-{rut_limpio}` → `N-{nombre_normalizado}`) consolidando roles si un trabajador operó como `OPERADOR` y `CHOFER`/`RIGGER` en el período.
 3. **Eslabón 3 — Persistencia Relacional PostgreSQL:**
    - Sin cambios de esquema ni DDL (`sch_leangsp` / `sch_leangsp_prod` intactos).
 4. **Eslabón 4 — Visualización Interna en Consola Web:**

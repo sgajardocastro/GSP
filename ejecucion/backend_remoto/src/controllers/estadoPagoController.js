@@ -6235,10 +6235,10 @@ exports.getPerspectivaContabilidad = async (req, res) => {
         COALESCE(e.horometro_chasis_acumulado, 0) AS equipo_horo_chasis,
         COALESCE(e.odometro_acumulado, 0) AS equipo_odometro,
         COALESCE(e.capacidad_maxima, 0) AS equipo_capacidad_ton,
-        COALESCE(NULLIF(TRIM(COALESCE(u_op.name_frst, '') || ' ' || COALESCE(u_op.apellido_pat, '')), ''), u_op.email, 'Operador') AS operador_nombre,
+        COALESCE(NULLIF(REGEXP_REPLACE(TRIM(CONCAT_WS(' ', u_op.name_frst, u_op.apellido_pat, u_op.apellido_mat)), '\\s+', ' ', 'g'), ''), u_op.email, 'Operador') AS operador_nombre,
         COALESCE(u_op.rut, '') AS operador_rut,
         COALESCE(u_op.email, '') AS operador_email,
-        CASE WHEN ra.id_user_rigger IS NOT NULL THEN COALESCE(NULLIF(TRIM(COALESCE(u_rig.name_frst, '') || ' ' || COALESCE(u_rig.apellido_pat, '')), ''), u_rig.email, 'Rigger') ELSE NULL END AS rigger_nombre,
+        CASE WHEN ra.id_user_rigger IS NOT NULL THEN COALESCE(NULLIF(REGEXP_REPLACE(TRIM(CONCAT_WS(' ', u_rig.name_frst, u_rig.apellido_pat, u_rig.apellido_mat)), '\\s+', ' ', 'g'), ''), u_rig.email, 'Rigger') ELSE NULL END AS rigger_nombre,
         COALESCE(u_rig.rut, '') AS rigger_rut,
         COALESCE(u_rig.email, '') AS rigger_email
       FROM tedp_reporte_avance ra
@@ -6712,7 +6712,7 @@ exports.getPerspectivaContabilidad = async (req, res) => {
           ext.valor_hora_chofer,
           ext.viatico_monto_clp,
           COALESCE(ext.anulado, FALSE) AS anulado,
-          TRIM(CONCAT_WS(' ', u_ch.name_frst, u_ch.apellido_pat, u_ch.apellido_mat)) AS chofer_nombre_db,
+          REGEXP_REPLACE(TRIM(CONCAT_WS(' ', u_ch.name_frst, u_ch.apellido_pat, u_ch.apellido_mat)), '\\s+', ' ', 'g') AS chofer_nombre_db,
           u_ch.rut AS chofer_rut_db,
           e_ch.patente AS equipo_patente_db,
           e_ch.tipo_equipo AS equipo_tipo_db,
@@ -6782,6 +6782,23 @@ exports.getPerspectivaContabilidad = async (req, res) => {
 
     // Mapas para Submenú 2 (Horas Operadores/Riggers), Submenú 3 (Ventas por Grúa/Equipo), Submenú 4 (Combustible) y Planilla SERVICIOS
     const mapaTrabajadores = new Map();
+    const buildWorkerIdentityKey = (idUser, rut, nombre) => {
+      if (idUser !== null && idUser !== undefined && String(idUser).trim() !== '' && Number(idUser) > 0) {
+        return `U-${Number(idUser)}`;
+      }
+      const rutClean = String(rut || '').toUpperCase().replace(/[^0-9K]/g, '');
+      if (rutClean && rutClean !== 'SR' && rutClean.length >= 7) {
+        return `R-${rutClean}`;
+      }
+      const nomClean = String(nombre || 'TRABAJADOR').trim().toUpperCase().replace(/\s+/g, ' ');
+      return `N-${nomClean}`;
+    };
+    const mergeRolLabel = (rolActual, nuevoRol) => {
+      const partes = String(rolActual || '').split('/').map(s => s.trim()).filter(Boolean);
+      const n = String(nuevoRol || '').trim().toUpperCase();
+      if (n && !partes.includes(n)) partes.push(n);
+      return partes.join(' / ') || 'OPERADOR';
+    };
     const detalleJornadasPersonal = [];
     const hojaViaticos = [];
     const hojaServicios = [];
@@ -7880,7 +7897,7 @@ exports.getPerspectivaContabilidad = async (req, res) => {
 
         // Registrar Operador (1ª línea Hora Máquina + 2ª línea independiente Hora Flete si hrsFletePagar > 0)
         if (rep.id_user_operador || rep.operador_nombre) {
-          const opKey = `OP-${rep.id_user_operador || rep.operador_nombre}`;
+          const opKey = buildWorkerIdentityKey(rep.id_user_operador, rep.operador_rut, rep.operador_nombre);
           if (!mapaTrabajadores.has(opKey)) {
             mapaTrabajadores.set(opKey, {
               key: opKey,
@@ -7972,6 +7989,7 @@ exports.getPerspectivaContabilidad = async (req, res) => {
             hora_inicio: rep.hora_inicio_cl ? String(rep.hora_inicio_cl).slice(0, 5) : (liqRep?.hora_inicio || ''),
             hora_termino: rep.hora_termino_cl ? String(rep.hora_termino_cl).slice(0, 5) : (liqRep?.hora_termino || ''),
             estado_its: p.estado_its || 'SIN_ITS',
+            id_user: rep.id_user_operador ? Number(rep.id_user_operador) : null,
             trabajador: rep.operador_nombre || 'Operador',
             rut: rep.operador_rut || 'S/R',
             rol: 'OPERADOR',
@@ -8048,6 +8066,7 @@ exports.getPerspectivaContabilidad = async (req, res) => {
               hora_inicio: rep.hora_inicio_cl ? String(rep.hora_inicio_cl).slice(0, 5) : (liqRep?.hora_inicio || ''),
               hora_termino: rep.hora_termino_cl ? String(rep.hora_termino_cl).slice(0, 5) : (liqRep?.hora_termino || ''),
               estado_its: p.estado_its || 'SIN_ITS',
+              id_user: rep.id_user_operador ? Number(rep.id_user_operador) : null,
               trabajador: rep.operador_nombre || 'Operador',
               rut: rep.operador_rut || 'S/R',
               rol: 'OPERADOR',
@@ -8090,7 +8109,7 @@ exports.getPerspectivaContabilidad = async (req, res) => {
         }
 
         for (const rigInfo of listaRiggersAProcesar) {
-          const rigKey = `RIG-${rigInfo.id_user}`;
+          const rigKey = buildWorkerIdentityKey(rigInfo.id_user, rigInfo.rut, rigInfo.nombre_completo);
           const hrsRiggerDia = liqRep?.horas_totales_rigger !== undefined && liqRep?.horas_totales_rigger !== null
             ? Number(liqRep.horas_totales_rigger)
             : hrsMaqPagar;
@@ -8179,6 +8198,7 @@ exports.getPerspectivaContabilidad = async (req, res) => {
             hora_inicio: rep.hora_inicio_cl ? String(rep.hora_inicio_cl).slice(0, 5) : (liqRep?.hora_inicio || ''),
             hora_termino: rep.hora_termino_cl ? String(rep.hora_termino_cl).slice(0, 5) : (liqRep?.hora_termino || ''),
             estado_its: p.estado_its || 'SIN_ITS',
+            id_user: rigInfo.id_user ? Number(rigInfo.id_user) : null,
             trabajador: rigInfo.nombre_completo,
             rut: rigInfo.rut || 'S/R',
             rol: 'RIGGER',
@@ -8225,7 +8245,7 @@ exports.getPerspectivaContabilidad = async (req, res) => {
         const tarifaNum = Number(tarifaHora || tarifaHoraChoferBase || 7000);
         const viaticoNum = (viaticoDia !== null && viaticoDia !== undefined) ? Number(viaticoDia) : (hrsNum > 0 ? 15000 : 0);
         const horasRealesChoferStr = formatHhMmSsFromMs(hrsNum * 3600000);
-        const chofKey = `OP-${idUser || nombreCompleto || 'SIN_ID'}`;
+        const chofKey = buildWorkerIdentityKey(idUser, rut, nombreCompleto);
         const esValidado = Boolean(validadoRrhh);
         const reportNroViaje = viaje?.id_log_desplazamiento
           ? (Number(viaje.orden_tramo || 1) > 1 || viaje.id_viaje_padre
@@ -8266,6 +8286,7 @@ exports.getPerspectivaContabilidad = async (req, res) => {
           });
         }
         const tChof = mapaTrabajadores.get(chofKey);
+        tChof.rol = mergeRolLabel(tChof.rol, 'CHOFER');
         tChof.ots_set.add(p.codi_proyecto || `OT-${p.id_proyecto}`);
         if (fechaJornada) tChof.fechas_set.add(fechaJornada);
         tChof.reports_count += 1;
@@ -8282,6 +8303,7 @@ exports.getPerspectivaContabilidad = async (req, res) => {
           id_log_desplazamiento: viaje?.id_log_desplazamiento || null,
           id_proyecto: p.id_proyecto,
           id_equipo: viaje?.id_equipo || null,
+          id_user: idUser ? Number(idUser) : null,
           id_user_chofer: idUser || null,
           orden_tramo: Number(viaje?.orden_tramo || 1),
           id_viaje_padre: viaje?.id_viaje_padre || null,

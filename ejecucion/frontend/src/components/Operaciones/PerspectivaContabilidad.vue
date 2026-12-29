@@ -3299,20 +3299,40 @@ function infoBadgeTipoLinea(d) {
   };
 }
 
-// REQ-1194: Consolidado por trabajador recalculado SIEMPRE a partir de jornadasPersonalFiltradas
-// garantizando cuadratura matemática al 100% con los filtros activos
+const getWorkerIdentityKey = (d) => {
+  const idU = d?.id_user ?? d?.id_user_chofer ?? null;
+  if (idU !== null && idU !== undefined && String(idU).trim() !== '' && Number(idU) > 0) {
+    return `U-${Number(idU)}`;
+  }
+  const rutClean = String(d?.rut || '').toUpperCase().replace(/[^0-9K]/g, '');
+  if (rutClean && rutClean !== 'SR' && rutClean.length >= 7) {
+    return `R-${rutClean}`;
+  }
+  const nomClean = String(d?.trabajador || d?.nombre_completo || 'TRABAJADOR')
+    .trim()
+    .toUpperCase()
+    .replace(/\s+/g, ' ');
+  return `N-${nomClean}`;
+};
+
+// REQ-1194 / REQ-1277: Consolidado por trabajador recalculado SIEMPRE a partir de jornadasPersonalFiltradas
+// agrupando por identidad canónica (id_user -> RUT normalizado -> nombre normalizado)
 const trabajadoresFiltrados = computed(() => {
   const q = busquedaTexto.value.trim().toLowerCase();
   const mapa = new Map();
 
   for (const d of jornadasPersonalFiltradas.value) {
-    const key = `${d.rol || 'OPERADOR'}-${d.trabajador}`;
+    const key = getWorkerIdentityKey(d);
+    const nombreNorm = String(d.trabajador || 'TRABAJADOR').trim().replace(/\s+/g, ' ');
+    const rolActual = String(d.rol || 'OPERADOR').trim().toUpperCase();
     if (!mapa.has(key)) {
       mapa.set(key, {
         key,
-        nombre_completo: d.trabajador,
+        id_user: d.id_user ?? d.id_user_chofer ?? null,
+        nombre_completo: nombreNorm,
         rut: d.rut || 'S/R',
-        rol: d.rol || 'OPERADOR',
+        rol: rolActual,
+        roles_set: new Set([rolActual]),
         empresa_holding: d.empresa_emisora || 'Grúas San Pablo',
         ots_set: new Set(),
         fechas_set: new Set(),
@@ -3332,6 +3352,14 @@ const trabajadoresFiltrados = computed(() => {
       });
     }
     const item = mapa.get(key);
+    item.roles_set.add(rolActual);
+    item.rol = Array.from(item.roles_set).join(' / ');
+    if (nombreNorm.length > (item.nombre_completo || '').length) {
+      item.nombre_completo = nombreNorm;
+    }
+    if ((!item.rut || item.rut === 'S/R') && d.rut && d.rut !== 'S/R') {
+      item.rut = d.rut;
+    }
     if (d.orden || d.codi_proyecto) item.ots_set.add(d.orden || d.codi_proyecto);
     if (d.fecha) item.fechas_set.add(d.fecha);
     const repKey = d.id_reporte || `${d.fecha}-${d.report_nro || '0'}`;
@@ -4325,23 +4353,31 @@ async function exportarExcelFormatoOmarRRHH() {
     // 1. Crear primero la pestaña Consolidado_RRHH (se puebla al final con enlaces inter-hoja)
     const wsConsolidado = wb.addWorksheet('Consolidado_RRHH');
 
-    // 2. Agrupar jornadas filtradas por trabajador
+    // 2. Agrupar jornadas filtradas por identidad canónica del trabajador (id_user -> RUT -> nombre normalizado)
     const jornadasPorTrabajador = new Map();
+    const nombreDisplayPorKey = new Map();
     for (const d of jornadasPersonalFiltradas.value) {
-      const nombre = (d.trabajador || 'TRABAJADOR').trim();
-      if (!jornadasPorTrabajador.has(nombre)) {
-        jornadasPorTrabajador.set(nombre, []);
+      const wKey = getWorkerIdentityKey(d);
+      const nombreNorm = String(d.trabajador || 'TRABAJADOR').trim().replace(/\s+/g, ' ');
+      if (!jornadasPorTrabajador.has(wKey)) {
+        jornadasPorTrabajador.set(wKey, []);
+        nombreDisplayPorKey.set(wKey, nombreNorm);
+      } else if (nombreNorm.length > (nombreDisplayPorKey.get(wKey) || '').length) {
+        nombreDisplayPorKey.set(wKey, nombreNorm);
       }
-      jornadasPorTrabajador.get(nombre).push(d);
+      jornadasPorTrabajador.get(wKey).push(d);
     }
 
-    const trabajadoresNombres = Array.from(jornadasPorTrabajador.keys()).sort((a, b) => a.localeCompare(b));
+    const trabajadorKeysOrdenadas = Array.from(jornadasPorTrabajador.keys()).sort((a, b) =>
+      (nombreDisplayPorKey.get(a) || '').localeCompare(nombreDisplayPorKey.get(b) || '')
+    );
     const pestanasUsadas = new Set(['consolidado_rrhh']);
     const metaPorTrabajador = new Map();
 
-    // 3. Una hoja individual por cada trabajador
-    for (const nombreTrabajador of trabajadoresNombres) {
-      const jornadasTrabajador = jornadasPorTrabajador.get(nombreTrabajador).slice().sort((a, b) => {
+    // 3. Una hoja individual por cada trabajador (identidad única)
+    for (const wKey of trabajadorKeysOrdenadas) {
+      const nombreTrabajador = nombreDisplayPorKey.get(wKey) || 'TRABAJADOR';
+      const jornadasTrabajador = jornadasPorTrabajador.get(wKey).slice().sort((a, b) => {
         const fA = String(a.fecha || '');
         const fB = String(b.fecha || '');
         if (fA !== fB) return fA.localeCompare(fB);
@@ -4470,7 +4506,7 @@ async function exportarExcelFormatoOmarRRHH() {
       const lastDataRow = jornadasTrabajador.length > 0 ? (startDataRow + jornadasTrabajador.length - 1) : startDataRow;
       const rowTotales = lastDataRow + 2;
 
-      metaPorTrabajador.set(nombreTrabajador.trim().toUpperCase(), {
+      metaPorTrabajador.set(wKey, {
         sheetName,
         totRow: rowTotales
       });
@@ -4693,7 +4729,7 @@ async function exportarExcelFormatoOmarRRHH() {
 
     trabajadoresFiltrados.value.forEach((t, idx) => {
       const excelRow = startConsRow + idx;
-      const meta = metaPorTrabajador.get((t.nombre_completo || '').trim().toUpperCase());
+      const meta = metaPorTrabajador.get(getWorkerIdentityKey(t));
       const ref = meta ? safeSheetRef(meta.sheetName) : null;
 
       const ots = Number(t.ots_count || 0);
