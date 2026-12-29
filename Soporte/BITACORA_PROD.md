@@ -87,6 +87,7 @@
 | `SUP-20261224-01` | 24/12 | RBAC — Eduardo Aguirre (`id_user=66`, `adquisiciones@arriendosanpablo.cl`) | No quedaba guardado el rol `GSP_BODEGA` al asignarlo desde Mantenedor de Roles ni de Usuarios | `Falla Software` | `Datafix` | `Nuevo` | 16:19 | 16:28 | 6m | 9m | `GSP_BODEGA` y `GSP_PREV` estaban en `RbacMatrixTable.vue` pero faltaban en `tsec_roles` (`.filter(Boolean)` los descartaba en silencio); insertados `id_rol=48` (`GSP_BODEGA`) y `49` (`GSP_PREV`) en PROD y DEV (`15/15` roles, `bak_sup20261224_tsec_roles`), asignado `48` a `id_user=66` y derivada validación defensiva a `DEV - MAESTRA` | ✅ Resuelto | — |
 | `SUP-20261228-01` | 28/12 | `LDS-2612-00014` (`REP #713`, D1) — Yiara | Error `INMUTABILIDAD_COSTOS_ITS` al certificar liquidación interna RRHH/viáticos con PIN FES | `Falla Software` | `Modificación Software` | `REQ-1268` | 17:19 | 17:50 | 12m | 31m | `reportDiarioController.js` en PROD fue pisado el 28/12 10:54 con copia antigua (`e6295d40`, 395 KB) que aún tenía `INMUTABILIDAD_COSTOS_ITS` (revertía `d96785b`/`REQ-1268`); respaldado (`.bak_20261228_sup`), desplegado archivo vigente de `HEAD`/DEV (`1930e42c`, 407 KB), `pm2 restart 13` (`HTTP 200`, `0` coincidencias) | ✅ Resuelto | — |
 | `SUP-20261229-01` | 29/12 | `ITS-GSP-2612-00136-001` (`156`) + `134`, `125` | `COSTO_HORA_OPERADOR` duplicaba horas y montos en filas `Flete / Traslado` y `Horas Report` (`$248k` vs `$124k`) | `Falla Software` | `Mixta (Código + Datafix)` | `REQ-1260` | 19:07 | 19:17 | 10m | 10m | `sincronizarLiquidacionReportEnIts` (`reportDiarioController.js:870`) no discriminaba `tramo_operador` en `UPDATE`, pisando ambas filas con `horas_totales_pagar`; corregido en repo + DEV (`PM2 10`) + PROD (`PM2 13`, `MD5 668e4dfb`) + datafix `ITS 156/134/125` (`bak_sup20261229_its_dup`, ahorro `-$410k` duplicados) | ✅ Resuelto | — |
+| `SUP-20261229-02` | 29/12 | `GSP-2611-00055` (`109`) — Constructora Worner | Servicio archivado en Biblioteca REF (`archivado_biblioteca=true`) no permitía editar RRHH (marcar domingo con Horas Dobles `REQ-1276`) | `Requerimiento` | `Datafix` | `REQ-1276` | 19:20 | 19:22 | 2m | 2m | Datafix `archivado_biblioteca=false` en `id_proyecto=109` (`bak_sup20261229_proy_055`), manteniendo intactos `estado=7` y `EDP #118` (D2 `2026-12-13` dom); derivada mejora botón `Revivir / Editar RRHH` en `Documentos.vue` a `DEV - MAESTRA` | ✅ Resuelto | — |
 
 ---
 
@@ -94,18 +95,18 @@
 
 > *Nota: Los 7 casos heredados de la bitácora previa sin timestamp exacto (`30/11`, `01/12` iniciales, `09/12` `00132` y `15/12` `311`) se contabilizan en cantidad y clasificación, pero no suman minutos en el acumulado de tiempos.*
 
-### 1. Distribución por Origen y Tipo de Resolución (Total: 62 casos)
+### 1. Distribución por Origen y Tipo de Resolución (Total: 63 casos)
 | Dimensión | Categoría | Cantidad | % |
 | :--- | :--- | :---: | :---: |
-| **Origen** | `Falla Software` | 50 | 80.6% |
-| **Origen** | `Datos / Operación` | 5 | 8.1% |
-| **Origen** | `Error Usuario` | 5 | 8.1% |
-| **Origen** | `Requerimiento` | 2 | 3.2% |
-| **Resolución** | `Modificación Software` | 21 | 33.9% |
-| **Resolución** | `Datafix` | 19 | 30.6% |
-| **Resolución** | `Mixta (Código + Datafix)` | 20 | 32.3% |
+| **Origen** | `Falla Software` | 50 | 79.4% |
+| **Origen** | `Datos / Operación` | 5 | 7.9% |
+| **Origen** | `Error Usuario` | 5 | 7.9% |
+| **Origen** | `Requerimiento` | 3 | 4.8% |
+| **Resolución** | `Modificación Software` | 21 | 33.3% |
+| **Resolución** | `Datafix` | 20 | 31.7% |
+| **Resolución** | `Mixta (Código + Datafix)` | 20 | 31.7% |
 | **Resolución** | `Soporte / Guía` | 2 | 3.2% |
 
-### 2. Acumulado de Tiempos Medidos (55 casos con timestamp)
-* **Tiempo Efectivo Total:** **1,175 min** (**19.6 hrs**)
-* **Tiempo Total Transcurrido (Lead Time):** **2,663 min** (**44.4 hrs**)
+### 2. Acumulado de Tiempos Medidos (56 casos con timestamp)
+* **Tiempo Efectivo Total:** **1,177 min** (**19.6 hrs**)
+* **Tiempo Total Transcurrido (Lead Time):** **2,665 min** (**44.4 hrs**)
