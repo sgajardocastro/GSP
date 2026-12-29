@@ -870,13 +870,31 @@ async function sincronizarLiquidacionReportEnIts(dbClient, {
     );
   }
   for (const row of opHoraRows) {
+    const auditPrev = _extraerAuditCosto(row.concepto_detalle);
+    const tramoOp = String(auditPrev.tramo_operador || '').trim().toUpperCase();
+    const esTramoFlete = tramoOp === 'FLETE';
+    const esTramoReport = tramoOp === 'REPORT';
+
+    const horasFleteVal = Number(liqFinal.horas_flete_pagar || 0);
+    const horasFaenaVal = Number(liqFinal.horas_faena_pagar || 0);
+    const precioUnit = Number(liqFinal.precio_unitario || 0);
+
+    const cantTarget = esTramoFlete
+      ? horasFleteVal
+      : (esTramoReport ? horasFaenaVal : Number(liqFinal.horas_totales_pagar || 0));
+    const montoTarget = Math.round(cantTarget * precioUnit);
+    const labelDefault = esTramoFlete
+      ? `Flete / Traslado (${fechaStr})`
+      : (esTramoReport ? `Horas Report (${fechaStr})` : `Liquidación Diaria Operador (${fechaStr})`);
+
     const nuevoConcepto = _buildConceptoCostoConAudit(
       row.concepto_detalle,
-      `Liquidación Diaria Operador (${fechaStr})`,
+      labelDefault,
       {
         rol_personal: 'Operador',
-        horas_faena_pagar: liqFinal.horas_faena_pagar,
-        horas_flete_pagar: liqFinal.horas_flete_pagar,
+        ...(tramoOp ? { tramo_operador: tramoOp } : {}),
+        horas_faena_pagar: esTramoFlete ? 0 : (esTramoReport ? horasFaenaVal : liqFinal.horas_faena_pagar),
+        horas_flete_pagar: esTramoFlete ? horasFleteVal : (esTramoReport ? 0 : liqFinal.horas_flete_pagar),
         tarifa_sugerida: liqFinal.tarifa_sugerida,
         tarifa_modificada: liqFinal.tarifa_modificada,
         modificado_por: nombreValidador,
@@ -893,9 +911,9 @@ async function sincronizarLiquidacionReportEnIts(dbClient, {
            nombre_personal = COALESCE(NULLIF($6, ''), nombre_personal)
        WHERE id_costo_item = $7`,
       [
-        liqFinal.horas_totales_pagar,
-        liqFinal.precio_unitario,
-        liqFinal.monto_total_hora_operador,
+        cantTarget,
+        precioUnit,
+        montoTarget,
         nuevoConcepto,
         liqFinal.id_user_operador || null,
         liqFinal.operador_nombre || '',
@@ -965,13 +983,22 @@ async function sincronizarLiquidacionReportEnIts(dbClient, {
       );
     }
     for (const row of rigHoraRows) {
+      const auditRigPrev = _extraerAuditCosto(row.concepto_detalle);
+      const tramoRig = String(auditRigPrev.tramo_operador || '').trim().toUpperCase();
+      const esRigFlete = tramoRig === 'FLETE';
+      const esRigReport = tramoRig === 'REPORT';
+      const cantRigTarget = esRigFlete ? 0 : liqFinal.horas_totales_rigger;
+      const labelRigDefault = esRigFlete
+        ? `Flete / Traslado (${fechaStr})`
+        : (esRigReport ? `Horas Report (${fechaStr})` : `Registro Horas Rigger (${fechaStr})`);
       const nuevoConcepto = _buildConceptoCostoConAudit(
         row.concepto_detalle,
-        `Registro Horas Rigger (${fechaStr})`,
+        labelRigDefault,
         {
           rol_personal: 'Rigger',
+          ...(tramoRig ? { tramo_operador: tramoRig } : {}),
           tarifa_no_aplica: true,
-          horas_faena_pagar: liqFinal.horas_totales_rigger,
+          horas_faena_pagar: esRigFlete ? 0 : liqFinal.horas_totales_rigger,
           horas_flete_pagar: 0,
           modificado_por: nombreValidador,
           vb_validado: true
@@ -986,7 +1013,7 @@ async function sincronizarLiquidacionReportEnIts(dbClient, {
              id_personal = COALESCE($3, id_personal),
              nombre_personal = COALESCE(NULLIF($4, ''), nombre_personal)
          WHERE id_costo_item = $5`,
-        [liqFinal.horas_totales_rigger, nuevoConcepto, liqFinal.id_user_rigger || null, liqFinal.rigger_nombre || '', row.id_costo_item]
+        [cantRigTarget, nuevoConcepto, liqFinal.id_user_rigger || null, liqFinal.rigger_nombre || '', row.id_costo_item]
       );
       updatedRows++;
     }
