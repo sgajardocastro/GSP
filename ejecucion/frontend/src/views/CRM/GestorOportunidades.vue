@@ -18172,7 +18172,7 @@ const confirmarRelevoMaquina = async () => {
       relevosMaquina.value = Array.isArray(res.data.data.relevos_maquina) ? res.data.data.relevos_maquina : []
     }
     showModalRelevoMaquina.value = false
-    await cargarDatosProyecto(targetId)
+    await cargarDatosCotizacion()
     alert('✅ Relevo de máquina y operador registrado exitosamente.')
   } catch (err) {
     alert('❌ Error registrando relevo: ' + (err?.response?.data?.error || err.message))
