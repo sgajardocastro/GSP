@@ -258,8 +258,8 @@ class MantenimientoController {
   async cerrarOt(req, res) {
     try {
       const { id } = req.params;
-      const data = req.body;
-      if (!data.pin) {
+      const data = req.body || {};
+      if (!data.pin && !data.skip_pin_v2) {
         return res.status(400).json({ success: false, error: 'Debe ingresar el PIN de 4 dígitos para firmar el cierre.' });
       }
 

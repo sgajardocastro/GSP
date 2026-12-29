@@ -64,5 +64,10 @@ router.post('/regularizar-manual', reportDiarioController.regularizarReporteManu
 // 9. Rectificación Retroactiva de Operador y Rigger (SPEC-077 / REQ-1043)
 router.post('/proyecto/:id_proyecto/rectificar-tripulacion', reportDiarioController.rectificarTripulacionProyecto);
 
+
+// 10. Bandeja y Guardado Unificado PWA V2 (SPEC-130)
+router.get('/pwa-v2/servicios-ventana', reportDiarioController.getServiciosVentanaPwaV2);
+router.post('/pwa-v2/guardar-unificado', reportDiarioController.guardarReportUnificadoPwaV2);
+
 module.exports = router;
 

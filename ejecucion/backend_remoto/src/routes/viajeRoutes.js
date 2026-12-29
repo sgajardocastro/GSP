@@ -3,6 +3,12 @@ const router = express.Router();
 const viajeController = require('../controllers/viajeController');
 const reportDiarioController = require('../controllers/reportDiarioController');
 
+// 0. Endpoints Desacoplados PWA V2 (DEBEN ir antes de /:token para evitar colisión de parámetros)
+router.post('/pwa-v2/inicio', viajeController.registrarInicioPwaV2);
+router.post('/pwa-v2/termino', viajeController.registrarTerminoPwaV2);
+router.post('/pwa-v2/combustible', viajeController.registrarCombustiblePwaV2);
+router.get('/pwa-v2/proyecto/:id_proyecto', viajeController.getResumenViajesProyectoPwaV2);
+
 // 1. Acceso Móvil por Usuario (PWA)
 router.get('/usuario/activo', viajeController.getViajeActivo);
 router.get('/usuario/:id_user/activo', viajeController.getViajeActivo);

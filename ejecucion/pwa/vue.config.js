@@ -60,7 +60,7 @@ module.exports = defineConfig({
       runtimeCaching: [
         // 1) API principal (GET) -> NetworkFirst
         {
-          urlPattern: /^https:\/\/servidor\.leanglobal\.cl\/lg-gsp\/api\/.*$/i,
+          urlPattern: /^https:\/\/servidor\.leanglobal\.cl\/lg-gsp(-dev|-prod)?\/api\/.*$/i,
           handler: 'NetworkFirst',
           options: {
             cacheName: 'api-lean-cache',

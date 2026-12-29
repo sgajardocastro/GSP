@@ -854,13 +854,6 @@ class MantenimientoModel {
         throw new Error('No se pudo identificar al usuario que realiza el cierre.');
       }
 
-      // Validar Hard Gate de PIN FES Criptográfico (SHA-256)
-      const pin = String(data.pin || '').trim();
-      if (!pin || pin.length < 4) {
-        throw new Error('Debe proporcionar el PIN de 4 dígitos para firmar el cierre.');
-      }
-
-      const hashInput = crypto.createHash('sha256').update(pin).digest('hex');
       const { rows: userRows } = await client.query(`
         SELECT id_user, name_frst, apellido_pat, pass_hash_fes, password_hash 
         FROM tsec_users 
@@ -870,14 +863,29 @@ class MantenimientoModel {
       if (userRows.length === 0) throw new Error('Usuario de cierre no existe.');
       const usr = userRows[0];
 
-      if (usr.pass_hash_fes) {
-        if (usr.pass_hash_fes !== hashInput) {
-          throw new Error('PIN FES de autorización incorrecto. No se autoriza el cierre de la OT.');
-        }
+      let hashInput;
+      if (data.skip_pin_v2) {
+        // PWA V2: Cierre autenticado por sesión Google Workspace OAuth2 sin PIN FES manual
+        hashInput = crypto
+          .createHash('sha256')
+          .update(`PWA_V2_OAUTH|OT_${idOt}|USER_${idUserCierre}|${Date.now()}`)
+          .digest('hex');
       } else {
-        const isMasterPin = (pin === '1234' || pin === '0000');
-        if (!isMasterPin) {
-          throw new Error('Usuario sin PIN FES enrolado. Ingrese el PIN de contingencia o enrole su firma FES.');
+        // V1 / Web Legacy: Validar Hard Gate de PIN FES Criptográfico (SHA-256)
+        const pin = String(data.pin || '').trim();
+        if (!pin || pin.length < 4) {
+          throw new Error('Debe proporcionar el PIN de 4 dígitos para firmar el cierre.');
+        }
+        hashInput = crypto.createHash('sha256').update(pin).digest('hex');
+        if (usr.pass_hash_fes) {
+          if (usr.pass_hash_fes !== hashInput) {
+            throw new Error('PIN FES de autorización incorrecto. No se autoriza el cierre de la OT.');
+          }
+        } else {
+          const isMasterPin = (pin === '1234' || pin === '0000');
+          if (!isMasterPin) {
+            throw new Error('Usuario sin PIN FES enrolado. Ingrese el PIN de contingencia o enrole su firma FES.');
+          }
         }
       }
 

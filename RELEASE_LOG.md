@@ -967,6 +967,55 @@ Este archivo contiene el historial detallado de versiones y mejoras liberadas en
   - **[Desacople de Flota y Costos en ITS (`itsController.js`)]**: Flota auditada y dotación humana consultadas directamente de `tpry_rel_equipo`, `tpry_rel_persona`, `tequ_log_desplazamiento` y `tedp_reporte_avance`, eliminando fallbacks obsoletos a `ejecucion_v1.tripulacion_asignada` y `operaciones_v1`.
   - **[Conciliación Relacional de Horas en EDP (`estadoPagoController.js`)]**: Horas facturables agregadas por `id_equipo` real persistido en los reportes, asociándolas a las tarifas respectivas de cada máquina y evitando la duplicación ciega de horas en servicios con sustitución de maquinaria.
 
+## [PWA Terreno GSP] - Versión 2.0.5
+- **Ambiente:** `prod` & `dev-v2`
+- **Fecha de Despliegue:** 2026-12-28 18:55:00 (-03:00)
+- **Ruta de Despliegue:** `/var/www/html/pwa-gsp-prod`, `/var/www/html/pwa-gsp-dev-v2`
+- **Requerimientos Asociados:** `REQ-1188` (`SPEC-130 §7.10`)
+- **Especificación Técnica:** Cierre Integral `SPEC-130 §7`:
+  - **[Eliminación de Bloqueos de Receptor en `ActaEntregaRetiroV2.vue`]**: Removidas las validaciones bloqueantes de `receptor_nombre`, `receptor_rut` y `receptor_cargo` (se mantienen contrato/horómetro y fotos 360°).
+  - **[Hidratación `Outbox > Respaldo Silencioso` en 9/9 Hojas]**: Invertido el orden de hidratación en `TerminoViajeV2`, `CargaCombustibleV2`, `PlanIzajeV2`, `ActaEntregaRetiroV2`, `AstV2`, `VisitaTerrenoV2` y `PatioV2` (igualando a `ReportDiarioV2` e `InicioViajeV2`).
+  - **[Saneamiento de Numeración `REQ-1184..1188`]**: Resuelta colisión con `REQ-1183` del commit `82e0d66`.
+  - **[Alineación DEV V2 + PROD + Git Checkpoint]**: Ambos entornos alineados en `v2.0.5` con commit semántico local en `rediseno_app_ui`.
+
+## [PWA Terreno GSP] - Versión 2.0.4
+- **Ambiente:** `prod`
+- **Fecha de Despliegue:** 2026-12-28 18:30:00 (-03:00)
+- **Ruta de Despliegue:** `/var/www/html/pwa-gsp-prod`
+- **Requerimientos Asociados:** `REQ-1187` (`SPEC-130 §7.9`)
+- **Especificación Técnica:** `scrollTo` Automático de Errores en los 8 Formularios Restantes y Eliminación de Bloqueo de Firma en Acta de Entrega/Retiro:
+  - **[`scrollTo` Universal en Error (`InicioViajeV2`, `TerminoViajeV2`, `CargaCombustibleV2`, `AstV2`, `PlanIzajeV2`, `VisitaTerrenoV2`, `ActaEntregaRetiroV2`, `PatioV2`)]**: Watcher reactivo sobre `feedbackError` que ejecuta `window.scrollTo({ top: 0, behavior: 'smooth' })`, asegurando que el operador siempre vea el mensaje de validación y el botón azul nunca parezca inactivo.
+  - **[Eliminación de Bloqueo por Firma (`ActaEntregaRetiroV2.vue`)]**: Removida la exigencia bloqueante de firma manuscrita en `validarFormularioActa()` (se mantienen las fotos obligatorias y el límite normativo `85%` de `PlanIzajeV2.vue`).
+
+## [PWA Terreno GSP] - Versión 2.0.3
+- **Ambiente:** `prod` & `dev-v2`
+- **Fecha de Despliegue:** 2026-12-28 17:20:00 (-03:00)
+- **Ruta de Despliegue:** `/var/www/html/pwa-gsp-prod`, `/var/www/html/pwa-gsp-dev-v2`
+- **Requerimientos Asociados:** `REQ-1186` (`SPEC-130 §7.8`)
+- **Especificación Técnica:** Visualización explícita del Rigger asignado en las tarjetas de `MisServiciosV2.vue` y `DetalleOtV2.vue`:
+  - **[UI Móvil (`MisServiciosV2.vue`, `DetalleOtV2.vue`)]**: Se renderiza `Rigger: {{ ot.rigger_nombre }}` bajo el operador cuando la OT tiene rigger asignado en `tpry_rel_persona` (ya mapeado por `pwaV2Service.js`), resolviendo el reporte de terreno en OT `#GSP-2611-00006` (José Soto + Alfonso Maldonado).
+
+## [PWA Terreno GSP] - Versión 2.0.2
+- **Ambiente:** `prod` & `dev-v2`
+- **Fecha de Despliegue:** 2026-12-28 15:10:00 (-03:00)
+- **Ruta de Despliegue:** `/var/www/html/pwa-gsp-prod`, `/var/www/html/pwa-gsp-dev-v2`, `/etc/nginx/default.d/base.conf`
+- **Requerimientos Asociados:** `REQ-1185` (`SPEC-130 §7.7`)
+- **Especificación Técnica:** Auto-Actualización Real de Service Worker y Auto-Rescate Zero-Touch ante `ChunkLoadError` sin Pérdida de Datos Locales:
+  - **[Auto-Update y Rescate en `registerServiceWorker.js`]**: Envío de `SKIP_WAITING` + `controllerchange` con recarga única controlada (`sessionStorage`), sondeo de `registration.update()` cada 10 min y al volver la pestaña a primer plano (`visibilitychange`), y captura global de `unhandledrejection` por `ChunkLoadError` / `Loading chunk` que desregistra únicamente el Service Worker viejo y recarga preservando intactos `localStorage` e `IndexedDB` (`GSP_OFFLINE_DB_V2`).
+  - **[Auto-Rescate en Nginx (`/var/www/html/pwa-gsp-prod/sw-rescue.js` + `/etc/nginx/default.d/base.conf`)]**: Para cualquier chunk `.js` inexistente en `/pwa-gsp-prod/js/` (clientes atrapados en bundles previos como `554.1ee118b3.js`), Nginx devuelve el micro-script JS de rescate (`Content-Type: application/javascript; Cache-Control: no-store`) en vez de `index.html`, desregistrando el SW viejo y recargando automáticamente a `v2.0.2` sin requerir ninguna acción del operador ni borrar su report local.
+
+## [PWA Terreno GSP] - Versión 2.0.1
+- **Ambiente:** `prod` & `dev-v2`
+- **Fecha de Despliegue:** 2026-12-28 14:05:00 (-03:00)
+- **Ruta de Despliegue:** `/var/www/html/pwa-gsp-prod`, `/var/www/html/pwa-gsp-dev-v2`, `/var/www/html/lg-gsp-prod/manual_operador_terreno_gsp.html`
+- **Requerimientos Asociados:** `REQ-1184` (`SPEC-130 §7`)
+- **Especificación Técnica:** Endurecimiento Post-Cutover de Terreno, Eliminación de Borradores Manuales, Cero Bloqueos en Report Diario y Blindaje UX/RBAC:
+  - **[Eliminación de "Guardar borrador" y Auto-Respaldo Silencioso (`syncV2.js`, `HojaLayoutV2.vue`, `PendientesV2.vue`, `MisServiciosV2.vue`, `DetalleOtV2.vue`, 9 hojas + `CotizadorExpressV2.vue`)]**: Se elimina el botón manual `"Guardar borrador"`, el banner `"Quedó a medias"`, las píldoras `"Borrador"` y la sección `"Borradores sin terminar"`. `totalPendingCount` cuenta únicamente `outboxCount` real. Un `watch` con debounce (`650 ms`) respalda silenciosamente en IndexedDB (`GSP_OFFLINE_DB_V2`, sin pérdida de datos previos) por si entra una llamada o se cierra la pestaña.
+  - **[Cero Bloqueos por Firma, Nombre o RUT en Report Diario (`ReportDiarioV2.vue`)]**: Eliminados los bloqueos obligatorios por falta de firma manuscrita, `cliente_nombre`, `cliente_rut` y `motivo_sin_firma_cliente` en `executeSubmit()`. `isModoCierre` solo activa `COMPLETO_CIERRE` cuando tanto `hora_termino` como `horometro_termino` están presentes; de lo contrario envía `PARCIAL_INICIO` directo al servidor. `showError()` ejecuta `window.scrollTo({ top: 0, behavior: 'smooth' })` para evitar apariencia de botón inactivo.
+  - **[Blindaje Táctil `BottomNavV2.vue`]**: Migración de los 6 `<router-link>` a `<button type="button" @contextmenu.prevent>` con `-webkit-touch-callout: none` y `select-none`, eliminando el menú contextual de enlace en Android Chrome.
+  - **[Purga Estricta RBAC (`usePermisosV2.js`, `LoginV2.vue`, `App.vue`)]**: Precedencia autoritativa de `rolesIds` por `id_user`, limpieza de `ID_ROL` legacy en `perfil` y sincronización reactiva con evento `'gsp:roles-updated'` para que operadores `GSP_EJEC` vean únicamente `Operaciones` y `Pendientes`.
+  - **[Manual del Operador (`manual_operador_terreno_gsp.html`)]**: Actualizados textos, FAQ, cartilla imprimible y prompts de voz (`es-CL`) alineados al flujo sin borradores manuales.
+
 ## [Portal Web GSP & Backend] - Versión 1.0.224
 - **Ambiente:** `prod` & `dev`
 - **Fecha de Despliegue:** 2026-11-16 17:50:00 (-03:00)

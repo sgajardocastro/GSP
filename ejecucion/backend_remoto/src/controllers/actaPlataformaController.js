@@ -76,7 +76,8 @@ const actaPlataformaController = {
         receptor_entrega_nombre,
         receptor_entrega_rut,
         receptor_entrega_cargo,
-        firma_entrega_base64
+        firma_entrega_base64,
+        id_doc_firma_entrega
       } = req.body;
 
       if (!id_proyecto || !id_equipo) {
@@ -122,7 +123,7 @@ const actaPlataformaController = {
       const targetDir = path.join(STORAGE_ROOT, relDir);
       if (!fs.existsSync(targetDir)) fs.mkdirSync(targetDir, { recursive: true });
 
-      // 5. Guardar fotos de entrega en disco y en tfmg_file
+      // 5. Guardar fotos de entrega en disco y en tfmg_file (soporte Base64 V1 e id_doc pre-subido V2)
       const fotosProcesadas = [];
       for (let i = 0; i < fotos_entrega.length; i++) {
         const f = fotos_entrega[i];
@@ -146,11 +147,21 @@ const actaPlataformaController = {
               url_data: dataUri // para inyectar directo en el PDF sin lag
             });
           }
+        } else if (f && f.id_doc) {
+          const docId = Number(f.id_doc);
+          const hydratedUri = await obtenerDataUriDesdeDoc(docId);
+          fotosProcesadas.push({
+            id_doc: docId,
+            label: f.label || `Foto ${i + 1}`,
+            url_path: `/api/archivo/ver/${docId}`,
+            url_data: hydratedUri || `/api/archivo/ver/${docId}`
+          });
         }
       }
 
-      // 6. Guardar firma en disco y tfmg_file
-      let idDocFirma = null;
+      // 6. Guardar firma en disco y tfmg_file (soporte Base64 V1 e id_doc_firma_entrega V2)
+      let idDocFirma = id_doc_firma_entrega ? Number(id_doc_firma_entrega) : null;
+      let firmaEntregaPdfUri = firma_entrega_base64 || null;
       if (firma_entrega_base64) {
         const firmaSaved = saveBase64Image(firma_entrega_base64, targetDir, 'firma_entrega_cliente');
         if (firmaSaved) {
@@ -165,6 +176,8 @@ const actaPlataformaController = {
           );
           idDocFirma = docFirma.id_doc;
         }
+      } else if (idDocFirma) {
+        firmaEntregaPdfUri = await obtenerDataUriDesdeDoc(idDocFirma);
       }
 
       // 7. Generar folio correlativo
@@ -196,7 +209,7 @@ const actaPlataformaController = {
           nombre: receptor_entrega_nombre,
           rut: receptor_entrega_rut,
           cargo: receptor_entrega_cargo,
-          firma_base64: firma_entrega_base64
+          firma_base64: firmaEntregaPdfUri
         },
         receptor_retiro: {},
         chofer_entrega: {
@@ -280,7 +293,8 @@ const actaPlataformaController = {
         receptor_retiro_nombre,
         receptor_retiro_rut,
         receptor_retiro_cargo,
-        firma_retiro_base64
+        firma_retiro_base64,
+        id_doc_firma_retiro
       } = req.body;
 
       if (!id_proyecto) return res.status(400).json({ error: 'id_proyecto es obligatorio' });
@@ -294,7 +308,7 @@ const actaPlataformaController = {
       const targetDir = path.join(STORAGE_ROOT, relDir);
       if (!fs.existsSync(targetDir)) fs.mkdirSync(targetDir, { recursive: true });
 
-      // 3. Procesar fotos de retiro
+      // 3. Procesar fotos de retiro (soporte Base64 V1 e id_doc pre-subido V2)
       const fotosProcesadas = [];
       for (let i = 0; i < fotos_retiro.length; i++) {
         const f = fotos_retiro[i];
@@ -318,11 +332,21 @@ const actaPlataformaController = {
               url_data: dataUri
             });
           }
+        } else if (f && f.id_doc) {
+          const docId = Number(f.id_doc);
+          const hydratedUri = await obtenerDataUriDesdeDoc(docId);
+          fotosProcesadas.push({
+            id_doc: docId,
+            label: f.label || `Foto Retiro ${i + 1}`,
+            url_path: `/api/archivo/ver/${docId}`,
+            url_data: hydratedUri || `/api/archivo/ver/${docId}`
+          });
         }
       }
 
-      // 4. Guardar firma retiro
-      let idDocFirmaRetiro = null;
+      // 4. Guardar firma retiro (soporte Base64 V1 e id_doc_firma_retiro V2)
+      let idDocFirmaRetiro = id_doc_firma_retiro ? Number(id_doc_firma_retiro) : null;
+      let firmaRetiroPdfUri = firma_retiro_base64 || null;
       if (firma_retiro_base64) {
         const firmaSaved = saveBase64Image(firma_retiro_base64, targetDir, 'firma_retiro_cliente');
         if (firmaSaved) {
@@ -337,6 +361,8 @@ const actaPlataformaController = {
           );
           idDocFirmaRetiro = docFirma.id_doc;
         }
+      } else if (idDocFirmaRetiro) {
+        firmaRetiroPdfUri = await obtenerDataUriDesdeDoc(idDocFirmaRetiro);
       }
 
       // 5. Compilar PDF Oficial Final (2 Columnas)
@@ -420,7 +446,7 @@ const actaPlataformaController = {
           nombre: receptor_retiro_nombre,
           rut: receptor_retiro_rut,
           cargo: receptor_retiro_cargo,
-          firma_base64: firma_retiro_base64
+          firma_base64: firmaRetiroPdfUri
         },
         chofer_entrega: {
           nombre: actaPrevia.chofer_entrega_nombre || 'Chofer Asignado',

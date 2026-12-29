@@ -1732,6 +1732,464 @@ const viajeModel = {
     } finally {
       client.release();
     }
+  },
+
+  // [PWA-V2] Endpoints desacoplados Inicio / Termino / Combustible
+  async registrarInicioViajePwaV2({
+    client_uuid,
+    id_proyecto,
+    id_equipo,
+    id_user_chofer,
+    tipo_trayecto = 'IDA',
+    km_inicial,
+    horometro_inicial,
+    combustible_salida,
+    id_doc_foto_odometro_salida,
+    id_doc_foto_horometro_salida,
+    pin_hash,
+    latitud,
+    longitud,
+    device_timestamp
+  }) {
+    const cleanUuid = String(client_uuid || crypto.randomBytes(12).toString('hex')).replace(/[^a-zA-Z0-9]/g, '');
+    const tokenDeterminista = 'v2_' + cleanUuid.slice(0, 24);
+    const tipoFinal = String(tipo_trayecto || 'IDA').toUpperCase() === 'RETORNO' ? 'RETORNO' : 'IDA';
+    const deviceTs = device_timestamp ? new Date(device_timestamp) : new Date();
+
+    // Idempotencia por tokenDeterminista
+    const dupRes = await db.query(
+      'SELECT * FROM tequ_log_desplazamiento WHERE token_viaje = $1 LIMIT 1',
+      [tokenDeterminista]
+    );
+    if (dupRes.rows.length > 0) {
+      return { viaje: dupRes.rows[0], idempotent: true };
+    }
+
+    const fotoOdoPath = id_doc_foto_odometro_salida ? `/api/v1/storage/view/${Number(id_doc_foto_odometro_salida)}` : null;
+    const fotoHoroPath = id_doc_foto_horometro_salida ? `/api/v1/storage/view/${Number(id_doc_foto_horometro_salida)}` : null;
+    const fotoTableroPath = fotoOdoPath || fotoHoroPath;
+    const combJson = combustible_salida !== undefined && combustible_salida !== null
+      ? JSON.stringify(typeof combustible_salida === 'object' ? combustible_salida : { nivel: String(combustible_salida) })
+      : null;
+
+    // Actualizar acumulados de equipo sin bloqueo (cero throw si es menor)
+    let pat = 'S/P';
+    if (id_equipo) {
+      try {
+        const eqRes = await db.query(
+          'SELECT patente, COALESCE(odometro_acumulado, 0) AS odo, COALESCE(horometro_chasis_acumulado, 0) AS h_chasis FROM tequ_equipo WHERE id_equipo = $1',
+          [id_equipo]
+        );
+        if (eqRes.rows.length > 0) {
+          pat = eqRes.rows[0].patente || 'S/P';
+          if (km_inicial !== undefined && km_inicial !== null && Number(km_inicial) < Number(eqRes.rows[0].odo)) {
+            console.warn(`[PWA-V2] Odómetro inicio (${km_inicial}) < acumulado (${eqRes.rows[0].odo}) para equipo ${id_equipo}`);
+          }
+          if (horometro_inicial !== undefined && horometro_inicial !== null && Number(horometro_inicial) < Number(eqRes.rows[0].h_chasis)) {
+            console.warn(`[PWA-V2] Horómetro inicio (${horometro_inicial}) < acumulado (${eqRes.rows[0].h_chasis}) para equipo ${id_equipo}`);
+          }
+        }
+        await db.query(
+          `UPDATE tequ_equipo
+           SET odometro_acumulado = GREATEST(COALESCE(odometro_acumulado, 0), COALESCE($1::numeric, 0)),
+               horometro_chasis_acumulado = GREATEST(COALESCE(horometro_chasis_acumulado, 0), COALESCE($2::numeric, 0)),
+               fecha_ultima_lectura = CURRENT_TIMESTAMP,
+               fuente_ultima_lectura = 'PWA_V2_SALIDA'
+           WHERE id_equipo = $3`,
+          [km_inicial || 0, horometro_inicial || 0, id_equipo]
+        );
+      } catch (eqErr) {
+        console.warn('[PWA-V2] Aviso actualizando equipo en inicio:', eqErr.message);
+      }
+    }
+
+    // Buscar si existe fila ASIGNADO sin salida
+    const asigRes = await db.query(
+      `SELECT id_log_desplazamiento FROM tequ_log_desplazamiento
+       WHERE id_proyecto = $1
+         AND ($2::int IS NULL OR id_equipo = $2)
+         AND COALESCE(tipo_trayecto, 'IDA') = $3
+         AND estado_trayecto = 'ASIGNADO'
+         AND fecha_salida_patio IS NULL
+         AND fecha_salida_faena IS NULL
+       ORDER BY id_log_desplazamiento DESC LIMIT 1`,
+      [id_proyecto, id_equipo || null, tipoFinal]
+    );
+
+    let viajeRow;
+    if (asigRes.rows.length > 0) {
+      const upRes = await db.query(
+        `UPDATE tequ_log_desplazamiento
+         SET id_user_chofer = COALESCE($1, id_user_chofer),
+             km_inicial = $2,
+             horometro_inicial = $3,
+             combustible_salida = COALESCE($4::jsonb, combustible_salida),
+             foto_odometro_salida_path = COALESCE($5, foto_odometro_salida_path),
+             foto_horometro_salida_path = COALESCE($6, foto_horometro_salida_path),
+             foto_tablero_salida_path = COALESCE($7, foto_tablero_salida_path),
+             pin_hash = COALESCE($8, pin_hash),
+             device_timestamp_salida = $9::timestamp,
+              fecha_salida_patio = CASE WHEN $10::text = 'IDA' THEN COALESCE(fecha_salida_patio, $9::timestamp) ELSE fecha_salida_patio END,
+              fecha_salida_faena = CASE WHEN $10::text = 'RETORNO' THEN COALESCE(fecha_salida_faena, $9::timestamp) ELSE fecha_salida_faena END,
+              latitud_salida_patio = CASE WHEN $10::text = 'IDA' THEN COALESCE($11::numeric, latitud_salida_patio) ELSE latitud_salida_patio END,
+              longitud_salida_patio = CASE WHEN $10::text = 'IDA' THEN COALESCE($12::numeric, longitud_salida_patio) ELSE longitud_salida_patio END,
+              latitud_salida_faena = CASE WHEN $10::text = 'RETORNO' THEN COALESCE($11::numeric, latitud_salida_faena) ELSE latitud_salida_faena END,
+              longitud_salida_faena = CASE WHEN $10::text = 'RETORNO' THEN COALESCE($12::numeric, longitud_salida_faena) ELSE longitud_salida_faena END,
+             estado_trayecto = 'EN_RUTA'
+         WHERE id_log_desplazamiento = $13
+         RETURNING *`,
+        [
+          id_user_chofer || null,
+          km_inicial ?? null,
+          horometro_inicial ?? null,
+          combJson,
+          fotoOdoPath,
+          fotoHoroPath,
+          fotoTableroPath,
+          pin_hash || null,
+          deviceTs,
+          tipoFinal,
+          latitud ?? null,
+          longitud ?? null,
+          asigRes.rows[0].id_log_desplazamiento
+        ]
+      );
+      viajeRow = upRes.rows[0];
+    } else {
+      const insRes = await db.query(
+        `INSERT INTO tequ_log_desplazamiento (
+           id_proyecto, id_equipo, id_user_chofer, patente, tipo_trayecto, estado_trayecto, token_viaje,
+           km_inicial, horometro_inicial, combustible_salida,
+           foto_odometro_salida_path, foto_horometro_salida_path, foto_tablero_salida_path,
+           pin_hash, device_timestamp_salida,
+           fecha_salida_patio, fecha_salida_faena,
+           latitud_salida_patio, longitud_salida_patio,
+           latitud_salida_faena, longitud_salida_faena,
+           pings_ruta
+         ) VALUES (
+           $1, $2, $3, $4, $5::text, 'EN_RUTA', $6,
+           $7, $8, $9::jsonb,
+           $10, $11, $12,
+           $13, $14::timestamp,
+           CASE WHEN $5::text = 'IDA' THEN $14::timestamp ELSE NULL END,
+           CASE WHEN $5::text = 'RETORNO' THEN $14::timestamp ELSE NULL END,
+           CASE WHEN $5::text = 'IDA' THEN $15::numeric ELSE NULL END,
+           CASE WHEN $5::text = 'IDA' THEN $16::numeric ELSE NULL END,
+           CASE WHEN $5::text = 'RETORNO' THEN $15::numeric ELSE NULL END,
+           CASE WHEN $5::text = 'RETORNO' THEN $16::numeric ELSE NULL END,
+           '[]'::jsonb
+         ) RETURNING *`,
+        [
+          id_proyecto,
+          id_equipo || null,
+          id_user_chofer || null,
+          pat,
+          tipoFinal,
+          tokenDeterminista,
+          km_inicial ?? null,
+          horometro_inicial ?? null,
+          combJson,
+          fotoOdoPath,
+          fotoHoroPath,
+          fotoTableroPath,
+          pin_hash || null,
+          deviceTs,
+          latitud ?? null,
+          longitud ?? null
+        ]
+      );
+      viajeRow = insRes.rows[0];
+    }
+
+    try {
+      const jsonKey = tipoFinal === 'RETORNO' ? 'retorno_iniciado' : 'viaje_iniciado';
+      await db.query(
+        `UPDATE tpry_proyecto
+         SET json_field = jsonb_set(COALESCE(json_field, '{}'::jsonb), $1::text[], 'true'::jsonb, true)
+         WHERE id_proyecto = $2`,
+        [['ejecucion_v1', jsonKey], id_proyecto]
+      );
+    } catch (ePry) {
+      console.warn('[PWA-V2] Aviso actualizando json_field en inicio:', ePry.message);
+    }
+
+    return { viaje: viajeRow, idempotent: false };
+  },
+
+  // 11. PWA V2: Término de Viaje Desacoplado e Idempotente (SPEC-130 §2.2.B)
+  async registrarTerminoViajePwaV2({
+    client_uuid,
+    id_proyecto,
+    id_equipo,
+    id_user_chofer,
+    destino_llegada = 'FAENA_CLIENTE',
+    km_final,
+    horometro_final,
+    combustible_llegada,
+    id_doc_foto_odometro_llegada,
+    id_doc_foto_horometro_llegada,
+    obs_termino,
+    pin_hash,
+    latitud,
+    longitud,
+    device_timestamp
+  }) {
+    const esRetorno = String(destino_llegada || 'FAENA_CLIENTE').toUpperCase() === 'PATIO_GSP';
+    const tipoFinal = esRetorno ? 'RETORNO' : 'IDA';
+    const estadoFinal = esRetorno ? 'CONCLUIDO' : 'ARRIBADO';
+    const cleanUuid = String(client_uuid || crypto.randomBytes(12).toString('hex')).replace(/[^a-zA-Z0-9]/g, '');
+    const tokenDeterminista = 'v2_fin_' + cleanUuid.slice(0, 20);
+    const deviceTs = device_timestamp ? new Date(device_timestamp) : new Date();
+
+    const dupRes = await db.query(
+      'SELECT * FROM tequ_log_desplazamiento WHERE token_viaje = $1 LIMIT 1',
+      [tokenDeterminista]
+    );
+    if (dupRes.rows.length > 0) {
+      return { viaje: dupRes.rows[0], idempotent: true };
+    }
+
+    const fotoOdoPath = id_doc_foto_odometro_llegada ? `/api/v1/storage/view/${Number(id_doc_foto_odometro_llegada)}` : null;
+    const fotoHoroPath = id_doc_foto_horometro_llegada ? `/api/v1/storage/view/${Number(id_doc_foto_horometro_llegada)}` : null;
+    const fotoTableroPath = fotoOdoPath || fotoHoroPath;
+    const combJson = combustible_llegada !== undefined && combustible_llegada !== null
+      ? JSON.stringify(typeof combustible_llegada === 'object' ? combustible_llegada : { nivel: String(combustible_llegada) })
+      : null;
+
+    let pat = 'S/P';
+    if (id_equipo) {
+      try {
+        const eqRes = await db.query('SELECT patente FROM tequ_equipo WHERE id_equipo = $1', [id_equipo]);
+        if (eqRes.rows.length > 0) pat = eqRes.rows[0].patente || 'S/P';
+        await db.query(
+          `UPDATE tequ_equipo
+           SET odometro_acumulado = GREATEST(COALESCE(odometro_acumulado, 0), COALESCE($1::numeric, 0)),
+               horometro_chasis_acumulado = GREATEST(COALESCE(horometro_chasis_acumulado, 0), COALESCE($2::numeric, 0)),
+               fecha_ultima_lectura = CURRENT_TIMESTAMP,
+               fuente_ultima_lectura = 'PWA_V2_LLEGADA'
+           WHERE id_equipo = $3`,
+          [km_final || 0, horometro_final || 0, id_equipo]
+        );
+      } catch (eqErr) {
+        console.warn('[PWA-V2] Aviso actualizando equipo en término:', eqErr.message);
+      }
+    }
+
+    const openRes = await db.query(
+      `SELECT id_log_desplazamiento FROM tequ_log_desplazamiento
+       WHERE id_proyecto = $1
+         AND ($2::int IS NULL OR id_equipo = $2)
+         AND COALESCE(tipo_trayecto, 'IDA') = $3
+         AND estado_trayecto IN ('ASIGNADO', 'EN_RUTA')
+       ORDER BY id_log_desplazamiento DESC LIMIT 1`,
+      [id_proyecto, id_equipo || null, tipoFinal]
+    );
+
+    let viajeTerminado;
+    if (openRes.rows.length > 0) {
+      const upRes = await db.query(
+        `UPDATE tequ_log_desplazamiento
+         SET id_user_chofer = COALESCE($1, id_user_chofer),
+             km_final = $2,
+             horometro_final = $3,
+             combustible_llegada = COALESCE($4::jsonb, combustible_llegada),
+             foto_odometro_llegada_path = COALESCE($5, foto_odometro_llegada_path),
+             foto_horometro_camion_llegada_path = COALESCE($6, foto_horometro_camion_llegada_path),
+             foto_tablero_llegada_path = COALESCE($7, foto_tablero_llegada_path),
+             obs_termino = COALESCE($8, obs_termino),
+             pin_hash = COALESCE($9, pin_hash),
+             device_timestamp_llegada = $10::timestamp,
+              fecha_llegada_faena = CASE WHEN $11::text = 'IDA' THEN $10::timestamp ELSE fecha_llegada_faena END,
+              fecha_llegada_patio = CASE WHEN $11::text = 'RETORNO' THEN $10::timestamp ELSE fecha_llegada_patio END,
+              latitud_llegada_faena = CASE WHEN $11::text = 'IDA' THEN COALESCE($12::numeric, latitud_llegada_faena) ELSE latitud_llegada_faena END,
+              longitud_llegada_faena = CASE WHEN $11::text = 'IDA' THEN COALESCE($13::numeric, longitud_llegada_faena) ELSE longitud_llegada_faena END,
+              latitud_llegada_patio = CASE WHEN $11::text = 'RETORNO' THEN COALESCE($12::numeric, latitud_llegada_patio) ELSE latitud_llegada_patio END,
+              longitud_llegada_patio = CASE WHEN $11::text = 'RETORNO' THEN COALESCE($13::numeric, longitud_llegada_patio) ELSE longitud_llegada_patio END,
+             estado_trayecto = $14
+         WHERE id_log_desplazamiento = $15
+         RETURNING *`,
+        [
+          id_user_chofer || null,
+          km_final ?? null,
+          horometro_final ?? null,
+          combJson,
+          fotoOdoPath,
+          fotoHoroPath,
+          fotoTableroPath,
+          obs_termino || 'Arribo verificado con éxito',
+          pin_hash || null,
+          deviceTs,
+          tipoFinal,
+          latitud ?? null,
+          longitud ?? null,
+          estadoFinal,
+          openRes.rows[0].id_log_desplazamiento
+        ]
+      );
+      viajeTerminado = upRes.rows[0];
+    } else {
+      const insRes = await db.query(
+        `INSERT INTO tequ_log_desplazamiento (
+           id_proyecto, id_equipo, id_user_chofer, patente, tipo_trayecto, estado_trayecto, token_viaje,
+           km_final, horometro_final, combustible_llegada,
+           foto_odometro_llegada_path, foto_horometro_camion_llegada_path, foto_tablero_llegada_path,
+           obs_termino, pin_hash, device_timestamp_llegada,
+           fecha_llegada_faena, fecha_llegada_patio,
+           latitud_llegada_faena, longitud_llegada_faena,
+           latitud_llegada_patio, longitud_llegada_patio,
+           pings_ruta
+         ) VALUES (
+           $1, $2, $3, $4, $5::text, $6, $7,
+           $8, $9, $10::jsonb,
+           $11, $12, $13,
+           $14, $15, $16::timestamp,
+           CASE WHEN $5::text = 'IDA' THEN $16::timestamp ELSE NULL END,
+           CASE WHEN $5::text = 'RETORNO' THEN $16::timestamp ELSE NULL END,
+           CASE WHEN $5::text = 'IDA' THEN $17::numeric ELSE NULL END,
+           CASE WHEN $5::text = 'IDA' THEN $18::numeric ELSE NULL END,
+           CASE WHEN $5::text = 'RETORNO' THEN $17::numeric ELSE NULL END,
+           CASE WHEN $5::text = 'RETORNO' THEN $18::numeric ELSE NULL END,
+           '[]'::jsonb
+         ) RETURNING *`,
+        [
+          id_proyecto,
+          id_equipo || null,
+          id_user_chofer || null,
+          pat,
+          tipoFinal,
+          estadoFinal,
+          tokenDeterminista,
+          km_final ?? null,
+          horometro_final ?? null,
+          combJson,
+          fotoOdoPath,
+          fotoHoroPath,
+          fotoTableroPath,
+          obs_termino || 'Arribo verificado con éxito',
+          pin_hash || null,
+          deviceTs,
+          latitud ?? null,
+          longitud ?? null
+        ]
+      );
+      viajeTerminado = insRes.rows[0];
+    }
+
+    if (esRetorno && id_proyecto) {
+      try {
+        await db.query(
+          `UPDATE tpry_proyecto
+           SET json_field = jsonb_set(COALESCE(json_field, '{}'::jsonb), '{ejecucion_v1,retorno_concluido}', 'true'::jsonb, true)
+           WHERE id_proyecto = $1`,
+          [id_proyecto]
+        );
+      } catch (eRet) {
+        console.warn('[PWA-V2] Aviso marcando retorno_concluido:', eRet.message);
+      }
+    }
+
+    return { viaje: viajeTerminado, idempotent: false };
+  },
+
+  // 12. PWA V2: Carga de Combustible Desacoplada e Idempotente (SPEC-130 §2.2.C)
+  async registrarCombustiblePwaV2({
+    client_uuid,
+    id_proyecto,
+    id_equipo,
+    tipo_estanque = 'ESTANQUE_CHASIS',
+    litros,
+    monto,
+    odometro,
+    horometro,
+    numero_comprobante,
+    id_doc_foto_voucher,
+    id_doc_foto_tablero,
+    observacion
+  }) {
+    const cleanUuid = String(client_uuid || crypto.randomBytes(12).toString('hex')).replace(/[^a-zA-Z0-9-]/g, '');
+    const uuidTag = `[UUID:${cleanUuid}]`;
+
+    const dupRes = await db.query(
+      `SELECT * FROM tedp_costos_servicio
+       WHERE id_proyecto = $1
+         AND categoria_costo = 'COMBUSTIBLE'
+         AND observacion LIKE '%' || $2 || '%'
+       ORDER BY id_costo DESC LIMIT 1`,
+      [id_proyecto, uuidTag]
+    );
+    if (dupRes.rows.length > 0) {
+      return { costo: dupRes.rows[0], idempotent: true };
+    }
+
+    let idLogDesplazamiento = null;
+    try {
+      const logRes = await db.query(
+        `SELECT id_log_desplazamiento FROM tequ_log_desplazamiento
+         WHERE id_proyecto = $1 AND ($2::int IS NULL OR id_equipo = $2)
+         ORDER BY id_log_desplazamiento DESC LIMIT 1`,
+        [id_proyecto, id_equipo || null]
+      );
+      if (logRes.rows.length > 0) {
+        idLogDesplazamiento = logRes.rows[0].id_log_desplazamiento;
+      }
+    } catch (_) {}
+
+    const voucherPath = id_doc_foto_voucher ? `/api/v1/storage/view/${Number(id_doc_foto_voucher)}` : null;
+    const tableroPath = id_doc_foto_tablero ? `/api/v1/storage/view/${Number(id_doc_foto_tablero)}` : null;
+    const obsFinal = [observacion || '', uuidTag].filter(Boolean).join(' ').trim();
+    const idAutCopec = numero_comprobante ? `${numero_comprobante}_DIRECTO_V2` : 'DIRECTO_V2';
+
+    const insRes = await db.query(
+      `INSERT INTO tedp_costos_servicio (
+         id_proyecto, id_log_desplazamiento, categoria_costo, monto_costo, litros_combustible,
+         kilometraje_odometro, horometro_odometro, tipo_estanque,
+         id_autorizacion_copec, numero_comprobante, archivo_comprobante_path, foto_tablero_path,
+         observacion, estado_autorizacion
+       ) VALUES ($1, $2, 'COMBUSTIBLE', $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, 'APROBADO')
+       RETURNING *`,
+      [
+        id_proyecto,
+        idLogDesplazamiento,
+        Number(monto || 0),
+        Number(litros || 0),
+        odometro ?? null,
+        horometro ?? null,
+        tipo_estanque || 'ESTANQUE_CHASIS',
+        idAutCopec,
+        numero_comprobante || null,
+        voucherPath,
+        tableroPath,
+        obsFinal
+      ]
+    );
+
+    return { costo: insRes.rows[0], idempotent: false };
+  },
+
+  // 13. PWA V2: Resumen de Viajes y Cargas de Combustible por Proyecto (SPEC-130 §2.2.D)
+  async getResumenViajesProyectoPwaV2(id_proyecto) {
+    const viajesRes = await db.query(
+      `SELECT v.*, COALESCE(v.patente, e.patente, 'S/P') AS patente
+       FROM tequ_log_desplazamiento v
+       LEFT JOIN tequ_equipo e ON v.id_equipo = e.id_equipo
+       WHERE v.id_proyecto = $1
+       ORDER BY v.id_log_desplazamiento DESC`,
+      [id_proyecto]
+    );
+    const combRes = await db.query(
+      `SELECT id_costo, id_proyecto, id_log_desplazamiento, categoria_costo, monto_costo,
+              litros_combustible, kilometraje_odometro, horometro_odometro, tipo_estanque,
+              id_autorizacion_copec, numero_comprobante, archivo_comprobante_path, foto_tablero_path,
+              observacion, estado_autorizacion, fecha_registro
+       FROM tedp_costos_servicio
+       WHERE id_proyecto = $1 AND categoria_costo = 'COMBUSTIBLE'
+       ORDER BY id_costo DESC`,
+      [id_proyecto]
+    );
+    return {
+      viajes: viajesRes.rows,
+      cargas_combustible: combRes.rows
+    };
   }
 };
 

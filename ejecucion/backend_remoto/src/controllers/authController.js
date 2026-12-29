@@ -336,23 +336,37 @@ exports.getUserByEmail = async (req, res) => {
 };
 
 exports.loginGoogle = async (req, res) => {
-  const { token } = req.body;
+  const { token, access_token } = req.body;
 
   console.log("[LOGIN GOOGLE] Intento de login con Google");
 
-  if (!token) {
+  if (!token && !access_token) {
     console.warn("[LOGIN GOOGLE] Token de Google no entregado");
     return res.status(400).json({ message: "Token de Google requerido" });
   }
 
   try {
-    const googleResp = await axios.get("https://oauth2.googleapis.com/tokeninfo", {
-      params: { id_token: token },
-    });
+    let data;
+    if (token) {
+      const googleResp = await axios.get("https://oauth2.googleapis.com/tokeninfo", {
+        params: { id_token: token },
+      });
+      data = googleResp.data;
+    } else {
+      const googleResp = await axios.get("https://oauth2.googleapis.com/tokeninfo", {
+        params: { access_token },
+      });
+      data = googleResp.data;
+      if (!data.email) {
+        const userInfoResp = await axios.get("https://www.googleapis.com/oauth2/v3/userinfo", {
+          headers: { Authorization: `Bearer ${access_token}` },
+        });
+        data.email = userInfoResp.data?.email;
+      }
+    }
 
-    const data = googleResp.data;
     const email = data.email;
-    const audience = data.aud;
+    const audience = data.aud || data.azp;
 
     if (!email) {
       console.warn("[LOGIN GOOGLE] No se obtuvo email desde tokeninfo");

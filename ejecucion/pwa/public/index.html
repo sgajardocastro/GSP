@@ -9,7 +9,13 @@
     <script src="https://accounts.google.com/gsi/client" async defer></script>    
     <script>
       (function() {
-        const saved = localStorage.getItem('theme') || 'dark';
+        var p = (window.location && window.location.pathname) || '';
+        var isV2 = p.indexOf('/pwa-gsp-dev-v2') === 0 || p.indexOf('/pwa-gsp-prod-v2') === 0 || '<%= process.env.VUE_APP_PWA_V2 %>' === 'true';
+        if (isV2) {
+          document.documentElement.classList.remove('dark');
+          return;
+        }
+        var saved = localStorage.getItem('theme') || 'dark';
         if (saved === 'dark') {
           document.documentElement.classList.add('dark');
         } else {

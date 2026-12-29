@@ -142,6 +142,7 @@ router.post('/guardar', async (req, res) => {
       operador = {},
       rigger = {},
       supervisor = {},
+      id_doc_firma_supervisor = null,
       pin_fes = ''
     } = req.body;
 
@@ -213,7 +214,12 @@ router.post('/guardar', async (req, res) => {
 
     const firmaOp = buildFesSignature(operador, 'Operador Grúa');
     const firmaRig = buildFesSignature(rigger, 'Rigger Calificado');
-    const firmaSup = buildFesSignature(supervisor, 'Jefe Maniobra / Supervisor');
+    const idDocFirmaSupNum = Number(id_doc_firma_supervisor || supervisor?.id_doc_firma || 0) || null;
+    const firmaSup = {
+      ...buildFesSignature(supervisor, 'Jefe Maniobra / Supervisor'),
+      id_doc_firma: idDocFirmaSupNum,
+      url_firma: idDocFirmaSupNum ? `/api/v1/storage/view/${idDocFirmaSupNum}` : null
+    };
 
     // Generar PDF Oficial A4 con Croquis Vectorial SVG
     const relDir = buildStoragePath('GSP', 'surveys', process.env.APP_ENV || 'dev');
@@ -223,14 +229,24 @@ router.post('/guardar', async (req, res) => {
     const pdfFileName = `Plan_Izaje_OT_${id_proyecto}_${Date.now()}.pdf`;
     const pdfFullPath = path.join(targetDir, pdfFileName);
 
+    const clienteLabel = pry.cliente_nombre || crm.razon_social || pry.nombre_proyecto || 'Cliente Industrial';
+    const locacionLabel = crm.obra_direccion || pry.direccion || pry.nombre_proyecto || 'Faena Operacional';
+    const gruaModeloLabel = equipoObj.marca ? `${equipoObj.marca} ${equipoObj.modelo || ''}`.trim() : (req.body.grua_modelo || 'Grúa Móvil Telescópica');
+    const gruaPatenteLabel = equipoObj.patente || req.body.grua_patente || 'S/P';
+
     const pdfData = {
       folio: folioPlan,
-      ot_codigo: `OT-${id_proyecto}`,
+      folio_plan: folioPlan,
+      ot_codigo: pry.codi_proyecto || `OT-${id_proyecto}`,
+      codi_proyecto: pry.codi_proyecto || `OT-${id_proyecto}`,
       fecha_hora: timestampStr,
-      cliente: pry.cliente_nombre || crm.razon_social || pry.nombre_proyecto || 'Cliente Industrial',
-      locacion: crm.obra_direccion || pry.direccion || pry.nombre_proyecto || 'Faena Operacional',
-      grua_modelo: equipoObj.marca ? `${equipoObj.marca} ${equipoObj.modelo || ''}`.trim() : (req.body.grua_modelo || 'Liebherr LTM 1090-4.2 (90 Ton)'),
-      grua_patente: equipoObj.patente || req.body.grua_patente || 'S/P',
+      cliente: clienteLabel,
+      locacion: locacionLabel,
+      cliente_faena: `${clienteLabel} · ${locacionLabel}`,
+      grua_modelo: gruaModeloLabel,
+      equipo_nombre: gruaModeloLabel,
+      grua_patente: gruaPatenteLabel,
+      equipo_patente: gruaPatenteLabel,
       contrapeso_ton: req.body.contrapeso_ton || '22.5 Ton (100%)',
       estabilizadores: req.body.estabilizadores || '100% Extendidos (8.0m x 7.5m)',
       elemento_izar,
@@ -244,9 +260,16 @@ router.post('/guardar', async (req, res) => {
       peso_aparejos_kg: pAparejos,
       capacidad_tabla_kg: capTablaKg,
       aparejos: Array.isArray(aparejos) && aparejos.length > 0 ? aparejos : undefined,
+      aparejos_detalle: Array.isArray(aparejos) && aparejos.length > 0 ? aparejos : undefined,
       operador: firmaOp,
+      operador_nombre: firmaOp.nombre,
+      operador_rut: firmaOp.rut,
       rigger: firmaRig,
+      rigger_nombre: firmaRig.nombre,
+      rigger_rut: firmaRig.rut,
       supervisor: firmaSup,
+      prevencionista_nombre: supervisor?.nombre ? `${supervisor.nombre} · Supervisor` : 'Supervisor en Terreno',
+      empresa: { logoBase64 },
       logoBase64
     };
 

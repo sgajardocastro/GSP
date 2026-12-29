@@ -574,6 +574,96 @@ const viajeController = {
       console.error('[anularViajeTramoPmo] Error:', err);
       return res.status(500).json({ success: false, error: err.message });
     }
+  },
+
+  // [PWA-V2] Endpoints desacoplados Inicio / Termino / Combustible
+  async registrarInicioPwaV2(req, res) {
+    try {
+      const { id_proyecto } = req.body;
+      if (!id_proyecto) {
+        return res.status(400).json({ success: false, error: 'id_proyecto es requerido' });
+      }
+      const result = await viajeModel.registrarInicioViajePwaV2({
+        ...req.body,
+        id_user_chofer: req.body.id_user_chofer || req.user?.id_user || null
+      });
+      return res.status(200).json({
+        success: true,
+        idempotent: result.idempotent,
+        data: result.viaje
+      });
+    } catch (err) {
+      console.error('[PWA-V2] Error en registrarInicioPwaV2:', err);
+      return res.status(500).json({ success: false, error: err.message });
+    }
+  },
+
+  // 11. PWA V2: Término de Viaje Desacoplado (SPEC-130 §2.2.B)
+  async registrarTerminoPwaV2(req, res) {
+    try {
+      const { id_proyecto } = req.body;
+      if (!id_proyecto) {
+        return res.status(400).json({ success: false, error: 'id_proyecto es requerido' });
+      }
+      const result = await viajeModel.registrarTerminoViajePwaV2({
+        ...req.body,
+        id_user_chofer: req.body.id_user_chofer || req.user?.id_user || null
+      });
+
+      if (result.viaje && result.viaje.id_proyecto) {
+        try {
+          await viajeController.procesarHandoffTraslado(result.viaje, result.viaje.token_viaje);
+        } catch (handoffErr) {
+          console.warn('[PWA-V2] Aviso en procesarHandoffTraslado:', handoffErr.message);
+        }
+      }
+
+      return res.status(200).json({
+        success: true,
+        idempotent: result.idempotent,
+        data: result.viaje
+      });
+    } catch (err) {
+      console.error('[PWA-V2] Error en registrarTerminoPwaV2:', err);
+      return res.status(500).json({ success: false, error: err.message });
+    }
+  },
+
+  // 12. PWA V2: Carga de Combustible Desacoplada (SPEC-130 §2.2.C)
+  async registrarCombustiblePwaV2(req, res) {
+    try {
+      const { id_proyecto } = req.body;
+      if (!id_proyecto) {
+        return res.status(400).json({ success: false, error: 'id_proyecto es requerido' });
+      }
+      const result = await viajeModel.registrarCombustiblePwaV2(req.body);
+      return res.status(200).json({
+        success: true,
+        idempotent: result.idempotent,
+        data: result.costo
+      });
+    } catch (err) {
+      console.error('[PWA-V2] Error en registrarCombustiblePwaV2:', err);
+      return res.status(500).json({ success: false, error: err.message });
+    }
+  },
+
+  // 13. PWA V2: Resumen de Viajes y Cargas de Combustible por Proyecto (SPEC-130 §2.2.D)
+  async getResumenViajesProyectoPwaV2(req, res) {
+    try {
+      const { id_proyecto } = req.params;
+      if (!id_proyecto) {
+        return res.status(400).json({ success: false, error: 'id_proyecto es requerido' });
+      }
+      const resumen = await viajeModel.getResumenViajesProyectoPwaV2(Number(id_proyecto));
+      return res.status(200).json({
+        success: true,
+        ...resumen
+      });
+    } catch (err) {
+      console.error('[PWA-V2] Error en getResumenViajesProyectoPwaV2:', err);
+      return res.status(500).json({ success: false, error: err.message });
+    }
   }
 };
 

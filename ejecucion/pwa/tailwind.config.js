@@ -21,6 +21,23 @@ module.exports = {
           DEFAULT: 'hsl(0 84.2% 60.2%)',
           foreground: 'hsl(0 0% 98%)',
         },
+        gsp: {
+          navy: '#161E70',
+          navySoft: '#EEF1FA',
+          navyText: '#020963',
+          orange: '#E8681A',
+          orangeSoft: '#FFEDE6',
+          surface: '#F4F6FA',
+          ink: '#0B1C30',
+          muted: '#464651',
+          border: '#CBD5E1',
+          success: '#006E2D',
+          successSoft: '#DCFCE7',
+          warning: '#904D00',
+          warningSoft: '#FEF3C7',
+          info: '#0053DB',
+          infoSoft: '#DBEAFE'
+        }
       },
       fontFamily: {
         sans: ['Inter', 'Arial', 'sans-serif'],

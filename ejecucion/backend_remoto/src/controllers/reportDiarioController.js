@@ -8015,6 +8015,12 @@ reportDiarioController.guardarReportUnificadoPwaV2 = async function(req, res) {
           return res.status(200).json({ success: true, modo_guardado: 'PARCIAL_INICIO', data: upParcial.rows[0] });
         }
 
+        const nextDiaParcialRes = await db.query(
+          `SELECT COALESCE(MAX(dia_correlativo), 0) + 1 AS next_dia FROM tedp_reporte_avance WHERE id_proyecto = $1 AND COALESCE(id_equipo, 0) = COALESCE($2, 0)`,
+          [pryId, eqId]
+        );
+        const nextDiaParcial = Number(nextDiaParcialRes.rows[0]?.next_dia || 1);
+
         const insParcial = await db.query(
           `INSERT INTO tedp_reporte_avance (
              id_proyecto, id_equipo, id_user_operador, id_user_rigger,
@@ -8025,7 +8031,7 @@ reportDiarioController.guardarReportUnificadoPwaV2 = async function(req, res) {
              token_report, device_timestamp, estado_reporte, estado_jornada, fecha_registro
            ) VALUES (
              $1, $2, $3, $4,
-             1, $5::date, 'HRS_DIA',
+             $16, $5::date, 'HRS_DIA',
              $6::timestamptz, $7, $8,
              $9, $10, $11,
              $12, $13,
@@ -8046,7 +8052,8 @@ reportDiarioController.guardarReportUnificadoPwaV2 = async function(req, res) {
             latitud_inicio_servicio ?? null,
             longitud_inicio_servicio ?? null,
             tokenReport,
-            deviceTs
+            deviceTs,
+            nextDiaParcial
           ]
         );
         return res.status(200).json({ success: true, modo_guardado: 'PARCIAL_INICIO', data: insParcial.rows[0] });
@@ -8175,6 +8182,12 @@ reportDiarioController.guardarReportUnificadoPwaV2 = async function(req, res) {
         );
         reportGuardado = upFull.rows[0];
       } else {
+        const nextDiaFullRes = await db.query(
+          `SELECT COALESCE(MAX(dia_correlativo), 0) + 1 AS next_dia FROM tedp_reporte_avance WHERE id_proyecto = $1 AND COALESCE(id_equipo, 0) = COALESCE($2, 0)`,
+          [pryId, eqId]
+        );
+        const nextDiaFull = Number(nextDiaFullRes.rows[0]?.next_dia || 1);
+
         const insFull = await db.query(
           `INSERT INTO tedp_reporte_avance (
              id_proyecto, id_equipo, id_user_operador, id_user_rigger,
@@ -8192,7 +8205,7 @@ reportDiarioController.guardarReportUnificadoPwaV2 = async function(req, res) {
              estado_reporte, estado_jornada, fecha_registro
            ) VALUES (
              $1, $2, $3, $4,
-             1, $5::date, 'HRS_DIA',
+             $39, $5::date, 'HRS_DIA',
              $6::timestamptz, $7::timestamptz,
              $8, $9,
              $10, $11, $12, $13, $14,
@@ -8243,7 +8256,8 @@ reportDiarioController.guardarReportUnificadoPwaV2 = async function(req, res) {
             JSON.stringify(ajUpdate),
             tokenReport,
             deviceTs,
-            estadoReporteFinal
+            estadoReporteFinal,
+            nextDiaFull
           ]
         );
         reportGuardado = insFull.rows[0];
