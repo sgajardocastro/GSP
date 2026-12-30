@@ -89,6 +89,7 @@
 | `SUP-20261229-01` | 29/12 | `ITS-GSP-2612-00136-001` (`156`) + `134`, `125` | `COSTO_HORA_OPERADOR` duplicaba horas y montos en filas `Flete / Traslado` y `Horas Report` (`$248k` vs `$124k`) | `Falla Software` | `Mixta (Código + Datafix)` | `REQ-1260` | 19:07 | 19:17 | 10m | 10m | `sincronizarLiquidacionReportEnIts` (`reportDiarioController.js:870`) no discriminaba `tramo_operador` en `UPDATE`, pisando ambas filas con `horas_totales_pagar`; corregido en repo + DEV (`PM2 10`) + PROD (`PM2 13`, `MD5 668e4dfb`) + datafix `ITS 156/134/125` (`bak_sup20261229_its_dup`, ahorro `-$410k` duplicados) | ✅ Resuelto | — |
 | `SUP-20261229-02` | 29/12 | `GSP-2611-00055` (`109`) — Constructora Worner | Servicio archivado en Biblioteca REF (`archivado_biblioteca=true`) no permitía editar RRHH (marcar domingo con Horas Dobles `REQ-1276`) | `Requerimiento` | `Datafix` | `REQ-1276` | 19:20 | 19:22 | 2m | 2m | Datafix `archivado_biblioteca=false` en `id_proyecto=109` (`bak_sup20261229_proy_055`), manteniendo intactos `estado=7` y `EDP #118` (D2 `2026-12-13` dom); derivada mejora botón `Revivir / Editar RRHH` en `Documentos.vue` a `DEV - MAESTRA` | ✅ Resuelto | — |
 | `SUP-20261230-01` | 30/12 | Flota 360° (`vista360`) — Dominique Torres | Error `chk_fechas_certificado` al guardar certificado aunque se cambiaran las fechas arriba | `Falla Software` | `Soporte / Guía` | `Nuevo` | 18:47 | 18:54 | 5m | 7m | `ModalCrearEditarEquipo.vue` no validaba `fecha_emision < fecha_vencimiento` al adjuntar (`L699-733`), ocultaba `✕` para ítems en memoria (`v-if="doc.id_certificado"`) y desfasaba fechas `-1d` por UTC (`L608`); guía para cerrar/reabrir modal y re-adjuntar (pendiente mejora UI/API) | ✅ Resuelto | — |
+| `SUP-20261230-02` | 30/12 | `GSP-2611-00007` (`36`, METTCO) — Roberto García (`121`) / Claudio Gallardo (`62`) | Contabilidad (Maritza) solo veía 2 de 6 días de Roberto (`TOTAL OPERADOR $0`) y PMO mostraba a Ernesto Ríos (`9`), mientras ITS sí mostraba los 6 viáticos de Roberto | `Falla Software` | `Datafix` | `SUP-20261228-01` | 18:55 | 19:08 | 10m | 13m | Divergencia entre columna relacional `tedp_reporte_avance.id_user_operador=9` (heredado por vigencia solapada `tpry_rel_persona id=19` hasta `2027-12-29`) y JSONB `ajustes_analista->liquidacion_personal_dia` (`121`/`62`); datafix PROD (`bak_sup20261230_proy36_rel`/`_rep`) cerrando Ernesto al `12/12`, alineando `6` reports de Claudio + `6` de Roberto (`51.0 hrs × $3.500 = $178.500`), y derivado trigger `Relacional→JSONB` + cierre automático de relevos a `DEV - MAESTRA` | ✅ Resuelto | — |
 
 ---
 
@@ -96,18 +97,18 @@
 
 > *Nota: Los 7 casos heredados de la bitácora previa sin timestamp exacto (`30/11`, `01/12` iniciales, `09/12` `00132` y `15/12` `311`) se contabilizan en cantidad y clasificación, pero no suman minutos en el acumulado de tiempos.*
 
-### 1. Distribución por Origen y Tipo de Resolución (Total: 64 casos)
+### 1. Distribución por Origen y Tipo de Resolución (Total: 65 casos)
 | Dimensión | Categoría | Cantidad | % |
 | :--- | :--- | :---: | :---: |
-| **Origen** | `Falla Software` | 51 | 79.7% |
-| **Origen** | `Datos / Operación` | 5 | 7.8% |
-| **Origen** | `Error Usuario` | 5 | 7.8% |
-| **Origen** | `Requerimiento` | 3 | 4.7% |
-| **Resolución** | `Modificación Software` | 21 | 32.8% |
-| **Resolución** | `Datafix` | 20 | 31.3% |
-| **Resolución** | `Mixta (Código + Datafix)` | 20 | 31.3% |
-| **Resolución** | `Soporte / Guía` | 3 | 4.7% |
+| **Origen** | `Falla Software` | 52 | 80.0% |
+| **Origen** | `Datos / Operación` | 5 | 7.7% |
+| **Origen** | `Error Usuario` | 5 | 7.7% |
+| **Origen** | `Requerimiento` | 3 | 4.6% |
+| **Resolución** | `Modificación Software` | 21 | 32.3% |
+| **Resolución** | `Datafix` | 21 | 32.3% |
+| **Resolución** | `Mixta (Código + Datafix)` | 20 | 30.8% |
+| **Resolución** | `Soporte / Guía` | 3 | 4.6% |
 
-### 2. Acumulado de Tiempos Medidos (57 casos con timestamp)
-* **Tiempo Efectivo Total:** **1,182 min** (**19.7 hrs**)
-* **Tiempo Total Transcurrido (Lead Time):** **2,672 min** (**44.5 hrs**)
+### 2. Acumulado de Tiempos Medidos (58 casos con timestamp)
+* **Tiempo Efectivo Total:** **1,192 min** (**19.9 hrs**)
+* **Tiempo Total Transcurrido (Lead Time):** **2,685 min** (**44.8 hrs**)
