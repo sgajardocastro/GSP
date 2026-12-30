@@ -453,7 +453,34 @@ Gate: **100% PASA** en DEV antes de desplegar a PROD. Además: build de la PWA c
    - **Eslabón 1 — Captura en UI (`ModalVisorReport.vue`):** Campo numérico `Hrs Dobles` (`step="0.5"`, `min="0"`, default `0`, respetando `0` sin fallback `||`) en Sección 3 (*Liquidación Diaria de Personal*), **Fila 1 (`OPERADOR`)** únicamente. Suma en `subtotalHoraOperadorLiq = Math.round((horasTotalesLiqOperador + horas_dobles_operador) * precio_unitario)` sin alterar `horasTotalesLiqOperador`.
    - **Eslabón 2 — Contrato API (`reportDiarioController.js`):** `POST /api/operaciones/report/:id/validar` recibe `liquidacion_personal_dia.horas_dobles_operador` (numérico `>= 0`). Incluido en `cambioLiquidacionRrhh` para habilitar edición `SOLO_LIQUIDACION_RRHH` con PIN FES incluso en reports con EDP o ITS ya cerrados (`INV-14`). `sincronizarLiquidacionReportEnIts` permanece intacto.
    - **Eslabón 3 — Persistencia Relacional PostgreSQL (`tedp_reporte_avance`, sin DDL):** Persiste en `ajustes_analista.liquidacion_personal_dia.horas_dobles_operador` y `ajustes_analista.liquidacion_personal_dia.monto_dobles_total`.
-   - **Eslabón 4 — Visualización Interna Consola Web (`ModalVisorReport.vue`):** Visible en modo lectura y edición RRHH dentro de la fila `OPERADOR`. El ITS y la tabla web de Contabilidad permanecen intactos.
+   - **Eslabón 4 — Visualización Interna Consola Web (`ModalVisorReport.vue`, `Documentos.vue`):** Visible en modo lectura y edición RRHH dentro de la fila `OPERADOR` tanto desde Control en Vivo / Ficha OT como directamente desde **Biblioteca REF** (`Documentos.vue` Etapa 4 con `:solo-rrhh-forzado="true"` para perfiles `ADMIN` / `GSP_APROB` / `controlflota@arriendosanpablo.cl`, `REQ-1278` / `SPEC-44 §10`). El ITS y la tabla web de Contabilidad permanecen intactos.
    - **Eslabón 5 — Salida Documental Excel / PDF (`PerspectivaContabilidad.vue`):** Exportado en Columna `O` (`Hrs Dobles / Ajuste`) de cada pestaña individual de operador (`#,##0.0`), sumado en `Totales` (`O{rowTotales} = SUM(O4:O{last})`) e integrado a `Total Operador` (`L = (I+O)*E`). PDFs de Report Diario, ITS y EDP no sufren cambios.
+
+---
+
+### 6.20. `INV-18`: SSOT Relacional → JSONB en `tedp_reporte_avance` mediante Trigger PostgreSQL Atómico y Homologación Nominal a 3 Partes (`SUP-20261230-02` — 30-Dic-2026)
+
+1. **Principio Inviolable de Fuente Única de Verdad (SSOT Relacional):**
+   - Las columnas relacionales **`tedp_reporte_avance.id_user_operador`** y **`tedp_reporte_avance.id_user_rigger`** constituyen la **ÚNICA Fuente de la Verdad** sobre la identidad de la tripulación de cada Report Diario.
+   - Queda terminantemente prohibido que `ajustes_analista->'liquidacion_personal_dia'` mantenga IDs o nombres de operador/rigger divergentes respecto de dichas columnas relacionales (incidente origen `SUP-20261230-02`, donde ITS mostraba viáticos del JSONB mientras PMO y Contabilidad leían la columna relacional desfasada).
+   - **Homologación Nominal Canónica a 3 Partes:** Todo nombre de operador o rigger persistido o proyectado desde `tsec_users` debe formatearse exactamente como:
+     `NULLIF(REGEXP_REPLACE(TRIM(CONCAT_WS(' ', name_frst, apellido_pat, apellido_mat)), '\s+', ' ', 'g'), '')`
+     *(con respaldo `email`, `'Operador'` / `'Rigger'` cuando corresponda).*
+
+2. **Los 5 Eslabones E2E Obligatorios (`SUP-20261230-02`):**
+   - **Eslabón 1 — Captura en UI (`ModalVisorReport.vue`):**
+     - Al hidratar `formAjustes` al abrir un Report Diario, `id_user_operador` y `id_user_rigger` se toman **prioritariamente desde las columnas relacionales del registro (`newRep.id_user_operador` / `newRep.id_user_rigger`)**, prohibiéndose que un valor histórico en `ajustes_analista.valores_ajustados` pise la columna relacional vigente (ej. tras una edición `SOLO_LIQUIDACION_RRHH`).
+   - **Eslabón 2 — Contrato API (`reportDiarioController.js`):**
+     - Todas las rutas de escritura sobre `tedp_reporte_avance` (`guardarInicioJornada` `INSERT`/`UPDATE`, `guardarReportDiario`, `validarReportDiario` completo y `SOLO_LIQUIDACION_RRHH`, `regularizarReporteManual` `INSERT`/`UPDATE` respetando `NULL`/`SIN_OPERADOR`, `rectificarTripulacionProyecto` y `guardarReportUnificadoPwaV2` `PARCIAL_INICIO`/`COMPLETO_CIERRE`) actualizan siempre las columnas relacionales `id_user_operador` e `id_user_rigger` como paso primario.
+     - `construirLiquidacionPersonalDiaReport`, `getReportsPorProyecto`, `getPendientesAnalista`, `validarReportDiario` y `rectificarTripulacionProyecto` utilizan el formato oficial de **3 partes normalizadas** (`name_frst`, `apellido_pat`, `apellido_mat`) y priorizan `rep.id_user_operador` / `rep.id_user_rigger` por sobre cualquier clave JSONB previa.
+   - **Eslabón 3 — Persistencia Relacional PostgreSQL (`tedp_reporte_avance`, sin esquemas hardcodeados):**
+     - Migración idempotente `ejecucion/backend_remoto/src/database/20261230_trigger_sync_tedp_liq_jsonb.sql` aplicable a DEV y PROD **sin prefijos de esquema hardcodeados**:
+       - Función `fn_sync_tedp_reporte_avance_liq_personal()` + Trigger `trg_sync_tedp_reporte_avance_liq_personal` (`BEFORE INSERT OR UPDATE ON tedp_reporte_avance FOR EACH ROW`).
+       - Cuando `NEW.ajustes_analista ? 'liquidacion_personal_dia'` (objeto JSONB), resuelve los nombres oficiales a 3 partes desde `%I.tsec_users` usando `TG_TABLE_SCHEMA` dinámico y sobreescribe atómicamente en la misma transacción: `id_user_operador`, `operador_nombre`, `id_user_rigger`, `rigger_nombre` y `tiene_rigger` (`NEW.id_user_rigger IS NOT NULL`).
+       - Si no existe `liquidacion_personal_dia` en `NEW.ajustes_analista`, no altera el JSONB (`RETURN NEW`).
+   - **Eslabón 4 — Visualización Interna Consola Web (`ControlOperativoVivo.vue`, `GestorOportunidades.vue`, `ModalVisorReport.vue`, `PerspectivaContabilidad.vue`):**
+     - PMO, Visor de Report, ITS y Contabilidad/RRHH reflejan de forma 100% coherente el mismo operador, rigger y nombre oficial de 3 partes.
+   - **Eslabón 5 — Salida Documental Oficial (PDF Report Diario, ITS y Excel RRHH):**
+     - Al garantizar paridad atómica Relacional ↔ JSONB en BD, los PDFs oficiales de Report/ITS y las planillas Excel RRHH (`Horas_Operadores_Revision_Omar_*.xlsx`, `SERVICIOS_*.xlsx`) cuadran al 100% sin discrepancias de titular ni viáticos huérfanos.
 
 

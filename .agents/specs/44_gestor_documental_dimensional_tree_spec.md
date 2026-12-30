@@ -150,3 +150,28 @@ Los semáforos se presentan como badges compactos en fuente monoespaciada (`🟢
 3. **Semáforo de Vigencia Dimensional:**
    * Si `c.fecha_vencimiento` es `NULL` ➔ se proyecta como `'Permanente'` (`🟢 Permanente`).
    * Si `c.fecha_vencimiento` está definida (`YYYY-MM-DD`) ➔ aplica el motor determinístico de 30 días de §4 (`🟢 Vigente` `> 30d`, `🟡 Por Vencer` `0..30d`, `🔴 Vencido` `< 0d`).
+
+---
+
+## 🧾 10. Edición RRHH Directa (`SOLO_LIQUIDACION_RRHH`) y Desarchivo Controlado en Biblioteca REF (`REQ-1278` — `SUP-20261229-02`)
+
+1. **Principio de Negocio y Aislamiento Comercial:**
+   * Cuando una OT ya fue archivada en **Biblioteca REF** (`archivado_biblioteca = true`), el servicio desaparece de Torre/Kanban y Control en Vivo, pero Control de Gestión (`GSP_APROB` / `controlflota@arriendosanpablo.cl`) o Administración (`ADMIN` / `ADMINISTRADOR` / `GSP_ADMIN`) puede necesitar ajustar atributos estrictamente internos de RRHH sobre un Report Diario (ej. marcar un domingo con **Horas Dobles** de `REQ-1276`, ajustar viáticos o corregir Operador/Rigger) **o bien devolver temporalmente la OT a bandejas activas sin retroceder su estado comercial (`6`/`7`) ni alterar ITS, EDP o Facturas DTE**.
+   * **RBAC Estricto (simétrico con `REQ-1268`):** Habilitado exclusivamente para `ADMIN` / `ADMINISTRADOR` / `GSP_ADMIN`, `GSP_APROB` y `controlflota@arriendosanpablo.cl` (excluido `GSP_PROG` genérico y otros perfiles).
+2. **Los 5 Eslabones E2E Obligatorios (`REQ-1278`):**
+   * **Eslabón 1 — Captura en UI (`Documentos.vue` & `ModalVisorReport.vue`):**
+     * En el expediente E2E por OT (**Caso C**, Etapa 4 *Operación en Faena (Izaje)*), cada Report Diario (`file.rawReport`) muestra para perfiles autorizados el botón **`🧾 Editar RRHH`** (en OTs archivadas) o **`✏️ Formulario Web / RRHH`** (en OTs activas), abriendo `<ModalVisorReport />`.
+     * Al abrir desde una OT con `archivado_biblioteca = true`, `Documentos.vue` pasa `:solo-rrhh-forzado="true"` a `ModalVisorReport.vue`, bloqueando edición de datos comerciales/terreno y despacho al mandante incluso si la OT fue archivada históricamente sin `id_edp`, exigiendo firma **PIN FES** en modo `SOLO_LIQUIDACION_RRHH`.
+     * En la cabecera de cada OT archivada (`itemNode.archivado_biblioteca === true`), perfiles autorizados disponen además del botón **`↩️ Desarchivar`**, que levanta un modal de confirmación con campo obligatorio `Motivo` ($\ge 10$ caracteres) y aviso explícito de que se conservan intactos estado de OT, ITS, EDP y DTE.
+   * **Eslabón 2 — Contrato API (`proyectoRoutes.js`, `proyectosController.js`, `reportDiarioController.js`):**
+     * **Edición RRHH directa:** Reutiliza el endpoint canónico `POST /api/operaciones/report/:id/validar` con `solo_liquidacion_rrhh: true` y PIN FES (`SPEC-088 §6.15` y `§6.19`), sin bloquear por `archivado_biblioteca = true`.
+     * **Desarchivo controlado:** Nuevo endpoint `POST /api/proyectos/:id/desarchivar-biblioteca` con JWT criptográfico (`resolverUsuarioRbacProyecto`), RBAC estricto (`HTTP 403 SOLO_AUTORIZADOS_DESARCHIVAR_BIBLIOTECA`), validación de `motivo` ($\ge 10$ caracteres, `HTTP 400 MOTIVO_DESARCHIVO_REQUERIDO`) y validación de que el proyecto se encuentre efectivamente archivado (`HTTP 409 PROYECTO_NO_ARCHIVADO`). Retorna `HTTP 200` con `{ success: true, id_proyecto, codi_proyecto, id_proyecto_estado, archivado_biblioteca: false, auditoria }`.
+   * **Eslabón 3 — Persistencia Relacional PostgreSQL (`tpry_proyecto`, `tedp_reporte_avance`, sin DDL ni esquemas hardcodeados):**
+     * `desarchivarProyectoBiblioteca` ejecuta `UPDATE tpry_proyecto SET archivado_biblioteca = false, json_field = $1::jsonb WHERE id_proyecto = $2` registrando auditoría inmutable en `json_field.biblioteca_desarchivo_v1[]` (`id_user`, `nombre_usuario`, `email`, `motivo`, `fecha`, `estado_conservado`, `fecha_archivo_previa`), **sin modificar** `id_proyecto_estado`, `tits_informe_termino`, `tedp_estado_pago` ni `tedp_factura_dte`.
+     * La edición RRHH persiste en `tedp_reporte_avance.ajustes_analista.liquidacion_personal_dia` (y `id_user_operador`/`id_user_rigger`) sin alterar `id_edp`, ITS concluido ni `archivado_biblioteca`.
+   * **Eslabón 4 — Visualización Interna Consola Web (`Documentos.vue`, `Torre.vue`, `ControlOperativoVivo.vue`):**
+     * `<ModalVisorReport>` conectado a `@report-validado` en `Documentos.vue` refresca `expedientesProyectosCache` y `reportsProyectosCache` de inmediato tras guardar.
+     * Al desarchivar, la OT sale de `dim-biblioteca` y vuelve a ser visible en `Torre.vue` / `ControlOperativoVivo.vue` en su estado original (`6`/`7`), pudiendo volver a archivarse con `📚 Pasar a Biblioteca`.
+   * **Eslabón 5 — Salida en Documentos Oficiales PDF / Excel / Correo:**
+     * Los PDFs comerciales sellados (Report Diario, ITS, EDP y DTE) y el despacho al cliente permanecen 100% intactos (cero envío de correos/WhatsApp al mandante).
+     * Los cambios de `horas_dobles_operador` / viáticos / tripulación se reflejan de inmediato en `PerspectivaContabilidad.vue` y en la **Planilla Excel RRHH** (`SPEC-105 §15.2`).

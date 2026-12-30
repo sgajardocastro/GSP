@@ -2,6 +2,14 @@
 
 Este archivo contiene el historial detallado de versiones y mejoras liberadas en los ambientes del Ecosistema GSP (Web, PWA y Backend).
 
+## [Portal Web GSP & Backend API] - Versión 2.0.68 (Frontend) / 2.0.67 (Backend) (DEV) - Edición RRHH Directa y Desarchivo Controlado en Biblioteca REF (`REQ-1278` / `SUP-20261229-02` / `SPEC-44 §10`, `SPEC-088 §6.19`)
+- **Ambiente:** `dev` (SOLO DEV — `lg-gsp-dev`, `sch_leangsp`, PM2 ID 10; sin DDL de BD; PROD NO intervenido)
+- **Fecha:** 2026-12-30
+- **Requerimiento Backlog:** `REQ-1278` — Habilitación en Biblioteca REF (`Documentos.vue`) de edición RRHH directa en modo `SOLO_LIQUIDACION_RRHH` (ej. marcar domingos con Horas Dobles de `REQ-1276`, ajustar viáticos o corregir Operador/Rigger con PIN FES sin desarchivar) y acción explícita de desarchivo controlado sin alterar estado comercial (`6`/`7`), ITS, EDP ni Facturas DTE:
+  1. **Specs Maestras (`44_gestor_documental_dimensional_tree_spec.md` §10, `88_jornada_canonica_report_diario_spec.md` §6.19):** Contrato E2E de 5 eslabones con RBAC estricto (`ADMIN` / `ADMINISTRADOR` / `GSP_ADMIN`, `GSP_APROB` y `controlflota@arriendosanpablo.cl`, excluyendo `GSP_PROG` genérico).
+  2. **Backend (`proyectoRoutes.js`, `proyectosController.js`):** Nuevo endpoint `POST /api/proyectos/:id/desarchivar-biblioteca` con JWT criptográfico (`resolverUsuarioRbacProyecto`), validación RBAC (`HTTP 403 SOLO_AUTORIZADOS_DESARCHIVAR_BIBLIOTECA`), motivo obligatorio $\ge 10$ caracteres (`HTTP 400 MOTIVO_DESARCHIVO_REQUERIDO`), validación de archivo (`HTTP 409 PROYECTO_NO_ARCHIVADO`) y auditoría inmutable en `json_field.biblioteca_desarchivo_v1[]`, preservando intactos `id_proyecto_estado`, ITS, EDP y DTE.
+  3. **Frontend (`ModalVisorReport.vue`, `Documentos.vue`):** Nuevo prop `soloRrhhForzado` y `esBloqueadoComercial` en `ModalVisorReport.vue` para bloquear campos comerciales/terreno y `folio_fisico` en OTs archivadas; botones `🧾 Editar RRHH` (en Etapa 4 `CASO C` con recarga automática vía `@report-validado`) y `↩️ Desarchivar` con modal de confirmación y motivo en `Documentos.vue`.
+
 ## [Portal Web GSP & Backend API] - Versión 2.0.67 (Frontend) / 2.0.66 (Backend) (DEV & PROD) - Atributo "Horas Dobles" para Operador en Report Diario PMO y Planilla Excel RRHH (`REQ-1276` / `SPEC-088 §6.19`, `SPEC-105 §15.2`)
 - **Ambiente:** `dev` y `prod` (`lg-gsp-dev` / `lg-gsp-prod`, `sch_leangsp` / `sch_leangsp_prod`, PM2 ID 10 / PM2 ID 13; sin DDL de BD ni modificaciones al ITS, EDP ni PDFs comerciales)
 - **Fecha:** 2026-12-29

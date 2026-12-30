@@ -350,6 +350,15 @@
                         >
                           📚 REF 4/4
                         </span>
+                        <button
+                          v-if="itemNode.archivado_biblioteca && esAutorizadoRrhhBiblioteca"
+                          @click.stop="abrirModalDesarchivar(itemNode)"
+                          type="button"
+                          class="text-[10px] bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/35 px-2 py-0.5 rounded font-bold transition-all cursor-pointer flex items-center gap-1 shrink-0"
+                          title="Devolver OT a bandejas activas (Torre / Control en Vivo) sin alterar estado comercial, ITS, EDP ni facturas"
+                        >
+                          <span>↩️ Desarchivar</span>
+                        </button>
                         <span v-if="expedientesProyectosCache.has(Number(itemNode.id_proyecto))" class="text-[10px] text-slate-400 bg-white/5 px-2 py-0.5 rounded font-mono shrink-0">
                           {{ countTotalArchivos(itemNode) }} docs
                         </span>
@@ -475,6 +484,20 @@
                               >
                                 <span>👁️</span>
                                 <span>Ver</span>
+                              </button>
+                              <button
+                                v-if="file.rawReport && (itemNode.archivado_biblioteca ? esAutorizadoRrhhBiblioteca : true)"
+                                @click.stop="abrirModalAuditoriaReport(file.rawReport, itemNode)"
+                                type="button"
+                                class="text-[11px] px-2 py-1 rounded font-bold transition-all cursor-pointer flex items-center gap-1 border"
+                                :class="itemNode.archivado_biblioteca
+                                  ? 'bg-cyan-500/15 hover:bg-cyan-500/30 text-cyan-300 border-cyan-500/40'
+                                  : 'bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border-white/10'"
+                                :title="itemNode.archivado_biblioteca
+                                  ? 'Abrir Report Diario en modo exclusivo RRHH (Horas Dobles, Viáticos, Operador/Rigger con PIN FES sin alterar EDP ni ITS)'
+                                  : 'Abrir formulario web interactivo del Report Diario'"
+                              >
+                                <span>{{ itemNode.archivado_biblioteca ? '🧾 Editar RRHH' : '✏️ Formulario Web' }}</span>
                               </button>
                               <a
                                 v-if="file.id_doc"
@@ -732,8 +755,82 @@
     <ModalVisorReport
       :visible="modalVisorReportAbierto"
       :report="reportSeleccionadoParaVisor"
+      :solo-rrhh-forzado="reportSeleccionadoArchivado"
       @close="modalVisorReportAbierto = false"
+      @report-validado="onReportValidadoDesdeDocumentos"
     />
+
+    <!-- MODAL DESARCHIVAR OT DESDE BIBLIOTECA REF (REQ-1278) -->
+    <div
+      v-if="modalDesarchivar.visible"
+      class="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 overflow-y-auto"
+    >
+      <div class="bg-[#0e1628] border border-white/10 rounded-2xl w-full max-w-md shadow-2xl overflow-hidden">
+        <div class="flex items-center justify-between p-4 border-b border-white/10 bg-[#131e36]">
+          <div class="flex items-center gap-2.5">
+            <span class="text-xl">↩️</span>
+            <div>
+              <h3 class="text-sm font-black text-white uppercase tracking-wider font-display">
+                Desarchivar OT desde Biblioteca REF
+              </h3>
+              <p class="text-[11px] text-slate-400 truncate max-w-xs">
+                {{ modalDesarchivar.itemNode?.label || 'Orden de Trabajo' }}
+              </p>
+            </div>
+          </div>
+          <button
+            @click="cerrarModalDesarchivar"
+            :disabled="modalDesarchivar.guardando"
+            type="button"
+            class="text-slate-400 hover:text-white p-1 rounded-lg hover:bg-white/5 transition-colors cursor-pointer disabled:opacity-50"
+          >
+            ✕
+          </button>
+        </div>
+
+        <div class="p-5 space-y-4 text-xs">
+          <div class="bg-amber-500/10 border border-amber-500/30 rounded-xl p-3 text-amber-200 text-[11px] leading-relaxed">
+            Esta acción devuelve la OT a bandejas activas (Torre / Control en Vivo) para revisión administrativa, <strong>sin alterar</strong> estado comercial, ITS, EDP ni facturas emitidas.
+          </div>
+
+          <div>
+            <label class="block text-slate-300 font-bold mb-1.5 uppercase tracking-wider text-[10px]">
+              Motivo del desarchivo (mínimo 10 caracteres) *
+            </label>
+            <textarea
+              v-model="modalDesarchivar.motivo"
+              rows="3"
+              placeholder="Ej: Corrección de horas dobles / viáticos de tripulación en Report Diario..."
+              class="w-full bg-[#070b14] border border-white/15 focus:border-amber-500/60 rounded-xl p-3 text-xs text-slate-100 placeholder-slate-500 focus:outline-none resize-none"
+            ></textarea>
+          </div>
+
+          <div v-if="modalDesarchivar.error" class="bg-red-500/15 border border-red-500/40 rounded-lg p-2.5 text-red-300 text-[11px]">
+            {{ modalDesarchivar.error }}
+          </div>
+        </div>
+
+        <div class="flex items-center justify-end gap-2.5 p-4 border-t border-white/10 bg-[#070b14]">
+          <button
+            @click="cerrarModalDesarchivar"
+            :disabled="modalDesarchivar.guardando"
+            type="button"
+            class="px-4 py-2 bg-white/5 hover:bg-white/10 text-slate-300 rounded-xl text-xs font-semibold transition-all cursor-pointer disabled:opacity-50"
+          >
+            Cancelar
+          </button>
+          <button
+            @click="confirmarDesarchivarBiblioteca"
+            :disabled="modalDesarchivar.guardando"
+            type="button"
+            class="px-5 py-2 bg-amber-500 hover:bg-amber-400 text-black font-black rounded-xl text-xs transition-all shadow-lg shadow-amber-500/20 flex items-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+          >
+            <span v-if="modalDesarchivar.guardando" class="animate-spin">⏳</span>
+            <span>{{ modalDesarchivar.guardando ? 'Desarchivando...' : '↩️ Confirmar Desarchivo' }}</span>
+          </button>
+        </div>
+      </div>
+    </div>
 
     <!-- MODAL SUBIR DOCUMENTO DE EMPRESA (OPCIÓN A) -->
     <div
@@ -963,9 +1060,37 @@ const tryJsonParse = (str) => {
   try { return JSON.parse(str) } catch { return null }
 }
 
-// Estado para visor interactivo de Report Diario Digital
+// Estado para visor interactivo de Report Diario Digital y desarchivo Biblioteca REF (REQ-1278)
 const modalVisorReportAbierto = ref(false)
 const reportSeleccionadoParaVisor = ref(null)
+const reportSeleccionadoArchivado = ref(false)
+const proyectoIdReportAbierto = ref(null)
+const modalDesarchivar = ref({
+  visible: false,
+  itemNode: null,
+  motivo: '',
+  guardando: false,
+  error: ''
+})
+
+const esAutorizadoRrhhBiblioteca = computed(() => {
+  try {
+    const uStr = localStorage.getItem('user') || localStorage.getItem('usuario') || localStorage.getItem('perfil')
+    if (!uStr) return false
+    const u = JSON.parse(uStr)
+    if (Boolean(u.es_admin) || Boolean(u.isAdmin)) return true
+    const idRol = Number(u.id_rol)
+    if ([1, 32].includes(idRol)) return true
+    if (String(u.email || '').trim().toLowerCase() === 'controlflota@arriendosanpablo.cl') return true
+    const rolesArr = Array.isArray(u.roles) ? u.roles : []
+    const rolesNorm = [...rolesArr, u.name_rol, u.rol]
+      .filter(Boolean)
+      .map(r => String(typeof r === 'object' ? (r.name_rol || r.rol || '') : r).trim().toUpperCase())
+    return rolesNorm.some(r => ['ADMIN', 'ADMINISTRADOR', 'GSP_ADMIN', 'GSP_APROB'].includes(r))
+  } catch {
+    return false
+  }
+})
 
 // Caché reactivo de certificados cargados desde PostgreSQL
 const certsEquiposCache = ref(new Map())
@@ -2467,9 +2592,73 @@ const abrirDocumentoNuevaPestana = (file) => {
   window.open(url, '_blank', 'noopener,noreferrer')
 }
 
-const abrirModalAuditoriaReport = (rawReport) => {
+const abrirModalAuditoriaReport = (rawReport, itemNode = null) => {
   reportSeleccionadoParaVisor.value = rawReport
+  reportSeleccionadoArchivado.value = Boolean(itemNode?.archivado_biblioteca)
+  proyectoIdReportAbierto.value = Number(itemNode?.id_proyecto || rawReport?.id_proyecto || 0) || null
   modalVisorReportAbierto.value = true
+}
+
+const onReportValidadoDesdeDocumentos = async () => {
+  const pId = Number(proyectoIdReportAbierto.value || reportSeleccionadoParaVisor.value?.id_proyecto || 0)
+  if (pId > 0) {
+    const newMap = new Map(expedientesProyectosCache.value)
+    newMap.delete(pId)
+    expedientesProyectosCache.value = newMap
+    await cargarExpedienteProyectoDirecto(pId)
+  }
+}
+
+const abrirModalDesarchivar = (itemNode) => {
+  modalDesarchivar.value = {
+    visible: true,
+    itemNode,
+    motivo: '',
+    guardando: false,
+    error: ''
+  }
+}
+
+const cerrarModalDesarchivar = () => {
+  if (modalDesarchivar.value.guardando) return
+  modalDesarchivar.value = {
+    visible: false,
+    itemNode: null,
+    motivo: '',
+    guardando: false,
+    error: ''
+  }
+}
+
+const confirmarDesarchivarBiblioteca = async () => {
+  const motivoTrim = String(modalDesarchivar.value.motivo || '').trim()
+  if (motivoTrim.length < 10) {
+    modalDesarchivar.value.error = 'Debe ingresar un motivo válido de al menos 10 caracteres.'
+    return
+  }
+  const idProyecto = Number(modalDesarchivar.value.itemNode?.id_proyecto || 0)
+  if (!idProyecto) {
+    modalDesarchivar.value.error = 'No se pudo identificar el ID de la OT seleccionada.'
+    return
+  }
+  try {
+    modalDesarchivar.value.guardando = true
+    modalDesarchivar.value.error = ''
+    const { data } = await apiAxios.post(`/proyectos/${idProyecto}/desarchivar-biblioteca`, {
+      motivo: motivoTrim
+    })
+    const pry = proyectosList.value.find(p => Number(p.id_proyecto) === idProyecto)
+    if (pry) {
+      pry.archivado_biblioteca = false
+    }
+    modalDesarchivar.value.guardando = false
+    cerrarModalDesarchivar()
+    alert(data?.message || 'Proceso desarchivado de Biblioteca REF sin alterar estado comercial ni facturación.')
+  } catch (err) {
+    modalDesarchivar.value.error = err.response?.data?.error || err.message || 'Error al desarchivar la OT.'
+  } finally {
+    modalDesarchivar.value.guardando = false
+  }
 }
 
 // --- FUNCIONES PARA GESTIÓN DE DOCUMENTOS DE EMPRESA (OPCIÓN A) ---

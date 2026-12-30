@@ -92,7 +92,7 @@
               <span class="inline-flex items-center gap-1">
                 Fecha:
                 <input
-                  v-if="modoAjuste && !esLiquidadoEdp"
+                  v-if="modoAjuste && !esBloqueadoComercial"
                   type="date"
                   v-model="formAjustes.fecha_reporte"
                   class="bg-[#0a0f1e] border border-amber-500/60 rounded px-2 py-0.5 text-xs font-mono font-bold text-amber-300 focus:outline-none focus:border-amber-400 [color-scheme:dark]"
@@ -105,7 +105,7 @@
               <span>•</span>
               <span class="inline-flex items-center gap-1">
                 Folio Físico:
-                <template v-if="!readonly && (modoAjuste || editandoFolioFisico)">
+                <template v-if="!readonly && !props.soloRrhhForzado && (modoAjuste || editandoFolioFisico)">
                   <input
                     type="text"
                     maxlength="7"
@@ -142,7 +142,7 @@
                     {{ reportLocal?.folio_fisico || 'Sin folio físico' }}
                   </span>
                   <button
-                    v-if="!readonly && reportLocal?.id_reporte_avance"
+                    v-if="!readonly && !props.soloRrhhForzado && reportLocal?.id_reporte_avance"
                     type="button"
                     @click="editandoFolioFisico = true"
                     class="px-1.5 py-0.5 rounded bg-cyan-500/15 hover:bg-cyan-500/30 text-cyan-300 border border-cyan-500/30 text-[10px] font-mono cursor-pointer"
@@ -191,14 +191,14 @@
             @click="toggleModoEdicion" 
             type="button"
             class="px-3.5 py-1.5 text-xs font-bold font-mono rounded-lg border transition-all flex items-center gap-1.5 shadow-sm"
-            :class="esLiquidadoEdp
+            :class="esBloqueadoComercial
               ? 'bg-slate-900/60 text-slate-500 border-white/5 cursor-not-allowed opacity-60'
               : (modoAjuste 
                 ? 'bg-amber-500 text-slate-950 border-amber-400 font-black shadow-amber-500/20 cursor-pointer' 
                 : 'bg-slate-800 text-slate-200 border-white/10 hover:border-amber-500/40 hover:text-white cursor-pointer')"
-            :title="esLiquidadoEdp ? 'Reporte liquidado en EDP (Bloqueado contra edición)' : (modoAjuste ? 'Finalizar modo edición' : 'Activar edición de lo reportado por operaciones')"
+            :title="esBloqueadoComercial ? (props.soloRrhhForzado && !esLiquidadoEdp ? 'OT Archivada en Biblioteca REF: Solo permite ajustes RRHH con PIN FES' : 'Reporte liquidado en EDP (Bloqueado contra edición)') : (modoAjuste ? 'Finalizar modo edición' : 'Activar edición de lo reportado por operaciones')"
           >
-            <span>{{ esLiquidadoEdp ? '🔒' : '✏️' }}</span>
+            <span>{{ esBloqueadoComercial ? '🔒' : '✏️' }}</span>
             <span>{{ modoAjuste ? 'Cerrar Edición' : 'Editar Datos Terreno' }}</span>
           </button>
           <button 
@@ -228,6 +228,13 @@
           <span class="px-2 py-0.5 rounded bg-purple-500/20 text-purple-300 font-mono text-[10px] font-bold border border-purple-500/30 shrink-0">
             {{ esCostosItsCerrado ? (esAutorizadoRrhhFes ? 'Candado EDP Activo · RRHH Habilitado (FES)' : 'Candado EDP + ITS Cerrados') : 'Candado EDP Activo · RRHH Abierto' }}
           </span>
+        </div>
+
+        <!-- BANNER MODO EXCLUSIVO RRHH (OT ARCHIVADA EN BIBLIOTECA REF - REQ-1278) -->
+        <div v-if="props.soloRrhhForzado && !esLiquidadoEdp" class="lg:col-span-12 bg-cyan-950/40 border border-cyan-500/40 rounded-xl p-3 flex flex-wrap items-center justify-between gap-3 text-xs text-cyan-100">
+          <div class="flex items-center gap-2">
+            <span>🔒 Modo Exclusivo RRHH (OT Archivada en Biblioteca REF): Los datos comerciales, ITS, EDP y despacho al mandante están bloqueados. Solo permanece abierta la Sección 3 (Horas Dobles / Viáticos) y Operador/Rigger con PIN FES.</span>
+          </div>
         </div>
 
         <!-- CONTROL PMO: VIAJES ABIERTOS DE LA OT (CIERRE ADMINISTRATIVO SIN DEPENDER DEL CELULAR) -->
@@ -1623,7 +1630,7 @@
 
           <!-- BOTÓN DISPARADOR DE VALIDACIÓN / GUARDADO CON PIN FES (Doble Candado INV-14) -->
           <button
-            v-if="!readonly && (!esLiquidadoEdp || soloModoRrhh) && (!soloModoRrhh || esLiquidacionPersonalModificada)"
+            v-if="!readonly && (!esBloqueadoComercial || soloModoRrhh) && (!soloModoRrhh || esLiquidacionPersonalModificada)"
             @click="abrirModalPin"
             :disabled="validando"
             type="button"
@@ -2027,6 +2034,10 @@ const props = defineProps({
   modoEdicionInicial: {
     type: Boolean,
     default: true
+  },
+  soloRrhhForzado: {
+    type: Boolean,
+    default: false
   }
 })
 
@@ -2203,6 +2214,8 @@ const esLiquidadoEdp = computed(() => {
   return Boolean(reportLocal.value?.id_edp || reportLocal.value?.bloqueado_por_edp)
 })
 
+const esBloqueadoComercial = computed(() => esLiquidadoEdp.value || props.soloRrhhForzado)
+
 // Doble Candado Independiente (SPEC-088 INV-14 / REQ-1268)
 const esAutorizadoRrhhFes = computed(() => {
   try {
@@ -2236,7 +2249,7 @@ const puedeEditarRrhh = computed(() => {
 })
 
 const soloModoRrhh = computed(() => {
-  return esLiquidadoEdp.value && puedeEditarRrhh.value
+  return esBloqueadoComercial.value && puedeEditarRrhh.value
 })
 
 const puedeEditarTripulacionRrhh = computed(() => {
@@ -2682,12 +2695,17 @@ watch(() => props.report, (newRep) => {
       (tieneAjuste && valAj.folio_fisico !== undefined ? valAj.folio_fisico : (newRep.folio_fisico || '')) || ''
     ).trim().toUpperCase().slice(0, 7)
     editandoFolioFisico.value = false
-    const opId = tieneAjuste && valAj.id_user_operador !== undefined && valAj.id_user_operador !== null
-      ? Number(valAj.id_user_operador)
-      : (newRep.id_user_operador ? Number(newRep.id_user_operador) : null)
-    const rigId = tieneAjuste && valAj.id_user_rigger !== undefined
-      ? (valAj.id_user_rigger ? Number(valAj.id_user_rigger) : null)
-      : (newRep.id_user_rigger ? Number(newRep.id_user_rigger) : null)
+    // SPEC-088 INV-18 (SUP-20261230-02): Las columnas relacionales id_user_operador / id_user_rigger son SSOT único
+    const opId = newRep.id_user_operador !== undefined && newRep.id_user_operador !== null
+      ? Number(newRep.id_user_operador)
+      : (tieneAjuste && valAj.id_user_operador !== undefined && valAj.id_user_operador !== null
+          ? Number(valAj.id_user_operador)
+          : null)
+    const rigId = newRep.id_user_rigger !== undefined
+      ? (newRep.id_user_rigger ? Number(newRep.id_user_rigger) : null)
+      : (tieneAjuste && valAj.id_user_rigger !== undefined
+          ? (valAj.id_user_rigger ? Number(valAj.id_user_rigger) : null)
+          : null)
     const eqId = tieneAjuste && valAj.id_equipo !== undefined
       ? (valAj.id_equipo ? Number(valAj.id_equipo) : null)
       : (newRep.id_equipo ? Number(newRep.id_equipo) : null)
@@ -2745,7 +2763,7 @@ watch(() => props.report, (newRep) => {
     mostrarDespachoManual.value = false
 
     obsValidacion.value = newRep.obs_validador || ''
-    modoAjuste.value = !props.readonly && props.modoEdicionInicial && !Boolean(newRep.id_edp || newRep.bloqueado_por_edp)
+    modoAjuste.value = !props.readonly && props.modoEdicionInicial && !(Boolean(newRep.id_edp || newRep.bloqueado_por_edp) || props.soloRrhhForzado)
 
     inicializarLiquidacionDesdeReport(newRep)
     inicializarPrivacidad(newRep)
@@ -2765,14 +2783,14 @@ watch(() => props.visible, (val) => {
     if (reportLocal.value) {
       inicializarPrivacidad(reportLocal.value)
     }
-    if (props.readonly || esLiquidadoEdp.value) {
+    if (props.readonly || esBloqueadoComercial.value) {
       modoAjuste.value = false
     } else if (props.modoEdicionInicial) {
       modoAjuste.value = true
     }
     if (!props.readonly) {
       cargarUsuariosOperativos()
-      if (!esLiquidadoEdp.value) {
+      if (!esBloqueadoComercial.value) {
         cargarFlotaEquipos()
       }
     }
@@ -2871,8 +2889,12 @@ onBeforeUnmount(() => {
 })
 
 const toggleModoEdicion = () => {
-  if (esLiquidadoEdp.value) {
-    alert("Este reporte se encuentra liquidado en un Estado de Pago y no puede ser modificado. Para editarlo, anule el borrador del EDP en Control de Gestión.")
+  if (esBloqueadoComercial.value) {
+    if (props.soloRrhhForzado && !esLiquidadoEdp.value) {
+      alert("Esta OT se encuentra archivada en Biblioteca REF. Los datos de terreno y comerciales están bloqueados; solo se permiten ajustes RRHH (Sección 3 y Operador/Rigger) con PIN FES.")
+    } else {
+      alert("Este reporte se encuentra liquidado en un Estado de Pago y no puede ser modificado. Para editarlo, anule el borrador del EDP en Control de Gestión.")
+    }
     modoAjuste.value = false
     return
   }

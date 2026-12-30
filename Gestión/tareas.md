@@ -1876,3 +1876,14 @@ Actualmente la visita a terreno se puede crear desde el comercial. Esto no es co
   - [x] **1. Backend (`estadoPagoController.js`):** Nombre canónico unificado a 3 partes normalizadas (`CONCAT_WS(' ', name_frst, apellido_pat, apellido_mat)` + `REGEXP_REPLACE`) en Reports y Viajes; `id_user` emitido en todas las filas de `detalleJornadasPersonal`; `buildWorkerIdentityKey` y `mergeRolLabel` en `mapaTrabajadores`.
   - [x] **2. Frontend (`PerspectivaContabilidad.vue`):** `getWorkerIdentityKey` (`U-{id_user}` → `R-{rut}` → `N-{nombre}`) aplicado en `trabajadoresFiltrados`, `jornadasPorTrabajador` y `metaPorTrabajador`, fusionando roles (`OPERADOR / CHOFER`).
   - [x] **3. Deploy Quirúrgico PROD:** Subida de `dist_prod` conservando `assets/*.js` previos y `tcfg_releases` en `v2.0.67` (cero recargas forzadas a usuarios conectados), más `estadoPagoController.js` y reinicio `PM2 ID 13`.
+
+* [x] **223. `[REQ-1278]` *(Edición RRHH Directa `SOLO_LIQUIDACION_RRHH` y Desarchivo Controlado en Biblioteca REF — `SPEC-44 §10`, `SPEC-088 §6.19` / Derivado de `SUP-20261229-02`)* [Portal Web `v2.0.68` & Backend `v2.0.67` DEV - 30-Dic-2026]:**
+  - [x] **1. Specs Maestras (`44_gestor_documental_dimensional_tree_spec.md` §10, `88_jornada_canonica_report_diario_spec.md` §6.19):** Contrato E2E de 5 eslabones con RBAC estricto (`ADMIN`, `GSP_APROB`, `controlflota@arriendosanpablo.cl`, excluido `GSP_PROG` genérico) y preservación intacta de `id_proyecto_estado`, ITS, EDP y DTE.
+  - [x] **2. Backend (`proyectoRoutes.js`, `proyectosController.js`, `package.json` `2.0.67`):** Nuevo endpoint `POST /api/proyectos/:id/desarchivar-biblioteca` con JWT criptográfico, RBAC estricto (`HTTP 403`), motivo obligatorio $\ge 10$ caracteres (`HTTP 400`), validación de estado archivado (`HTTP 409`) y auditoría inmutable en `json_field.biblioteca_desarchivo_v1[]` sin alterar `id_proyecto_estado` ni facturación.
+  - [x] **3. Frontend (`ModalVisorReport.vue`, `Documentos.vue`, `package.json` `2.0.68`):** Prop `soloRrhhForzado` y `esBloqueadoComercial` en `ModalVisorReport.vue` (bloqueo de datos comerciales/terreno y `folio_fisico`, banner exclusivo RRHH); botones `🧾 Editar RRHH` (en Etapa 4 `CASO C` con refresco `@report-validado`) y `↩️ Desarchivar` con modal de motivo en `Documentos.vue`.
+
+* [ ] **224. `[REQ-1279]` *(Tratamiento de Fecha de Salida)* [Pendiente para 31-Dic-2026]:**
+  - [ ] Definir alcance y especificación técnica antes de implementar.
+
+* [ ] **225. `[REQ-1280]` *(Columna unificada para Excel RH — `SPEC-105 §15`)* [Pendiente para 31-Dic-2026]:**
+  - [ ] Definir alcance y especificación técnica antes de implementar.

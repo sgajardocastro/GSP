@@ -1457,6 +1457,94 @@ module.exports = {
       return res.status(500).json({ success: false, error: err.message });
     }
   },
+
+  // REQ-1278: Desarchivo controlado desde Biblioteca REF preservando estado comercial, ITS, EDP y DTE
+  desarchivarProyectoBiblioteca: async (req, res) => {
+    try {
+      const idProyecto = Number(req.params.id);
+      if (!idProyecto || idProyecto <= 0) {
+        return res.status(400).json({ success: false, error: "id_proyecto inválido" });
+      }
+
+      const usuario = await resolverUsuarioRbacProyecto(req);
+      if (!usuario) {
+        return res.status(401).json({ success: false, error: "Usuario no autenticado o inactivo." });
+      }
+
+      const rolesNorm = (Array.isArray(usuario.rolesNames) ? usuario.rolesNames : []).map(r => String(r || '').trim().toUpperCase());
+      const esAdmin = rolesNorm.some(r => ['ADMIN', 'ADMINISTRADOR', 'GSP_ADMIN'].includes(r));
+      const esAprob = rolesNorm.includes('GSP_APROB');
+      const esYiara = String(usuario.email || '').trim().toLowerCase() === 'controlflota@arriendosanpablo.cl';
+
+      if (!esAdmin && !esAprob && !esYiara) {
+        return res.status(403).json({
+          success: false,
+          code: 'SOLO_AUTORIZADOS_DESARCHIVAR_BIBLIOTECA',
+          error: "Acceso denegado: solo Jefatura / Control de Gestión (GSP_APROB) o Administración pueden desarchivar procesos desde Biblioteca REF."
+        });
+      }
+
+      const motivo = String(req.body?.motivo || '').trim();
+      if (motivo.length < 10) {
+        return res.status(400).json({
+          success: false,
+          code: 'MOTIVO_DESARCHIVO_REQUERIDO',
+          error: "Debe ingresar un motivo de desarchivo de al menos 10 caracteres."
+        });
+      }
+
+      const pRes = await pool.query(`
+        SELECT id_proyecto, codi_proyecto, id_proyecto_estado, archivado_biblioteca, fecha_archivo_biblioteca, id_user_archivo_biblioteca, json_field
+        FROM tpry_proyecto
+        WHERE id_proyecto = $1
+        LIMIT 1
+      `, [idProyecto]);
+
+      if (pRes.rows.length === 0) {
+        return res.status(404).json({ success: false, error: "Proyecto no encontrado" });
+      }
+
+      const prj = pRes.rows[0];
+      if (Boolean(prj.archivado_biblioteca) !== true) {
+        return res.status(409).json({
+          success: false,
+          code: 'PROYECTO_NO_ARCHIVADO',
+          error: "El proceso no se encuentra archivado en Biblioteca REF."
+        });
+      }
+
+      const jfRaw = typeof prj.json_field === 'string' ? (tryParseJson(prj.json_field) || {}) : (prj.json_field || {});
+      const jf = (jfRaw && typeof jfRaw === 'object') ? jfRaw : {};
+      const prevHist = Array.isArray(jf.biblioteca_desarchivo_v1) ? jf.biblioteca_desarchivo_v1 : [];
+      const eventoAuditoria = {
+        id_user: usuario.id_user,
+        nombre_usuario: usuario.nombre_usuario,
+        email: usuario.email,
+        motivo,
+        fecha: new Date().toISOString(),
+        estado_conservado: Number(prj.id_proyecto_estado),
+        fecha_archivo_previa: prj.fecha_archivo_biblioteca || null
+      };
+      const jfNuevo = { ...jf, biblioteca_desarchivo_v1: [...prevHist, eventoAuditoria] };
+
+      const updRes = await pool.query(`
+        UPDATE tpry_proyecto
+        SET archivado_biblioteca = false,
+            json_field = $1::jsonb
+        WHERE id_proyecto = $2
+        RETURNING id_proyecto, codi_proyecto, id_proyecto_estado, archivado_biblioteca, fecha_archivo_biblioteca
+      `, [JSON.stringify(jfNuevo), idProyecto]);
+
+      return res.status(200).json({
+        success: true,
+        message: `Proceso ${prj.codi_proyecto} desarchivado de Biblioteca REF sin alterar estado comercial, ITS, EDP ni facturación.`,
+        data: { ...updRes.rows[0], auditoria: eventoAuditoria }
+      });
+    } catch (err) {
+      console.error("Error en desarchivarProyectoBiblioteca:", err);
+      return res.status(500).json({ success: false, error: err.message });
+    }
+  },
   _noopFirmarLog: (res, err) => {
     if (false) {
       return res.status(500).json({ success: false, error: err.message });
