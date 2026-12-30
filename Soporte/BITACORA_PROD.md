@@ -88,25 +88,26 @@
 | `SUP-20261228-01` | 28/12 | `LDS-2612-00014` (`REP #713`, D1) — Yiara | Error `INMUTABILIDAD_COSTOS_ITS` al certificar liquidación interna RRHH/viáticos con PIN FES | `Falla Software` | `Modificación Software` | `REQ-1268` | 17:19 | 17:50 | 12m | 31m | `reportDiarioController.js` en PROD fue pisado el 28/12 10:54 con copia antigua (`e6295d40`, 395 KB) que aún tenía `INMUTABILIDAD_COSTOS_ITS` (revertía `d96785b`/`REQ-1268`); respaldado (`.bak_20261228_sup`), desplegado archivo vigente de `HEAD`/DEV (`1930e42c`, 407 KB), `pm2 restart 13` (`HTTP 200`, `0` coincidencias) | ✅ Resuelto | — |
 | `SUP-20261229-01` | 29/12 | `ITS-GSP-2612-00136-001` (`156`) + `134`, `125` | `COSTO_HORA_OPERADOR` duplicaba horas y montos en filas `Flete / Traslado` y `Horas Report` (`$248k` vs `$124k`) | `Falla Software` | `Mixta (Código + Datafix)` | `REQ-1260` | 19:07 | 19:17 | 10m | 10m | `sincronizarLiquidacionReportEnIts` (`reportDiarioController.js:870`) no discriminaba `tramo_operador` en `UPDATE`, pisando ambas filas con `horas_totales_pagar`; corregido en repo + DEV (`PM2 10`) + PROD (`PM2 13`, `MD5 668e4dfb`) + datafix `ITS 156/134/125` (`bak_sup20261229_its_dup`, ahorro `-$410k` duplicados) | ✅ Resuelto | — |
 | `SUP-20261229-02` | 29/12 | `GSP-2611-00055` (`109`) — Constructora Worner | Servicio archivado en Biblioteca REF (`archivado_biblioteca=true`) no permitía editar RRHH (marcar domingo con Horas Dobles `REQ-1276`) | `Requerimiento` | `Datafix` | `REQ-1276` | 19:20 | 19:22 | 2m | 2m | Datafix `archivado_biblioteca=false` en `id_proyecto=109` (`bak_sup20261229_proy_055`), manteniendo intactos `estado=7` y `EDP #118` (D2 `2026-12-13` dom); derivada mejora botón `Revivir / Editar RRHH` en `Documentos.vue` a `DEV - MAESTRA` | ✅ Resuelto | — |
+| `SUP-20261230-01` | 30/12 | Flota 360° (`vista360`) — Dominique Torres | Error `chk_fechas_certificado` al guardar certificado aunque se cambiaran las fechas arriba | `Falla Software` | `Soporte / Guía` | `Nuevo` | 18:47 | 18:54 | 5m | 7m | `ModalCrearEditarEquipo.vue` no validaba `fecha_emision < fecha_vencimiento` al adjuntar (`L699-733`), ocultaba `✕` para ítems en memoria (`v-if="doc.id_certificado"`) y desfasaba fechas `-1d` por UTC (`L608`); guía para cerrar/reabrir modal y re-adjuntar (pendiente mejora UI/API) | ✅ Resuelto | — |
 
 ---
 
-## 📈 Resumen Ejecutivo de Gestión (Corte al 29-Dic-2026)
+## 📈 Resumen Ejecutivo de Gestión (Corte al 30-Dic-2026)
 
 > *Nota: Los 7 casos heredados de la bitácora previa sin timestamp exacto (`30/11`, `01/12` iniciales, `09/12` `00132` y `15/12` `311`) se contabilizan en cantidad y clasificación, pero no suman minutos en el acumulado de tiempos.*
 
-### 1. Distribución por Origen y Tipo de Resolución (Total: 63 casos)
+### 1. Distribución por Origen y Tipo de Resolución (Total: 64 casos)
 | Dimensión | Categoría | Cantidad | % |
 | :--- | :--- | :---: | :---: |
-| **Origen** | `Falla Software` | 50 | 79.4% |
-| **Origen** | `Datos / Operación` | 5 | 7.9% |
-| **Origen** | `Error Usuario` | 5 | 7.9% |
-| **Origen** | `Requerimiento` | 3 | 4.8% |
-| **Resolución** | `Modificación Software` | 21 | 33.3% |
-| **Resolución** | `Datafix` | 20 | 31.7% |
-| **Resolución** | `Mixta (Código + Datafix)` | 20 | 31.7% |
-| **Resolución** | `Soporte / Guía` | 2 | 3.2% |
+| **Origen** | `Falla Software` | 51 | 79.7% |
+| **Origen** | `Datos / Operación` | 5 | 7.8% |
+| **Origen** | `Error Usuario` | 5 | 7.8% |
+| **Origen** | `Requerimiento` | 3 | 4.7% |
+| **Resolución** | `Modificación Software` | 21 | 32.8% |
+| **Resolución** | `Datafix` | 20 | 31.3% |
+| **Resolución** | `Mixta (Código + Datafix)` | 20 | 31.3% |
+| **Resolución** | `Soporte / Guía` | 3 | 4.7% |
 
-### 2. Acumulado de Tiempos Medidos (56 casos con timestamp)
-* **Tiempo Efectivo Total:** **1,177 min** (**19.6 hrs**)
-* **Tiempo Total Transcurrido (Lead Time):** **2,665 min** (**44.4 hrs**)
+### 2. Acumulado de Tiempos Medidos (57 casos con timestamp)
+* **Tiempo Efectivo Total:** **1,182 min** (**19.7 hrs**)
+* **Tiempo Total Transcurrido (Lead Time):** **2,672 min** (**44.5 hrs**)
