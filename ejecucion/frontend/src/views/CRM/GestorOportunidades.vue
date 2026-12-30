@@ -1635,7 +1635,7 @@
                       <div v-if="Array.isArray(line.turnos_operadores) && line.turnos_operadores.length > 1" class="space-y-1.5 min-w-0">
                         <div v-for="(turno, tIdx) in line.turnos_operadores" :key="'turno-fec-'+idx+'-'+tIdx" class="flex items-center gap-1 bg-[#050810] border border-white/10 rounded px-1.5 py-1 min-w-0">
                           <span class="text-[9px] text-amber-400 font-bold flex-shrink-0">T{{ tIdx + 1 }}:</span>
-                          <input type="date" v-model="turno.fecha_ini" @change="sincronizarFechasDesdeTurnos(line); marcarDirtyAsignacion()" class="w-full min-w-0 bg-transparent text-white text-[11px] font-mono font-bold outline-none [color-scheme:dark]" />
+                          <input type="date" v-model="turno.fecha_ini" @change="ajustarCierreTurnoAnteriorRelevo(line, tIdx); sincronizarFechasDesdeTurnos(line); marcarDirtyAsignacion()" class="w-full min-w-0 bg-transparent text-white text-[11px] font-mono font-bold outline-none [color-scheme:dark]" />
                           <span class="text-slate-500 text-xs font-bold px-0.5 flex-shrink-0">➔</span>
                           <input type="date" v-model="turno.fecha_fin" @change="sincronizarFechasDesdeTurnos(line); marcarDirtyAsignacion()" class="w-full min-w-0 bg-transparent text-white text-[11px] font-mono font-bold outline-none [color-scheme:dark]" />
                         </div>
@@ -10264,6 +10264,13 @@ const guardarCambiosAsignacion = async () => {
     const fechaIniGbl = sanitizarFechaLocal(operacionesAssignment.value.fecha_salida_plan, operacionesAssignment.value.hora_salida_plan || '08:00')
     const fechaFinGbl = sanitizarFechaLocal(operacionesAssignment.value.fecha_fin_plan, operacionesAssignment.value.hora_fin_plan || '18:00')
 
+    // SPEC-022 §15: Validación bloqueante anti-solapamiento de relevos antes de persistir
+    const errSolapeGuardado = validarSolapamientoTurnosOperadores()
+    if (errSolapeGuardado) {
+      alert(`⚠️ ${errSolapeGuardado}`)
+      return
+    }
+
     // 1. Persistencia Relacional Atómica en PostgreSQL (SSOT Relacional Spec 22 / Spec 16)
     // Se elimina el guardado ciego individual que creaba registros huérfanos sin id_equipo
     try {
@@ -10297,15 +10304,16 @@ const guardarCambiosAsignacion = async () => {
       if (payloadOperativa.equipos_principales.length > 0 || payloadOperativa.equipos_auxiliares.length > 0) {
         const resOp = await apiAxios.put(`/proyectos/${projectId}/asignaciones/operativa`, payloadOperativa, {
           headers: { Authorization: `Bearer ${token}` }
-        }).catch(err => {
-          console.warn('Advertencia en sincronización operativa atómica:', err)
-          return null
         })
         if (Array.isArray(resOp?.data?.data?.equipos_auxiliares)) {
           operacionesAssignment.value.equipos_extra = hydrateEquiposExtraFromApi(resOp.data.data.equipos_auxiliares)
         }
       }
     } catch (relErr) {
+      if (relErr?.response?.status === 409) {
+        alert(`⚠️ ${relErr.response?.data?.error || 'Existen vigencias solapadas en la asignación de relevos.'}`)
+        return
+      }
       console.warn('Advertencia en sincronización operativa relacional:', relErr)
     }
 
@@ -12519,24 +12527,107 @@ const sincronizarFechasDesdeTurnos = (line) => {
   if (fins.length > 0) line.fecha_plan_fin = fins[fins.length - 1];
 };
 
+const desplazarFechaYmd = (ymd, deltaDays) => {
+  const clean = String(ymd || '').trim().slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) return '';
+  const [y, m, d] = clean.split('-').map(Number);
+  const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
+  return dt.toISOString().slice(0, 10);
+};
+
+// SPEC-022 §15 (SUP-20261230-02): Al ingresar/editar fecha_ini de un relevo (F), cerrar automáticamente fecha_fin del turno anterior a (F - 1 día)
+const ajustarCierreTurnoAnteriorRelevo = (line, turnoIdx) => {
+  if (!line || !Array.isArray(line.turnos_operadores) || turnoIdx <= 0) return;
+  const turnoActual = line.turnos_operadores[turnoIdx];
+  const turnoPrevio = line.turnos_operadores[turnoIdx - 1];
+  if (!turnoActual || !turnoPrevio) return;
+  const iniActual = String(turnoActual.fecha_ini || '').trim().slice(0, 10);
+  const iniPrevio = String(turnoPrevio.fecha_ini || '').trim().slice(0, 10);
+  const finPrevio = String(turnoPrevio.fecha_fin || '').trim().slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(iniActual)) return;
+  if (turnoActual.fecha_fin && String(turnoActual.fecha_fin).slice(0, 10) < iniActual) {
+    turnoActual.fecha_fin = iniActual;
+  }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(iniPrevio) && iniActual > iniPrevio) {
+    if (!finPrevio || finPrevio >= iniActual) {
+      const cierrePrevio = desplazarFechaYmd(iniActual, -1);
+      if (cierrePrevio && cierrePrevio >= iniPrevio) {
+        turnoPrevio.fecha_fin = cierrePrevio;
+      }
+    }
+  }
+};
+
+// SPEC-022 §15: Validación bloqueante anti-solapamiento de turnos de relevo en la misma máquina/rol
+const validarSolapamientoTurnosOperadores = () => {
+  const lineas = linesEquiposPrincipales.value || [];
+  for (const l of lineas) {
+    if (!Array.isArray(l.turnos_operadores) || l.turnos_operadores.length <= 1) continue;
+    const activos = l.turnos_operadores
+      .map((t, idx) => ({
+        idx: idx + 1,
+        opId: t.operador_id || (idx === 0 ? l.operador_asignado_id : ''),
+        ini: String(t.fecha_ini || '').trim().slice(0, 10),
+        fin: String(t.fecha_fin || '').trim().slice(0, 10)
+      }))
+      .filter(t => t.opId);
+    if (activos.length <= 1) continue;
+
+    for (const t of activos) {
+      if (!t.ini || !t.fin) {
+        return `En el equipo ${l.patente || l.descripcion || 'asignado'}, el Turno T${t.idx} debe tener fecha de inicio y término definidas.`;
+      }
+      if (t.fin < t.ini) {
+        return `En el equipo ${l.patente || l.descripcion || 'asignado'}, el Turno T${t.idx} tiene fecha de término (${t.fin}) anterior a su inicio (${t.ini}).`;
+      }
+    }
+
+    const ordenados = [...activos].sort((a, b) => (a.ini !== b.ini ? (a.ini < b.ini ? -1 : 1) : a.idx - b.idx));
+    for (let i = 0; i < ordenados.length - 1; i++) {
+      const a = ordenados[i];
+      const b = ordenados[i + 1];
+      if (a.ini <= b.fin && b.ini <= a.fin) {
+        return `Solapamiento detectado en ${l.patente || l.descripcion || 'equipo asignado'}: Turno T${a.idx} (${a.ini} a ${a.fin}) se superpone con Turno T${b.idx} (${b.ini} a ${b.fin}). Ajusta las fechas para que no se solapen.`;
+      }
+    }
+  }
+  return null;
+};
+
 const agregarTurnoRelevoOperador = (line) => {
   if (!line) return;
-  const defaultIni = line.fecha_plan_ini || operacionesAssignment.value?.fecha_salida_plan || '';
-  const defaultFin = line.fecha_plan_fin || operacionesAssignment.value?.fecha_fin_plan || '';
+  const defaultIni = String(line.fecha_plan_ini || operacionesAssignment.value?.fecha_salida_plan || '').slice(0, 10);
+  const defaultFin = String(line.fecha_plan_fin || operacionesAssignment.value?.fecha_fin_plan || '').slice(0, 10);
   if (!Array.isArray(line.turnos_operadores) || line.turnos_operadores.length === 0) {
     line.turnos_operadores = [
       {
         operador_id: line.operador_asignado_id || '',
         fecha_ini: defaultIni,
-        fecha_fin: defaultIni || defaultFin
+        fecha_fin: defaultFin || defaultIni
       }
     ];
   }
+  const prevTurno = line.turnos_operadores[line.turnos_operadores.length - 1];
+  const prevIni = String(prevTurno?.fecha_ini || defaultIni || '').slice(0, 10);
+  const prevFin = String(prevTurno?.fecha_fin || defaultFin || prevIni || '').slice(0, 10);
+  let nuevoIni = prevFin || prevIni;
+  if (prevIni && prevFin && prevFin > prevIni) {
+    nuevoIni = prevFin;
+    const cierrePrev = desplazarFechaYmd(nuevoIni, -1);
+    if (cierrePrev && cierrePrev >= prevIni) {
+      prevTurno.fecha_fin = cierrePrev;
+    }
+  } else if (prevIni) {
+    nuevoIni = desplazarFechaYmd(prevIni, 1) || prevIni;
+    prevTurno.fecha_fin = prevIni;
+  }
+  const nuevoFin = (defaultFin && defaultFin >= nuevoIni) ? defaultFin : nuevoIni;
   line.turnos_operadores.push({
     operador_id: '',
-    fecha_ini: defaultFin || defaultIni,
-    fecha_fin: defaultFin || defaultIni
+    fecha_ini: nuevoIni,
+    fecha_fin: nuevoFin
   });
+  sincronizarFechasDesdeTurnos(line);
   marcarDirtyAsignacion();
 };
 
@@ -19321,6 +19412,14 @@ const confirmarAsignacionOT = async () => {
     const continuar = confirm(`⚠️ Verificación Operativa:\nLos siguientes equipos asignados no tienen un Conductor / Operador asociado en la Tripulación:\n• ${equiposSinConductor.join('\n• ')}\n\n¿Deseas confirmar la OT de todas formas?`)
     if (!continuar) return
   }
+
+  // SPEC-022 §15: Validación bloqueante anti-solapamiento de relevos antes de confirmar OT
+  const errSolapeConfirm = validarSolapamientoTurnosOperadores()
+  if (errSolapeConfirm) {
+    alert(`⚠️ ${errSolapeConfirm}`)
+    return
+  }
+
   try {
     const token = localStorage.getItem('token') || ''
     const currentUser = JSON.parse(localStorage.getItem('user') || '{}')
@@ -20279,6 +20378,13 @@ const generarPDFOT = async () => {
   let projectId = props.proyectoId || currentProyectoId.value
   if (!projectId) {
     alert('Debe guardar la oportunidad antes de generar la Orden de Trabajo.')
+    return
+  }
+
+  // SPEC-022 §15: Validación bloqueante anti-solapamiento de relevos antes de generar OT
+  const errSolapeOt = validarSolapamientoTurnosOperadores()
+  if (errSolapeOt) {
+    alert(`⚠️ ${errSolapeOt}`)
     return
   }
 

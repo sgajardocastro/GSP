@@ -64,6 +64,15 @@ function parseNumNullable(rawVal) {
   return Number.isFinite(n) ? n : null;
 }
 
+// SPEC-088 §6.20 (INV-18 / SUP-20261230-02): Homologación nominal oficial a 3 partes normalizadas
+function formatearNombreUsuario3Partes(nameFrst, apellidoPat, apellidoMat, fallback = '') {
+  const parts = [nameFrst, apellidoPat, apellidoMat]
+    .map(v => (v !== undefined && v !== null ? String(v).trim() : ''))
+    .filter(Boolean);
+  const joined = parts.join(' ').replace(/\s+/g, ' ').trim();
+  return joined || fallback;
+}
+
 function normalizarFotosReportRow(r) {
   if (!r || typeof r !== 'object') return r;
   return {
@@ -418,11 +427,22 @@ function construirLiquidacionPersonalDiaReport({
 
   const prevLiq = rep.ajustes_analista?.liquidacion_personal_dia || null;
 
-  // RESOLUCIÓN DE FONDO: Resolver rigger desde los datos del reporte / liquidación
-  let riggerId = valAj.id_user_rigger || rep.id_user_rigger || rep.rigger_asignado_id || null;
-  let riggerNom = rep.rigger_nombre || valAj.rigger_nombre || null;
+  // RESOLUCIÓN DE FONDO (SPEC-088 INV-18): Las columnas relacionales son la ÚNICA fuente de verdad (SSOT)
+  const operadorIdRel = rep.id_user_operador !== undefined && rep.id_user_operador !== null
+    ? (isNaN(Number(rep.id_user_operador)) ? rep.id_user_operador : Number(rep.id_user_operador))
+    : null;
+  const operadorNomRel = operadorIdRel
+    ? (rep.operador_nombre || formatearNombreUsuario3Partes(rep.op_nombre, rep.op_apellido, rep.op_apellido_mat, 'Operador'))
+    : null;
 
-  const tieneRigger = Boolean(riggerId || riggerNom);
+  const riggerId = rep.id_user_rigger !== undefined && rep.id_user_rigger !== null
+    ? rep.id_user_rigger
+    : (rep.rigger_asignado_id || null);
+  const riggerNom = riggerId
+    ? (rep.rigger_nombre || formatearNombreUsuario3Partes(rep.rig_nombre, rep.rig_apellido, rep.rig_apellido_mat, 'Rigger'))
+    : null;
+
+  const tieneRigger = Boolean(riggerId);
 
   const tarifaSugerida = Number(infoTarifa.valor_hora || 5000);
   const horasFaenaSugeridas = Number(liqCalc.horas_faena_pagar || 0);
@@ -485,7 +505,9 @@ function construirLiquidacionPersonalDiaReport({
     horas_totales_sugeridas: horasTotalesSugeridas,
     tarifa_sugerida: tarifaSugerida,
     viatico_sugerido: viaticoSugerido,
-    // Aplicados / Validados para Operador
+    // Aplicados / Validados para Operador (SSOT Relacional)
+    id_user_operador: operadorIdRel,
+    operador_nombre: operadorNomRel,
     horas_faena_pagar: horasFaenaPagar,
     horas_flete_pagar: horasFletePagar,
     horas_dobles_operador: horasDoblesOperador,
@@ -2246,6 +2268,7 @@ const reportDiarioController = {
       if (existRes.rows.length > 0) {
         const updateSql = `
           UPDATE tedp_reporte_avance SET
+            id_user_operador = $18,
             id_user_rigger = $1,
             dia_correlativo = COALESCE($2, dia_correlativo),
             fecha_reporte = $3,
@@ -2284,7 +2307,8 @@ const reportDiarioController = {
           existRes.rows[0].id_reporte_avance,
           horoSuperIniVal,
           folioNormIni.provided,
-          folioNormIni.value
+          folioNormIni.value,
+          id_user_operador
         ]);
         reportRow = upRes.rows[0];
       } else {
@@ -2477,8 +2501,8 @@ const reportDiarioController = {
           e.modelo AS equipo_modelo,
           COALESCE(e.capacidad_maxima, 0) AS equipo_capacidad,
           COALESCE(e.tipo_equipo, 'Grúa') AS equipo_tipo,
-          COALESCE(NULLIF(TRIM(COALESCE(u_op.name_frst, '') || ' ' || COALESCE(u_op.apellido_pat, '')), ''), u_op.email, 'Operador') AS operador_nombre,
-          CASE WHEN r.id_user_rigger IS NOT NULL THEN NULLIF(TRIM(COALESCE(u_rig.name_frst, '') || ' ' || COALESCE(u_rig.apellido_pat, '')), '') ELSE NULL END AS rigger_nombre,
+          COALESCE(NULLIF(REGEXP_REPLACE(TRIM(CONCAT_WS(' ', u_op.name_frst, u_op.apellido_pat, u_op.apellido_mat)), '\\s+', ' ', 'g'), ''), u_op.email, 'Operador') AS operador_nombre,
+          CASE WHEN r.id_user_rigger IS NOT NULL THEN COALESCE(NULLIF(REGEXP_REPLACE(TRIM(CONCAT_WS(' ', u_rig.name_frst, u_rig.apellido_pat, u_rig.apellido_mat)), '\\s+', ' ', 'g'), ''), u_rig.email, 'Rigger') ELSE NULL END AS rigger_nombre,
           COALESCE(NULLIF(TRIM(COALESCE(u_val.name_frst, '') || ' ' || COALESCE(u_val.apellido_pat, '')), ''), 'Analista GSP') AS validador_nombre,
           p.codi_proyecto,
           COALESCE(p.json_field->'crm_v1'->>'obra_nombre', p.json_field->>'obra_nombre', p.nombre_proyecto, 'Faena') AS obra_nombre,
@@ -2652,8 +2676,8 @@ const reportDiarioController = {
           COALESCE(e.modelo, '') AS equipo_modelo,
           COALESCE(e.capacidad_maxima, 0) AS equipo_capacidad,
           COALESCE(e.tipo_equipo, 'Grúa') AS equipo_tipo,
-          COALESCE(NULLIF(TRIM(COALESCE(u_op.name_frst, '') || ' ' || COALESCE(u_op.apellido_pat, '')), ''), u_op.email, 'Operador') AS operador_nombre,
-          CASE WHEN ra.id_user_rigger IS NOT NULL THEN NULLIF(TRIM(COALESCE(u_rig.name_frst, '') || ' ' || COALESCE(u_rig.apellido_pat, '')), '') ELSE NULL END AS rigger_nombre,
+          COALESCE(NULLIF(REGEXP_REPLACE(TRIM(CONCAT_WS(' ', u_op.name_frst, u_op.apellido_pat, u_op.apellido_mat)), '\\s+', ' ', 'g'), ''), u_op.email, 'Operador') AS operador_nombre,
+          CASE WHEN ra.id_user_rigger IS NOT NULL THEN COALESCE(NULLIF(REGEXP_REPLACE(TRIM(CONCAT_WS(' ', u_rig.name_frst, u_rig.apellido_pat, u_rig.apellido_mat)), '\\s+', ' ', 'g'), ''), u_rig.email, 'Rigger') ELSE NULL END AS rigger_nombre,
           COALESCE(NULLIF(TRIM(COALESCE(u_val.name_frst, '') || ' ' || COALESCE(u_val.apellido_pat, '')), ''), 'Analista GSP') AS validador_nombre,
           ra.id_edp,
           edp.numero_edp,
@@ -4142,9 +4166,11 @@ const reportDiarioController = {
           COALESCE(e.modelo, '') as equipo_modelo,
           u_op.name_frst as op_nombre,
           u_op.apellido_pat as op_apellido,
+          u_op.apellido_mat as op_apellido_mat,
           u_op.email as op_email,
           u_rig.name_frst as rig_nombre,
           u_rig.apellido_pat as rig_apellido,
+          u_rig.apellido_mat as rig_apellido_mat,
           u_val.name_frst as val_nombre,
           u_val.apellido_pat as val_apellido,
           u_val.rut as val_rut,
@@ -4228,9 +4254,11 @@ const reportDiarioController = {
       let nuevoEquipoModelo = rep.equipo_modelo || '';
       let nuevoOpNombre = rep.op_nombre || '';
       let nuevoOpApellido = rep.op_apellido || '';
+      let nuevoOpApellidoMat = rep.op_apellido_mat || '';
       let nuevoOpEmail = rep.op_email || '';
       let nuevoRigNombre = rep.rig_nombre || '';
       let nuevoRigApellido = rep.rig_apellido || '';
+      let nuevoRigApellidoMat = rep.rig_apellido_mat || '';
       let payloadAjustes = rep.ajustes_analista || null;
 
       const origFechaReporte = rep.fecha_reporte_iso || normalizarFechaIso(rep.fecha_reporte) || fechaHoyChile();
@@ -4435,35 +4463,38 @@ const reportDiarioController = {
 
       const prevOperadorMeta = {
         id_user: rep.id_user_operador ? Number(rep.id_user_operador) : null,
-        nombre: `${rep.op_nombre || ''} ${rep.op_apellido || ''}`.trim() || null
+        nombre: formatearNombreUsuario3Partes(rep.op_nombre, rep.op_apellido, rep.op_apellido_mat, '') || null
       };
       const prevRiggerMeta = {
         id_user: rep.id_user_rigger ? Number(rep.id_user_rigger) : null,
-        nombre: rep.id_user_rigger ? (`${rep.rig_nombre || ''} ${rep.rig_apellido || ''}`.trim() || null) : null
+        nombre: rep.id_user_rigger ? (formatearNombreUsuario3Partes(rep.rig_nombre, rep.rig_apellido, rep.rig_apellido_mat, '') || null) : null
       };
 
       // Resolver Operador y Rigger desde tsec_users tanto en validación completa como en SOLO_LIQUIDACION_RRHH
       if (difOperador && reqOpId) {
-        const uOpRes = await db.query('SELECT id_user, name_frst, apellido_pat, email FROM tsec_users WHERE id_user = $1', [reqOpId]);
+        const uOpRes = await db.query('SELECT id_user, name_frst, apellido_pat, apellido_mat, email FROM tsec_users WHERE id_user = $1', [reqOpId]);
         if (uOpRes.rows.length > 0) {
           nuevoIdOperador = uOpRes.rows[0].id_user;
           nuevoOpNombre = uOpRes.rows[0].name_frst || '';
           nuevoOpApellido = uOpRes.rows[0].apellido_pat || '';
+          nuevoOpApellidoMat = uOpRes.rows[0].apellido_mat || '';
           nuevoOpEmail = uOpRes.rows[0].email || '';
         }
       }
       if (difRigger) {
         if (reqRigId) {
-          const uRigRes = await db.query('SELECT id_user, name_frst, apellido_pat FROM tsec_users WHERE id_user = $1', [reqRigId]);
+          const uRigRes = await db.query('SELECT id_user, name_frst, apellido_pat, apellido_mat FROM tsec_users WHERE id_user = $1', [reqRigId]);
           if (uRigRes.rows.length > 0) {
             nuevoIdRigger = uRigRes.rows[0].id_user;
             nuevoRigNombre = uRigRes.rows[0].name_frst || '';
             nuevoRigApellido = uRigRes.rows[0].apellido_pat || '';
+            nuevoRigApellidoMat = uRigRes.rows[0].apellido_mat || '';
           }
         } else {
           nuevoIdRigger = null;
           nuevoRigNombre = '';
           nuevoRigApellido = '';
+          nuevoRigApellidoMat = '';
         }
       }
 
@@ -4477,8 +4508,8 @@ const reportDiarioController = {
           if (tsCalc.fecha_termino_servicio) nuevaFechaTermino = tsCalc.fecha_termino_servicio;
         }
 
-        const origOperadorNombre = `${rep.op_nombre || ''} ${rep.op_apellido || ''}`.trim() || 'Sin Operador';
-        const origRiggerNombre = rep.id_user_rigger ? (`${rep.rig_nombre || ''} ${rep.rig_apellido || ''}`.trim() || 'Rigger') : 'Sin Rigger';
+        const origOperadorNombre = formatearNombreUsuario3Partes(rep.op_nombre, rep.op_apellido, rep.op_apellido_mat, 'Sin Operador');
+        const origRiggerNombre = rep.id_user_rigger ? formatearNombreUsuario3Partes(rep.rig_nombre, rep.rig_apellido, rep.rig_apellido_mat, 'Rigger') : 'Sin Rigger';
         const origEquipoPatente = rep.equipo_patente || 'S/P';
         const origEquipoModelo = rep.equipo_modelo || '';
 
@@ -4510,8 +4541,8 @@ const reportDiarioController = {
           }
         }
 
-        const ajustadoOperadorNombre = `${nuevoOpNombre || ''} ${nuevoOpApellido || ''}`.trim() || 'Sin Operador';
-        const ajustadoRiggerNombre = nuevoIdRigger ? (`${nuevoRigNombre || ''} ${nuevoRigApellido || ''}`.trim() || 'Rigger') : 'Sin Rigger';
+        const ajustadoOperadorNombre = formatearNombreUsuario3Partes(nuevoOpNombre, nuevoOpApellido, nuevoOpApellidoMat, 'Sin Operador');
+        const ajustadoRiggerNombre = nuevoIdRigger ? formatearNombreUsuario3Partes(nuevoRigNombre, nuevoRigApellido, nuevoRigApellidoMat, 'Rigger') : 'Sin Rigger';
 
         payloadAjustes = {
           modificado: true,
@@ -4595,9 +4626,9 @@ const reportDiarioController = {
           ...rep,
           fecha_reporte_fmt: nuevaFechaReporte,
           id_user_operador: nuevoIdOperador,
-          operador_nombre: `${nuevoOpNombre || ''} ${nuevoOpApellido || ''}`.trim() || 'Operador',
+          operador_nombre: formatearNombreUsuario3Partes(nuevoOpNombre, nuevoOpApellido, nuevoOpApellidoMat, nuevoOpEmail || 'Operador'),
           id_user_rigger: nuevoIdRigger,
-          rigger_nombre: nuevoIdRigger ? (`${nuevoRigNombre || ''} ${nuevoRigApellido || ''}`.trim() || null) : null,
+          rigger_nombre: nuevoIdRigger ? (formatearNombreUsuario3Partes(nuevoRigNombre, nuevoRigApellido, nuevoRigApellidoMat, 'Rigger') || null) : null,
           horas_operadas: nuevoHorasOperadas,
           horas_facturables: nuevoHorasFacturables,
           horas_colacion: nuevoHorasColacion,
@@ -4652,9 +4683,10 @@ const reportDiarioController = {
       const liqFinal = {
         ...liqBase,
         id_user_operador: nuevoIdOperador,
-        operador_nombre: `${nuevoOpNombre || ''} ${nuevoOpApellido || ''}`.trim() || 'Operador',
+        operador_nombre: nuevoIdOperador ? formatearNombreUsuario3Partes(nuevoOpNombre, nuevoOpApellido, nuevoOpApellidoMat, nuevoOpEmail || 'Operador') : null,
         id_user_rigger: nuevoIdRigger,
-        rigger_nombre: tieneRiggerFinal ? (`${nuevoRigNombre || ''} ${nuevoRigApellido || ''}`.trim() || 'Rigger') : null,
+        rigger_nombre: tieneRiggerFinal ? formatearNombreUsuario3Partes(nuevoRigNombre, nuevoRigApellido, nuevoRigApellidoMat, 'Rigger') : null,
+        tiene_rigger: tieneRiggerFinal,
         horas_faena_pagar: horasFaenaFinal,
         horas_flete_pagar: horasFleteFinal,
         horas_dobles_operador: horasDoblesFinal,
@@ -4944,8 +4976,8 @@ const reportDiarioController = {
       reportActualizado.folio_report = construirFolioReportCanonico(rep.codi_proyecto, rep.id_proyecto, reportActualizado.dia_correlativo);
       reportActualizado.equipo_patente = nuevoEquipoPatente || rep.equipo_patente;
       reportActualizado.equipo_modelo = nuevoEquipoModelo || rep.equipo_modelo;
-      reportActualizado.operador_nombre = `${nuevoOpNombre || ''} ${nuevoOpApellido || ''}`.trim() || 'Operador';
-      reportActualizado.rigger_nombre = nuevoIdRigger ? (`${nuevoRigNombre || ''} ${nuevoRigApellido || ''}`.trim() || null) : null;
+      reportActualizado.operador_nombre = nuevoIdOperador ? formatearNombreUsuario3Partes(nuevoOpNombre, nuevoOpApellido, nuevoOpApellidoMat, nuevoOpEmail || 'Operador') : null;
+      reportActualizado.rigger_nombre = nuevoIdRigger ? formatearNombreUsuario3Partes(nuevoRigNombre, nuevoRigApellido, nuevoRigApellidoMat, 'Rigger') : null;
       reportActualizado.liquidacion_personal_dia = liqFinal;
       reportActualizado.privacidad_pdf = privacidadFinal;
       reportActualizado.observaciones_cliente = finalObsCliente;
@@ -6699,7 +6731,7 @@ const reportDiarioController = {
         const updSql = `
           UPDATE tedp_reporte_avance SET
             id_equipo = COALESCE($1, id_equipo),
-            id_user_operador = COALESCE($2, id_user_operador),
+            id_user_operador = CASE WHEN $29::boolean THEN NULL ELSE COALESCE($2, id_user_operador) END,
             id_user_rigger = COALESCE($3, id_user_rigger),
             horas_operadas = CASE WHEN $4 > 0 THEN $4 ELSE horas_operadas END,
             horas_facturables = CASE WHEN $20 = 'VALOR_FIJO' THEN 0 WHEN $5 > 0 THEN $5 ELSE horas_facturables END,
@@ -6756,7 +6788,8 @@ const reportDiarioController = {
           folioNormReg.value,
           fecha_reporte || null,
           tsIni || null,
-          tsFin || null
+          tsFin || null,
+          esSinOperadorExplicito
         ]);
 
         await reenumerarCronologicoProyectoEquipo(db, {
@@ -6897,7 +6930,7 @@ const reportDiarioController = {
 
       let opInfo = null;
       if (id_user_operador_nuevo) {
-        const uRes = await db.query(`SELECT id_user, name_frst, apellido_pat, activo FROM tsec_users WHERE id_user = $1`, [id_user_operador_nuevo]);
+        const uRes = await db.query(`SELECT id_user, name_frst, apellido_pat, apellido_mat, activo FROM tsec_users WHERE id_user = $1`, [id_user_operador_nuevo]);
         if (uRes.rows.length > 0) {
           if (uRes.rows[0].activo === false) {
             return res.status(400).json({ success: false, error: 'El operador seleccionado se encuentra INACTIVO y no puede ser asignado.' });
@@ -6905,13 +6938,14 @@ const reportDiarioController = {
           opInfo = {
             id_user: uRes.rows[0].id_user,
             user_name: uRes.rows[0].name_frst,
-            user_lastname: uRes.rows[0].apellido_pat
+            user_lastname: uRes.rows[0].apellido_pat,
+            user_lastname_mat: uRes.rows[0].apellido_mat
           };
         }
       }
       let rigInfo = null;
       if (id_user_rigger_nuevo) {
-        const rRes = await db.query(`SELECT id_user, name_frst, apellido_pat, activo FROM tsec_users WHERE id_user = $1`, [id_user_rigger_nuevo]);
+        const rRes = await db.query(`SELECT id_user, name_frst, apellido_pat, apellido_mat, activo FROM tsec_users WHERE id_user = $1`, [id_user_rigger_nuevo]);
         if (rRes.rows.length > 0) {
           if (rRes.rows[0].activo === false) {
             return res.status(400).json({ success: false, error: 'El rigger seleccionado se encuentra INACTIVO y no puede ser asignado.' });
@@ -6919,7 +6953,8 @@ const reportDiarioController = {
           rigInfo = {
             id_user: rRes.rows[0].id_user,
             user_name: rRes.rows[0].name_frst,
-            user_lastname: rRes.rows[0].apellido_pat
+            user_lastname: rRes.rows[0].apellido_pat,
+            user_lastname_mat: rRes.rows[0].apellido_mat
           };
         }
       }
@@ -6940,8 +6975,8 @@ const reportDiarioController = {
       const repsRes = await db.query(`
         SELECT ra.*,
                eq.codigo_interno, eq.patente, eq.marca, eq.modelo, eq.capacidad_maxima AS capacidad_ton,
-               u.name_frst as op_nombre, u.apellido_pat as op_apellido, u.email as op_email,
-               ur.name_frst as rig_nombre, ur.apellido_pat as rig_apellido,
+               u.name_frst as op_nombre, u.apellido_pat as op_apellido, u.apellido_mat as op_apellido_mat, u.email as op_email,
+               ur.name_frst as rig_nombre, ur.apellido_pat as rig_apellido, ur.apellido_mat as rig_apellido_mat,
                val.name_frst as val_nombre, val.apellido_pat as val_apellido, val.email as val_email,
                p.nombre_proyecto, p.codi_proyecto as codigo_proyecto, p.json_field as pry_json,
                cli.razon_social as cliente_razon_social, cli.rut_empresa as cliente_rut
@@ -6973,8 +7008,10 @@ const reportDiarioController = {
 
         const nuevoOpNombre = opInfo ? opInfo.user_name : rep.op_nombre;
         const nuevoOpApellido = opInfo ? opInfo.user_lastname : rep.op_apellido;
+        const nuevoOpApellidoMat = opInfo ? opInfo.user_lastname_mat : rep.op_apellido_mat;
         const nuevoRigNombre = id_user_rigger_nuevo !== undefined ? (rigInfo ? rigInfo.user_name : null) : rep.rig_nombre;
         const nuevoRigApellido = id_user_rigger_nuevo !== undefined ? (rigInfo ? rigInfo.user_lastname : null) : rep.rig_apellido;
+        const nuevoRigApellidoMat = id_user_rigger_nuevo !== undefined ? (rigInfo ? rigInfo.user_lastname_mat : null) : rep.rig_apellido_mat;
 
         const nuevoAjustes = {
           ...prevAjustes,
@@ -6984,16 +7021,16 @@ const reportDiarioController = {
           valores_originales: {
             ...prevOriginales,
             id_user_operador: prevOriginales.id_user_operador ?? rep.id_user_operador,
-            operador_nombre: prevOriginales.operador_nombre ?? (`${rep.op_nombre || ''} ${rep.op_apellido || ''}`.trim() || null),
+            operador_nombre: prevOriginales.operador_nombre ?? (formatearNombreUsuario3Partes(rep.op_nombre, rep.op_apellido, rep.op_apellido_mat, '') || null),
             id_user_rigger: prevOriginales.id_user_rigger !== undefined ? prevOriginales.id_user_rigger : (rep.id_user_rigger || null),
-            rigger_nombre: prevOriginales.rigger_nombre !== undefined ? prevOriginales.rigger_nombre : (rep.rig_nombre ? `${rep.rig_nombre || ''} ${rep.rig_apellido || ''}`.trim() : null)
+            rigger_nombre: prevOriginales.rigger_nombre !== undefined ? prevOriginales.rigger_nombre : (rep.rig_nombre ? (formatearNombreUsuario3Partes(rep.rig_nombre, rep.rig_apellido, rep.rig_apellido_mat, '') || null) : null)
           },
           valores_ajustados: {
             ...(prevAjustes.valores_ajustados || {}),
             id_user_operador: finalOpId,
-            operador_nombre: `${nuevoOpNombre || ''} ${nuevoOpApellido || ''}`.trim() || null,
+            operador_nombre: formatearNombreUsuario3Partes(nuevoOpNombre, nuevoOpApellido, nuevoOpApellidoMat, '') || null,
             id_user_rigger: finalRigId,
-            rigger_nombre: nuevoRigNombre ? `${nuevoRigNombre || ''} ${nuevoRigApellido || ''}`.trim() : null
+            rigger_nombre: nuevoRigNombre ? (formatearNombreUsuario3Partes(nuevoRigNombre, nuevoRigApellido, nuevoRigApellidoMat, '') || null) : null
           }
         };
 
@@ -8019,7 +8056,9 @@ reportDiarioController.guardarReportUnificadoPwaV2 = async function(req, res) {
         if (existing) {
           const upParcial = await db.query(
             `UPDATE tedp_reporte_avance
-             SET fecha_inicio_servicio = COALESCE($1::timestamptz, fecha_inicio_servicio),
+             SET id_user_operador = $9,
+                 id_user_rigger = COALESCE($10, id_user_rigger),
+                 fecha_inicio_servicio = COALESCE($1::timestamptz, fecha_inicio_servicio),
                  horometro_inicio = COALESCE($2, horometro_inicio),
                  odometro_inicio = COALESCE($3, odometro_inicio),
                  id_doc_foto_inicio = COALESCE($4, id_doc_foto_inicio),
@@ -8036,7 +8075,9 @@ reportDiarioController.guardarReportUnificadoPwaV2 = async function(req, res) {
               fotoIniPath,
               id_doc_foto_odometro_inicio ? Number(id_doc_foto_odometro_inicio) : null,
               deviceTs,
-              existing.id_reporte_avance
+              existing.id_reporte_avance,
+              opId,
+              id_user_rigger ? Number(id_user_rigger) : null
             ]
           );
           return res.status(200).json({ success: true, modo_guardado: 'PARCIAL_INICIO', data: upParcial.rows[0] });

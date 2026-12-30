@@ -84,6 +84,142 @@ function formatFechaYMD(val) {
     return '';
 }
 
+function shiftDateYMD(ymd, deltaDays) {
+    if (!ymd || !/^\d{4}-\d{2}-\d{2}$/.test(ymd)) return null;
+    const [y, m, d] = ymd.split('-').map(Number);
+    const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
+    return dt.toISOString().slice(0, 10);
+}
+
+function normalizarRolGrupoRelevo(rolAsignado) {
+    const u = String(rolAsignado || '').trim().toUpperCase();
+    if (u.includes('RIGGER')) return 'RIGGER';
+    if (u.includes('OPERADOR')) return 'OPERADOR';
+    if (u.includes('CHOFER') || u.includes('CONDUCTOR')) return 'CHOFER';
+    return u || 'OTRO';
+}
+
+/**
+ * SPEC-022 §15 (SUP-20261230-02):
+ * Cierra automáticamente la fecha_plan_fin del registro anterior abierto/solapado a (F - 1 día) 23:59:59 America/Santiago
+ * y valida que no queden dos titulares solapados para el mismo (id_proyecto, id_equipo, rol_asignado normalizado).
+ * Excluye tramos auxiliares independientes de Chofer Transporte (json_field.id_rel_equipo distinto).
+ */
+async function normalizarYValidarVigenciasRelevoPersona(client, idPry, gruposPermitidosSet = null) {
+    const resRows = await client.query(
+        `SELECT rp.id_rel_persona,
+                rp.id_user,
+                rp.id_equipo,
+                rp.rol_asignado,
+                rp.orden_turno,
+                rp.json_field,
+                to_char(rp.fecha_plan_ini AT TIME ZONE 'America/Santiago', 'YYYY-MM-DD') AS ini_ymd,
+                to_char(rp.fecha_plan_fin AT TIME ZONE 'America/Santiago', 'YYYY-MM-DD') AS fin_ymd
+         FROM tpry_rel_persona rp
+         WHERE rp.id_proyecto = $1
+           AND rp.id_equipo IS NOT NULL
+           AND COALESCE(rp.estado_real, 'PROGRAMADO') NOT IN ('CANCELADO', 'REEMPLAZADO')
+           AND COALESCE(rp.activo, true) = true
+         ORDER BY rp.fecha_plan_ini ASC, COALESCE(rp.orden_turno, 1) ASC, rp.id_rel_persona ASC
+         FOR UPDATE OF rp`,
+        [idPry]
+    );
+
+    const grupos = new Map();
+    for (const row of resRows.rows) {
+        const rolGrupo = normalizarRolGrupoRelevo(row.rol_asignado);
+        const jf = (row.json_field && typeof row.json_field === 'object' && !Array.isArray(row.json_field)) ? row.json_field : {};
+        // Excepción SPEC-022 §11: Chofer Transporte multi-tramo auxiliar vinculado a id_rel_equipo
+        if (rolGrupo === 'CHOFER' && jf.id_rel_equipo) continue;
+
+        const gKey = `${Number(row.id_equipo)}::${rolGrupo}`;
+        if (gruposPermitidosSet && !gruposPermitidosSet.has(gKey)) continue;
+        if (!grupos.has(gKey)) grupos.set(gKey, []);
+        grupos.get(gKey).push({ ...row, rol_grupo: rolGrupo });
+    }
+
+    const recortesAplicados = [];
+
+    for (const [gKey, lista] of grupos.entries()) {
+        if (lista.length <= 1) continue;
+
+        lista.sort((a, b) => {
+            if (a.ini_ymd !== b.ini_ymd) return a.ini_ymd < b.ini_ymd ? -1 : 1;
+            const oa = Number(a.orden_turno || 1);
+            const ob = Number(b.orden_turno || 1);
+            if (oa !== ob) return oa - ob;
+            return Number(a.id_rel_persona) - Number(b.id_rel_persona);
+        });
+
+        for (let i = 0; i < lista.length; i++) {
+            const cur = lista[i];
+            if (!cur.ini_ymd || !cur.fin_ymd || cur.fin_ymd < cur.ini_ymd) {
+                const err = new Error(`Rango de vigencia inválido en asignación de ${cur.rol_asignado || cur.rol_grupo}: inicio ${cur.ini_ymd || '?'} > fin ${cur.fin_ymd || '?'}.`);
+                err.statusCode = 409;
+                err.codigo = 'SOLAPAMIENTO_VIGENCIA_PERSONA';
+                throw err;
+            }
+        }
+
+        for (let i = 0; i < lista.length - 1; i++) {
+            const prev = lista[i];
+            const next = lista[i + 1];
+
+            if (next.ini_ymd <= prev.ini_ymd) {
+                const err = new Error(
+                    `Solapamiento de vigencia en equipo #${prev.id_equipo} (${prev.rol_grupo}): dos asignaciones activas inician en la misma fecha (${prev.ini_ymd}) o fuera de orden. ` +
+                    `Para relevo por tramo de días, la fecha de inicio del relevo debe ser estrictamente posterior al inicio del titular anterior (para relevo el mismo día con cambio de máquina use "Relevo de Máquina + Operador").`
+                );
+                err.statusCode = 409;
+                err.codigo = 'SOLAPAMIENTO_VIGENCIA_PERSONA';
+                throw err;
+            }
+
+            if (prev.fin_ymd >= next.ini_ymd) {
+                const nuevoFinYmd = shiftDateYMD(next.ini_ymd, -1);
+                if (!nuevoFinYmd || nuevoFinYmd < prev.ini_ymd) {
+                    const err = new Error(
+                        `No es posible cerrar la vigencia anterior (${prev.ini_ymd} a ${prev.fin_ymd}) antes del relevo (${next.ini_ymd}) en equipo #${prev.id_equipo} (${prev.rol_grupo}).`
+                    );
+                    err.statusCode = 409;
+                    err.codigo = 'SOLAPAMIENTO_VIGENCIA_PERSONA';
+                    throw err;
+                }
+                const corteTs = `${nuevoFinYmd} 23:59:59`;
+                await client.query(
+                    `UPDATE tpry_rel_persona
+                     SET fecha_plan_fin = ($2::timestamp AT TIME ZONE 'America/Santiago'),
+                         fecha_actualizacion = NOW()
+                     WHERE id_rel_persona = $1`,
+                    [prev.id_rel_persona, corteTs]
+                );
+                prev.fin_ymd = nuevoFinYmd;
+                recortesAplicados.push({
+                    id_rel_persona: prev.id_rel_persona,
+                    grupo: gKey,
+                    nuevo_fecha_plan_fin: nuevoFinYmd
+                });
+            }
+        }
+
+        // Validación final determinista: cero traslapes en el grupo
+        for (let i = 0; i < lista.length - 1; i++) {
+            const a = lista[i];
+            const b = lista[i + 1];
+            if (a.fin_ymd >= b.ini_ymd) {
+                const err = new Error(
+                    `Persiste solapamiento de vigencias en equipo #${a.id_equipo} (${a.rol_grupo}): [${a.ini_ymd}..${a.fin_ymd}] y [${b.ini_ymd}..${b.fin_ymd}].`
+                );
+                err.statusCode = 409;
+                err.codigo = 'SOLAPAMIENTO_VIGENCIA_PERSONA';
+                throw err;
+            }
+        }
+    }
+
+    return recortesAplicados;
+}
+
 async function resolverIdEquipoValido(client, rawId, hintTexto = '') {
     if (!rawId && !hintTexto) return null;
 
@@ -179,13 +315,14 @@ const getAsignacionesPersona = async (req, res) => {
     }
 };
 
-// POST /api/proyectos/:id/asignaciones/personas (Idempotente)
+// POST /api/proyectos/:id/asignaciones/personas (Idempotente + Cierre automático de vigencia anterior SPEC-022 §15)
 const crearAsignacionPersona = async (req, res) => {
+    const client = await pool.connect();
     try {
         const { id } = req.params;
         const { id_user, id_equipo, rol_asignado, orden_turno, fecha_plan_ini, fecha_plan_fin, turnos_plan, horas_plan, estado_real, id_user_creacion, observaciones } = req.body;
 
-        const userCheck = await pool.query(
+        const userCheck = await client.query(
             `SELECT activo, name_frst, apellido_pat FROM tsec_users WHERE id_user = $1`,
             [id_user]
         );
@@ -195,16 +332,19 @@ const crearAsignacionPersona = async (req, res) => {
 
         const ord = Number(orden_turno) || 1;
         const eqId = id_equipo ? Number(id_equipo) : null;
+        const idPry = parseInt(id, 10);
 
-        const existente = await pool.query(
+        await client.query('BEGIN');
+
+        const existente = await client.query(
             `SELECT id_rel_persona FROM tpry_rel_persona 
              WHERE id_proyecto = $1 AND id_user = $2 AND COALESCE(id_equipo, 0) = COALESCE($3, 0) AND orden_turno = $4 AND estado_real = 'PROGRAMADO'`,
-            [id, id_user, eqId, ord]
+            [idPry, id_user, eqId, ord]
         );
 
         let result;
         if (existente.rows.length > 0) {
-            result = await pool.query(
+            result = await client.query(
                 `UPDATE tpry_rel_persona 
                  SET rol_asignado = $1, fecha_plan_ini = $2, fecha_plan_fin = $3, 
                      turnos_plan = $4, horas_plan = $5, observaciones = $6,
@@ -214,25 +354,39 @@ const crearAsignacionPersona = async (req, res) => {
                 [rol_asignado, fecha_plan_ini, fecha_plan_fin, turnos_plan, horas_plan, observaciones, existente.rows[0].id_rel_persona]
             );
         } else {
-            result = await pool.query(
+            result = await client.query(
                 `INSERT INTO tpry_rel_persona 
                 (id_proyecto, id_user, id_equipo, rol_asignado, orden_turno, fecha_plan_ini, fecha_plan_fin, turnos_plan, horas_plan, estado_real, id_user_creacion, observaciones)
                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
                 RETURNING *`,
-                [id, id_user, eqId, rol_asignado, ord, fecha_plan_ini, fecha_plan_fin, turnos_plan, horas_plan, estado_real || 'PROGRAMADO', id_user_creacion, observaciones]
+                [idPry, id_user, eqId, rol_asignado, ord, fecha_plan_ini, fecha_plan_fin, turnos_plan, horas_plan, estado_real || 'PROGRAMADO', id_user_creacion, observaciones]
             );
-            await registrarHitoProceso(pool, {
-                id_proyecto: id,
+            await registrarHitoProceso(client, {
+                id_proyecto: idPry,
                 codigo_hito: 'PRIMER_RECURSO_ASIGNADO',
                 id_user: id_user_creacion || null,
                 metadatos: { tipo: 'PERSONA', id_user },
                 soloSiNoExiste: true
             });
         }
+
+        // SPEC-022 §15: Cerrar automáticamente vigencia anterior a (F - 1 día) y validar cero solapamientos
+        if (eqId) {
+            const gKey = `${eqId}::${normalizarRolGrupoRelevo(rol_asignado)}`;
+            await normalizarYValidarVigenciasRelevoPersona(client, idPry, new Set([gKey]));
+        }
+
+        await client.query('COMMIT');
         res.status(201).json(result.rows[0]);
     } catch (error) {
+        await client.query('ROLLBACK').catch(() => {});
+        if (error.statusCode === 409) {
+            return res.status(409).json({ error: error.message, codigo: error.codigo || 'SOLAPAMIENTO_VIGENCIA_PERSONA' });
+        }
         console.error('Error al crear asignación de persona:', error);
         res.status(500).json({ error: 'Error interno del servidor al crear asignación de persona.' });
+    } finally {
+        client.release();
     }
 };
 
@@ -958,17 +1112,51 @@ const guardarAsignacionOperativa = async (req, res) => {
             }
         }
 
-        // SPEC-144 INV-ASIG-02: Purga estricta de asignaciones huérfanas / zombis en tpry_rel_persona
+        // SPEC-144 INV-ASIG-02 + SPEC-022 §15: Purga estricta de asignaciones huérfanas y recorte temporal al archivar REEMPLAZADO
         for (const pPer of prevPersonasRes.rows) {
             if (!usedRelPersonaIds.has(pPer.id_rel_persona)) {
                 const hasTrip = await client.query(`SELECT 1 FROM tequ_log_desplazamiento WHERE id_proyecto = $1 AND id_user_chofer = $2 LIMIT 1`, [idPry, pPer.id_user]);
                 const hasRep = await client.query(`SELECT 1 FROM tedp_reporte_avance WHERE id_proyecto = $1 AND id_user_operador = $2 AND COALESCE(estado_reporte, '') != 'ANULADO' LIMIT 1`, [idPry, pPer.id_user]);
                 if (hasTrip.rows.length > 0 || hasRep.rows.length > 0) {
-                    await client.query(`UPDATE tpry_rel_persona SET estado_real = 'REEMPLAZADO', fecha_actualizacion = NOW() WHERE id_rel_persona = $1`, [pPer.id_rel_persona]);
+                    const prevIniYmd = formatFechaYMD(pPer.fecha_plan_ini);
+                    const pRolGrupo = normalizarRolGrupoRelevo(pPer.rol_asignado);
+                    const sucesores = Array.from(incomingPersonasMap.values())
+                        .filter(inP =>
+                            Number(inP.id_equipo || 0) === Number(pPer.id_equipo || 0) &&
+                            normalizarRolGrupoRelevo(inP.rol_asignado) === pRolGrupo
+                        )
+                        .map(inP => formatFechaYMD(inP.fecha_plan_ini))
+                        .filter(d => d && (!prevIniYmd || d > prevIniYmd))
+                        .sort();
+                    const corteReempYmd = sucesores.length > 0 ? shiftDateYMD(sucesores[0], -1) : null;
+                    if (corteReempYmd && (!prevIniYmd || corteReempYmd >= prevIniYmd)) {
+                        await client.query(
+                            `UPDATE tpry_rel_persona
+                             SET estado_real = 'REEMPLAZADO',
+                                 fecha_plan_fin = ($2::timestamp AT TIME ZONE 'America/Santiago'),
+                                 fecha_actualizacion = NOW()
+                             WHERE id_rel_persona = $1`,
+                            [pPer.id_rel_persona, `${corteReempYmd} 23:59:59`]
+                        );
+                    } else {
+                        await client.query(`UPDATE tpry_rel_persona SET estado_real = 'REEMPLAZADO', fecha_actualizacion = NOW() WHERE id_rel_persona = $1`, [pPer.id_rel_persona]);
+                    }
                 } else {
                     await client.query(`DELETE FROM tpry_rel_persona WHERE id_rel_persona = $1`, [pPer.id_rel_persona]);
                 }
             }
+        }
+
+        // SPEC-022 §15 (SUP-20261230-02): Cierre automático de vigencias anteriores (F - 1 día) y validación anti-solapamiento
+        const gruposPersonaTocados = new Set();
+        for (const per of incomingPersonasMap.values()) {
+            if (!per.id_equipo) continue;
+            const rg = normalizarRolGrupoRelevo(per.rol_asignado);
+            if (rg === 'CHOFER' && per.json_field?.id_rel_equipo) continue;
+            gruposPersonaTocados.add(`${Number(per.id_equipo)}::${rg}`);
+        }
+        if (gruposPersonaTocados.size > 0) {
+            await normalizarYValidarVigenciasRelevoPersona(client, idPry, gruposPersonaTocados);
         }
 
         // 6. Avanzar estado del proyecto si confirmar_ot = true
@@ -1077,6 +1265,9 @@ const guardarAsignacionOperativa = async (req, res) => {
         res.status(200).json({ success: true, message: 'Asignación operativa guardada exitosamente en base de datos relacional.', data: resumen });
     } catch (error) {
         await client.query('ROLLBACK');
+        if (error.statusCode === 409) {
+            return res.status(409).json({ error: error.message, codigo: error.codigo || 'SOLAPAMIENTO_VIGENCIA_PERSONA' });
+        }
         console.error('Error al guardar asignación operativa transaccional:', error);
         res.status(500).json({ error: `Error interno al guardar asignación operativa: ${error.message}` });
     } finally {

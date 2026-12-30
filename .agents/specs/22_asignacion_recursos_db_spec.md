@@ -478,3 +478,31 @@ Cuando Operaciones o Patio decide sustituir una máquina o trabajador por averí
      - En `Torre.vue` (Kanban / Matriz PMO) y `ControlOperativoVivo.vue` (tarjeta PMO), se muestran ambas patentes y ambos operadores con sus franjas horarias y distintivo de relevo (`Tramo 1 · Reemplazado` / `Tramo 2 · Relevo Activo`).
    - **Eslabón 5 — Salida Documental (PDF OT y Reportes Asociados):**
      - El PDF oficial de OT mantiene intacta la especificación comercial vendida (`GRUA 50 TON`) y muestra en la sección de Flota & Tripulación la trazabilidad de relevos (máquina saliente + operador saliente + horario de corte → máquina entrante + operador entrante).
+
+---
+
+## 15. Cierre Automático de Vigencia en Relevos de Personal (`F - 1 día`) y Validación Anti-Solapamiento (`SUP-20261230-02` — 30-Dic-2026)
+
+1. **Propósito Operacional:**
+   - Erradicar el solapamiento de titulares/relevos activos en `tpry_rel_persona` para un mismo `(id_proyecto, id_equipo, rol_asignado)` (incidente origen `SUP-20261230-02` en `GSP-2611-00007`, donde el operador titular `orden_turno = 1` permaneció abierto hasta `2027-12-29` tras agregarse relevos el `13/12` y `22/12`, contaminando la herencia automática de `id_user_operador` en los reports diarios).
+
+2. **Reglas Inviolables de Vigencia por `(id_proyecto, id_equipo, rol_asignado)`:**
+   - **Normalización de Rol y Alcance:** Aplica a toda fila activa (`COALESCE(estado_real, 'PROGRAMADO') NOT IN ('CANCELADO', 'REEMPLAZADO')` y `COALESCE(activo, true) = true`) con `id_equipo IS NOT NULL`, agrupada por `(id_proyecto, id_equipo, rol_normalizado)` (`OPERADOR` / `RIGGER` / otros roles de equipo). **Excepción `SPEC-022 §11`:** Se excluyen únicamente los tramos independientes de `Chofer Transporte` en `TRASLADO_AUXILIAR` que posean distinto `json_field.id_rel_equipo`.
+   - **Cierre Automático del Anterior (`F - 1 día`):** Al asignar o insertar un relevo con fecha de inicio `F` (`fecha_plan_ini::date = F`) para el mismo `(id_proyecto, id_equipo, rol_normalizado)`, el sistema cierra automáticamente la `fecha_plan_fin` del registro anterior abierto/solapado a **`(F - 1 día) 23:59:59` (`America/Santiago`)**, manteniendo la cadena de turnos estrictamente contigua y libre de traslapes.
+   - **Compuerta de Integridad Temporal (`HTTP 409`):** Si `F <= prev.fecha_plan_ini::date` (imposible cerrar el anterior a `F - 1 día` sin violar `chk_fechas_plan_persona: fecha_plan_fin >= fecha_plan_ini`) o si tras normalizar persisten dos personas titulares solapadas en la misma fecha/equipo/rol, la API rechaza la operación con **`HTTP 409 CONFLICT`** (`SOLAPAMIENTO_VIGENCIA_PERSONA`) y mensaje accionable.
+   - **Recorte al Archivar `REEMPLAZADO`:** Al marcar una fila de `tpry_rel_persona` como `REEMPLAZADO` durante `guardarAsignacionOperativa`, si existe un sucesor activo con inicio `F > prev.fecha_plan_ini::date`, se recorta también su `fecha_plan_fin = (F - 1 día) 23:59:59 America/Santiago`.
+
+3. **Los 5 Eslabones E2E Obligatorios (`SUP-20261230-02`):**
+   - **Eslabón 1 — Captura en UI (`GestorOportunidades.vue` — Sub-tab 2 Asignación de Recursos):**
+     - `agregarTurnoRelevoOperador(line)` y el cambio de `turno.fecha_ini` en turnos de relevo (`T2..TN`) recortan automáticamente `fecha_fin` del turno inmediatamente anterior a `fecha_ini - 1 día` (cuando `fecha_ini > turnoAnterior.fecha_ini`), manteniendo sincronizado el rango de la línea.
+     - Validación bloqueante previa a `PUT /api/proyectos/:id/asignaciones/operativa` (`confirmarAsignacionOT` y `generarOT`): alerta e impide guardar si existen dos turnos con fechas solapadas (`iniA <= finB && iniB <= finA`) o `fecha_fin < fecha_ini` en el mismo equipo.
+   - **Eslabón 2 — Contrato API (`asignacionRecursosController.js`):**
+     - Helper transaccional compartido aplicado en `POST /api/proyectos/:id/asignaciones/personas` (`crearAsignacionPersona`) y `PUT /api/proyectos/:id/asignaciones/operativa` (`guardarAsignacionOperativa`):
+       1. Ordena cronológicamente los turnos activos del grupo `(id_proyecto, id_equipo, rol_normalizado)` y cierra automáticamente cualquier `fecha_plan_fin >= F_siguiente` a `(F_siguiente - 1 día) 23:59:59 America/Santiago`.
+       2. Valida cero solapamientos residuales y cero violaciones `fecha_plan_fin < fecha_plan_ini`; en caso de conflicto retorna `HTTP 409` con detalle de los rangos y personas en colisión.
+   - **Eslabón 3 — Persistencia Relacional PostgreSQL (`tpry_rel_persona`, sin esquemas hardcodeados):**
+     - Las columnas `fecha_plan_ini` y `fecha_plan_fin` (`TIMESTAMPTZ`) reflejan vigencias disjuntas por `(id_proyecto, id_equipo, rol_asignado)` respetando `chk_fechas_plan_persona`.
+   - **Eslabón 4 — Visualización Interna Consola Web (`Torre.vue`, `ControlOperativoVivo.vue`, `GestorOportunidades.vue`):**
+     - La resolución de operador vigente por fecha calendario (`getReportContexto`, `controlVivoController.js`) selecciona deterministamente al único titular vigente de esa fecha sin contaminación del operador previo.
+   - **Eslabón 5 — Salida Documental / Reportabilidad (PDF OT y RRHH `SPEC-105`):**
+     - El PDF de OT y los reportes diarios heredan el operador/rigger exacto de cada tramo calendario sin traslapes de vigencia.
