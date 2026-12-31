@@ -93,6 +93,7 @@
 | `SUP-20261230-03` | 30/12 | `BMQ-2612-00008` (`265`) y `BMQ-2612-00010` (`281`) — Jorge Ponce | Rigger externo (`id_user=118`) ingresado con nombre y RUT erróneos (`CARLOS ANDRES GUZMAN SANTIS`, `16543694-6`) en vez de `CARLOS NICOLAS GUZMAN OÑATE` (`17396467-6`); solicitud de actualizar y regenerar documentos | `Error Usuario` | `Datafix` | `Nuevo` | 19:35 | 23:33 | 12m | 238m | Previa validación de Jorge Ponce, backups `bak_sup20261230_u118_*`, actualización `tsec_users` (`118`), `19` reports JSON RRHH (+ `id_user_rigger=118` en `#708`) y `tpry_proyecto 265`; regenerados `21/21` PDFs Report Diario (`id_doc 6151..6173`, HTTP 200), nueva OT `OT-BMQ-2612-00008V4-885.pdf` (`id_doc 6174`, HTTP 200) y verificado borrador `ITS-BMQ-2612-00008-001` (HTTP 200, 148.8 KB) | ✅ Resuelto | — |
 | `SUP-20261231-01` | 31/12 | `GSP-2611-00004` (`33`, METTCO) + 5 ITS abiertos (`36`, `265`, `35`, `27`, `332`) — Yiara | Glosas de `ALIMENTACION` en ITS pasaron desde el `16/12` a mostrarse como `'Viático Alimentación'` en vez de `'Ida y Regreso / Permanencia (HH:mm a HH:mm, Col: Xh -> Yh ef.)'` | `Falla Software` | `Mixta (Código + Datafix)` | `Nuevo` | 12:46 | 12:55 | 8m | 9m | `sincronizarLiquidacionReportEnIts` (`reportDiarioController.js:1132`) hardcodeaba `'Viático Alimentación'` al inyectar filas desde Reports validados; agregado `_buildGlosaViaticoDetallada` + `_normalizarBaseGlosaViatico`, desplegado idéntico en DEV (`PM2 10`) y PROD (`PM2 13`, `MD5 5758d359`, HTTP 200/200) + datafix transversal de `62` filas en 6 ITS abiertos (`bak_sup20261231_glosas_viat`) | ✅ Resuelto | — |
 | `SUP-20261231-02` | 31/12 | RBAC — Eduardo Aguirre (`id_user=66`, `adquisiciones@arriendosanpablo.cl`) | Tras asignarle `GSP_BODEGA` desapareció *Torre de Control Vista 360* de su menú lateral | `Requerimiento` | `Datafix` | `SUP-20261224-01` | 12:57 | 13:00 | 2m | 3m | `Sidebar.vue:369` no incluye `GSP_BODEGA` en `Torre de Control Vista 360`; asignado rol complementario `GSP_PREV` (`id_rol=49`) en `sch_leangsp_prod.tsec_user_roles` (`bak_sup20261231_eduardo_roles`), quedando con `USR-CONSENT + GSP_BODEGA + GSP_PREV` | ✅ Resuelto | — |
+| `SUP-20261231-03` | 31/12 | `GSP-2611-00007` (`36`, METTCO, `REP #865` 18/12) — Yiara | Al cambiar en el ITS el operador del `18/12` de Ernesto Ríos a Claudio Gallardo y recargar, volvía a aparecer Ernesto Ríos | `Falla Software` | `Datafix` | `SUP-20261230-02` | 13:34 | 13:37 | 3m | 3m | `ModalITS.vue:1220` edita solo el ITS sin actualizar `tedp_reporte_avance` (`#865` seguía con `id_user_operador=9`, reinyectado al recargar `itsController.js:516`); datafix PROD (`bak_sup20261231_rep865` / `bak_sup20261231_its123_18dic`) alineando `#865` a `id_user_operador=62` (`CLAUDIO GALLARDO`, `8h / $28.000 / viático $7.000`), verificado consistente con `ITS #123` y Planilla RRHH | ✅ Resuelto | — |
 
 ---
 
@@ -100,18 +101,18 @@
 
 > *Nota: Los 7 casos heredados de la bitácora previa sin timestamp exacto (`30/11`, `01/12` iniciales, `09/12` `00132` y `15/12` `311`) se contabilizan en cantidad y clasificación, pero no suman minutos en el acumulado de tiempos.*
 
-### 1. Distribución por Origen y Tipo de Resolución (Total: 68 casos)
+### 1. Distribución por Origen y Tipo de Resolución (Total: 69 casos)
 | Dimensión | Categoría | Cantidad | % |
 | :--- | :--- | :---: | :---: |
-| **Origen** | `Falla Software` | 53 | 77.9% |
-| **Origen** | `Datos / Operación` | 5 | 7.4% |
-| **Origen** | `Error Usuario` | 6 | 8.8% |
-| **Origen** | `Requerimiento` | 4 | 5.9% |
-| **Resolución** | `Modificación Software` | 21 | 30.9% |
-| **Resolución** | `Datafix` | 23 | 33.8% |
-| **Resolución** | `Mixta (Código + Datafix)` | 21 | 30.9% |
-| **Resolución** | `Soporte / Guía` | 3 | 4.4% |
+| **Origen** | `Falla Software` | 54 | 78.3% |
+| **Origen** | `Datos / Operación` | 5 | 7.2% |
+| **Origen** | `Error Usuario` | 6 | 8.7% |
+| **Origen** | `Requerimiento` | 4 | 5.8% |
+| **Resolución** | `Modificación Software` | 21 | 30.4% |
+| **Resolución** | `Datafix` | 24 | 34.8% |
+| **Resolución** | `Mixta (Código + Datafix)` | 21 | 30.4% |
+| **Resolución** | `Soporte / Guía` | 3 | 4.3% |
 
-### 2. Acumulado de Tiempos Medidos (61 casos con timestamp)
-* **Tiempo Efectivo Total:** **1,214 min** (**20.2 hrs**)
-* **Tiempo Total Transcurrido (Lead Time):** **2,935 min** (**48.9 hrs**)
+### 2. Acumulado de Tiempos Medidos (62 casos con timestamp)
+* **Tiempo Efectivo Total:** **1,217 min** (**20.3 hrs**)
+* **Tiempo Total Transcurrido (Lead Time):** **2,938 min** (**49.0 hrs**)
