@@ -90,6 +90,7 @@
 | `SUP-20261229-02` | 29/12 | `GSP-2611-00055` (`109`) — Constructora Worner | Servicio archivado en Biblioteca REF (`archivado_biblioteca=true`) no permitía editar RRHH (marcar domingo con Horas Dobles `REQ-1276`) | `Requerimiento` | `Datafix` | `REQ-1276` | 19:20 | 19:22 | 2m | 2m | Datafix `archivado_biblioteca=false` en `id_proyecto=109` (`bak_sup20261229_proy_055`), manteniendo intactos `estado=7` y `EDP #118` (D2 `2026-12-13` dom); derivada mejora botón `Revivir / Editar RRHH` en `Documentos.vue` a `DEV - MAESTRA` | ✅ Resuelto | — |
 | `SUP-20261230-01` | 30/12 | Flota 360° (`vista360`) — Dominique Torres | Error `chk_fechas_certificado` al guardar certificado aunque se cambiaran las fechas arriba | `Falla Software` | `Soporte / Guía` | `Nuevo` | 18:47 | 18:54 | 5m | 7m | `ModalCrearEditarEquipo.vue` no validaba `fecha_emision < fecha_vencimiento` al adjuntar (`L699-733`), ocultaba `✕` para ítems en memoria (`v-if="doc.id_certificado"`) y desfasaba fechas `-1d` por UTC (`L608`); guía para cerrar/reabrir modal y re-adjuntar (pendiente mejora UI/API) | ✅ Resuelto | — |
 | `SUP-20261230-02` | 30/12 | `GSP-2611-00007` (`36`, METTCO) — Roberto García (`121`) / Claudio Gallardo (`62`) | Contabilidad (Maritza) solo veía 2 de 6 días de Roberto (`TOTAL OPERADOR $0`) y PMO mostraba a Ernesto Ríos (`9`), mientras ITS sí mostraba los 6 viáticos de Roberto | `Falla Software` | `Datafix` | `SUP-20261228-01` | 18:55 | 19:08 | 10m | 13m | Divergencia entre columna relacional `tedp_reporte_avance.id_user_operador=9` (heredado por vigencia solapada `tpry_rel_persona id=19` hasta `2027-12-29`) y JSONB `ajustes_analista->liquidacion_personal_dia` (`121`/`62`); datafix PROD (`bak_sup20261230_proy36_rel`/`_rep`) cerrando Ernesto al `12/12`, alineando `6` reports de Claudio + `6` de Roberto (`51.0 hrs × $3.500 = $178.500`), y derivado trigger `Relacional→JSONB` + cierre automático de relevos a `DEV - MAESTRA` | ✅ Resuelto | — |
+| `SUP-20261230-03` | 30/12 | `BMQ-2612-00008` (`265`) y `BMQ-2612-00010` (`281`) — Jorge Ponce | Rigger externo (`id_user=118`) ingresado con nombre y RUT erróneos (`CARLOS ANDRES GUZMAN SANTIS`, `16543694-6`) en vez de `CARLOS NICOLAS GUZMAN OÑATE` (`17396467-6`); solicitud de actualizar y regenerar documentos | `Error Usuario` | `Datafix` | `Nuevo` | 19:35 | 23:33 | 12m | 238m | Previa validación de Jorge Ponce, backups `bak_sup20261230_u118_*`, actualización `tsec_users` (`118`), `19` reports JSON RRHH (+ `id_user_rigger=118` en `#708`) y `tpry_proyecto 265`; regenerados `21/21` PDFs Report Diario (`id_doc 6151..6173`, HTTP 200), nueva OT `OT-BMQ-2612-00008V4-885.pdf` (`id_doc 6174`, HTTP 200) y verificado borrador `ITS-BMQ-2612-00008-001` (HTTP 200, 148.8 KB) | ✅ Resuelto | — |
 
 ---
 
@@ -97,18 +98,18 @@
 
 > *Nota: Los 7 casos heredados de la bitácora previa sin timestamp exacto (`30/11`, `01/12` iniciales, `09/12` `00132` y `15/12` `311`) se contabilizan en cantidad y clasificación, pero no suman minutos en el acumulado de tiempos.*
 
-### 1. Distribución por Origen y Tipo de Resolución (Total: 65 casos)
+### 1. Distribución por Origen y Tipo de Resolución (Total: 66 casos)
 | Dimensión | Categoría | Cantidad | % |
 | :--- | :--- | :---: | :---: |
-| **Origen** | `Falla Software` | 52 | 80.0% |
-| **Origen** | `Datos / Operación` | 5 | 7.7% |
-| **Origen** | `Error Usuario` | 5 | 7.7% |
-| **Origen** | `Requerimiento` | 3 | 4.6% |
-| **Resolución** | `Modificación Software` | 21 | 32.3% |
-| **Resolución** | `Datafix` | 21 | 32.3% |
-| **Resolución** | `Mixta (Código + Datafix)` | 20 | 30.8% |
-| **Resolución** | `Soporte / Guía` | 3 | 4.6% |
+| **Origen** | `Falla Software` | 52 | 78.8% |
+| **Origen** | `Datos / Operación` | 5 | 7.6% |
+| **Origen** | `Error Usuario` | 6 | 9.1% |
+| **Origen** | `Requerimiento` | 3 | 4.5% |
+| **Resolución** | `Modificación Software` | 21 | 31.8% |
+| **Resolución** | `Datafix` | 22 | 33.3% |
+| **Resolución** | `Mixta (Código + Datafix)` | 20 | 30.3% |
+| **Resolución** | `Soporte / Guía` | 3 | 4.5% |
 
-### 2. Acumulado de Tiempos Medidos (58 casos con timestamp)
-* **Tiempo Efectivo Total:** **1,192 min** (**19.9 hrs**)
-* **Tiempo Total Transcurrido (Lead Time):** **2,685 min** (**44.8 hrs**)
+### 2. Acumulado de Tiempos Medidos (59 casos con timestamp)
+* **Tiempo Efectivo Total:** **1,204 min** (**20.1 hrs**)
+* **Tiempo Total Transcurrido (Lead Time):** **2,923 min** (**48.7 hrs**)
