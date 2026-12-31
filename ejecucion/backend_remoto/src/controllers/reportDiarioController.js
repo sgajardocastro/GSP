@@ -822,6 +822,30 @@ function _extraerAuditCosto(conceptoActual) {
   try { return JSON.parse(m[1]); } catch (_) { return {}; }
 }
 
+function _buildGlosaViaticoDetallada(liq, fallback = 'Viático Alimentación') {
+  const cond = String(liq?.condicion_label || '').trim();
+  const desde = String(liq?.desde_viatico || liq?.hora_inicio || '').trim();
+  const hasta = String(liq?.hasta_viatico || liq?.hora_termino || '').trim();
+  const col = liq?.colacion_horas !== undefined && liq?.colacion_horas !== null ? Number(liq.colacion_horas) : 1;
+  const hrsEf = liq?.horas_redondeadas_viatico !== undefined && liq?.horas_redondeadas_viatico !== null
+    ? Number(liq.horas_redondeadas_viatico)
+    : Number(liq?.horas_efectivas_viatico || 0);
+  if (cond && desde && hasta) {
+    return `${cond} (${desde} a ${hasta}, Col: ${col}h -> ${hrsEf}h ef.)`;
+  }
+  return cond || fallback;
+}
+
+function _normalizarBaseGlosaViatico(conceptoActual, glosaDetallada) {
+  const raw = String(conceptoActual || '').trim();
+  const sinAudit = raw.replace(/\s*<!--AUDIT:.*?-->/g, '').trim();
+  if (!sinAudit || /^vi[aá]tico\s+alimentaci[oó]n(\s+rigger)?$/i.test(sinAudit)) {
+    const auditMatch = raw.match(/<!--AUDIT:.*?-->/);
+    return auditMatch ? `${glosaDetallada} ${auditMatch[0]}` : glosaDetallada;
+  }
+  return conceptoActual;
+}
+
 /**
  * Sincroniza liquidación RRHH del Report Diario hacia el ITS abierto de la OT (SPEC-088 INV-14 / REQ-1203)
  */
@@ -960,10 +984,11 @@ async function sincronizarLiquidacionReportEnIts(dbClient, {
       return esCatViat && coincidePersona(r, prevOperador.id_user, prevOperador.nombre, 'OPERADOR');
     });
   }
+  const glosaViaticoOp = _buildGlosaViaticoDetallada(liqFinal, 'Viático Alimentación');
   for (const row of opViatRows) {
     const nuevoConcepto = _buildConceptoCostoConAudit(
-      row.concepto_detalle,
-      'Viático Alimentación',
+      _normalizarBaseGlosaViatico(row.concepto_detalle, glosaViaticoOp),
+      glosaViaticoOp,
       {
         rol_personal: 'Operador',
         tarifa_sugerida: liqFinal.monto_viatico_sugerido_operador,
@@ -1054,10 +1079,11 @@ async function sincronizarLiquidacionReportEnIts(dbClient, {
         return esCatViat && coincidePersona(r, prevRigger.id_user, prevRigger.nombre, 'RIGGER');
       });
     }
+    const glosaViaticoRig = _buildGlosaViaticoDetallada(liqFinal, 'Viático Alimentación Rigger');
     for (const row of rigViatRows) {
       const nuevoConcepto = _buildConceptoCostoConAudit(
-        row.concepto_detalle,
-        'Viático Alimentación Rigger',
+        _normalizarBaseGlosaViatico(row.concepto_detalle, glosaViaticoRig),
+        glosaViaticoRig,
         {
           rol_personal: 'Rigger',
           tarifa_sugerida: liqFinal.monto_viatico_sugerido_rigger,
@@ -1129,8 +1155,8 @@ async function sincronizarLiquidacionReportEnIts(dbClient, {
 
   if (allRows.length > 0 && opViatRows.length === 0) {
     const conceptoOpV = _buildConceptoCostoConAudit(
-      'Viático Alimentación',
-      'Viático Alimentación',
+      glosaViaticoOp,
+      glosaViaticoOp,
       {
         rol_personal: 'Operador',
         tarifa_sugerida: liqFinal.monto_viatico_sugerido_operador,
