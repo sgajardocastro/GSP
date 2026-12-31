@@ -4756,8 +4756,18 @@ const reportDiarioController = {
           valores_previos: prevAj.liquidacion_personal_dia || null,
           valores_nuevos: liqFinal
         });
+        const prevValAj = (prevAj.valores_ajustados && typeof prevAj.valores_ajustados === 'object')
+          ? {
+              ...prevAj.valores_ajustados,
+              id_user_operador: nuevoIdOperador,
+              operador_nombre: liqFinal.operador_nombre || prevAj.valores_ajustados.operador_nombre || 'Sin Operador',
+              id_user_rigger: nuevoIdRigger,
+              rigger_nombre: nuevoIdRigger ? (liqFinal.rigger_nombre || 'Rigger') : 'Sin Rigger'
+            }
+          : prevAj.valores_ajustados;
         const nuevoAjRrhh = {
           ...prevAj,
+          ...(prevValAj ? { valores_ajustados: prevValAj } : {}),
           modificado: Boolean(prevAj.modificado || tarifaModificada || viaticoModificado || viaticoRiggerModificado || cambioLiquidacionRrhh || hayAjustesTripulacion),
           liquidacion_personal_dia: { ...liqFinal, codigo_fes_rrhh: codigoFesRrhh },
           historial_rrhh_fes: histRrhh
